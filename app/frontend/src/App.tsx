@@ -1,0 +1,185 @@
+import { useState } from "react";
+import {
+  Activity, ArrowUp, Brain, Check, ChevronRight, CircleHelp, Code2,
+  Database, FileText, FolderKanban, GitBranch, Layers3, Network,
+  Plus, Search, Settings2, Shield, Sparkles, Terminal, Workflow,
+} from "lucide-react";
+
+type Section = "home" | "tasks" | "knowledge";
+
+const agents = [
+  { name: "Core", role: "Orquestração", className: "agent-core", icon: Brain },
+  { name: "Archivist", role: "Memória", className: "agent-archivist", icon: Database },
+  { name: "Planner", role: "Planejamento", className: "agent-planner", icon: Workflow },
+  { name: "Researcher", role: "Pesquisa", className: "agent-researcher", icon: Search },
+  { name: "Developer", role: "Desenvolvimento", className: "agent-developer", icon: Code2 },
+  { name: "Guardian", role: "Segurança", className: "agent-guardian", icon: Shield },
+];
+
+const tasks = [
+  { title: "Conectar Planner ao Executor", detail: "Usar recomendação de ferramenta ao propor uma ação.", status: "Concluída", tag: "Agentes" },
+  { title: "Exibir recomendações na interface", detail: "Mostrar ferramenta, justificativa e nível de confiança.", status: "Próxima", tag: "Interface" },
+  { title: "Fluxo de aprovação de ações", detail: "Revisar argumentos e aprovar antes da execução.", status: "Planejada", tag: "Segurança" },
+];
+
+const knowledgeNodes = [
+  { id: "core", label: "NEXUS Core", x: 50, y: 48, kind: "main" },
+  { id: "memory", label: "Memória", x: 23, y: 24, kind: "node" },
+  { id: "agents", label: "Agentes", x: 76, y: 20, kind: "node" },
+  { id: "planner", label: "Planner", x: 82, y: 66, kind: "node" },
+  { id: "vault", label: "Obsidian Vault", x: 22, y: 75, kind: "node" },
+  { id: "guardian", label: "Guardian", x: 48, y: 88, kind: "node" },
+];
+
+function Home() {
+  return (
+    <section className="home-view">
+      <div className="home-heading">
+        <span className="eyebrow"><span className="live-dot" /> SISTEMA LOCAL</span>
+        <h1>Seu espaço de inteligência.</h1>
+        <p>Um sistema. Vários agentes. Uma única direção.</p>
+      </div>
+
+      <div className="core-stage" aria-label="Núcleo NEXUS e agentes">
+        <div className="ambient ambient-one" />
+        <div className="ambient ambient-two" />
+        <div className="core-orbit orbit-one" />
+        <div className="core-orbit orbit-two" />
+        <div className="core-halo" />
+        <div className="core-sphere"><span>N</span></div>
+        {agents.map((agent, index) => {
+          const Icon = agent.icon;
+          return (
+            <div className={`agent-node ${agent.className}`} key={agent.name} title={agent.role} style={{ "--agent-index": index } as React.CSSProperties}>
+              <Icon size={16} strokeWidth={1.7} />
+              <span>{agent.name}</span>
+            </div>
+          );
+        })}
+      </div>
+
+      <div className="home-status">
+        <span><Activity size={14} /> Núcleo aguardando interação</span>
+        <span className="status-divider" />
+        <span>06 agentes definidos</span>
+      </div>
+    </section>
+  );
+}
+
+function Tasks() {
+  return (
+    <section className="workspace-view">
+      <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">03 ITENS</span></div>
+      <div className="page-title-row">
+        <div><h1>Tarefas</h1><p>Acompanhe planos, recomendações e ações do sistema.</p></div>
+        <button className="quiet-button"><Plus size={15} /> Nova tarefa</button>
+      </div>
+      <div className="task-summary">
+        <div><span className="summary-number">01</span><span>Concluídas</span></div>
+        <div><span className="summary-number">01</span><span>Próximas</span></div>
+        <div><span className="summary-number">01</span><span>Planejadas</span></div>
+      </div>
+      <div className="section-label">PLANO DE TRABALHO <span className="line" /></div>
+      <div className="task-list">
+        {tasks.map((task, i) => (
+          <article className="task-card" key={task.title}>
+            <div className="task-index">0{i + 1}</div>
+            <div className="task-content">
+              <div className="task-title-line"><h3>{task.title}</h3><span className={`task-status ${task.status === "Concluída" ? "done" : ""}`}>{task.status}</span></div>
+              <p>{task.detail}</p>
+              <span className="task-tag">{task.tag}</span>
+            </div>
+            <ChevronRight size={17} className="task-arrow" />
+          </article>
+        ))}
+      </div>
+      <div className="approval-note"><Shield size={17} /><div><strong>Controle humano ativo</strong><p>Nenhuma ação será executada sem sua aprovação explícita.</p></div></div>
+    </section>
+  );
+}
+
+function Knowledge() {
+  return (
+    <section className="workspace-view knowledge-view">
+      <div className="page-topline"><span className="eyebrow">KNOWLEDGE / ESTRUTURA</span><span className="subtle-count">MAPA LOCAL</span></div>
+      <div className="page-title-row">
+        <div><h1>Conhecimento</h1><p>Veja como as partes do NEXUS se conectam.</p></div>
+        <button className="quiet-button"><GitBranch size={15} /> Explorar</button>
+      </div>
+      <div className="graph-panel">
+        <div className="graph-toolbar"><span><span className="live-dot" /> MAPA DE CONEXÕES</span><span>Visão geral <ChevronRight size={13} /></span></div>
+        <div className="knowledge-graph">
+          <svg className="graph-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <line x1="50" y1="48" x2="23" y2="24" /><line x1="50" y1="48" x2="76" y2="20" />
+            <line x1="50" y1="48" x2="82" y2="66" /><line x1="50" y1="48" x2="22" y2="75" />
+            <line x1="50" y1="48" x2="48" y2="88" /><line x1="23" y1="24" x2="22" y2="75" />
+            <line x1="76" y1="20" x2="82" y2="66" />
+          </svg>
+          {knowledgeNodes.map((node) => (
+            <div key={node.id} className={`knowledge-node ${node.kind}`} style={{ left: `${node.x}%`, top: `${node.y}%` }}>
+              <span className="node-point" />{node.label}
+            </div>
+          ))}
+        </div>
+        <div className="graph-footer"><span><span className="legend-dot" /> Núcleo principal</span><span><span className="legend-dot muted" /> Componentes conectados</span><span>06 nós · 07 conexões</span></div>
+      </div>
+      <div className="section-label">FONTES DO SISTEMA <span className="line" /></div>
+      <div className="source-list">
+        <div><FileText size={17} /><span><strong>Obsidian Vault</strong><small>Memória narrativa em Markdown</small></span><span className="source-state">LOCAL</span></div>
+        <div><Database size={17} /><span><strong>SQLite</strong><small>Estado operacional e histórico</small></span><span className="source-state">LOCAL</span></div>
+        <div><Layers3 size={17} /><span><strong>Índice vetorial</strong><small>Busca semântica reconstruível</small></span><span className="source-state">LOCAL</span></div>
+      </div>
+    </section>
+  );
+}
+
+function App() {
+  const [section, setSection] = useState<Section>("home");
+  const [message, setMessage] = useState("");
+
+  return (
+    <main className="app-shell">
+      <aside className="side-rail left-rail">
+        <button className="brand-mark" onClick={() => setSection("home")} aria-label="Ir para início">N<span>.</span></button>
+        <div className="rail-group">
+          <button className={`rail-button ${section === "home" ? "active" : ""}`} onClick={() => setSection("home")} title="Início"><Activity size={19} /></button>
+          <button className={`rail-button ${section === "tasks" ? "active" : ""}`} onClick={() => setSection("tasks")} title="Tarefas"><FolderKanban size={19} /></button>
+        </div>
+        <div className="rail-bottom"><button className="rail-button" title="Ajuda"><CircleHelp size={18} /></button></div>
+      </aside>
+
+      <div className="main-column">
+        <header className="topbar">
+          <div className="breadcrumb"><span>NEXUS</span><span className="breadcrumb-slash">/</span><span>{section === "home" ? "HOME" : section === "tasks" ? "TASKS" : "KNOWLEDGE"}</span></div>
+          <div className="topbar-right"><span className="connection"><span className="live-dot" /> OFFLINE FIRST</span><button className="icon-button" title="Configurações"><Settings2 size={17} /></button><div className="avatar">H</div></div>
+        </header>
+
+        <div className="content-area">
+          {section === "home" ? <Home /> : section === "tasks" ? <Tasks /> : <Knowledge />}
+        </div>
+
+        <div className="chat-dock">
+          <div className="chat-context"><Sparkles size={14} /><span>CONVERSAR COM O NEXUS</span><span className="context-hint">INTERFACE EM PREPARAÇÃO</span></div>
+          <form className="chat-input-wrap" onSubmit={(event) => { event.preventDefault(); setMessage(""); }}>
+            <input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva uma mensagem..." aria-label="Mensagem para o NEXUS" />
+            <button type="button" className="attach-button" title="Adicionar contexto"><Plus size={17} /></button>
+            <button type="submit" className="send-button" aria-label="Enviar mensagem" disabled={!message.trim()}><ArrowUp size={17} /></button>
+          </form>
+          <p className="chat-footnote">O NEXUS ainda não está conectado a esta caixa de conversa.</p>
+        </div>
+      </div>
+
+      <aside className="side-rail right-rail">
+        <div className="rail-group">
+          <button className={`rail-button ${section === "knowledge" ? "active" : ""}`} onClick={() => setSection("knowledge")} title="Conhecimento"><Network size={19} /></button>
+          <button className="rail-button" title="Arquivos"><FileText size={18} /></button>
+          <button className="rail-button" title="Terminal"><Terminal size={18} /></button>
+        </div>
+        <div className="rail-bottom"><span className="version-label">v0.1</span></div>
+      </aside>
+    </main>
+  );
+}
+
+export default App;
