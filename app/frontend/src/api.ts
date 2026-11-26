@@ -7,43 +7,40 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     let detail = `Erro HTTP ${response.status}`;
-    try {
-      const body = await response.json();
-      detail = body.detail ?? detail;
-    } catch { /* resposta sem JSON */ }
-    throw new Error(detail);
+    try { const body = await response.json(); detail = body.detail ?? detail; } catch { /* resposta sem JSON */ }
+    throw new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
+const json = (body: unknown): RequestInit => ({ method: "POST", body: JSON.stringify(body) });
 
-export type Memory = {
-  id: string;
-  type: string;
-  content: string;
-  source: string;
-  project: string | null;
-  created_at: string;
-};
-
-export type Plan = {
-  id: string;
-  objective: string;
-  summary: string;
-  status: "draft" | "active" | "completed" | "paused" | "cancelled";
-  progress?: {
-    total: number;
-    completed: number;
-    blocked: number;
-    in_progress: number;
-    pending: number;
-    progress_percent: number;
-  };
-};
+export type Memory = { id: string; type: string; content: string; source: string; project: string | null; status: string; created_at: string; excerpt?: string };
+export type MemoryInput = Pick<Memory, "type" | "content" | "source" | "project">;
+export type PlanTask = { id: string; plan_id: string; title: string; description: string; priority: string; status: string; notes?: string | null; recommended_tool?: string | null; tool_recommendation_reason?: string | null; tool_recommendation_score?: number | null; tool_recommendation_samples?: number };
+export type Plan = { id: string; objective: string; summary: string; status: "draft" | "active" | "completed" | "paused" | "cancelled"; progress?: { total: number; completed: number; blocked: number; in_progress: number; pending: number; progress_percent: number }; tasks?: PlanTask[] };
+export type ExecutionAction = { id: string; task_id: string; tool: string; arguments: string; status: string; result?: string | null; error?: string | null; created_at: string; updated_at: string; duration_seconds?: number | null };
+export type Suggestion = { id: string; memory_a_id: string; memory_b_id: string; kind: string; confidence: number; reason: string; status: string; created_at: string };
+export type ChatMessage = { role: "user" | "assistant"; content: string };
 
 export const nexusApi = {
   health: () => request<{ status: string }>("/health"),
-  memories: (query = "") => request<Memory[]>(
-    query ? `/memories/search?q=${encodeURIComponent(query)}&limit=30` : "/memories?limit=50"
-  ),
+  memories: (query = "") => request<Memory[]>(query ? `/memories/search?q=${encodeURIComponent(query)}&limit=30` : "/memories?limit=50"),
+  createMemory: (data: MemoryInput) => request<{ id: string; message: string }>("/memories", json(data)),
+  updateMemory: (id: string, data: MemoryInput) => request<{ id: string; message: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteMemory: (id: string) => request<{ id: string; message: string }>(`/memories/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  suggestions: () => request<Suggestion[]>("/intelligence/suggestions?status=pending&limit=50"),
+  runArchivist: () => request<Record<string, unknown>>("/agents/archivist/run", json({})),
+  reviewSuggestion: (id: string, action: "approve" | "reject" | "defer") => request(`/intelligence/suggestions/${encodeURIComponent(id)}/review`, json({ action })),
   plans: () => request<Plan[]>("/agents/planner/plans?limit=50"),
+  createPlan: (objective: string) => request<Plan>("/agents/planner/plans", json({ objective })),
+  approvePlan: (id: string) => request(`/agents/planner/plans/${encodeURIComponent(id)}/approve`, json({})),
+  updateTask: (id: string, status: string, notes?: string) => request(`/agents/planner/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status, notes }) }),
+  executableTasks: () => request<PlanTask[]>("/agents/executor/tasks"),
+  tools: () => request<{ tools: { name: string; description: string }[]; allowed_areas: string[]; shell_access: boolean }>("/agents/executor/tools"),
+  actions: () => request<ExecutionAction[]>("/agents/executor/actions"),
+  proposeAction: (taskId: string, tool: string | undefined, arguments_: Record<string, unknown>) => request<{ action_id: string; status: string }>(`/agents/executor/tasks/${encodeURIComponent(taskId)}/propose`, json({ tool, arguments: arguments_ })),
+  approveAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/approve`, json({})),
+  rejectAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/reject`, json({})),
+  chat: (messages: ChatMessage[]) => request<{ role: "assistant"; content: string }>("/chat", json({ messages })),
 };
