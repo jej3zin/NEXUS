@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node
+node_modules/
+dist/
+
+# Dados locais
+data/database/
+data/vectors/
+data/models/
+data/logs/
+data/backups/
+data/cache/
+
+# Configurações privadas
+.env
+.env.*
+
+# Sistema
+.DS_Store
+Thumbs.db

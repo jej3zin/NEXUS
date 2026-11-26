@@ -1,0 +1,775 @@
+import re
+
+from fastapi import FastAPI, HTTPException, Query
+from pydantic import BaseModel, Field
+from typing import Literal
+from pathlib import Path
+from datetime import datetime, timezone
+import sqlite3
+import uuid
+from intelligence_engine import analyze_memories
+
+from vector_engine import (
+    index_memory,
+    semantic_search,
+    remove_memory_vector
+)
+from retrieval_engine import hybrid_search
+from knowledge_engine import create_relation, get_relations
+
+# Agents
+from agents.archivist import run_archivist
+from agents.planner import router as planner_router
+from agents.executor import router as executor_router
+
+# Diretórios
+ROOT = Path(__file__).resolve().parents[2]
+DB_PATH = ROOT / "data" / "database" / "nexus.db"
+
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(
+    title="NEXUS",
+    description="Neural Engine for eXecution, Understanding and System",
+    version="0.1.0"
+)
+
+app.include_router(planner_router)
+app.include_router(executor_router)
+
+# Banco de dados
+def connect_db():
+    connection = sqlite3.connect(DB_PATH)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def init_db():
+    with connect_db() as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS memories (
+                id TEXT PRIMARY KEY,
+                type TEXT NOT NULL,
+                content TEXT NOT NULL,
+                source TEXT NOT NULL,
+                project TEXT,
+                status TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+        """)
+
+        # Índice de busca textual
+        db.execute("""
+            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts
+            USING fts5(content, memory_id UNINDEXED,
+                       type UNINDEXED, status UNINDEXED)
+        """)
+
+        # Sincronização automática do índice
+        db.executescript("""
+            CREATE TRIGGER IF NOT EXISTS memory_insert
+            AFTER INSERT ON memories BEGIN
+                INSERT INTO memories_fts
+                (rowid, content, memory_id, type, status)
+                VALUES (new.rowid, new.content, new.id,
+                        new.type, new.status);
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS memory_delete
+            AFTER DELETE ON memories BEGIN
+                DELETE FROM memories_fts
+                WHERE rowid = old.rowid;
+            END;
+
+            CREATE TRIGGER IF NOT EXISTS memory_update
+            AFTER UPDATE ON memories BEGIN
+                DELETE FROM memories_fts
+                WHERE rowid = old.rowid;
+
+                INSERT INTO memories_fts
+                (rowid, content, memory_id, type, status)
+                VALUES (new.rowid, new.content, new.id,
+                        new.type, new.status);
+            END;
+        """)
+
+        # Indexar memórias que já existiam
+        db.execute("""
+            INSERT INTO memories_fts
+            (rowid, content, memory_id, type, status)
+            SELECT rowid, content, id, type, status
+            FROM memories
+            WHERE rowid NOT IN (
+                SELECT rowid FROM memories_fts
+            )
+        """)
+
+        # cria uma tabela independente. Suas memórias atuais não serão alteradas.
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS intelligence_suggestions (
+                id TEXT PRIMARY KEY,
+                memory_a_id TEXT NOT NULL,
+                memory_b_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                confidence REAL NOT NULL,
+                reason TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                UNIQUE(memory_a_id, memory_b_id)
+            )
+        """)
+
+
+init_db()
+
+
+# Modelo de entrada
+class MemoryCreate(BaseModel):
+    type: Literal[
+        "fact",
+        "concept",
+        "decision",
+        "preference",
+        "task",
+        "event",
+        "experience",
+        "hypothesis",
+        "source"
+    ]
+
+    content: str = Field(min_length=1)
+    source: str = "user"
+    project: str | None = None
+
+# Modelo de Relações
+class MemoryRelationCreate(BaseModel):
+    source_memory_id: str
+    target_memory_id: str
+
+    relation_type: Literal[
+        "related_to",
+        "supports",
+        "contradicts",
+        "derived_from",
+        "supersedes",
+        "part_of"
+    ]
+
+    description: str | None = None
+
+# Modelo de análise de inteligência
+class MemoryAnalysisRequest(BaseModel):
+    memory_a_id: str
+    memory_b_id: str
+
+class SuggestionReview(BaseModel):
+    action: Literal["approve", "reject", "defer"]
+
+# Rotas
+@app.get("/")
+def home():
+    return {
+        "name": "NEXUS",
+        "version": "0.1.0",
+        "status": "online"
+    }
+
+
+@app.get("/health")
+def health():
+    return {"status": "healthy"}
+
+
+@app.post("/memories", status_code=201)
+def create_memory(memory: MemoryCreate):
+    memory_id = str(uuid.uuid4())
+    created_at = datetime.now(timezone.utc).isoformat()
+
+    new_memory = {
+        "id": memory_id,
+        "type": memory.type,
+        "content": memory.content,
+        "source": memory.source,
+        "project": memory.project,
+        "status": "active",
+        "created_at": created_at
+    }
+
+    # 1. Salvar primeiro no SQLite
+    with connect_db() as db:
+        db.execute("""
+            INSERT INTO memories
+            (id, type, content, source, project, status, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        """, (
+            memory_id,
+            memory.type,
+            memory.content,
+            memory.source,
+            memory.project,
+            "active",
+            created_at
+        ))
+
+    # 2. Gerar embedding e indexar no LanceDB
+    try:
+        index_memory(new_memory)
+        indexed = True
+        indexing_error = None
+
+    except Exception as error:
+        indexed = False
+        indexing_error = str(error)
+
+    # 3. Retornar o resultado
+    return {
+        "id": memory_id,
+        "message": "Memory saved",
+        "created_at": created_at,
+        "indexed": indexed,
+        "indexing_error": indexing_error
+    }
+
+@app.get("/memories")
+def list_memories(
+    type: str | None = None,
+    limit: int = Query(default=50, ge=1, le=100)
+):
+    with connect_db() as db:
+        if type:
+            rows = db.execute("""
+                SELECT * FROM memories
+                WHERE type = ? AND status = 'active'
+                ORDER BY created_at DESC
+                LIMIT ?
+            """, (type, limit)).fetchall()
+        else:
+            rows = db.execute("""
+                SELECT * FROM memories
+                WHERE status = 'active'
+                ORDER BY created_at DESC
+                LIMIT ?
+            """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]
+
+@app.get("/memories/search")
+def search_memories(
+    q: str = Query(min_length=1, max_length=200),
+    limit: int = Query(default=10, ge=1, le=50)
+):
+    terms = re.findall(r"\w+", q, flags=re.UNICODE)
+
+    if not terms:
+        return []
+
+    search_query = " AND ".join(
+        f'"{term}"' for term in terms
+    )
+
+    try:
+        with connect_db() as db:
+            rows = db.execute("""
+                SELECT
+                    m.*,
+                    snippet(memories_fts, 0, '[', ']',
+                            '...', 12) AS excerpt
+                FROM memories_fts
+                JOIN memories m
+                    ON m.id = memories_fts.memory_id
+                WHERE memories_fts MATCH ?
+                    AND m.status = 'active'
+                ORDER BY bm25(memories_fts)
+                LIMIT ?
+            """, (search_query, limit)).fetchall()
+
+        return [dict(row) for row in rows]
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Search error: {error}"
+        )
+
+@app.get("/memories/semantic-search")
+def search_semantic_memories(
+    q: str = Query(min_length=1, max_length=500),
+    limit: int = Query(default=10, ge=1, le=50)
+):
+    try:
+        return semantic_search(q, limit)
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=str(error))
+
+@app.post("/memories/index-all")
+def index_all_memories():
+    with connect_db() as db:
+        rows = db.execute(
+            "SELECT * FROM memories WHERE status = 'active'"
+        ).fetchall()
+
+    indexed = 0
+    failures = []
+
+    for row in rows:
+        try:
+            index_memory(dict(row))
+            indexed += 1
+        except Exception as error:
+            failures.append({
+                "id": row["id"],
+                "error": str(error)
+            })
+
+    return {
+        "total": len(rows),
+        "indexed": indexed,
+        "failures": failures
+    }
+
+@app.get("/memories/hybrid-search")
+def search_hybrid_memories(
+    q: str = Query(min_length=1, max_length=500),
+    limit: int = Query(default=10, ge=1, le=50)
+):
+    return hybrid_search(q, limit)
+
+@app.post("/memories/relations", status_code=201)
+def add_memory_relation(relation: MemoryRelationCreate):
+    try:
+        return create_relation(
+            relation.source_memory_id,
+            relation.target_memory_id,
+            relation.relation_type,
+            relation.description
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error))
+
+
+@app.post("/intelligence/analyze")
+def analyze_memory_pair(request: MemoryAnalysisRequest):
+
+    if request.memory_a_id == request.memory_b_id:
+        raise HTTPException(
+            status_code=400,
+            detail="You must provide two different memories."
+        )
+
+    with connect_db() as db:
+        rows = db.execute("""
+            SELECT * FROM memories
+            WHERE id IN (?, ?)
+            AND status = 'active'
+        """, (
+            request.memory_a_id,
+            request.memory_b_id
+        )).fetchall()
+
+    memories = {row["id"]: dict(row) for row in rows}
+
+    memory_a = memories.get(request.memory_a_id)
+    memory_b = memories.get(request.memory_b_id)
+
+    if memory_a is None or memory_b is None:
+        raise HTTPException(
+            status_code=404,
+            detail="One or both memories were not found."
+        )
+
+    try:
+        result = analyze_memories(memory_a, memory_b)
+        return result
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Intelligence analysis failed: {error}"
+        )
+
+@app.post("/intelligence/analyze-latest")
+def analyze_latest_memory():
+
+    # 1. Buscar a memória ativa mais recente
+    with connect_db() as db:
+        latest = db.execute("""
+            SELECT * FROM memories
+            WHERE status = 'active'
+            ORDER BY created_at DESC
+            LIMIT 1
+        """).fetchone()
+
+    if latest is None:
+        raise HTTPException(
+            status_code=404,
+            detail="No active memories found."
+        )
+
+    latest_memory = dict(latest)
+
+    # 2. Encontrar memórias potencialmente relacionadas
+    try:
+        retrieval = hybrid_search(
+            latest_memory["content"][:500],
+            limit=8
+        )
+    except Exception as error:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Memory retrieval failed: {error}"
+        )
+
+    candidates = retrieval.get("results", [])
+    suggestions = []
+    analyzed = 0
+    unrelated = 0
+    seen_ids = set()
+
+    
+
+    # 3. Analisar até cinco candidatas
+    for candidate in candidates:
+
+        candidate_id = candidate.get("id") or candidate.get("memory_id")
+
+        if not candidate_id:
+            continue
+
+        if candidate_id == latest_memory["id"]:
+            continue
+
+        if candidate_id in seen_ids:
+            continue
+
+        seen_ids.add(candidate_id)
+
+        with connect_db() as db:
+            row = db.execute("""
+                SELECT * FROM memories
+                WHERE id = ? AND status = 'active'
+            """, (candidate_id,)).fetchone()
+
+        if row is None:
+            continue
+
+        candidate_memory = dict(row)
+
+        if analyzed >= 5:
+            break
+
+        try:
+            result = analyze_memories(
+                latest_memory,
+                candidate_memory
+            )
+
+            analyzed += 1
+
+            if result["kind"] == "unrelated":
+                unrelated += 1
+                continue
+
+            suggestion_id = str(uuid.uuid4())
+            created_at = datetime.now(timezone.utc).isoformat()
+
+            with connect_db() as db:
+                db.execute("""
+                    INSERT OR IGNORE INTO intelligence_suggestions
+                    (id, memory_a_id, memory_b_id, kind,
+                     confidence, reason, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)
+                """, (
+                    suggestion_id,
+                    latest_memory["id"],
+                    candidate_id,
+                    result["kind"],
+                    result["confidence"],
+                    result["reason"],
+                    created_at
+                ))
+
+                saved = db.execute("""
+                    SELECT * FROM intelligence_suggestions
+                    WHERE memory_a_id = ? AND memory_b_id = ?
+                """, (
+                    latest_memory["id"],
+                    candidate_id
+                )).fetchone()
+
+            if saved:
+                result["suggestion_id"] = saved["id"]
+                result["status"] = saved["status"]
+                suggestions.append(result)
+
+        except Exception as error:
+            suggestions.append({
+                "memory_a_id": latest_memory["id"],
+                "memory_b_id": candidate_id,
+                "error": str(error),
+                "requires_review": True
+            })
+
+    # 4. Retornar sugestões sem salvar relações
+    return {
+        "latest_memory": {
+            "id": latest_memory["id"],
+            "content": latest_memory["content"]
+        },
+        "candidates_analyzed": analyzed,
+        "unrelated_ignored": unrelated,
+        "suggestions": suggestions,
+        "automatically_saved": False
+    }
+
+@app.get("/intelligence/suggestions")
+def list_intelligence_suggestions(
+    status: Literal["pending", "approved", "rejected", "deferred"] | None = None,
+    limit: int = Query(default=50, ge=1, le=100)
+):
+    with connect_db() as db:
+        if status:
+            rows = db.execute("""
+                SELECT * FROM intelligence_suggestions
+                WHERE status = ?
+                ORDER BY created_at DESC
+                LIMIT ?
+            """, (status, limit)).fetchall()
+        else:
+            rows = db.execute("""
+                SELECT * FROM intelligence_suggestions
+                ORDER BY created_at DESC
+                LIMIT ?
+            """, (limit,)).fetchall()
+
+    return [dict(row) for row in rows]
+
+@app.post("/intelligence/suggestions/{suggestion_id}/review")
+def review_intelligence_suggestion(
+    suggestion_id: str,
+    review: SuggestionReview
+):
+    with connect_db() as db:
+        suggestion = db.execute("""
+            SELECT * FROM intelligence_suggestions
+            WHERE id = ?
+        """, (suggestion_id,)).fetchone()
+
+    if suggestion is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Suggestion not found."
+        )
+
+    suggestion = dict(suggestion)
+
+    if suggestion["status"] in ("approved", "rejected"):
+        raise HTTPException(
+            status_code=409,
+            detail="This suggestion has already been reviewed."
+        )
+
+    if review.action == "defer":
+        new_status = "deferred"
+
+    elif review.action == "reject":
+        new_status = "rejected"
+
+    else:
+        # Traduzir a classificação da IA para os tipos
+        # de relação já aceitos pelo Knowledge Engine.
+        relation_types = {
+            "duplicate": "related_to",
+            "related": "related_to",
+            "supports": "supports",
+            "contradiction": "contradicts"
+        }
+
+        relation_type = relation_types.get(suggestion["kind"])
+
+        if relation_type is None:
+            raise HTTPException(
+                status_code=400,
+                detail="This suggestion cannot become a relation."
+            )
+
+        description = (
+            f"Origem: análise da NEXUS. "
+            f"Classificação: {suggestion['kind']}. "
+            f"Confiança estimada: {suggestion['confidence']}. "
+            f"Justificativa: {suggestion['reason']}"
+        )
+
+        try:
+            create_relation(
+                suggestion["memory_a_id"],
+                suggestion["memory_b_id"],
+                relation_type,
+                description
+            )
+        except ValueError as error:
+            raise HTTPException(
+                status_code=400,
+                detail=str(error)
+            )
+
+        new_status = "approved"
+
+    with connect_db() as db:
+        db.execute("""
+            UPDATE intelligence_suggestions
+            SET status = ?
+            WHERE id = ?
+        """, (new_status, suggestion_id))
+
+    return {
+        "suggestion_id": suggestion_id,
+        "status": new_status,
+        "relation_created": review.action == "approve"
+    }
+
+
+@app.post("/agents/archivist/run")
+def execute_archivist():
+
+    try:
+        return run_archivist(
+            connect_db=connect_db,
+            hybrid_search=hybrid_search,
+            analyze_memories=analyze_memories,
+            limit=5
+        )
+
+    except Exception as error:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Archivist execution failed: {error}"
+        )
+
+
+@app.get("/memories/{memory_id}/relations")
+def list_memory_relations(memory_id: str):
+    with connect_db() as db:
+        memory = db.execute(
+            "SELECT id FROM memories WHERE id = ? AND status = 'active'",
+            (memory_id,)
+        ).fetchone()
+
+    if memory is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    return get_relations(memory_id)
+
+@app.post("/memories/{memory_id}/index")
+def index_single_memory(memory_id: str):
+    with connect_db() as db:
+        row = db.execute(
+            "SELECT * FROM memories WHERE id = ? AND status = 'active'",
+            (memory_id,)
+        ).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    try:
+        index_memory(dict(row))
+        return {"message": "Memory indexed successfully", "id": memory_id}
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=str(error))
+    
+@app.get("/memories/{memory_id}")
+def get_memory(memory_id: str):
+    with connect_db() as db:
+        row = db.execute("""
+            SELECT * FROM memories WHERE id = ?
+        """, (memory_id,)).fetchone()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    return dict(row)
+
+@app.put("/memories/{memory_id}")
+def update_memory(memory_id: str, memory: MemoryCreate):
+
+    with connect_db() as db:
+        existing = db.execute(
+            "SELECT * FROM memories WHERE id = ? AND status = 'active'",
+            (memory_id,)
+        ).fetchone()
+
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    try:
+        remove_memory_vector(memory_id)
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=str(error))
+
+    with connect_db() as db:
+        db.execute("""
+            UPDATE memories
+            SET type = ?, content = ?, source = ?, project = ?
+            WHERE id = ? AND status = 'active'
+        """, (
+            memory.type,
+            memory.content,
+            memory.source,
+            memory.project,
+            memory_id
+        ))
+
+        updated = db.execute(
+            "SELECT * FROM memories WHERE id = ?",
+            (memory_id,)
+        ).fetchone()
+
+    indexed = False
+    indexing_error = None
+
+    try:
+        index_memory(dict(updated))
+        indexed = True
+    except Exception as error:
+        indexing_error = str(error)
+
+    return {
+        "message": "Memory updated",
+        "id": memory_id,
+        "indexed": indexed,
+        "indexing_error": indexing_error
+    }
+
+@app.delete("/memories/{memory_id}")
+def delete_memory(memory_id: str):
+
+    with connect_db() as db:
+        existing = db.execute(
+            "SELECT id FROM memories WHERE id = ? AND status = 'active'",
+            (memory_id,)
+        ).fetchone()
+
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Memory not found")
+
+    try:
+        remove_memory_vector(memory_id)
+    except Exception as error:
+        raise HTTPException(status_code=502, detail=str(error))
+
+    with connect_db() as db:
+        db.execute("""
+            UPDATE memories
+            SET status = 'inactive'
+            WHERE id = ?
+        """, (memory_id,))
+
+    return {
+        "message": "Memory deactivated",
+        "id": memory_id
+    }
+
+
+
+
+
+
