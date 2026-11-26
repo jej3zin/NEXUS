@@ -272,7 +272,7 @@ def normalize_text(value: str) -> str:
 
 def contains_term(text: str, terms: list[str]) -> bool:
     return any(
-        re.search(rf"\\b{re.escape(term)}\\b", text)
+        re.search(rf"\b{re.escape(term)}\b", text)
         for term in terms
     )
 
