@@ -11,6 +11,7 @@ const agents = [
   { name:"Developer", role:"Desenvolvimento", className:"agent-developer", icon:Code2 },
   { name:"Guardian", role:"Segurança", className:"agent-guardian", icon:Shield },
 ];
+const defaultArgs = (tool?:string) => tool==="create_file" ? '{"area":"vault","path":"nexus-note.md","content":"Escreva o conteúdo aqui"}' : tool==="read_file" ? '{"area":"vault","path":"caminho/do-arquivo.md"}' : '{"area":"vault","path":"."}';
 const labels: Record<string,string> = {draft:"Rascunho",active:"Ativo",completed:"Concluído",paused:"Pausado",cancelled:"Cancelado",pending:"Pendente",in_progress:"Em andamento",blocked:"Bloqueado",rejected:"Rejeitado",pending_approval:"Aguardando aprovação",executed:"Executada",failed:"Falhou"};
 function ErrorBox({text}:{text:string}) { return <p className="api-error" role="alert">{text}</p>; }
 function Loading() { return <p className="api-message"><LoaderCircle size={14} className="spin-icon"/> Carregando...</p>; }
@@ -45,7 +46,7 @@ function Tasks() {
   useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
   const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
   const create=async(e:FormEvent)=>{e.preventDefault();if(objective.trim().length<3)return;await run("create",async()=>{await nexusApi.createPlan(objective.trim());setObjective("");});};
-  const proposal=async(e:FormEvent,task:PlanTask)=>{e.preventDefault();const d=drafts[task.id]??{tool:task.recommended_tool??"",args:'{"area":"vault","path":"."}'};try{await run("proposal",()=>nexusApi.proposeAction(task.id,d.tool||undefined,JSON.parse(d.args)));}catch(err){setError(err instanceof SyntaxError?"Argumentos JSON inválidos.":(err as Error).message);}};
+  const proposal=async(e:FormEvent,task:PlanTask)=>{e.preventDefault();const d=drafts[task.id]??{tool:task.recommended_tool??"",args:defaultArgs(task.recommended_tool)};try{await run("proposal",()=>nexusApi.proposeAction(task.id,d.tool||undefined,JSON.parse(d.args)));}catch(err){setError(err instanceof SyntaxError?"Argumentos JSON inválidos.":(err as Error).message);}};
   return <section className="workspace-view">
     <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">{plans.length} PLANOS</span></div>
     <div className="page-title-row"><div><h1>Tarefas</h1><p>Planejamento e execução supervisionada.</p></div><button className="quiet-button" onClick={()=>run("refresh",refresh)}><RefreshCw size={14}/> Atualizar</button></div>
@@ -68,14 +69,14 @@ function Tasks() {
         {task.recommended_tool&&<div className="recommendation"><code>{task.recommended_tool}</code><span>{task.tool_recommendation_reason}</span><small>Confiança: {task.tool_recommendation_score??"—"} · amostras: {task.tool_recommendation_samples??0}</small></div>}
         <select className="task-status-select" value={task.status} disabled={busy===task.id} onChange={e=>run(task.id,()=>nexusApi.updateTask(task.id,e.target.value))}><option value="pending">Pendente</option><option value="in_progress">Em andamento</option><option value="completed">Concluída</option><option value="blocked">Bloqueada</option><option value="cancelled">Cancelada</option></select>
         {task.status==="in_progress"&&<details className="proposal-details"><summary>Propor ação ao Executor</summary><form className="proposal-form" onSubmit={e=>proposal(e,task)}>
-          <select value={drafts[task.id]?.tool??task.recommended_tool??""} onChange={e=>setDrafts(old=>({...old,[task.id]:{tool:e.target.value,args:old[task.id]?.args??'{"area":"vault","path":"."}'}}))}><option value="">Ferramenta recomendada</option><option value="list_directory">list_directory</option><option value="read_file">read_file</option><option value="create_file">create_file</option></select>
+          <select value={drafts[task.id]?.tool??task.recommended_tool??""} onChange={e=>setDrafts(old=>({...old,[task.id]:{tool:e.target.value,args:old[task.id]?.args??defaultArgs(task.recommended_tool)}}))}><option value="">Ferramenta recomendada</option><option value="list_directory">list_directory</option><option value="read_file">read_file</option><option value="create_file">create_file</option></select>
           <textarea rows={3} aria-label="Argumentos JSON" value={drafts[task.id]?.args??'{"area":"vault","path":"."}'} onChange={e=>setDrafts(old=>({...old,[task.id]:{tool:old[task.id]?.tool??task.recommended_tool??"",args:e.target.value}}))}/>
           <button className="quiet-button" disabled={busy==="proposal"}><Shield size={14}/> Enviar para aprovação</button>
         </form></details>}
       </div></article>)}</div>}
     <div className="section-label">AÇÕES DO EXECUTOR <span className="line"/></div>
     {actions.length===0?<p className="api-message">Nenhuma ação registrada.</p>:<div className="action-list">{actions.map(action=><article className="action-card" key={action.id}>
-      <div className="task-title-line"><strong>{action.tool}</strong><span className="task-status">{labels[action.status]??action.status}</span></div><pre>{action.arguments}</pre>{action.error&&<ErrorBox text={action.error}/>}
+      <div className="task-title-line"><strong>{action.tool}</strong><span className="task-status">{labels[action.status]??action.status}</span></div><pre>{action.arguments}</pre>{action.error&&<ErrorBox text={action.error}/>} {action.result&&<pre>{action.result}</pre>}
       {action.status==="pending_approval"&&<div className="action-buttons"><button className="primary-button compact" disabled={busy===action.id} onClick={()=>run(action.id,()=>nexusApi.approveAction(action.id))}><Check size={14}/> Aprovar e executar</button><button className="quiet-button" disabled={busy===action.id} onClick={()=>run(action.id,()=>nexusApi.rejectAction(action.id))}><X size={14}/> Rejeitar</button></div>}
     </article>)}</div>}
     <div className="section-label">APRENDIZADO DO PLANNER <span className="line"/></div><button className="quiet-button" onClick={()=>nexusApi.plannerLearning().then(setLearning).catch((e:Error)=>setError(e.message))}>Consultar estatísticas de execução</button>{learning&&<pre className="data-preview">{JSON.stringify(learning,null,2)}</pre>}
