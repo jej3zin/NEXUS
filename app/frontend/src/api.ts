@@ -22,9 +22,11 @@ export type Plan = { id: string; objective: string; summary: string; status: "dr
 export type ExecutionAction = { id: string; task_id: string; tool: string; arguments: string; status: string; result?: string | null; error?: string | null; created_at: string; updated_at: string; duration_seconds?: number | null };
 export type Suggestion = { id: string; memory_a_id: string; memory_b_id: string; kind: string; confidence: number; reason: string; status: string; created_at: string };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type RuntimeStatus = { api: string; ollama: { online: boolean; models: string[] }; configured_model: string; offline_mode: boolean; executor: { shell_access: boolean; allowed_areas: string[] } };
 
 export const nexusApi = {
   health: () => request<{ status: string }>("/health"),
+  runtimeStatus: () => request<RuntimeStatus>("/system/status"),
   memories: (query = "") => request<Memory[]>(query ? `/memories/search?q=${encodeURIComponent(query)}&limit=30` : "/memories?limit=50"),
   createMemory: (data: MemoryInput) => request<{ id: string; message: string }>("/memories", json(data)),
   updateMemory: (id: string, data: MemoryInput) => request<{ id: string; message: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }),
@@ -33,7 +35,7 @@ export const nexusApi = {
   runArchivist: () => request<Record<string, unknown>>("/agents/archivist/run", json({})),
   reviewSuggestion: (id: string, action: "approve" | "reject" | "defer") => request(`/intelligence/suggestions/${encodeURIComponent(id)}/review`, json({ action })),
   plans: () => request<Plan[]>("/agents/planner/plans?limit=50"),
-  createPlan: (objective: string) => request<Plan>("/agents/planner/plans", json({ objective })),
+  createPlan: (objective: string) => request<{ plan_id: string; status: string; requires_approval: boolean }>("/agents/planner/plans", json({ objective })),
   approvePlan: (id: string) => request(`/agents/planner/plans/${encodeURIComponent(id)}/approve`, json({})),
   updateTask: (id: string, status: string, notes?: string) => request(`/agents/planner/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status, notes }) }),
   executableTasks: () => request<PlanTask[]>("/agents/executor/tasks"),
