@@ -82,7 +82,7 @@ def init_planner_db():
             )
         """)
 
-            # Migração compatível: adiciona campos sem apagar tarefas existentes.
+        # Migração compatível: adiciona campos sem apagar tarefas existentes.
         task_columns = {
             row["name"]
             for row in db.execute("PRAGMA table_info(tasks)").fetchall()
