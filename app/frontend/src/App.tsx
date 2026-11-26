@@ -46,7 +46,7 @@ function Home() {
         <div className="core-orbit orbit-one" />
         <div className="core-orbit orbit-two" />
         <div className="core-halo" />
-        <div className="core-sphere"><span>N</span></div>
+        <div className="core-sphere"><span>NEXUS</span></div>
         {agents.map((agent, index) => {
           const Icon = agent.icon;
           return (
