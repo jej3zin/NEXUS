@@ -60,20 +60,20 @@ button { color: inherit; }
 .core-sphere span { color:#eee6ff; font-size:19px; font-weight:700; letter-spacing:3px; text-shadow:0 0 18px rgba(177,140,255,.55); }
 .agent-connections { position:absolute; inset:0; width:100%; height:100%; overflow:visible; z-index:1; pointer-events:none; }
 .connection-lines line { fill:none; stroke:rgba(167,122,255,.34); stroke-width:.22; stroke-dasharray:1.2 1.1; animation:connectionFlow 18s linear infinite; }
-.orbit-track { fill:none; stroke:rgba(167,122,255,.22); stroke-width:.22; stroke-dasharray:1.1 1.5; transform-origin:50% 50%; animation:trackRotate 42s linear infinite; }
-.orbiting-particle { transform-origin:50% 50%; animation:trackRotate 18s linear infinite; }
+.orbit-track { fill:none; stroke:rgba(167,122,255,.22); stroke-width:.22; transform-box:view-box; transform-origin:center; animation:trackRotate 42s linear infinite; }
+.orbiting-particle { transform-box:view-box; transform-origin:center; animation:trackRotate 18s linear infinite; }
 .orbiting-particle circle { fill:#c5a5ff; filter:drop-shadow(0 0 2px #a779ff); }
 .core-orbit { position:absolute; border:1px solid rgba(172,131,255,.16); border-radius:50%; }
 .orbit-one { width:260px; height:260px; animation:orbitPulse 7s ease-in-out infinite; }
 .orbit-two { width:350px; height:350px; border-color:rgba(172,131,255,.08); animation:orbitPulse 8s ease-in-out infinite reverse; }
-.agent-node { position:absolute; z-index:3; display:flex; align-items:center; gap:7px; padding:8px 11px; border:1px solid rgba(178,145,255,.17); border-radius:30px; color:#c4b5df; background:rgba(18,14,27,.88); box-shadow:0 5px 24px rgba(0,0,0,.3); font:10px 'DM Mono',monospace; animation:agentFloat 5s ease-in-out infinite; animation-delay:calc(var(--agent-index)*-.65s); white-space:nowrap; }
+.agent-node { position:absolute; z-index:3; display:flex; align-items:center; gap:7px; padding:8px 11px; border:1px solid rgba(178,145,255,.17); border-radius:30px; color:#c4b5df; background:rgba(18,14,27,.88); box-shadow:0 5px 24px rgba(0,0,0,.3); font:10px 'DM Mono',monospace; white-space:nowrap; transform:translate(-50%,-50%); }
 .agent-node svg { color:#a77aff; }
-.agent-core { top:12%; left:calc(50% - 38px); transform:translateX(-50%); }
-.agent-archivist { top:29%; left:10%; }
-.agent-planner { top:29%; right:9%; }
-.agent-researcher { bottom:22%; left:9%; }
-.agent-developer { bottom:18%; right:7%; }
-.agent-guardian { bottom:3%; left:calc(50% - 44px); }
+.agent-core { top:16%; left:50%; }
+.agent-archivist { top:33%; left:15%; }
+.agent-planner { top:33%; left:85%; }
+.agent-researcher { top:74%; left:15%; }
+.agent-developer { top:78%; left:85%; }
+.agent-guardian { top:93%; left:50%; }
 .home-status { display:flex; align-items:center; gap:15px; color:#777681; font:9px 'DM Mono',monospace; letter-spacing:.4px; }
 .home-status span:first-child { display:flex; align-items:center; gap:7px; }
 .home-status svg { color:#a77aff; }
@@ -156,10 +156,6 @@ button { color: inherit; }
   .core-stage { height:340px; width:min(500px,90vw); }
   .orbit-two { width:300px; height:300px; }
   .orbit-one { width:225px; height:225px; }
-  .agent-archivist { left:0; }
-  .agent-planner { right:0; }
-  .agent-researcher { left:0; }
-  .agent-developer { right:0; }
 }
 @media (max-width:480px) {
   .home-heading h1 { font-size:24px; }
