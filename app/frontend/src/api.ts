@@ -1,10 +1,22 @@
 const API_BASE = (import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(
+        `Não foi possível conectar à API do NEXUS em ${API_BASE}. ` +
+        "Verifique se o backend FastAPI está iniciado e se a porta 8000 está acessível. " +
+        "Se o backend estiver ativo, confira a origem do frontend nas configurações de CORS."
+      );
+    }
+    throw error;
+  }
   if (!response.ok) {
     let detail = `Erro HTTP ${response.status}`;
     try { const body = await response.json(); detail = body.detail ?? detail; } catch { /* resposta sem JSON */ }
