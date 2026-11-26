@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import {
   Activity, ArrowUp, Brain, ChevronRight, Code2, Database, FileText,
   FolderKanban, GitBranch, Layers3, Plus, Search, Shield, Sparkles,
-  Workflow, Wifi, WifiOff, House, ListTodo, BookOpen,
+  Workflow, Wifi, WifiOff, House, ListTodo, BookOpen, Settings2,
 } from "lucide-react";
 
-type Section = "home" | "tasks" | "knowledge";
+type Section = "home" | "tasks" | "knowledge" | "settings";
 
 const agents = [
   { name: "Core", role: "Orquestração", className: "agent-core", icon: Brain },
@@ -140,6 +140,33 @@ function Knowledge() {
   );
 }
 
+function Settings() {
+  const groups = [
+    { icon: Brain, title: "Sistema e modelos", detail: "Modelo local, provedor de IA e parâmetros de inferência." },
+    { icon: Database, title: "Memória e armazenamento", detail: "Obsidian Vault, banco SQLite e índice vetorial." },
+    { icon: Wifi, title: "Rede e privacidade", detail: "Modo offline, acesso à internet e domínios autorizados." },
+    { icon: Shield, title: "Agentes e permissões", detail: "Autonomia, ferramentas disponíveis e aprovações humanas." },
+  ];
+  return (
+    <section className="workspace-view settings-view">
+      <div className="page-topline"><span className="eyebrow">NEXUS / PREFERÊNCIAS</span><span className="subtle-count">CONFIGURAÇÃO LOCAL</span></div>
+      <div className="page-title-row">
+        <div><h1>Configurações</h1><p>Centralize o comportamento, a memória e a segurança do NEXUS.</p></div>
+      </div>
+      <div className="settings-list">
+        {groups.map(({ icon: Icon, title, detail }) => (
+          <article className="settings-card" key={title}>
+            <span className="settings-icon"><Icon size={18} /></span>
+            <span className="settings-copy"><strong>{title}</strong><small>{detail}</small></span>
+            <span className="settings-status">SEÇÃO PREPARADA</span>
+          </article>
+        ))}
+      </div>
+      <p className="settings-footnote">As opções serão ativadas conforme cada módulo de configuração for integrado ao backend.</p>
+    </section>
+  );
+}
+
 function App() {
   const [section, setSection] = useState<Section>("home");
   const [message, setMessage] = useState("");
@@ -165,6 +192,7 @@ function App() {
     <main className="app-shell">
       <div className="main-column">
         <header className="topbar">
+          <button type="button" className={`settings-trigger ${section === "settings" ? "selected" : ""}`} onClick={() => setSection("settings")} aria-label="Configurações" data-tooltip="Configurações" title="Configurações"><Settings2 size={19} strokeWidth={1.8} /></button>
           <nav className="main-nav" aria-label="Navegação principal">
             <button type="button" className={section === "tasks" ? "selected" : ""} onClick={() => setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas" title="Tarefas"><ListTodo size={19} strokeWidth={1.8} /></button>
             <button type="button" className={section === "home" ? "selected" : ""} onClick={() => setSection("home")} aria-label="Início" data-tooltip="Início" title="Início"><House size={19} strokeWidth={1.8} /></button>
@@ -175,7 +203,7 @@ function App() {
             <span className="network-status" title={networkOnline ? "Conexão de rede disponível" : "Sem conexão de rede"}>{networkOnline ? <Wifi size={17} /> : <WifiOff size={17} />}<span>{networkOnline ? "CONECTADO" : "SEM REDE"}</span></span>
           </div>
         </header>
-        <div className="content-area">{section === "home" ? <Home /> : section === "tasks" ? <Tasks /> : <Knowledge />}</div>
+        <div className="content-area">{section === "home" ? <Home /> : section === "tasks" ? <Tasks /> : section === "knowledge" ? <Knowledge /> : <Settings />}</div>
         <div className="chat-dock">
           <div className="chat-context"><Sparkles size={14} /><span>CONVERSAR COM O NEXUS</span><span className="context-hint">INTERFACE EM PREPARAÇÃO</span></div>
           <form className="chat-input-wrap" onSubmit={(event) => { event.preventDefault(); setMessage(""); }}>
