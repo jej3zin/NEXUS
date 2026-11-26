@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
-  Activity, ArrowUp, Brain, Check, ChevronRight, CircleHelp, Code2,
-  Database, FileText, FolderKanban, GitBranch, Layers3, Network,
-  Plus, Search, Settings2, Shield, Sparkles, Terminal, Workflow,
+  Activity, ArrowUp, Brain, ChevronRight, Code2, Database, FileText,
+  FolderKanban, GitBranch, Layers3, Plus, Search, Shield, Sparkles,
+  Workflow, Wifi, WifiOff,
 } from "lucide-react";
 
 type Section = "home" | "tasks" | "knowledge";
@@ -34,12 +34,6 @@ const knowledgeNodes = [
 function Home() {
   return (
     <section className="home-view">
-      <div className="home-heading">
-        <span className="eyebrow"><span className="live-dot" /> SISTEMA LOCAL</span>
-        <h1>Seu espaço de inteligência.</h1>
-        <p>Um sistema. Vários agentes. Uma única direção.</p>
-      </div>
-
       <div className="core-stage" aria-label="Núcleo NEXUS e agentes">
         <div className="ambient ambient-one" />
         <div className="ambient ambient-two" />
@@ -137,28 +131,39 @@ function Knowledge() {
 function App() {
   const [section, setSection] = useState<Section>("home");
   const [message, setMessage] = useState("");
-
+  const [serverOnline, setServerOnline] = useState<boolean | null>(null);
+  const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
+  useEffect(() => {
+    const apiUrl = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
+    let active = true;
+    const checkServer = async () => {
+      try {
+        const response = await fetch(apiUrl + "/health", { signal: AbortSignal.timeout(2500) });
+        if (active) setServerOnline(response.ok);
+      } catch { if (active) setServerOnline(false); }
+    };
+    const updateNetwork = () => setNetworkOnline(navigator.onLine);
+    window.addEventListener("online", updateNetwork);
+    window.addEventListener("offline", updateNetwork);
+    void checkServer();
+    const interval = window.setInterval(checkServer, 10000);
+    return () => { active = false; window.clearInterval(interval); window.removeEventListener("online", updateNetwork); window.removeEventListener("offline", updateNetwork); };
+  }, []);
   return (
     <main className="app-shell">
-      <aside className="side-rail left-rail">
-        <button className="brand-mark" onClick={() => setSection("home")} aria-label="Ir para início">N<span>.</span></button>
-        <div className="rail-group">
-          <button className={`rail-button ${section === "home" ? "active" : ""}`} onClick={() => setSection("home")} title="Início"><Activity size={19} /></button>
-          <button className={`rail-button ${section === "tasks" ? "active" : ""}`} onClick={() => setSection("tasks")} title="Tarefas"><FolderKanban size={19} /></button>
-        </div>
-        <div className="rail-bottom"><button className="rail-button" title="Ajuda"><CircleHelp size={18} /></button></div>
-      </aside>
-
       <div className="main-column">
         <header className="topbar">
-          <div className="breadcrumb"><span>NEXUS</span><span className="breadcrumb-slash">/</span><span>{section === "home" ? "HOME" : section === "tasks" ? "TASKS" : "KNOWLEDGE"}</span></div>
-          <div className="topbar-right"><span className="connection"><span className="live-dot" /> OFFLINE FIRST</span><button className="icon-button" title="Configurações"><Settings2 size={17} /></button><div className="avatar">H</div></div>
+          <nav className="main-nav" aria-label="Navegação principal">
+            <button className={section === "tasks" ? "selected" : ""} onClick={() => setSection("tasks")}>Tarefas</button>
+            <button className={section === "home" ? "selected" : ""} onClick={() => setSection("home")}>Início</button>
+            <button className={section === "knowledge" ? "selected" : ""} onClick={() => setSection("knowledge")}>Knowledge</button>
+          </nav>
+          <div className="topbar-right">
+            <span className="connection" title="Estado do servidor local"><span className={"status-dot " + (serverOnline === true ? "online" : serverOnline === false ? "offline" : "checking")} />SERVIDOR {serverOnline === true ? "ONLINE" : serverOnline === false ? "OFFLINE" : "VERIFICANDO"}</span>
+            <span className="network-status" title={networkOnline ? "Conexão de rede disponível" : "Sem conexão de rede"}>{networkOnline ? <Wifi size={17} /> : <WifiOff size={17} />}<span>{networkOnline ? "CONECTADO" : "SEM REDE"}</span></span>
+          </div>
         </header>
-
-        <div className="content-area">
-          {section === "home" ? <Home /> : section === "tasks" ? <Tasks /> : <Knowledge />}
-        </div>
-
+        <div className="content-area">{section === "home" ? <Home /> : section === "tasks" ? <Tasks /> : <Knowledge />}</div>
         <div className="chat-dock">
           <div className="chat-context"><Sparkles size={14} /><span>CONVERSAR COM O NEXUS</span><span className="context-hint">INTERFACE EM PREPARAÇÃO</span></div>
           <form className="chat-input-wrap" onSubmit={(event) => { event.preventDefault(); setMessage(""); }}>
@@ -169,17 +174,7 @@ function App() {
           <p className="chat-footnote">O NEXUS ainda não está conectado a esta caixa de conversa.</p>
         </div>
       </div>
-
-      <aside className="side-rail right-rail">
-        <div className="rail-group">
-          <button className={`rail-button ${section === "knowledge" ? "active" : ""}`} onClick={() => setSection("knowledge")} title="Conhecimento"><Network size={19} /></button>
-          <button className="rail-button" title="Arquivos"><FileText size={18} /></button>
-          <button className="rail-button" title="Terminal"><Terminal size={18} /></button>
-        </div>
-        <div className="rail-bottom"><span className="version-label">v0.1</span></div>
-      </aside>
     </main>
   );
 }
-
 export default App;
