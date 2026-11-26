@@ -11,7 +11,7 @@ const agents = [
   { name:"Developer", role:"Desenvolvimento", className:"agent-developer", icon:Code2 },
   { name:"Guardian", role:"Segurança", className:"agent-guardian", icon:Shield },
 ];
-const defaultArgs = (tool?:string) => tool==="create_file" ? '{"area":"vault","path":"nexus-note.md","content":"Escreva o conteúdo aqui"}' : tool==="read_file" ? '{"area":"vault","path":"caminho/do-arquivo.md"}' : '{"area":"vault","path":"."}';
+const defaultArgs = (tool?:string|null) => tool==="create_file" ? '{"area":"vault","path":"nexus-note.md","content":"Escreva o conteúdo aqui"}' : tool==="read_file" ? '{"area":"vault","path":"caminho/do-arquivo.md"}' : '{"area":"vault","path":"."}';
 const labels: Record<string,string> = {draft:"Rascunho",active:"Ativo",completed:"Concluído",paused:"Pausado",cancelled:"Cancelado",pending:"Pendente",in_progress:"Em andamento",blocked:"Bloqueado",rejected:"Rejeitado",pending_approval:"Aguardando aprovação",executed:"Executada",failed:"Falhou"};
 function ErrorBox({text}:{text:string}) { return <p className="api-error" role="alert">{text}</p>; }
 function Loading() { return <p className="api-message"><LoaderCircle size={14} className="spin-icon"/> Carregando...</p>; }
