@@ -76,7 +76,8 @@ class ActionCreate(BaseModel):
     arguments: dict = Field(default_factory=dict)
 
 class TaskActionProposal(BaseModel):
-    tool: str
+    # Se omitido, usa a ferramenta recomendada pelo Planner.
+    tool: str | None = None
     arguments: dict = Field(default_factory=dict)
 
 class ActionDecision(BaseModel):
@@ -272,6 +273,7 @@ def propose_task_action(
             SELECT
                 tasks.id,
                 tasks.status AS task_status,
+                tasks.recommended_tool,
                 plans.status AS plan_status
             FROM tasks
             JOIN plans ON plans.id = tasks.plan_id
@@ -296,10 +298,21 @@ def propose_task_action(
             detail="A tarefa precisa estar em andamento."
         )
 
+    selected_tool = proposal.tool or task["recommended_tool"]
+
+    if not selected_tool:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "A tarefa não possui ferramenta recomendada. "
+                "Informe uma ferramenta manualmente."
+            )
+        )
+
     return propose_action(
         ActionCreate(
             task_id=task_id,
-            tool=proposal.tool,
+            tool=selected_tool,
             arguments=proposal.arguments
         )
     )
