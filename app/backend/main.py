@@ -1,6 +1,7 @@
 import re
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from typing import Literal
 from pathlib import Path
@@ -32,6 +33,21 @@ app = FastAPI(
     title="NEXUS",
     description="Neural Engine for eXecution, Understanding and System",
     version="0.1.0"
+)
+
+# A interface local (Vite/Tauri) pode acessar a API sem abrir acesso público.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "tauri://localhost",
+        "http://tauri.localhost",
+        "https://tauri.localhost",
+    ],
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 app.include_router(planner_router)
