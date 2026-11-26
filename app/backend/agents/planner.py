@@ -272,118 +272,110 @@ def normalize_text(value: str) -> str:
 
 def contains_term(text: str, terms: list[str]) -> bool:
     return any(
-        re.search(rf"\b{re.escape(term)}\b", text)
+        re.search(rf"\\b{re.escape(term)}\\b", text)
         for term in terms
     )
 
 
+# Esta lista deve permanecer sincronizada com execute_tool() no Executor.
+# A recomendação nunca pode introduzir ferramentas fora dessa allowlist.
 TOOL_RULES = {
     "list_directory": {
-        "actions": [
-            "listar", "listagem", "enumerar", "inspecionar", "mapear"
-        ],
-        "objects": [
+        "actions": (
+            "listar", "listagem", "enumerar", "inspecionar", "mapear",
+            "visualizar", "verificar"
+        ),
+        "objects": (
             "diretorio", "pasta", "pastas", "arquivos",
             "estrutura de arquivos", "estrutura de pastas"
-        ],
-        "description": "A tarefa envolve listar ou inspecionar arquivos e pastas."
+        ),
+        "description": "Listar ou inspecionar o conteúdo de uma pasta."
     },
     "read_file": {
-        "actions": [
-            "ler", "leitura", "consultar", "abrir",
-            "analisar", "examinar", "revisar", "extrair"
-        ],
-        "objects": [
+        "actions": (
+            "ler", "leitura", "consultar", "abrir", "analisar",
+            "examinar", "revisar", "extrair", "verificar"
+        ),
+        "objects": (
             "arquivo", "arquivos", "documento", "documentos",
-            "texto", "codigo", "log", "configuracao",
+            "conteudo", "texto", "codigo", "log", "configuracao",
             "markdown", "json"
-        ],
-        "description": "A tarefa envolve ler ou analisar o conteúdo de um arquivo."
+        ),
+        "description": "Ler ou analisar o conteúdo de um arquivo."
     },
     "create_file": {
-        "actions": [
-            "criar", "gerar", "escrever", "salvar", "produzir"
-        ],
-        "objects": [
-            "arquivo", "documento", "relatorio",
-            "nota", "markdown", "json", "texto"
-        ],
-        "description": "A tarefa envolve criar um arquivo novo."
+        "actions": (
+            "criar", "gerar", "escrever", "salvar", "produzir",
+            "redigir"
+        ),
+        "objects": (
+            "arquivo", "documento", "relatorio", "nota",
+            "markdown", "json", "texto"
+        ),
+        "description": "Criar um arquivo novo sem sobrescrever arquivos existentes."
     }
 }
 
 
-def recommend_tool(task: dict, learning_context: dict) -> dict:
+def recommend_tool(task: dict, learning_context: dict | None = None) -> dict:
     """
-    Recomenda uma ferramenta existente com base na intenção da tarefa.
-    Não gera argumentos e não executa ações.
-    """
+    Recomenda uma ferramenta existente por adequação semântica.
 
-    text = normalize_text(
+    O histórico ajusta a pontuação, mas não escolhe uma ferramenta
+    inadequada. A função não cria argumentos nem executa ações.
+    """
+    task_text = normalize_text(
         f"{task.get('title', '')} {task.get('description', '')}"
     )
+    learning_context = learning_context or {}
 
     statistics = {
         item["tool"]: item
         for item in learning_context.get("execution_statistics", [])
+        if item.get("tool") in TOOL_RULES
     }
 
     candidates = []
 
     for tool_name, rule in TOOL_RULES.items():
-        action_match = contains_term(text, rule["actions"])
-        object_match = contains_term(text, rule["objects"])
+        action_match = contains_term(task_text, rule["actions"])
+        object_match = contains_term(task_text, rule["objects"])
 
         if not (action_match and object_match):
             continue
 
         stats = statistics.get(tool_name, {})
-
-        samples = (
-            (stats.get("successful") or 0) +
-            (stats.get("failed") or 0)
-        )
-
+        successful = stats.get("successful") or 0
+        failed = stats.get("failed") or 0
+        samples = successful + failed
         success_rate = stats.get("success_rate")
         average_duration = stats.get("average_duration_seconds")
 
-        # A confiança estatística cresce gradualmente até cinco amostras.
-        sample_confidence = min(samples / 5, 1.0)
-
-        if success_rate is None:
-            reliability = 0.70
-        else:
-            reliability = success_rate / 100
-
+        # Quatro amostras equivalem a 50% de confiança no histórico.
+        confidence = samples / (samples + 4) if samples else 0.0
+        observed_reliability = (
+            success_rate / 100
+            if success_rate is not None
+            else 0.75
+        )
         adjusted_reliability = (
-            0.70 * (1 - sample_confidence) +
-            reliability * sample_confidence
+            0.75 * (1 - confidence)
+            + observed_reliability * confidence
         )
 
-        # Histórico influencia pouco: adequação continua sendo prioritária.
-        reliability_bonus = (adjusted_reliability - 0.70) * 4
+        # Adequação base domina a pontuação; confiabilidade tem peso limitado.
+        reliability_adjustment = (adjusted_reliability - 0.75) * 10
 
+        # Velocidade é apenas um bônus pequeno, com pelo menos 3 amostras.
         speed_bonus = 0.0
-
         if average_duration is not None and samples >= 3:
-            speed_bonus = min(
-                1.0,
-                1 / (1 + max(average_duration, 0))
-            )
-
-        suitability_score = 90.0
-
-        final_score = round(
-            suitability_score +
-            reliability_bonus +
-            speed_bonus,
-            2
-        )
+            speed_bonus = 0.5 / (1 + max(average_duration, 0))
 
         candidates.append({
             "tool": tool_name,
-            "score": final_score,
+            "score": round(90.0 + reliability_adjustment + speed_bonus, 2),
             "samples": samples,
+            "success_rate": success_rate,
             "reason": rule["description"]
         })
 
@@ -391,41 +383,41 @@ def recommend_tool(task: dict, learning_context: dict) -> dict:
         return {
             "recommended_tool": None,
             "tool_recommendation_reason": (
-                "Nenhuma ferramenta disponível corresponde claramente "
-                "à tarefa. Não é possível recomendar uma ferramenta "
-                "com segurança."
+                "Nenhuma ferramenta autorizada corresponde claramente "
+                "à operação descrita. A tarefa precisa de análise manual."
             ),
             "tool_recommendation_score": None,
             "tool_recommendation_samples": 0
         }
 
-    # Se a tarefa aparenta exigir várias ferramentas, não escolhemos
-    # arbitrariamente apenas uma delas.
+    # Não escolhe arbitrariamente quando a tarefa mistura operações.
     if len(candidates) > 1:
+        matched_tools = ", ".join(item["tool"] for item in candidates)
         return {
             "recommended_tool": None,
             "tool_recommendation_reason": (
-                "A tarefa corresponde a mais de uma ferramenta. "
-                "É necessário separar as operações em tarefas distintas."
+                "A tarefa parece misturar operações distintas "
+                f"({matched_tools}). Divida-a em tarefas menores para "
+                "obter recomendações específicas."
             ),
             "tool_recommendation_score": None,
             "tool_recommendation_samples": 0
         }
 
     selected = candidates[0]
-
     reason = selected["reason"]
 
-    if selected["samples"] < 3:
+    if selected["samples"] == 0:
+        reason += " Ainda não há histórico de execução para esta ferramenta."
+    elif selected["samples"] < 3:
         reason += (
-            " Histórico insuficiente para uma avaliação confiável "
-            "de desempenho."
+            f" Histórico preliminar: {selected['samples']} execução(ões) "
+            "concluída(s); confiança limitada."
         )
     else:
         reason += (
-            f" Taxa histórica de sucesso: "
-            f"{statistics[selected['tool']]['success_rate']}%. "
-            f"Amostras concluídas: {selected['samples']}."
+            f" Histórico: {selected['samples']} execuções concluídas, "
+            f"taxa de sucesso de {selected['success_rate']}%."
         )
 
     return {
@@ -434,6 +426,7 @@ def recommend_tool(task: dict, learning_context: dict) -> dict:
         "tool_recommendation_score": selected["score"],
         "tool_recommendation_samples": selected["samples"]
     }
+
 
 def calculate_progress(plan_id: str):
     with connect_db() as db:
