@@ -254,7 +254,7 @@ def chat(request: ChatRequest):
         if not isinstance(content, str) or not content.strip():
             raise ValueError("O modelo retornou uma resposta vazia.")
         return {"role": "assistant", "content": content.strip()}
-    except urllib.error.URLError as error:
+    except (urllib.error.URLError, TimeoutError) as error:
         raise HTTPException(status_code=503, detail="Ollama indisponível. Inicie o serviço local e confirme que qwen2.5:3b está instalado.") from error
     except (ValueError, KeyError, json.JSONDecodeError) as error:
         raise HTTPException(status_code=502, detail=f"Resposta inválida do modelo local: {error}") from error
