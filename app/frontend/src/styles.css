@@ -28,6 +28,11 @@ button { color: inherit; }
 .version-label { color:#55545e; font:10px 'DM Mono',monospace; writing-mode:vertical-rl; }
 .main-column { min-width:0; min-height:100vh; display:flex; flex-direction:column; position:relative; }
 .topbar { height:68px; flex-shrink:0; display:flex; align-items:center; justify-content:flex-end; position:relative; padding:0 34px; border-bottom:1px solid var(--line); }
+.settings-trigger { position:absolute; left:34px; top:50%; transform:translateY(-50%); z-index:2; width:42px; height:42px; display:grid; place-items:center; border:1px solid transparent; border-radius:12px; background:transparent; color:#777681; cursor:pointer; transition:color .2s, background .2s, border-color .2s; }
+.settings-trigger:hover, .settings-trigger:focus-visible { color:#eeeaf5; background:#ffffff0a; border-color:#ffffff12; outline:none; }
+.settings-trigger.selected { color:#d9c4ff; background:#a779ff12; border-color:#a779ff35; }
+.settings-trigger::after { content:attr(data-tooltip); position:absolute; z-index:20; top:calc(100% + 9px); left:0; padding:6px 9px; border:1px solid #393044; border-radius:7px; background:#17141e; color:#e8e2f0; font:10px 'DM Mono',monospace; white-space:nowrap; opacity:0; visibility:hidden; pointer-events:none; transition:opacity .15s, transform .15s, visibility .15s; transform:translateY(-4px); }
+.settings-trigger:hover::after, .settings-trigger:focus-visible::after { opacity:1; visibility:visible; transform:translateY(0); }
 .main-nav { position:absolute; left:50%; top:0; transform:translateX(-50%); display:flex; align-items:center; justify-content:center; gap:18px; height:100%; }
 .main-nav button { position:relative; width:42px; height:42px; display:grid; place-items:center; padding:0; border:1px solid transparent; border-radius:12px; background:transparent; color:#777681; cursor:pointer; transition:color .2s, background .2s, border-color .2s; }
 .main-nav button:hover, .main-nav button:focus-visible { color:#eeeaf5; background:#ffffff0a; border-color:#ffffff12; outline:none; }
@@ -92,6 +97,15 @@ button { color: inherit; }
 .send-button:disabled { opacity:.35; cursor:default; }
 .chat-footnote { text-align:center; color:#4e4c56; font-size:9px; margin:8px 0 0; }
 .workspace-view { width:min(100%,960px); padding:54px 48px 60px; }
+.settings-list { display:flex; flex-direction:column; gap:10px; margin-top:8px; }
+.settings-card { display:flex; align-items:center; gap:15px; padding:18px; border:1px solid var(--line); border-radius:11px; background:#0b0a0f; }
+.settings-icon { width:38px; height:38px; flex-shrink:0; display:grid; place-items:center; border:1px solid rgba(167,122,255,.18); border-radius:10px; color:#b18cff; background:rgba(152,101,255,.08); }
+.settings-copy { display:flex; flex:1; min-width:0; flex-direction:column; gap:5px; }
+.settings-copy strong { color:#e4e1e9; font-size:11px; font-weight:600; }
+.settings-copy small { color:#777580; font-size:10px; }
+.settings-status { color:#77717f; font:8px 'DM Mono',monospace; letter-spacing:.6px; white-space:nowrap; }
+.settings-footnote { margin-top:18px; color:#625e6b; font-size:10px; line-height:1.6; }
+
 .page-topline { display:flex; justify-content:space-between; align-items:center; }
 .subtle-count { color:#5f5d68; font:9px 'DM Mono',monospace; letter-spacing:1px; }
 .page-title-row { display:flex; justify-content:space-between; align-items:center; margin:18px 0 34px; }
@@ -149,6 +163,7 @@ button { color: inherit; }
 @keyframes agentFloat { 0%,100% { margin-top:0; } 50% { margin-top:-7px; } }
 @media (max-width:760px) {
   .topbar { padding:0 15px; }
+  .settings-trigger { left:15px; width:38px; height:38px; }
   .topbar-right { gap:12px; }
   .connection,.network-status { font-size:8px; }
   .main-nav { gap:10px; }
@@ -164,6 +179,7 @@ button { color: inherit; }
   .agent-node { font-size:8px; padding:6px 8px; }
   .agent-node svg { width:13px; }
   .topbar { height:60px; }
+  .settings-trigger { left:10px; width:36px; height:36px; }
   .main-nav { gap:5px; }
   .main-nav button { width:36px; height:36px; }
   .topbar-right { gap:8px; }
@@ -176,6 +192,9 @@ button { color: inherit; }
   .summary-number { font-size:18px; }
   .task-title-line { align-items:flex-start; flex-direction:column; gap:6px; }
   .graph-footer { flex-wrap:wrap; gap:9px; }
+  .settings-card { gap:10px; padding:14px 12px; }
+  .settings-status { display:none; }
+  .settings-copy small { line-height:1.5; }
   .context-hint { display:none; }
   .chat-dock { width:calc(100% - 28px); }
 }
