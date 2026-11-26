@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, FileText, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause } from "lucide-react";
-import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type Plan, type PlanTask, type RuntimeStatus, type Suggestion } from "./api";
+import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning } from "./api";
 
 type Section = "home" | "tasks" | "knowledge" | "settings";
 const agents = [
@@ -39,6 +39,8 @@ function Tasks() {
   const [busy,setBusy]=useState("");
   const [error,setError]=useState("");
   const [drafts,setDrafts]=useState<Record<string,{tool:string;args:string}>>({});
+  const [planDetail,setPlanDetail]=useState<PlanDetail|null>(null);
+  const [learning,setLearning]=useState<PlannerLearning|null>(null);
   const refresh=async()=>{const [p,t,a]=await Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]);setPlans(p);setTasks(t);setActions(a);};
   useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
   const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
@@ -57,7 +59,9 @@ function Tasks() {
       <div className="task-title-line"><h3>{plan.objective}</h3><span className="task-status">{labels[plan.status]??plan.status}</span></div><p>{plan.summary}</p>
       <div className="plan-progress"><span style={{width:(plan.progress?.progress_percent??0)+"%"}}/></div><small className="plan-progress-label">{plan.progress?.completed??0}/{plan.progress?.total??0} tarefas · {plan.progress?.progress_percent??0}%</small>
       {plan.status==="draft"&&<button className="primary-button compact" disabled={busy===plan.id} onClick={()=>run(plan.id,()=>nexusApi.approvePlan(plan.id))}><Check size={14}/> Aprovar plano</button>}
+      <button className="quiet-button compact" onClick={()=>{setBusy("detail");nexusApi.planDetail(plan.id).then(setPlanDetail).catch((e:Error)=>setError(e.message)).finally(()=>setBusy(""));}}>Ver etapas</button>
     </article>)}</div>}
+    {planDetail&&<article className="plan-card plan-detail"><div className="task-title-line"><strong>Etapas: {planDetail.plan.objective}</strong><button className="icon-danger" onClick={()=>setPlanDetail(null)}><X size={14}/></button></div>{planDetail.tasks.map(t=><div className="nested-task" key={t.id}><strong>{t.title}</strong><p>{t.description}</p><small>{labels[t.status]??t.status} · ferramenta: {t.recommended_tool??"não definida"}</small></div>)}</article>}
     <div className="section-label">TAREFAS EXECUTÁVEIS <span className="line"/></div>
     {tasks.length===0?<p className="api-message">Não há tarefas pendentes em planos ativos.</p>:<div className="task-list">{tasks.map(task=><article className="task-card task-card-column" key={task.id}>
       <div className="task-content"><div className="task-title-line"><h3>{task.title}</h3><span className="task-status">{labels[task.status]??task.status}</span></div><p>{task.description}</p>
@@ -74,6 +78,7 @@ function Tasks() {
       <div className="task-title-line"><strong>{action.tool}</strong><span className="task-status">{labels[action.status]??action.status}</span></div><pre>{action.arguments}</pre>{action.error&&<ErrorBox text={action.error}/>}
       {action.status==="pending_approval"&&<div className="action-buttons"><button className="primary-button compact" disabled={busy===action.id} onClick={()=>run(action.id,()=>nexusApi.approveAction(action.id))}><Check size={14}/> Aprovar e executar</button><button className="quiet-button" disabled={busy===action.id} onClick={()=>run(action.id,()=>nexusApi.rejectAction(action.id))}><X size={14}/> Rejeitar</button></div>}
     </article>)}</div>}
+    <div className="section-label">APRENDIZADO DO PLANNER <span className="line"/></div><button className="quiet-button" onClick={()=>nexusApi.plannerLearning().then(setLearning).catch((e:Error)=>setError(e.message))}>Consultar estatísticas de execução</button>{learning&&<pre className="data-preview">{JSON.stringify(learning,null,2)}</pre>}
     <div className="approval-note"><Shield size={17}/><div><strong>Guardian / aprovação humana</strong><p>Sem shell arbitrário. O Executor só aceita ferramentas restritas e não sobrescreve arquivos.</p></div></div>
   </section>;
 }
@@ -88,6 +93,8 @@ function Knowledge() {
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState("");
   const [error,setError]=useState("");
+  const [searchOutput,setSearchOutput]=useState("");
+  const [relations,setRelations]=useState<Record<string,MemoryRelation[]>>({});
   const refresh=async()=>{const [m,s]=await Promise.all([nexusApi.memories(query.trim()),nexusApi.suggestions()]);setMemories(m);setSuggestions(s);};
   useEffect(()=>{let alive=true;const timer=window.setTimeout(()=>{Promise.all([nexusApi.memories(query.trim()),nexusApi.suggestions()]).then(([m,s])=>{if(alive){setMemories(m);setSuggestions(s);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});},query?250:0);return()=>{alive=false;window.clearTimeout(timer);};},[query]);
   const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
@@ -103,9 +110,12 @@ function Knowledge() {
     </form>
     <div className="section-label">MEMÓRIAS REGISTRADAS <span className="line"/></div>
     <div className="memory-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar nas memórias..." aria-label="Buscar memórias"/></div>
+    <div className="search-mode-actions"><button className="quiet-button" disabled={!query.trim()} onClick={()=>nexusApi.semanticSearch(query).then(v=>setSearchOutput(JSON.stringify(v,null,2))).catch((e:Error)=>setError(e.message))}>Busca semântica</button><button className="quiet-button" disabled={!query.trim()} onClick={()=>nexusApi.hybridSearch(query).then(v=>setSearchOutput(JSON.stringify(v,null,2))).catch((e:Error)=>setError(e.message))}>Busca híbrida</button><button className="quiet-button" onClick={()=>run("index",()=>nexusApi.indexAllMemories())}>Reindexar memórias</button><button className="quiet-button" onClick={()=>run("analyze",()=>nexusApi.analyzeLatest())}>Analisar memória recente</button></div>
+    {searchOutput&&<pre className="data-preview">{searchOutput}</pre>}
     {loading?<Loading/>:memories.length===0?<p className="api-message">Nenhuma memória encontrada.</p>:<div className="memory-list">{memories.map(memory=><article className="memory-card" key={memory.id}>
       <div className="memory-meta"><span>{memory.type.toUpperCase()}</span><span>{new Date(memory.created_at).toLocaleString("pt-BR")}</span></div><p>{memory.content}</p>
-      <div className="memory-card-footer"><small>{memory.project?"Projeto: "+memory.project:"Sem projeto"} · origem: {memory.source}</small><button className="icon-danger" title="Desativar memória" onClick={()=>{if(window.confirm("Desativar esta memória?"))void run(memory.id,()=>nexusApi.deleteMemory(memory.id));}}><Trash2 size={14}/></button></div>
+      <div className="memory-card-footer"><small>{memory.project?"Projeto: "+memory.project:"Sem projeto"} · origem: {memory.source}</small><button className="quiet-button compact" onClick={()=>nexusApi.memoryRelations(memory.id).then(v=>setRelations(old=>({...old,[memory.id]:v}))).catch((e:Error)=>setError(e.message))}>Relações</button><button className="icon-danger" title="Desativar memória" onClick={()=>{if(window.confirm("Desativar esta memória?"))void run(memory.id,()=>nexusApi.deleteMemory(memory.id));}}><Trash2 size={14}/></button></div>
+      {relations[memory.id]&&<div className="relation-list">{relations[memory.id].length===0?"Sem relações registradas.":relations[memory.id].map(rel=><div key={rel.id}><strong>{rel.relation_type}</strong><span>{rel.direction==="outgoing"?"→":"←"} {rel.related_memory_content}</span><small>{rel.description}</small></div>)}</div> }
     </article>)}</div>}
     <div className="section-label">SUGESTÕES DE RELAÇÃO <span className="line"/></div>
     {suggestions.length===0?<p className="api-message">Nenhuma sugestão pendente. Execute o Archivist para procurar relações candidatas.</p>:<div className="action-list">{suggestions.map(s=><article className="action-card" key={s.id}>
