@@ -33,7 +33,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install --upgrade pip fastapi pydantic lancedb
+      - run: mkdir -p ../../data/database ../../vault ../../exports
       - run: python -m py_compile main.py agents/planner.py agents/executor.py agents/archivist.py
       - run: python -c "import main; assert any(getattr(route, 'path', None) == '/chat' for route in main.app.routes)"
-      - run: mkdir -p ../../data/database ../../vault ../../exports
       - run: python -m unittest test_planner_recommendations test_executor_task_recommendations -v
