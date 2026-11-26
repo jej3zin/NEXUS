@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Activity, ArrowUp, Brain, ChevronRight, Code2, Database, FileText,
   FolderKanban, GitBranch, Layers3, Plus, Search, Shield, Sparkles,
-  Workflow, Wifi, WifiOff,
+  Workflow, Wifi, WifiOff, House, ListTodo, BookOpen,
 } from "lucide-react";
 
 type Section = "home" | "tasks" | "knowledge";
@@ -154,9 +154,9 @@ function App() {
       <div className="main-column">
         <header className="topbar">
           <nav className="main-nav" aria-label="Navegação principal">
-            <button className={section === "tasks" ? "selected" : ""} onClick={() => setSection("tasks")}>Tarefas</button>
-            <button className={section === "home" ? "selected" : ""} onClick={() => setSection("home")}>Início</button>
-            <button className={section === "knowledge" ? "selected" : ""} onClick={() => setSection("knowledge")}>Knowledge</button>
+            <button type="button" className={section === "tasks" ? "selected" : ""} onClick={() => setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas" title="Tarefas"><ListTodo size={19} strokeWidth={1.8} /></button>
+            <button type="button" className={section === "home" ? "selected" : ""} onClick={() => setSection("home")} aria-label="Início" data-tooltip="Início" title="Início"><House size={19} strokeWidth={1.8} /></button>
+            <button type="button" className={section === "knowledge" ? "selected" : ""} onClick={() => setSection("knowledge")} aria-label="Knowledge" data-tooltip="Knowledge" title="Knowledge"><BookOpen size={19} strokeWidth={1.8} /></button>
           </nav>
           <div className="topbar-right">
             <span className="connection" title="Estado do servidor local"><span className={"status-dot " + (serverOnline === true ? "online" : serverOnline === false ? "offline" : "checking")} />SERVIDOR {serverOnline === true ? "ONLINE" : serverOnline === false ? "OFFLINE" : "VERIFICANDO"}</span>
