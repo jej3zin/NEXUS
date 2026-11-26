@@ -204,6 +204,26 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
 
+@app.get("/system/status")
+def system_status():
+    ollama = {"online": False, "models": []}
+    request = urllib.request.Request("http://127.0.0.1:11434/api/tags")
+    try:
+        with urllib.request.urlopen(request, timeout=2) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        ollama = {
+            "online": True,
+            "models": [item.get("name", "") for item in payload.get("models", []) if item.get("name")]
+        }
+    except (urllib.error.URLError, TimeoutError, ValueError, json.JSONDecodeError):
+        pass
+    return {
+        "api": "online",
+        "ollama": ollama,
+        "configured_model": "qwen2.5:3b",
+        "offline_mode": True,
+        "executor": {"shell_access": False, "allowed_areas": ["vault", "exports"]}
+    }
 @app.post("/chat")
 def chat(request: ChatRequest):
     """Conversa local via Ollama; sem ferramentas, rede externa ou execução de ações."""
