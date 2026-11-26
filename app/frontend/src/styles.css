@@ -288,3 +288,10 @@ button { color: inherit; }
   .search-mode-actions > * { flex:1 1 42%; }
   .memory-card-footer { flex-wrap:wrap; }
 }
+
+.memory-edit,.relation-create { display:flex; flex-direction:column; gap:8px; margin-top:12px; padding:12px; border:1px solid rgba(167,122,255,.16); border-radius:8px; background:#100d16; }
+.memory-edit select,.memory-edit input,.memory-edit textarea,.relation-create select,.relation-create input { min-width:0; width:100%; border:1px solid var(--line); border-radius:7px; padding:9px 10px; color:#e7e3ef; background:#0b0a0f; font:9px 'Manrope',sans-serif; outline:none; }
+.memory-edit textarea { resize:vertical; line-height:1.5; }
+.relation-create { margin-bottom:22px; }
+.relation-create .form-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
+@media (max-width:600px) { .relation-create .form-row { grid-template-columns:1fr; } }
