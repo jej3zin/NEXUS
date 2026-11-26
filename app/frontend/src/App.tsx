@@ -155,22 +155,22 @@ function Timeline() {
       const history:TimelineEvent[]=[
         {id:"birth",date:"2026-11-26T09:33:07-03:00",title:"Nascimento do repositório NEXUS",description:"O repositório principal foi criado. Começa a consolidação do projeto em uma base versionada.",category:"milestone",source:"GitHub"},
         {id:"foundation",date:"2026-11-26T09:44:09-03:00",title:"Primeira versão registrada",description:"Commit inicial (init) na branch master.",category:"development",source:"Git"},
-        {id:"architecture",date:"2026-11-26",title:"Arquitetura modular definida",description:"Desktop com Tauri, React e TypeScript; backend Python/FastAPI; Ollama local; SQLite, Obsidian e índice vetorial.",category:"architecture",source:"Histórico do projeto"},
-        {id:"agents",date:"2026-11-26",title:"Sistema multiagente estruturado",description:"Core, Archivist, Researcher, Planner, Developer, Analyst, Executor e Guardian com responsabilidades separadas.",category:"agents",source:"Histórico do projeto"},
-        {id:"planner",date:"2026-11-26",title:"Planner implementado e validado",description:"Geração de planos, etapas, aprovação humana e recomendações adaptativas de ferramentas. Testes do Planner aprovados.",category:"agents",source:"Testes registrados"},
-        {id:"executor",date:"2026-11-26",title:"Planner integrado ao Executor",description:"Recomendações de ferramentas chegam às tarefas; propostas continuam sujeitas à aprovação humana. Testes de integração aprovados.",category:"security",source:"Git + testes registrados"},
-        {id:"knowledge",date:"2026-11-26",title:"Knowledge Engine integrado",description:"Memórias persistentes, busca textual/semântica/híbrida, indexação e relações revisáveis pelo usuário.",category:"feature",source:"Histórico do projeto"},
-        {id:"interface",date:"2026-11-26",title:"Interface desktop conectada ao backend",description:"Painéis Início, Tarefas, Conhecimento e Configurações; chat local e diagnóstico dos serviços.",category:"feature",source:"Histórico do projeto"},
-        {id:"ci",date:"2026-11-26",title:"Validação automatizada no GitHub Actions",description:"Build do frontend, compilação/importação do backend e 10 testes automatizados aprovados.",category:"quality",source:"GitHub Actions"}
+        {id:"architecture",date:"Data não registrada",title:"Arquitetura modular definida",description:"Desktop com Tauri, React e TypeScript; backend Python/FastAPI; Ollama local; SQLite, Obsidian e índice vetorial.",category:"architecture",source:"Histórico do projeto"},
+        {id:"agents",date:"Data não registrada",title:"Sistema multiagente estruturado",description:"Core, Archivist, Researcher, Planner, Developer, Analyst, Executor e Guardian com responsabilidades separadas.",category:"agents",source:"Histórico do projeto"},
+        {id:"planner",date:"Data não registrada",title:"Planner implementado e validado",description:"Geração de planos, etapas, aprovação humana e recomendações adaptativas de ferramentas. Testes do Planner aprovados.",category:"agents",source:"Testes registrados"},
+        {id:"executor",date:"Data não registrada",title:"Planner integrado ao Executor",description:"Recomendações de ferramentas chegam às tarefas; propostas continuam sujeitas à aprovação humana. Testes de integração aprovados.",category:"security",source:"Git + testes registrados"},
+        {id:"knowledge",date:"Data não registrada",title:"Knowledge Engine integrado",description:"Memórias persistentes, busca textual/semântica/híbrida, indexação e relações revisáveis pelo usuário.",category:"feature",source:"Histórico do projeto"},
+        {id:"interface",date:"Data não registrada",title:"Interface desktop conectada ao backend",description:"Painéis Início, Tarefas, Conhecimento e Configurações; chat local e diagnóstico dos serviços.",category:"feature",source:"Histórico do projeto"},
+        {id:"ci",date:"Data não registrada",title:"Validação automatizada no GitHub Actions",description:"Build do frontend, compilação/importação do backend e 10 testes automatizados aprovados.",category:"quality",source:"GitHub Actions"}
       ];
       const dynamic:TimelineEvent[]=[
         ...memories.map(m=>({id:"memory-"+m.id,date:m.created_at,title:"Conhecimento registrado",description:m.content,category:"memory",source:m.project||"Knowledge"})),
         ...actions.map(a=>({id:"action-"+a.id,date:a.created_at,title:"Ação do Executor: "+a.tool,description:"Status: "+a.status+(a.error?" · "+a.error:""),category:"execution",source:"Executor"})),
-        ...plans.flatMap(p=>{const date=(p as Plan & {created_at?:string}).created_at;return date?[{id:"plan-"+p.id,date,title:"Plano criado: "+p.objective,description:p.summary,category:"planning",source:"Planner"}]:[];})
+        ...plans.flatMap(p=>p.created_at?[{id:"plan-"+p.id,date:p.created_at,title:"Plano criado: "+p.objective,description:p.summary,category:"planning",source:"Planner"}]:[])
       ];
       const unique=new Map<string,TimelineEvent>();
       [...history,...dynamic].forEach(item=>unique.set(item.id,item));
-      setEvents([...unique.values()].sort((a,b)=>new Date(b.date).getTime()-new Date(a.date).getTime()));
+      setEvents([...unique.values()].sort((a,b)=>{const da=Date.parse(a.date),db=Date.parse(b.date);if(Number.isNaN(da))return Number.isNaN(db)?0:1;if(Number.isNaN(db))return -1;return db-da;}));
     } catch(e) {setError((e as Error).message);}
     finally {setLoading(false);}
   };
