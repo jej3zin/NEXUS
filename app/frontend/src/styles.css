@@ -295,3 +295,12 @@ button { color: inherit; }
 .relation-create { margin-bottom:22px; }
 .relation-create .form-row { grid-template-columns:repeat(2,minmax(0,1fr)); }
 @media (max-width:600px) { .relation-create .form-row { grid-template-columns:1fr; } }
+
+
+/* Timeline */
+.timeline-intro{display:flex;gap:13px;align-items:flex-start;padding:16px;border:1px solid var(--border-color);border-radius:12px;background:rgba(140,92,255,.055);color:var(--text-secondary);margin:22px 0}
+.timeline-intro>svg{color:var(--accent);flex:none;margin-top:2px}.timeline-intro strong{display:block;color:var(--text-primary);font-size:13px}.timeline-intro p{font-size:12px;line-height:1.6;margin:5px 0 0}
+.timeline-filters{display:flex;flex-wrap:wrap;gap:7px;margin:18px 0 24px}.timeline-filters button{border:1px solid var(--border-color);border-radius:20px;background:transparent;color:var(--text-secondary);padding:6px 11px;font-size:11px;cursor:pointer}.timeline-filters button.active{border-color:var(--accent);color:var(--text-primary);background:rgba(140,92,255,.12)}
+.timeline-list{position:relative;margin:8px 0 20px 7px;padding-left:25px;border-left:1px solid rgba(153,119,255,.32);display:grid;gap:0}
+.timeline-event{position:relative;padding:0 0 25px 14px}.timeline-node{position:absolute;left:-34px;top:2px;width:19px;height:19px;border:1px solid var(--accent);border-radius:50%;display:grid;place-items:center;background:var(--panel-bg,#101014);color:var(--accent)}
+.timeline-event-content{border:1px solid var(--border-color);border-radius:11px;padding:14px 15px;background:rgba(255,255,255,.015)}.timeline-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;color:var(--text-tertiary);font-size:9px;letter-spacing:.08em}.timeline-meta time{letter-spacing:0;font-size:10px}.timeline-event h3{font-size:14px;margin:9px 0 6px;color:var(--text-primary)}.timeline-event p{font-size:12px;line-height:1.65;color:var(--text-secondary);margin:0}.timeline-event small{display:block;margin-top:10px;color:var(--text-tertiary);font-size:10px}.timeline-footnote{font-size:11px;color:var(--text-tertiary);line-height:1.6;margin:8px 0 28px}
