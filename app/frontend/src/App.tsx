@@ -1,235 +1,172 @@
-import { useEffect, useState } from "react";
-import { nexusApi, type Memory, type Plan } from "./api";
-import {
-  Activity, ArrowUp, Brain, ChevronRight, Code2, Database, FileText,
-  FolderKanban, GitBranch, Layers3, Plus, Search, Shield, Sparkles,
-  Workflow, Wifi, WifiOff, House, ListTodo, BookOpen, Settings2,
-} from "lucide-react";
+import { useEffect, useState, type FormEvent } from "react";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, FileText, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause } from "lucide-react";
+import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type Plan, type PlanTask, type RuntimeStatus, type Suggestion } from "./api";
 
 type Section = "home" | "tasks" | "knowledge" | "settings";
-
 const agents = [
-  { name: "Core", role: "Orquestração", className: "agent-core", icon: Brain },
-  { name: "Archivist", role: "Memória", className: "agent-archivist", icon: Database },
-  { name: "Planner", role: "Planejamento", className: "agent-planner", icon: Workflow },
-  { name: "Researcher", role: "Pesquisa", className: "agent-researcher", icon: Search },
-  { name: "Developer", role: "Desenvolvimento", className: "agent-developer", icon: Code2 },
-  { name: "Guardian", role: "Segurança", className: "agent-guardian", icon: Shield },
+  { name:"Core", role:"Orquestração", className:"agent-core", icon:Brain },
+  { name:"Archivist", role:"Memória", className:"agent-archivist", icon:Database },
+  { name:"Planner", role:"Planejamento", className:"agent-planner", icon:Workflow },
+  { name:"Researcher", role:"Pesquisa", className:"agent-researcher", icon:Search },
+  { name:"Developer", role:"Desenvolvimento", className:"agent-developer", icon:Code2 },
+  { name:"Guardian", role:"Segurança", className:"agent-guardian", icon:Shield },
 ];
+const labels: Record<string,string> = {draft:"Rascunho",active:"Ativo",completed:"Concluído",paused:"Pausado",cancelled:"Cancelado",pending:"Pendente",in_progress:"Em andamento",blocked:"Bloqueado",rejected:"Rejeitado",pending_approval:"Aguardando aprovação",executed:"Executada",failed:"Falhou"};
+function ErrorBox({text}:{text:string}) { return <p className="api-error" role="alert">{text}</p>; }
+function Loading() { return <p className="api-message"><LoaderCircle size={14} className="spin-icon"/> Carregando...</p>; }
 
-const tasks = [
-  { title: "Conectar Planner ao Executor", detail: "Usar recomendação de ferramenta ao propor uma ação.", status: "Concluída", tag: "Agentes" },
-  { title: "Exibir recomendações na interface", detail: "Mostrar ferramenta, justificativa e nível de confiança.", status: "Próxima", tag: "Interface" },
-  { title: "Fluxo de aprovação de ações", detail: "Revisar argumentos e aprovar antes da execução.", status: "Planejada", tag: "Segurança" },
-];
-
-const knowledgeNodes = [
-  { id: "core", label: "NEXUS Core", x: 50, y: 48, kind: "main" },
-  { id: "memory", label: "Memória", x: 23, y: 24, kind: "node" },
-  { id: "agents", label: "Agentes", x: 76, y: 20, kind: "node" },
-  { id: "planner", label: "Planner", x: 82, y: 66, kind: "node" },
-  { id: "vault", label: "Obsidian Vault", x: 22, y: 75, kind: "node" },
-  { id: "guardian", label: "Guardian", x: 48, y: 88, kind: "node" },
-];
-
-function Home() {
-  return (
-    <section className="home-view">
-      <div className="core-stage" aria-label="Núcleo NEXUS e agentes">
-        <div className="ambient ambient-one" />
-        <div className="ambient ambient-two" />
-        <div className="core-orbit orbit-one" />
-        <div className="core-orbit orbit-two" />
-        <svg className="agent-connections" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-          <g className="connection-lines">
-            <line x1="50" y1="50" x2="50" y2="16" />
-            <line x1="50" y1="50" x2="15" y2="33" />
-            <line x1="50" y1="50" x2="85" y2="33" />
-            <line x1="50" y1="50" x2="15" y2="74" />
-            <line x1="50" y1="50" x2="85" y2="78" />
-            <line x1="50" y1="50" x2="50" y2="93" />
-          </g>
-          <ellipse className="orbit-track" cx="50" cy="50" rx="31" ry="27" />
-          <g className="orbiting-particle"><circle cx="81" cy="50" r="1.15" /></g>
-        </svg>
-        <div className="core-halo" />
-        <div className="core-sphere"><span>NEXUS</span></div>
-        {agents.map((agent, index) => {
-          const Icon = agent.icon;
-          return (
-            <div className={`agent-node ${agent.className}`} key={agent.name} title={agent.role} style={{ "--agent-index": index } as React.CSSProperties}>
-              <Icon size={16} strokeWidth={1.7} />
-              <span>{agent.name}</span>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="home-status">
-        <span><Activity size={14} /> Núcleo aguardando interação</span>
-        <span className="status-divider" />
-        <span>06 agentes definidos</span>
-      </div>
-    </section>
-  );
+function Home({api,ollama}:{api:boolean|null;ollama:boolean|null}) {
+  return <section className="home-view">
+    <div className="core-stage" aria-label="Núcleo NEXUS e agentes">
+      <div className="ambient ambient-one"/><div className="ambient ambient-two"/><div className="core-orbit orbit-one"/><div className="core-orbit orbit-two"/>
+      <svg className="agent-connections" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+        <g className="connection-lines"><line x1="50" y1="50" x2="50" y2="16"/><line x1="50" y1="50" x2="15" y2="33"/><line x1="50" y1="50" x2="85" y2="33"/><line x1="50" y1="50" x2="15" y2="74"/><line x1="50" y1="50" x2="85" y2="78"/><line x1="50" y1="50" x2="50" y2="93"/></g>
+        <ellipse className="orbit-track" cx="50" cy="50" rx="31" ry="27"/><g className="orbiting-particle"><circle cx="81" cy="50" r="1.15"/></g>
+      </svg>
+      <div className="core-halo"/><div className="core-sphere"><span>NEXUS</span></div>
+      {agents.map(({name,role,className,icon:Icon})=><div className={"agent-node "+className} key={name} title={role}><Icon size={16}/><span>{name}</span></div>)}
+    </div>
+    <div className="home-status"><span><span className={"status-dot "+(api===true?"online":api===false?"offline":"checking")}/> API {api===true?"ONLINE":api===false?"OFFLINE":"..."}</span><span className="status-divider"/><span><span className={"status-dot "+(ollama===true?"online":ollama===false?"offline":"checking")}/> OLLAMA {ollama===true?"ONLINE":ollama===false?"OFFLINE":"..."}</span><span className="status-divider"/>06 AGENTES</div>
+  </section>;
 }
 
 function Tasks() {
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    nexusApi.plans().then((data) => { if (active) { setPlans(data); setError(""); } })
-      .catch((err: Error) => { if (active) setError(err.message); })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, []);
-  const completed = plans.filter((p) => p.status === "completed").length;
-  const activePlans = plans.filter((p) => p.status === "active").length;
-  const drafts = plans.filter((p) => p.status === "draft").length;
-  const labels: Record<Plan["status"], string> = { draft: "Rascunho", active: "Em andamento", completed: "Concluído", paused: "Pausado", cancelled: "Cancelado" };
-  return (
-    <section className="workspace-view">
-      <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">{plans.length.toString().padStart(2, "0")} PLANOS</span></div>
-      <div className="page-title-row"><div><h1>Tarefas</h1><p>Planos e progresso carregados diretamente do backend.</p></div><span className="api-live-label"><span className="live-dot" /> API CONECTADA</span></div>
-      <div className="task-summary"><div><span className="summary-number">{completed.toString().padStart(2, "0")}</span><span>Concluídos</span></div><div><span className="summary-number">{activePlans.toString().padStart(2, "0")}</span><span>Em andamento</span></div><div><span className="summary-number">{drafts.toString().padStart(2, "0")}</span><span>Rascunhos</span></div></div>
-      <div className="section-label">PLANOS DO NEXUS <span className="line" /></div>
-      {loading ? <p className="api-message">Carregando planos...</p> : error ? <p className="api-error">{error}</p> : plans.length === 0 ? <p className="api-message">Ainda não existem planos. Eles aparecerão aqui quando forem criados pelo Planner.</p> : (
-        <div className="task-list">{plans.map((plan, i) => <article className="task-card" key={plan.id}><div className="task-index">{String(i + 1).padStart(2, "0")}</div><div className="task-content"><div className="task-title-line"><h3>{plan.objective}</h3><span className={"task-status " + (plan.status === "completed" ? "done" : "")}>{labels[plan.status]}</span></div><p>{plan.summary}</p><div className="plan-progress"><span style={{ width: (plan.progress?.progress_percent ?? 0) + "%" }} /></div><small className="plan-progress-label">{plan.progress?.completed ?? 0} de {plan.progress?.total ?? 0} tarefas concluídas · {plan.progress?.progress_percent ?? 0}%</small></div></article>)}</div>
-      )}
-      <div className="approval-note"><Shield size={17} /><div><strong>Controle humano ativo</strong><p>Planos e ações continuam sujeitos às aprovações previstas no backend.</p></div></div>
-    </section>
-  );
+  const [plans,setPlans]=useState<Plan[]>([]);
+  const [tasks,setTasks]=useState<PlanTask[]>([]);
+  const [actions,setActions]=useState<ExecutionAction[]>([]);
+  const [objective,setObjective]=useState("");
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState("");
+  const [error,setError]=useState("");
+  const [drafts,setDrafts]=useState<Record<string,{tool:string;args:string}>>({});
+  const refresh=async()=>{const [p,t,a]=await Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]);setPlans(p);setTasks(t);setActions(a);};
+  useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
+  const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
+  const create=async(e:FormEvent)=>{e.preventDefault();if(objective.trim().length<3)return;await run("create",async()=>{await nexusApi.createPlan(objective.trim());setObjective("");});};
+  const proposal=async(e:FormEvent,task:PlanTask)=>{e.preventDefault();const d=drafts[task.id]??{tool:task.recommended_tool??"",args:'{"area":"vault","path":"."}'};try{await run("proposal",()=>nexusApi.proposeAction(task.id,d.tool||undefined,JSON.parse(d.args)));}catch(err){setError(err instanceof SyntaxError?"Argumentos JSON inválidos.":(err as Error).message);}};
+  return <section className="workspace-view">
+    <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">{plans.length} PLANOS</span></div>
+    <div className="page-title-row"><div><h1>Tarefas</h1><p>Planejamento e execução supervisionada.</p></div><button className="quiet-button" onClick={()=>run("refresh",refresh)}><RefreshCw size={14}/> Atualizar</button></div>
+    <div className="task-summary"><div><span className="summary-number">{plans.filter(p=>p.status==="completed").length}</span><span>Concluídos</span></div><div><span className="summary-number">{plans.filter(p=>p.status==="active").length}</span><span>Ativos</span></div><div><span className="summary-number">{actions.filter(a=>a.status==="pending_approval").length}</span><span>Aguardando aprovação</span></div></div>
+    {error&&<ErrorBox text={error}/>}
+    <div className="section-label">CRIAR PLANO <span className="line"/></div>
+    <form className="inline-create" onSubmit={create}><input value={objective} onChange={e=>setObjective(e.target.value)} minLength={3} maxLength={1000} placeholder="Descreva um objetivo para o Planner..."/><button className="primary-button" disabled={busy==="create"||objective.trim().length<3}><Plus size={14}/> Gerar plano</button></form>
+    <p className="muted-note">Planos novos começam como rascunho e exigem aprovação.</p>
+    <div className="section-label">PLANOS <span className="line"/></div>
+    {loading?<Loading/>:plans.length===0?<p className="api-message">Nenhum plano criado ainda.</p>:<div className="plan-list">{plans.map(plan=><article className="plan-card" key={plan.id}>
+      <div className="task-title-line"><h3>{plan.objective}</h3><span className="task-status">{labels[plan.status]??plan.status}</span></div><p>{plan.summary}</p>
+      <div className="plan-progress"><span style={{width:(plan.progress?.progress_percent??0)+"%"}}/></div><small className="plan-progress-label">{plan.progress?.completed??0}/{plan.progress?.total??0} tarefas · {plan.progress?.progress_percent??0}%</small>
+      {plan.status==="draft"&&<button className="primary-button compact" disabled={busy===plan.id} onClick={()=>run(plan.id,()=>nexusApi.approvePlan(plan.id))}><Check size={14}/> Aprovar plano</button>}
+    </article>)}</div>}
+    <div className="section-label">TAREFAS EXECUTÁVEIS <span className="line"/></div>
+    {tasks.length===0?<p className="api-message">Não há tarefas pendentes em planos ativos.</p>:<div className="task-list">{tasks.map(task=><article className="task-card task-card-column" key={task.id}>
+      <div className="task-content"><div className="task-title-line"><h3>{task.title}</h3><span className="task-status">{labels[task.status]??task.status}</span></div><p>{task.description}</p>
+        {task.recommended_tool&&<div className="recommendation"><code>{task.recommended_tool}</code><span>{task.tool_recommendation_reason}</span><small>Confiança: {task.tool_recommendation_score??"—"} · amostras: {task.tool_recommendation_samples??0}</small></div>}
+        <select className="task-status-select" value={task.status} disabled={busy===task.id} onChange={e=>run(task.id,()=>nexusApi.updateTask(task.id,e.target.value))}><option value="pending">Pendente</option><option value="in_progress">Em andamento</option><option value="completed">Concluída</option><option value="blocked">Bloqueada</option><option value="cancelled">Cancelada</option></select>
+        {task.status==="in_progress"&&<details className="proposal-details"><summary>Propor ação ao Executor</summary><form className="proposal-form" onSubmit={e=>proposal(e,task)}>
+          <select value={drafts[task.id]?.tool??task.recommended_tool??""} onChange={e=>setDrafts(old=>({...old,[task.id]:{tool:e.target.value,args:old[task.id]?.args??'{"area":"vault","path":"."}'}}))}><option value="">Ferramenta recomendada</option><option value="list_directory">list_directory</option><option value="read_file">read_file</option><option value="create_file">create_file</option></select>
+          <textarea rows={3} aria-label="Argumentos JSON" value={drafts[task.id]?.args??'{"area":"vault","path":"."}'} onChange={e=>setDrafts(old=>({...old,[task.id]:{tool:old[task.id]?.tool??task.recommended_tool??"",args:e.target.value}}))}/>
+          <button className="quiet-button" disabled={busy==="proposal"}><Shield size={14}/> Enviar para aprovação</button>
+        </form></details>}
+      </div></article>)}</div>}
+    <div className="section-label">AÇÕES DO EXECUTOR <span className="line"/></div>
+    {actions.length===0?<p className="api-message">Nenhuma ação registrada.</p>:<div className="action-list">{actions.map(action=><article className="action-card" key={action.id}>
+      <div className="task-title-line"><strong>{action.tool}</strong><span className="task-status">{labels[action.status]??action.status}</span></div><pre>{action.arguments}</pre>{action.error&&<ErrorBox text={action.error}/>}
+      {action.status==="pending_approval"&&<div className="action-buttons"><button className="primary-button compact" disabled={busy===action.id} onClick={()=>run(action.id,()=>nexusApi.approveAction(action.id))}><Check size={14}/> Aprovar e executar</button><button className="quiet-button" disabled={busy===action.id} onClick={()=>run(action.id,()=>nexusApi.rejectAction(action.id))}><X size={14}/> Rejeitar</button></div>}
+    </article>)}</div>}
+    <div className="approval-note"><Shield size={17}/><div><strong>Guardian / aprovação humana</strong><p>Sem shell arbitrário. O Executor só aceita ferramentas restritas e não sobrescreve arquivos.</p></div></div>
+  </section>;
 }
+
 function Knowledge() {
-  const [memories, setMemories] = useState<Memory[]>([]);
-  const [query, setQuery] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let active = true;
-    const timer = window.setTimeout(() => {
-      setLoading(true);
-      nexusApi.memories(query.trim()).then((data) => { if (active) { setMemories(data); setError(""); } })
-        .catch((err: Error) => { if (active) setError(err.message); })
-        .finally(() => { if (active) setLoading(false); });
-    }, query ? 250 : 0);
-    return () => { active = false; window.clearTimeout(timer); };
-  }, [query]);
-  return (
-    <section className="workspace-view knowledge-view">
-      <div className="page-topline"><span className="eyebrow">KNOWLEDGE / ESTRUTURA</span><span className="subtle-count">MAPA LOCAL</span></div>
-      <div className="page-title-row">
-        <div><h1>Conhecimento</h1><p>Veja como as partes do NEXUS se conectam.</p></div>
-        <button className="quiet-button"><GitBranch size={15} /> Explorar</button>
-      </div>
-      <div className="graph-panel">
-        <div className="graph-toolbar"><span><span className="live-dot" /> MAPA DE CONEXÕES</span><span>Visão geral <ChevronRight size={13} /></span></div>
-        <div className="knowledge-graph">
-          <svg className="graph-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
-            <line x1="50" y1="48" x2="23" y2="24" /><line x1="50" y1="48" x2="76" y2="20" />
-            <line x1="50" y1="48" x2="82" y2="66" /><line x1="50" y1="48" x2="22" y2="75" />
-            <line x1="50" y1="48" x2="48" y2="88" /><line x1="23" y1="24" x2="22" y2="75" />
-            <line x1="76" y1="20" x2="82" y2="66" />
-          </svg>
-          {knowledgeNodes.map((node) => (
-            <div key={node.id} className={`knowledge-node ${node.kind}`} style={{ left: `${node.x}%`, top: `${node.y}%` }}>
-              <span className="node-point" />{node.label}
-            </div>
-          ))}
-        </div>
-        <div className="graph-footer"><span><span className="legend-dot" /> Núcleo principal</span><span><span className="legend-dot muted" /> Componentes conectados</span><span>06 nós · 07 conexões</span></div>
-      </div>
-      <div className="section-label">FONTES DO SISTEMA <span className="line" /></div>
-      <div className="source-list">
-        <div><FileText size={17} /><span><strong>Obsidian Vault</strong><small>Memória narrativa em Markdown</small></span><span className="source-state">LOCAL</span></div>
-        <div><Database size={17} /><span><strong>SQLite</strong><small>Estado operacional e histórico</small></span><span className="source-state">LOCAL</span></div>
-        <div><Layers3 size={17} /><span><strong>Índice vetorial</strong><small>Busca semântica reconstruível</small></span><span className="source-state">LOCAL</span></div>
-      </div>
-      <div className="section-label memory-heading">MEMÓRIAS REGISTRADAS <span className="line" /></div>
-      <div className="memory-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar nas memórias..." aria-label="Buscar memórias" /></div>
-      {loading ? <p className="api-message">Carregando memórias...</p> : error ? <p className="api-error">{error}</p> : memories.length === 0 ? <p className="api-message">Nenhuma memória encontrada.</p> : (
-        <div className="memory-list">{memories.map((memory) => <article className="memory-card" key={memory.id}><div className="memory-meta"><span>{memory.type.toUpperCase()}</span><span>{new Date(memory.created_at).toLocaleDateString("pt-BR")}</span></div><p>{memory.content}</p>{memory.project && <small>Projeto: {memory.project}</small>}</article>)}</div>
-      )}
-    </section>
-  );
+  const [memories,setMemories]=useState<Memory[]>([]);
+  const [suggestions,setSuggestions]=useState<Suggestion[]>([]);
+  const [query,setQuery]=useState("");
+  const [content,setContent]=useState("");
+  const [type,setType]=useState("fact");
+  const [project,setProject]=useState("");
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState("");
+  const [error,setError]=useState("");
+  const refresh=async()=>{const [m,s]=await Promise.all([nexusApi.memories(query.trim()),nexusApi.suggestions()]);setMemories(m);setSuggestions(s);};
+  useEffect(()=>{let alive=true;const timer=window.setTimeout(()=>{Promise.all([nexusApi.memories(query.trim()),nexusApi.suggestions()]).then(([m,s])=>{if(alive){setMemories(m);setSuggestions(s);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});},query?250:0);return()=>{alive=false;window.clearTimeout(timer);};},[query]);
+  const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
+  const create=async(e:FormEvent)=>{e.preventDefault();if(!content.trim())return;await run("create",async()=>{await nexusApi.createMemory({type:type as Memory["type"],content:content.trim(),source:"user",project:project.trim()||null});setContent("");setProject("");});};
+  return <section className="workspace-view knowledge-view">
+    <div className="page-topline"><span className="eyebrow">KNOWLEDGE / MEMÓRIA</span><span className="subtle-count">SQLITE + ÍNDICE LOCAL</span></div>
+    <div className="page-title-row"><div><h1>Conhecimento</h1><p>Memórias persistidas, busca e revisão de relações.</p></div><button className="quiet-button" disabled={busy==="archivist"} onClick={()=>run("archivist",()=>nexusApi.runArchivist())}><Sparkles size={14}/> Executar Archivist</button></div>
+    {error&&<ErrorBox text={error}/>}
+    <div className="section-label">REGISTRAR MEMÓRIA <span className="line"/></div>
+    <form className="memory-create" onSubmit={create}>
+      <div className="form-row"><select value={type} onChange={e=>setType(e.target.value)}><option value="fact">Fato</option><option value="concept">Conceito</option><option value="decision">Decisão</option><option value="preference">Preferência</option><option value="task">Tarefa</option><option value="event">Evento</option><option value="experience">Experiência</option><option value="hypothesis">Hipótese</option><option value="source">Fonte</option></select><input value={project} onChange={e=>setProject(e.target.value)} placeholder="Projeto (opcional)"/></div>
+      <textarea rows={3} maxLength={12000} value={content} onChange={e=>setContent(e.target.value)} placeholder="Escreva uma informação para guardar..." required/><button className="primary-button" disabled={busy==="create"||!content.trim()}><Plus size={14}/> Salvar memória</button>
+    </form>
+    <div className="section-label">MEMÓRIAS REGISTRADAS <span className="line"/></div>
+    <div className="memory-search"><Search size={15}/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Buscar nas memórias..." aria-label="Buscar memórias"/></div>
+    {loading?<Loading/>:memories.length===0?<p className="api-message">Nenhuma memória encontrada.</p>:<div className="memory-list">{memories.map(memory=><article className="memory-card" key={memory.id}>
+      <div className="memory-meta"><span>{memory.type.toUpperCase()}</span><span>{new Date(memory.created_at).toLocaleString("pt-BR")}</span></div><p>{memory.content}</p>
+      <div className="memory-card-footer"><small>{memory.project?"Projeto: "+memory.project:"Sem projeto"} · origem: {memory.source}</small><button className="icon-danger" title="Desativar memória" onClick={()=>{if(window.confirm("Desativar esta memória?"))void run(memory.id,()=>nexusApi.deleteMemory(memory.id));}}><Trash2 size={14}/></button></div>
+    </article>)}</div>}
+    <div className="section-label">SUGESTÕES DE RELAÇÃO <span className="line"/></div>
+    {suggestions.length===0?<p className="api-message">Nenhuma sugestão pendente. Execute o Archivist para procurar relações candidatas.</p>:<div className="action-list">{suggestions.map(s=><article className="action-card" key={s.id}>
+      <div className="task-title-line"><strong>{s.kind}</strong><span className="task-status">Confiança {Math.round(s.confidence*100)}%</span></div><p>{s.reason}</p><small className="muted-note">{s.memory_a_id} ↔ {s.memory_b_id}</small>
+      <div className="action-buttons"><button className="primary-button compact" onClick={()=>run(s.id,()=>nexusApi.reviewSuggestion(s.id,"approve"))}><Check size={14}/> Aprovar</button><button className="quiet-button" onClick={()=>run(s.id,()=>nexusApi.reviewSuggestion(s.id,"reject"))}><X size={14}/> Rejeitar</button><button className="quiet-button" onClick={()=>run(s.id,()=>nexusApi.reviewSuggestion(s.id,"defer"))}><Pause size={14}/> Adiar</button></div>
+    </article>)}</div>}
+    <div className="approval-note"><Shield size={17}/><div><strong>Memória sob controle</strong><p>Desativar não apaga fisicamente o registro. Sugestões só viram relações após aprovação.</p></div></div>
+  </section>;
 }
+
 function Settings() {
-  const groups = [
-    { icon: Brain, title: "Sistema e modelos", detail: "Modelo local, provedor de IA e parâmetros de inferência." },
-    { icon: Database, title: "Memória e armazenamento", detail: "Obsidian Vault, banco SQLite e índice vetorial." },
-    { icon: Wifi, title: "Rede e privacidade", detail: "Modo offline, acesso à internet e domínios autorizados." },
-    { icon: Shield, title: "Agentes e permissões", detail: "Autonomia, ferramentas disponíveis e aprovações humanas." },
-  ];
-  return (
-    <section className="workspace-view settings-view">
-      <div className="page-topline"><span className="eyebrow">NEXUS / PREFERÊNCIAS</span><span className="subtle-count">CONFIGURAÇÃO LOCAL</span></div>
-      <div className="page-title-row">
-        <div><h1>Configurações</h1><p>Centralize o comportamento, a memória e a segurança do NEXUS.</p></div>
-      </div>
-      <div className="settings-list">
-        {groups.map(({ icon: Icon, title, detail }) => (
-          <article className="settings-card" key={title}>
-            <span className="settings-icon"><Icon size={18} /></span>
-            <span className="settings-copy"><strong>{title}</strong><small>{detail}</small></span>
-            <span className="settings-status">SEÇÃO PREPARADA</span>
-          </article>
-        ))}
-      </div>
-      <p className="settings-footnote">As opções serão ativadas conforme cada módulo de configuração for integrado ao backend.</p>
-    </section>
-  );
+  const [runtime,setRuntime]=useState<RuntimeStatus|null>(null);
+  const [tools,setTools]=useState<{name:string;description:string}[]>([]);
+  const [error,setError]=useState("");
+  const [loading,setLoading]=useState(true);
+  const refresh=()=>Promise.all([nexusApi.runtimeStatus(),nexusApi.tools()]).then(([r,t])=>{setRuntime(r);setTools(t.tools);setError("");}).catch((e:Error)=>setError(e.message)).finally(()=>setLoading(false));
+  useEffect(()=>{void refresh();},[]);
+  return <section className="workspace-view">
+    <div className="page-topline"><span className="eyebrow">NEXUS / SISTEMA</span><span className="subtle-count">DIAGNÓSTICO LOCAL</span></div>
+    <div className="page-title-row"><div><h1>Configurações</h1><p>Estado dos serviços e limites de segurança ativos.</p></div><button className="quiet-button" onClick={()=>{setLoading(true);void refresh();}}><RefreshCw size={14}/> Atualizar</button></div>
+    {error&&<ErrorBox text={error}/>}
+    {loading?<Loading/>:runtime&&<><div className="settings-list">
+      <article className="settings-card"><span className="settings-icon"><Activity size={18}/></span><span className="settings-copy"><strong>API FastAPI</strong><small>Servidor local: {runtime.api}</small></span><span className="settings-status">ONLINE</span></article>
+      <article className="settings-card"><span className="settings-icon"><Brain size={18}/></span><span className="settings-copy"><strong>Ollama</strong><small>{runtime.ollama.online?"Modelos: "+(runtime.ollama.models.join(", ")||"nenhum detectado"):"Serviço local indisponível"}</small></span><span className="settings-status">{runtime.ollama.online?"ONLINE":"OFFLINE"}</span></article>
+      <article className="settings-card"><span className="settings-icon"><Database size={18}/></span><span className="settings-copy"><strong>Modelo configurado</strong><small>{runtime.configured_model}</small></span><span className="settings-status">{runtime.ollama.models.includes(runtime.configured_model)?"INSTALADO":"VERIFICAR"}</span></article>
+      <article className="settings-card"><span className="settings-icon"><WifiOff size={18}/></span><span className="settings-copy"><strong>Privacidade</strong><small>Chat e inferência usam serviços em localhost.</small></span><span className="settings-status">OFFLINE FIRST</span></article>
+      <article className="settings-card"><span className="settings-icon"><Shield size={18}/></span><span className="settings-copy"><strong>Executor</strong><small>Áreas: {runtime.executor.allowed_areas.join(", ")} · shell: {runtime.executor.shell_access?"habilitado":"bloqueado"}</small></span><span className="settings-status">RESTRITO</span></article>
+    </div><div className="section-label">FERRAMENTAS DISPONÍVEIS <span className="line"/></div><div className="source-list">{tools.map(tool=><div key={tool.name}><Terminal size={16}/><span><strong>{tool.name}</strong><small>{tool.description}</small></span><span className="source-state">RESTRITA</span></div>)}</div>
+    <p className="settings-footnote">Esta tela consulta o estado real. Alterações de modelo e permissões ainda não são editáveis pela interface.</p></>}
+  </section>;
 }
 
 function App() {
-  const [section, setSection] = useState<Section>("home");
-  const [message, setMessage] = useState("");
-  const [serverOnline, setServerOnline] = useState<boolean | null>(null);
-  const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
-  useEffect(() => {
-    const apiUrl = import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000";
-    let active = true;
-    const checkServer = async () => {
-      try {
-        const response = await fetch(apiUrl + "/health", { signal: AbortSignal.timeout(2500) });
-        if (active) setServerOnline(response.ok);
-      } catch { if (active) setServerOnline(false); }
-    };
-    const updateNetwork = () => setNetworkOnline(navigator.onLine);
-    window.addEventListener("online", updateNetwork);
-    window.addEventListener("offline", updateNetwork);
-    void checkServer();
-    const interval = window.setInterval(checkServer, 10000);
-    return () => { active = false; window.clearInterval(interval); window.removeEventListener("online", updateNetwork); window.removeEventListener("offline", updateNetwork); };
-  }, []);
-  return (
-    <main className="app-shell">
-      <div className="main-column">
-        <header className="topbar">
-          <button type="button" className={`settings-trigger ${section === "settings" ? "selected" : ""}`} onClick={() => setSection("settings")} aria-label="Configurações" data-tooltip="Configurações" title="Configurações"><Settings2 size={19} strokeWidth={1.8} /></button>
-          <nav className="main-nav" aria-label="Navegação principal">
-            <button type="button" className={section === "tasks" ? "selected" : ""} onClick={() => setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas" title="Tarefas"><ListTodo size={19} strokeWidth={1.8} /></button>
-            <button type="button" className={section === "home" ? "selected" : ""} onClick={() => setSection("home")} aria-label="Início" data-tooltip="Início" title="Início"><House size={19} strokeWidth={1.8} /></button>
-            <button type="button" className={section === "knowledge" ? "selected" : ""} onClick={() => setSection("knowledge")} aria-label="Knowledge" data-tooltip="Knowledge" title="Knowledge"><BookOpen size={19} strokeWidth={1.8} /></button>
-          </nav>
-          <div className="topbar-right">
-            <span className="connection" title="Estado do servidor local"><span className={"status-dot " + (serverOnline === true ? "online" : serverOnline === false ? "offline" : "checking")} />SERVIDOR {serverOnline === true ? "ONLINE" : serverOnline === false ? "OFFLINE" : "VERIFICANDO"}</span>
-            <span className="network-status" title={networkOnline ? "Conexão de rede disponível" : "Sem conexão de rede"}>{networkOnline ? <Wifi size={17} /> : <WifiOff size={17} />}<span>{networkOnline ? "CONECTADO" : "SEM REDE"}</span></span>
-          </div>
-        </header>
-        <div className="content-area">{section === "home" ? <Home /> : section === "tasks" ? <Tasks /> : section === "knowledge" ? <Knowledge /> : <Settings />}</div>
-        <div className="chat-dock">
-          <div className="chat-context"><Sparkles size={14} /><span>CONVERSAR COM O NEXUS</span><span className="context-hint">INTERFACE EM PREPARAÇÃO</span></div>
-          <form className="chat-input-wrap" onSubmit={(event) => { event.preventDefault(); setMessage(""); }}>
-            <input value={message} onChange={(event) => setMessage(event.target.value)} placeholder="Escreva uma mensagem..." aria-label="Mensagem para o NEXUS" />
-            <button type="button" className="attach-button" title="Adicionar contexto"><Plus size={17} /></button>
-            <button type="submit" className="send-button" aria-label="Enviar mensagem" disabled={!message.trim()}><ArrowUp size={17} /></button>
-          </form>
-          <p className="chat-footnote">O NEXUS ainda não está conectado a esta caixa de conversa.</p>
-        </div>
-      </div>
-    </main>
-  );
+  const [section,setSection]=useState<Section>("home");
+  const [serverOnline,setServerOnline]=useState<boolean|null>(null);
+  const [networkOnline,setNetworkOnline]=useState(()=>navigator.onLine);
+  const [ollamaOnline,setOllamaOnline]=useState<boolean|null>(null);
+  const [message,setMessage]=useState("");
+  const [messages,setMessages]=useState<ChatMessage[]>([]);
+  const [sending,setSending]=useState(false);
+  const [chatError,setChatError]=useState("");
+  useEffect(()=>{let alive=true;const check=async()=>{try{await nexusApi.health();if(alive)setServerOnline(true);const s=await nexusApi.runtimeStatus();if(alive)setOllamaOnline(s.ollama.online);}catch{if(alive){setServerOnline(false);setOllamaOnline(false);}}};const online=()=>setNetworkOnline(navigator.onLine);window.addEventListener("online",online);window.addEventListener("offline",online);void check();const timer=window.setInterval(check,15000);return()=>{alive=false;window.clearInterval(timer);window.removeEventListener("online",online);window.removeEventListener("offline",online);};},[]);
+  const send=async(e:FormEvent)=>{e.preventDefault();const text=message.trim();if(!text||sending)return;const next=[...messages,{role:"user" as const,content:text}];setMessages(next);setMessage("");setSending(true);setChatError("");try{const answer=await nexusApi.chat(next);setMessages([...next,answer]);}catch(err){setChatError((err as Error).message);}finally{setSending(false);}};
+  return <main className="app-shell"><div className="main-column">
+    <header className="topbar">
+      <button type="button" className={"settings-trigger "+(section==="settings"?"selected":"")} onClick={()=>setSection("settings")} aria-label="Configurações" data-tooltip="Configurações"><Settings2 size={19}/></button>
+      <nav className="main-nav" aria-label="Navegação principal">
+        <button type="button" className={section==="tasks"?"selected":""} onClick={()=>setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas"><ListTodo size={19}/></button>
+        <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>
+        <button type="button" className={section==="knowledge"?"selected":""} onClick={()=>setSection("knowledge")} aria-label="Conhecimento" data-tooltip="Conhecimento"><BookOpen size={19}/></button>
+      </nav>
+      <div className="topbar-right"><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
+    </header>
+    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:<Settings/>}</div>
+    <div className="chat-dock">
+      {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
+      {chatError&&<p className="chat-error">{chatError}</p>}
+      <div className="chat-context"><Sparkles size={14}/><span>CONVERSAR COM O NEXUS</span><span className="context-hint">OLLAMA LOCAL · SEM FERRAMENTAS</span></div>
+      <form className="chat-input-wrap" onSubmit={send}><input value={message} onChange={e=>setMessage(e.target.value)} placeholder="Escreva uma mensagem..." aria-label="Mensagem para o NEXUS" disabled={sending}/><button type="submit" className="send-button" aria-label="Enviar mensagem" disabled={!message.trim()||sending}>{sending?<LoaderCircle size={16} className="spin-icon"/>:<ArrowUp size={17}/>}</button></form>
+      <p className="chat-footnote">O chat usa o modelo local e não executa ferramentas nem altera arquivos.</p>
+    </div>
+  </div></main>;
 }
 export default App;
