@@ -456,7 +456,11 @@ def list_executable_tasks():
                 tasks.title,
                 tasks.description,
                 tasks.priority,
-                tasks.status
+                tasks.status,
+                tasks.recommended_tool,
+                tasks.tool_recommendation_reason,
+                tasks.tool_recommendation_score,
+                tasks.tool_recommendation_samples
             FROM tasks
             JOIN plans ON plans.id = tasks.plan_id
             WHERE plans.status = 'active'
