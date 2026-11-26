@@ -41,12 +41,12 @@ function Home() {
         <div className="core-orbit orbit-two" />
         <svg className="agent-connections" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
           <g className="connection-lines">
-            <line x1="50" y1="50" x2="50" y2="13" />
-            <line x1="50" y1="50" x2="15" y2="31" />
-            <line x1="50" y1="50" x2="85" y2="31" />
-            <line x1="50" y1="50" x2="15" y2="78" />
-            <line x1="50" y1="50" x2="85" y2="82" />
-            <line x1="50" y1="50" x2="50" y2="96" />
+            <line x1="50" y1="50" x2="50" y2="16" />
+            <line x1="50" y1="50" x2="15" y2="33" />
+            <line x1="50" y1="50" x2="85" y2="33" />
+            <line x1="50" y1="50" x2="15" y2="74" />
+            <line x1="50" y1="50" x2="85" y2="78" />
+            <line x1="50" y1="50" x2="50" y2="93" />
           </g>
           <ellipse className="orbit-track" cx="50" cy="50" rx="31" ry="27" />
           <g className="orbiting-particle"><circle cx="81" cy="50" r="1.15" /></g>
