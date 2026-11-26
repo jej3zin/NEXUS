@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { nexusApi, type Memory, type Plan } from "./api";
 import {
   Activity, ArrowUp, Brain, ChevronRight, Code2, Database, FileText,
   FolderKanban, GitBranch, Layers3, Plus, Search, Shield, Sparkles,
@@ -74,38 +75,48 @@ function Home() {
 }
 
 function Tasks() {
+  const [plans, setPlans] = useState<Plan[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    nexusApi.plans().then((data) => { if (active) { setPlans(data); setError(""); } })
+      .catch((err: Error) => { if (active) setError(err.message); })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  const completed = plans.filter((p) => p.status === "completed").length;
+  const activePlans = plans.filter((p) => p.status === "active").length;
+  const drafts = plans.filter((p) => p.status === "draft").length;
+  const labels: Record<Plan["status"], string> = { draft: "Rascunho", active: "Em andamento", completed: "Concluído", paused: "Pausado", cancelled: "Cancelado" };
   return (
     <section className="workspace-view">
-      <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">03 ITENS</span></div>
-      <div className="page-title-row">
-        <div><h1>Tarefas</h1><p>Acompanhe planos, recomendações e ações do sistema.</p></div>
-        <button className="quiet-button"><Plus size={15} /> Nova tarefa</button>
-      </div>
-      <div className="task-summary">
-        <div><span className="summary-number">01</span><span>Concluídas</span></div>
-        <div><span className="summary-number">01</span><span>Próximas</span></div>
-        <div><span className="summary-number">01</span><span>Planejadas</span></div>
-      </div>
-      <div className="section-label">PLANO DE TRABALHO <span className="line" /></div>
-      <div className="task-list">
-        {tasks.map((task, i) => (
-          <article className="task-card" key={task.title}>
-            <div className="task-index">0{i + 1}</div>
-            <div className="task-content">
-              <div className="task-title-line"><h3>{task.title}</h3><span className={`task-status ${task.status === "Concluída" ? "done" : ""}`}>{task.status}</span></div>
-              <p>{task.detail}</p>
-              <span className="task-tag">{task.tag}</span>
-            </div>
-            <ChevronRight size={17} className="task-arrow" />
-          </article>
-        ))}
-      </div>
-      <div className="approval-note"><Shield size={17} /><div><strong>Controle humano ativo</strong><p>Nenhuma ação será executada sem sua aprovação explícita.</p></div></div>
+      <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">{plans.length.toString().padStart(2, "0")} PLANOS</span></div>
+      <div className="page-title-row"><div><h1>Tarefas</h1><p>Planos e progresso carregados diretamente do backend.</p></div><span className="api-live-label"><span className="live-dot" /> API CONECTADA</span></div>
+      <div className="task-summary"><div><span className="summary-number">{completed.toString().padStart(2, "0")}</span><span>Concluídos</span></div><div><span className="summary-number">{activePlans.toString().padStart(2, "0")}</span><span>Em andamento</span></div><div><span className="summary-number">{drafts.toString().padStart(2, "0")}</span><span>Rascunhos</span></div></div>
+      <div className="section-label">PLANOS DO NEXUS <span className="line" /></div>
+      {loading ? <p className="api-message">Carregando planos...</p> : error ? <p className="api-error">{error}</p> : plans.length === 0 ? <p className="api-message">Ainda não existem planos. Eles aparecerão aqui quando forem criados pelo Planner.</p> : (
+        <div className="task-list">{plans.map((plan, i) => <article className="task-card" key={plan.id}><div className="task-index">{String(i + 1).padStart(2, "0")}</div><div className="task-content"><div className="task-title-line"><h3>{plan.objective}</h3><span className={"task-status " + (plan.status === "completed" ? "done" : "")}>{labels[plan.status]}</span></div><p>{plan.summary}</p><div className="plan-progress"><span style={{ width: (plan.progress?.progress_percent ?? 0) + "%" }} /></div><small className="plan-progress-label">{plan.progress?.completed ?? 0} de {plan.progress?.total ?? 0} tarefas concluídas · {plan.progress?.progress_percent ?? 0}%</small></div></article>)}</div>
+      )}
+      <div className="approval-note"><Shield size={17} /><div><strong>Controle humano ativo</strong><p>Planos e ações continuam sujeitos às aprovações previstas no backend.</p></div></div>
     </section>
   );
 }
-
 function Knowledge() {
+  const [memories, setMemories] = useState<Memory[]>([]);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      nexusApi.memories(query.trim()).then((data) => { if (active) { setMemories(data); setError(""); } })
+        .catch((err: Error) => { if (active) setError(err.message); })
+        .finally(() => { if (active) setLoading(false); });
+    }, query ? 250 : 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [query]);
   return (
     <section className="workspace-view knowledge-view">
       <div className="page-topline"><span className="eyebrow">KNOWLEDGE / ESTRUTURA</span><span className="subtle-count">MAPA LOCAL</span></div>
@@ -136,10 +147,14 @@ function Knowledge() {
         <div><Database size={17} /><span><strong>SQLite</strong><small>Estado operacional e histórico</small></span><span className="source-state">LOCAL</span></div>
         <div><Layers3 size={17} /><span><strong>Índice vetorial</strong><small>Busca semântica reconstruível</small></span><span className="source-state">LOCAL</span></div>
       </div>
+      <div className="section-label memory-heading">MEMÓRIAS REGISTRADAS <span className="line" /></div>
+      <div className="memory-search"><Search size={15} /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Buscar nas memórias..." aria-label="Buscar memórias" /></div>
+      {loading ? <p className="api-message">Carregando memórias...</p> : error ? <p className="api-error">{error}</p> : memories.length === 0 ? <p className="api-message">Nenhuma memória encontrada.</p> : (
+        <div className="memory-list">{memories.map((memory) => <article className="memory-card" key={memory.id}><div className="memory-meta"><span>{memory.type.toUpperCase()}</span><span>{new Date(memory.created_at).toLocaleDateString("pt-BR")}</span></div><p>{memory.content}</p>{memory.project && <small>Projeto: {memory.project}</small>}</article>)}</div>
+      )}
     </section>
   );
 }
-
 function Settings() {
   const groups = [
     { icon: Brain, title: "Sistema e modelos", detail: "Modelo local, provedor de IA e parâmetros de inferência." },
