@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, FileText, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause } from "lucide-react";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause } from "lucide-react";
 import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning } from "./api";
 
 type Section = "home" | "tasks" | "knowledge" | "settings";
@@ -159,7 +159,7 @@ function App() {
   const [sending,setSending]=useState(false);
   const [chatError,setChatError]=useState("");
   useEffect(()=>{let alive=true;const check=async()=>{try{await nexusApi.health();if(alive)setServerOnline(true);const s=await nexusApi.runtimeStatus();if(alive)setOllamaOnline(s.ollama.online);}catch{if(alive){setServerOnline(false);setOllamaOnline(false);}}};const online=()=>setNetworkOnline(navigator.onLine);window.addEventListener("online",online);window.addEventListener("offline",online);void check();const timer=window.setInterval(check,15000);return()=>{alive=false;window.clearInterval(timer);window.removeEventListener("online",online);window.removeEventListener("offline",online);};},[]);
-  const send=async(e:FormEvent)=>{e.preventDefault();const text=message.trim();if(!text||sending)return;const next=[...messages,{role:"user" as const,content:text}];setMessages(next);setMessage("");setSending(true);setChatError("");try{const answer=await nexusApi.chat(next);setMessages([...next,answer]);}catch(err){setChatError((err as Error).message);}finally{setSending(false);}};
+  const send=async(e:FormEvent)=>{e.preventDefault();const text=message.trim();if(!text||sending)return;const next=[...messages,{role:"user" as const,content:text}].slice(-20);setMessages(next);setMessage("");setSending(true);setChatError("");try{const answer=await nexusApi.chat(next);setMessages([...next,answer]);}catch(err){setChatError((err as Error).message);}finally{setSending(false);}};
   return <main className="app-shell"><div className="main-column">
     <header className="topbar">
       <button type="button" className={"settings-trigger "+(section==="settings"?"selected":"")} onClick={()=>setSection("settings")} aria-label="Configurações" data-tooltip="Configurações"><Settings2 size={19}/></button>
@@ -175,7 +175,7 @@ function App() {
       {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
       {chatError&&<p className="chat-error">{chatError}</p>}
       <div className="chat-context"><Sparkles size={14}/><span>CONVERSAR COM O NEXUS</span><span className="context-hint">OLLAMA LOCAL · SEM FERRAMENTAS</span></div>
-      <form className="chat-input-wrap" onSubmit={send}><input value={message} onChange={e=>setMessage(e.target.value)} placeholder="Escreva uma mensagem..." aria-label="Mensagem para o NEXUS" disabled={sending}/><button type="submit" className="send-button" aria-label="Enviar mensagem" disabled={!message.trim()||sending}>{sending?<LoaderCircle size={16} className="spin-icon"/>:<ArrowUp size={17}/>}</button></form>
+      <form className="chat-input-wrap" onSubmit={send}><input value={message} onChange={e=>setMessage(e.target.value)} placeholder="Escreva uma mensagem..." aria-label="Mensagem para o NEXUS" maxLength={8000} disabled={sending}/><button type="submit" className="send-button" aria-label="Enviar mensagem" disabled={!message.trim()||sending}>{sending?<LoaderCircle size={16} className="spin-icon"/>:<ArrowUp size={17}/>}</button></form>
       <p className="chat-footnote">O chat usa o modelo local e não executa ferramentas nem altera arquivos.</p>
     </div>
   </div></main>;
