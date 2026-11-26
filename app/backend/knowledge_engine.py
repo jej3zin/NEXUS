@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "data" / "database" / "nexus.db"
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
 def connect():
