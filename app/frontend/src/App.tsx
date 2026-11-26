@@ -39,6 +39,18 @@ function Home() {
         <div className="ambient ambient-two" />
         <div className="core-orbit orbit-one" />
         <div className="core-orbit orbit-two" />
+        <svg className="agent-connections" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          <g className="connection-lines">
+            <line x1="50" y1="50" x2="50" y2="13" />
+            <line x1="50" y1="50" x2="15" y2="31" />
+            <line x1="50" y1="50" x2="85" y2="31" />
+            <line x1="50" y1="50" x2="15" y2="78" />
+            <line x1="50" y1="50" x2="85" y2="82" />
+            <line x1="50" y1="50" x2="50" y2="96" />
+          </g>
+          <ellipse className="orbit-track" cx="50" cy="50" rx="31" ry="27" />
+          <g className="orbiting-particle"><circle cx="81" cy="50" r="1.15" /></g>
+        </svg>
         <div className="core-halo" />
         <div className="core-sphere"><span>NEXUS</span></div>
         {agents.map((agent, index) => {
