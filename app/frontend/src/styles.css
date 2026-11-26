@@ -7,7 +7,7 @@
   -webkit-font-smoothing: antialiased;
   --purple: #9865ff;
   --purple-bright: #b18cff;
-  --muted: #777681;
+  --muted: #777681;\n  --accent: var(--purple);\n  --text-primary: #eeeef2;\n  --text-secondary: #aaa9b3;\n  --text-tertiary: var(--muted);\n  --border-color: var(--line);\n  --panel-bg: #101014;
   --line: rgba(255,255,255,.075);
 }
 * { box-sizing: border-box; }
