@@ -18,7 +18,7 @@ const json = (body: unknown): RequestInit => ({ method: "POST", body: JSON.strin
 export type Memory = { id: string; type: string; content: string; source: string; project: string | null; status: string; created_at: string; excerpt?: string };
 export type MemoryInput = Pick<Memory, "type" | "content" | "source" | "project">;
 export type PlanTask = { id: string; plan_id: string; title: string; description: string; priority: string; status: string; notes?: string | null; recommended_tool?: string | null; tool_recommendation_reason?: string | null; tool_recommendation_score?: number | null; tool_recommendation_samples?: number };
-export type Plan = { id: string; objective: string; summary: string; status: "draft" | "active" | "completed" | "paused" | "cancelled"; progress?: { total: number; completed: number; blocked: number; in_progress: number; pending: number; progress_percent: number }; tasks?: PlanTask[] };
+export type Plan = { id: string; objective: string; summary: string; created_at?: string; updated_at?: string; status: "draft" | "active" | "completed" | "paused" | "cancelled"; progress?: { total: number; completed: number; blocked: number; in_progress: number; pending: number; progress_percent: number }; tasks?: PlanTask[] };
 export type ExecutionAction = { id: string; task_id: string; tool: string; arguments: string; status: string; result?: string | null; error?: string | null; created_at: string; updated_at: string; duration_seconds?: number | null };
 export type Suggestion = { id: string; memory_a_id: string; memory_b_id: string; kind: string; confidence: number; reason: string; status: string; created_at: string };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
