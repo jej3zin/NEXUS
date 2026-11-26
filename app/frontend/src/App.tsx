@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause } from "lucide-react";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch } from "lucide-react";
 import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning } from "./api";
 
-type Section = "home" | "tasks" | "knowledge" | "settings";
+type Section = "home" | "tasks" | "knowledge" | "timeline" | "settings";
 const agents = [
   { name:"Core", role:"Orquestração", className:"agent-core", icon:Brain },
   { name:"Archivist", role:"Memória", className:"agent-archivist", icon:Database },
@@ -141,6 +141,53 @@ function Knowledge() {
   </section>;
 }
 
+
+type TimelineEvent = { id:string; date:string; title:string; description:string; category:string; source:string };
+function Timeline() {
+  const [events,setEvents]=useState<TimelineEvent[]>([]);
+  const [loading,setLoading]=useState(true);
+  const [error,setError]=useState("");
+  const [filter,setFilter]=useState("all");
+  const refresh=async()=>{
+    setLoading(true);setError("");
+    try {
+      const [memories,actions,plans]=await Promise.all([nexusApi.memories(),nexusApi.actions(),nexusApi.plans()]);
+      const history:TimelineEvent[]=[
+        {id:"birth",date:"2026-11-26T09:33:07-03:00",title:"Nascimento do repositório NEXUS",description:"O repositório principal foi criado. Começa a consolidação do projeto em uma base versionada.",category:"milestone",source:"GitHub"},
+        {id:"foundation",date:"2026-11-26T09:44:09-03:00",title:"Primeira versão registrada",description:"Commit inicial (init) na branch master.",category:"development",source:"Git"},
+        {id:"architecture",date:"2026-11-26",title:"Arquitetura modular definida",description:"Desktop com Tauri, React e TypeScript; backend Python/FastAPI; Ollama local; SQLite, Obsidian e índice vetorial.",category:"architecture",source:"Histórico do projeto"},
+        {id:"agents",date:"2026-11-26",title:"Sistema multiagente estruturado",description:"Core, Archivist, Researcher, Planner, Developer, Analyst, Executor e Guardian com responsabilidades separadas.",category:"agents",source:"Histórico do projeto"},
+        {id:"planner",date:"2026-11-26",title:"Planner implementado e validado",description:"Geração de planos, etapas, aprovação humana e recomendações adaptativas de ferramentas. Testes do Planner aprovados.",category:"agents",source:"Testes registrados"},
+        {id:"executor",date:"2026-11-26",title:"Planner integrado ao Executor",description:"Recomendações de ferramentas chegam às tarefas; propostas continuam sujeitas à aprovação humana. Testes de integração aprovados.",category:"security",source:"Git + testes registrados"},
+        {id:"knowledge",date:"2026-11-26",title:"Knowledge Engine integrado",description:"Memórias persistentes, busca textual/semântica/híbrida, indexação e relações revisáveis pelo usuário.",category:"feature",source:"Histórico do projeto"},
+        {id:"interface",date:"2026-11-26",title:"Interface desktop conectada ao backend",description:"Painéis Início, Tarefas, Conhecimento e Configurações; chat local e diagnóstico dos serviços.",category:"feature",source:"Histórico do projeto"},
+        {id:"ci",date:"2026-11-26",title:"Validação automatizada no GitHub Actions",description:"Build do frontend, compilação/importação do backend e 10 testes automatizados aprovados.",category:"quality",source:"GitHub Actions"}
+      ];
+      const dynamic:TimelineEvent[]=[
+        ...memories.map(m=>({id:"memory-"+m.id,date:m.created_at,title:"Conhecimento registrado",description:m.content,category:"memory",source:m.project||"Knowledge"})),
+        ...actions.map(a=>({id:"action-"+a.id,date:a.created_at,title:"Ação do Executor: "+a.tool,description:"Status: "+a.status+(a.error?" · "+a.error:""),category:"execution",source:"Executor"})),
+        ...plans.flatMap(p=>{const date=(p as Plan & {created_at?:string}).created_at;return date?[{id:"plan-"+p.id,date,title:"Plano criado: "+p.objective,description:p.summary,category:"planning",source:"Planner"}]:[];})
+      ];
+      const unique=new Map<string,TimelineEvent>();
+      [...history,...dynamic].forEach(item=>unique.set(item.id,item));
+      setEvents([...unique.values()].sort((a,b)=>new Date(b.date).getTime()-new Date(a.date).getTime()));
+    } catch(e) {setError((e as Error).message);}
+    finally {setLoading(false);}
+  };
+  useEffect(()=>{void refresh();},[]);
+  const visible=events.filter(e=>filter==="all"||e.category===filter);
+  const categories=[["all","Tudo"],["milestone","Marcos"],["architecture","Arquitetura"],["agents","Agentes"],["feature","Funcionalidades"],["memory","Memórias"],["execution","Execução"],["security","Segurança"],["quality","Qualidade"]];
+  return <section className="workspace-view timeline-view">
+    <div className="page-topline"><span className="eyebrow">NEXUS / HISTÓRICO</span><span className="subtle-count">{events.length} REGISTROS</span></div>
+    <div className="page-title-row"><div><h1>Timeline</h1><p>A evolução do NEXUS, do nascimento às próximas descobertas.</p></div><button className="quiet-button" onClick={()=>void refresh()}><RefreshCw size={14}/> Atualizar</button></div>
+    <div className="timeline-intro"><Clock3 size={18}/><div><strong>Uma história em construção</strong><p>Marcos conhecidos já estão registrados. Novas memórias, planos datados e ações do Executor aparecem aqui automaticamente quando são salvos no sistema.</p></div></div>
+    <div className="timeline-filters">{categories.map(([value,label])=><button key={value} className={filter===value?"active":""} onClick={()=>setFilter(value)}>{label}</button>)}</div>
+    {error&&<ErrorBox text={error}/>}
+    {loading?<Loading/>:visible.length===0?<p className="api-message">Nenhum registro nesta categoria.</p>:<div className="timeline-list">{visible.map(event=><article className="timeline-event" key={event.id}><span className="timeline-node"><GitBranch size={13}/></span><div className="timeline-event-content"><div className="timeline-meta"><span>{event.category.toUpperCase()}</span><time>{Number.isNaN(new Date(event.date).getTime())?event.date:new Date(event.date).toLocaleString("pt-BR",{dateStyle:"medium",timeStyle:event.date.length>10?"short":undefined})}</time></div><h3>{event.title}</h3><p>{event.description}</p><small>Origem: {event.source}</small></div></article>)}</div>}
+    <p className="timeline-footnote">A timeline não inventa datas para dados sem timestamp. Eventos futuros serão incluídos conforme os módulos registrarem novas atividades.</p>
+  </section>;
+}
+
 function Settings() {
   const [runtime,setRuntime]=useState<RuntimeStatus|null>(null);
   const [tools,setTools]=useState<{name:string;description:string}[]>([]);
@@ -181,10 +228,11 @@ function App() {
         <button type="button" className={section==="tasks"?"selected":""} onClick={()=>setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas"><ListTodo size={19}/></button>
         <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>
         <button type="button" className={section==="knowledge"?"selected":""} onClick={()=>setSection("knowledge")} aria-label="Conhecimento" data-tooltip="Conhecimento"><BookOpen size={19}/></button>
+        <button type="button" className={section==="timeline"?"selected":""} onClick={()=>setSection("timeline")} aria-label="Timeline" data-tooltip="Timeline"><Clock3 size={19}/></button>
       </nav>
       <div className="topbar-right"><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
     </header>
-    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:<Settings/>}</div>
+    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:<Settings/>}</div>
     <div className="chat-dock">
       {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
       {chatError&&<p className="chat-error">{chatError}</p>}
