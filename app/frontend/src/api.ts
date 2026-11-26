@@ -22,12 +22,21 @@ export type Plan = { id: string; objective: string; summary: string; status: "dr
 export type ExecutionAction = { id: string; task_id: string; tool: string; arguments: string; status: string; result?: string | null; error?: string | null; created_at: string; updated_at: string; duration_seconds?: number | null };
 export type Suggestion = { id: string; memory_a_id: string; memory_b_id: string; kind: string; confidence: number; reason: string; status: string; created_at: string };
 export type ChatMessage = { role: "user" | "assistant"; content: string };
+export type MemoryRelation = { id:string; relation_type:string; description:string|null; direction:string; related_memory_id:string; related_memory_type:string; related_memory_content:string };
+export type PlanDetail = { plan:Plan; tasks:PlanTask[]; progress:Plan["progress"] };
+export type PlannerLearning = { totals:Record<string,number>; common_blockers:unknown[]; average_completion_times:unknown[]; execution_statistics:unknown[]; recent_execution_failures:unknown[] };
 export type RuntimeStatus = { api: string; ollama: { online: boolean; models: string[] }; configured_model: string; offline_mode: boolean; executor: { shell_access: boolean; allowed_areas: string[] } };
 
 export const nexusApi = {
   health: () => request<{ status: string }>("/health"),
   runtimeStatus: () => request<RuntimeStatus>("/system/status"),
   memories: (query = "") => request<Memory[]>(query ? `/memories/search?q=${encodeURIComponent(query)}&limit=30` : "/memories?limit=50"),
+  semanticSearch: (query: string) => request<unknown>(`/memories/semantic-search?q=${encodeURIComponent(query)}&limit=20`),
+  hybridSearch: (query: string) => request<unknown>(`/memories/hybrid-search?q=${encodeURIComponent(query)}&limit=20`),
+  indexAllMemories: () => request<{total:number;indexed:number;failures:unknown[]}>("/memories/index-all", json({})),
+  analyzeLatest: () => request<{latest_memory:Memory;candidates_analyzed:number;unrelated_ignored:number;suggestions:unknown[];automatically_saved:boolean}>("/intelligence/analyze-latest", json({})),
+  memoryRelations: (id:string) => request<MemoryRelation[]>(`/memories/${encodeURIComponent(id)}/relations`),
+  createRelation: (source_memory_id:string,target_memory_id:string,relation_type:string,description:string) => request("/memories/relations",json({source_memory_id,target_memory_id,relation_type,description})),
   createMemory: (data: MemoryInput) => request<{ id: string; message: string }>("/memories", json(data)),
   updateMemory: (id: string, data: MemoryInput) => request<{ id: string; message: string }>(`/memories/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify(data) }),
   deleteMemory: (id: string) => request<{ id: string; message: string }>(`/memories/${encodeURIComponent(id)}`, { method: "DELETE" }),
@@ -35,6 +44,8 @@ export const nexusApi = {
   runArchivist: () => request<Record<string, unknown>>("/agents/archivist/run", json({})),
   reviewSuggestion: (id: string, action: "approve" | "reject" | "defer") => request(`/intelligence/suggestions/${encodeURIComponent(id)}/review`, json({ action })),
   plans: () => request<Plan[]>("/agents/planner/plans?limit=50"),
+  planDetail: (id:string) => request<PlanDetail>(`/agents/planner/plans/${encodeURIComponent(id)}`),
+  plannerLearning: () => request<PlannerLearning>("/agents/planner/learning"),
   createPlan: (objective: string) => request<{ plan_id: string; status: string; requires_approval: boolean }>("/agents/planner/plans", json({ objective })),
   approvePlan: (id: string) => request(`/agents/planner/plans/${encodeURIComponent(id)}/approve`, json({})),
   updateTask: (id: string, status: string, notes?: string) => request(`/agents/planner/tasks/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify({ status, notes }) }),
