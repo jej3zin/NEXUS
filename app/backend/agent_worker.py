@@ -2,12 +2,8 @@
 import json
 import logging
 import threading
-import time
 
 from agent_lifecycle import claim_next_task, heartbeat, update_task_status
-from agents.archivist import run_archivist
-from intelligence_engine import analyze_memories
-from retrieval_engine import hybrid_search
 from shared_intelligence import record_event
 
 logger = logging.getLogger("nexus.worker")
@@ -22,6 +18,10 @@ def _connect_db():
 
 
 def _run_archivist_analysis(task):
+    from agents.archivist import run_archivist
+    from intelligence_engine import analyze_memories
+    from retrieval_engine import hybrid_search
+
     return run_archivist(
         connect_db=_connect_db,
         hybrid_search=hybrid_search,
