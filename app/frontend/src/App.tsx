@@ -196,7 +196,8 @@ function Agenda() {
   const [description,setDescription]=useState("");
   const [scheduledAt,setScheduledAt]=useState("");
   const [recurrence,setRecurrence]=useState<"once"|"daily"|"weekly">("once");
-  const [jobType,setJobType]=useState<"reminder"|"maintenance_check">("reminder");\n  const [priority,setPriority]=useState(3);\n  const [sortBy,setSortBy]=useState<"date"|"priority"|"manual">("date");
+  const [jobType,setJobType]=useState<"reminder"|"maintenance_check">("reminder");
+  const [priority,setPriority]=useState(3);\n  const [sortBy,setSortBy]=useState<"date"|"priority"|"manual">("date");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
@@ -217,7 +218,8 @@ function Agenda() {
         <label>Data e horário<input type="datetime-local" value={scheduledAt} onChange={e=>setScheduledAt(e.target.value)} required/></label>
         <label>Recorrência<select value={recurrence} onChange={e=>setRecurrence(e.target.value as "once"|"daily"|"weekly")}><option value="once">Uma vez</option><option value="daily">Diariamente</option><option value="weekly">Toda semana</option></select></label>
       </div>
-      <label>Prioridade<select value={priority} onChange={e=>setPriority(Number(e.target.value))}><option value={1}>1 — Crítica</option><option value={2}>2 — Alta</option><option value={3}>3 — Normal</option><option value={4}>4 — Baixa</option><option value={5}>5 — Mínima</option></select></label>\n      <label>Categoria<select value={jobType} onChange={e=>setJobType(e.target.value as "reminder"|"maintenance_check")}><option value="reminder">Lembrete</option><option value="maintenance_check">Verificação de manutenção (aviso)</option></select></label>
+      <label>Prioridade<select value={priority} onChange={e=>setPriority(Number(e.target.value))}><option value={1}>1 — Crítica</option><option value={2}>2 — Alta</option><option value={3}>3 — Normal</option><option value={4}>4 — Baixa</option><option value={5}>5 — Mínima</option></select></label>
+      <label>Categoria<select value={jobType} onChange={e=>setJobType(e.target.value as "reminder"|"maintenance_check")}><option value="reminder">Lembrete</option><option value="maintenance_check">Verificação de manutenção (aviso)</option></select></label>
       <p className="settings-footnote">Fuso horário detectado: {timezone}. Rotinas de manutenção apenas geram avisos nesta etapa; não executam comandos nem atualizam o sistema.</p>
       <button className="primary-button" disabled={busy||!title.trim()||!scheduledAt}>{busy?<LoaderCircle size={15} className="spin-icon"/>:<Plus size={15}/>} Salvar agendamento</button>
     </form>
