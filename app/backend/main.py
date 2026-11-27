@@ -1,5 +1,4 @@
 import re
-import secrets
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -16,7 +15,7 @@ import urllib.request
 import urllib.error
 from intelligence_engine import analyze_memories
 from system_inventory import collect_system_inventory
-from auth import get_or_create_api_token
+from auth import get_or_create_api_token, verify_api_token
 
 from vector_engine import (
     index_memory,
@@ -107,7 +106,7 @@ async def enforce_local_api_boundary(request, call_next):
         if (
             scheme.lower() != "bearer"
             or not supplied_token
-            or not secrets.compare_digest(supplied_token, API_TOKEN)
+            or not verify_api_token(supplied_token, API_TOKEN)
         ):
             return JSONResponse(
                 status_code=401,
