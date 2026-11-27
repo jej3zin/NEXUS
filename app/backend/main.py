@@ -23,7 +23,7 @@ from developer_engine import create_proposal, list_proposals, get_proposal, revi
 from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, list_notifications, mark_notification_read
 from web_intelligence import init_web_intelligence, get_settings as get_web_settings, set_settings as set_web_settings, fetch_page, list_sources, get_source, link_memory, search_web
 from maintenance import collect_maintenance_report
-from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace, set_page_memory
+from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace, set_page_memory, get_project
 
 from vector_engine import (
     index_memory,
@@ -514,6 +514,8 @@ def get_workspace_search(q: str = Query(min_length=1, max_length=200)):
 
 @app.post("/scheduler/jobs", status_code=201)
 def post_scheduler_job(request: ScheduleCreateRequest):
+    if request.project_id and not get_project(request.project_id):
+        raise HTTPException(status_code=400, detail="Projeto relacionado não encontrado")
     try:
         return create_job(request.title, request.description, request.scheduled_at,
                           request.recurrence, request.job_type, request.timezone_name,
