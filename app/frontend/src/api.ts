@@ -116,6 +116,11 @@ export const nexusApi = {
   proposeAction: (taskId: string, tool: string | undefined, arguments_: Record<string, unknown>) => request<{ action_id: string; status: string }>(`/agents/executor/tasks/${encodeURIComponent(taskId)}/propose`, json({ tool, arguments: arguments_ })),
   approveAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/approve`, json({})),
   rejectAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/reject`, json({})),
+  scheduledJobs: () => request<ScheduledJob[]>("/scheduler/jobs?include_disabled=false"),
+  createScheduledJob: (job: Omit<ScheduledJob,"id"|"enabled"|"created_at"|"last_run_at"|"run_count">) => request<ScheduledJob>("/scheduler/jobs",json(job)),
+  cancelScheduledJob: (id:string) => request<{cancelled:boolean;id:string}>(`/scheduler/jobs/${encodeURIComponent(id)}`,{method:"DELETE"}),
+  notifications: () => request<NotificationItem[]>("/notifications?unread_only=false"),
+  markNotificationRead: (id:string) => request<{read:boolean;id:string}>(`/notifications/${encodeURIComponent(id)}/read`,json({})),
   developerProposals: () => request<DeveloperProposal[]>("/developer/proposals?limit=100"),
   analyzeCode: (file_paths:string[],focus:string) => request<DeveloperProposal|{status:"no_changes";summary:string}>("/developer/analyze",json({file_paths,focus})),
   reviewDeveloperChange: (proposalId:string,changeId:string,decision:"approve"|"reject") => request<DeveloperProposal>(`/developer/proposals/${encodeURIComponent(proposalId)}/changes/${encodeURIComponent(changeId)}/review`,json({decision})),
@@ -123,3 +128,6 @@ export const nexusApi = {
 };
 export type DeveloperChange = { id:string; file_path:string; explanation:string; diff:string; status:string; applied_at?:string|null; error?:string|null };
 export type DeveloperProposal = { id:string; summary:string; rationale:string; benefit:string; impact:string; risk:string; tests:string[]; status:string; created_at:string; changes:DeveloperChange[] };
+
+export type ScheduledJob = {id:string;title:string;description:string;job_type:"reminder"|"maintenance_check";recurrence:"once"|"daily"|"weekly";next_run_at:string;timezone_name:string;enabled:boolean|number;created_at:string;last_run_at:string|null;run_count:number};
+export type NotificationItem = {id:string;job_id:string|null;title:string;message:string;created_at:string;read_at:string|null;severity:"info"|"warning"};
