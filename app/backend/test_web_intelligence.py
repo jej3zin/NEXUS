@@ -1,5 +1,6 @@
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import web_intelligence as web
 
@@ -18,8 +19,9 @@ class WebIntelligenceTests(unittest.TestCase):
 
     def test_requires_explicit_domain_allowlist(self):
         web.set_settings(True, ["example.com"])
-        self.assertEqual(web._validate_public_url("https://docs.example.com/page", ["example.com"]),
-                         "docs.example.com")
+        with patch.object(web.socket, "getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]):
+            self.assertEqual(web._validate_public_url("https://docs.example.com/page", ["example.com"]),
+                             "docs.example.com")
         with self.assertRaises(PermissionError):
             web._validate_public_url("https://example.org", ["example.com"])
 
