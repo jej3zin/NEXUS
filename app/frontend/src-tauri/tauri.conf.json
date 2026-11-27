@@ -35,6 +35,7 @@
     ],
     "category": "Utility",
     "shortDescription": "Local personal intelligence system",
-    "longDescription": "NEXUS is a local-first personal intelligence system."
+    "longDescription": "NEXUS is a local-first personal intelligence system.",
+    "icon": []
   }
 }
