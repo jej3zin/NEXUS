@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch } from "lucide-react";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package } from "lucide-react";
 import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory } from "./api";
 
 type Section = "home" | "tasks" | "knowledge" | "timeline" | "settings";
@@ -193,8 +193,13 @@ function Settings() {
   const [tools,setTools]=useState<{name:string;description:string}[]>([]);
   const [error,setError]=useState("");
   const [loading,setLoading]=useState(true);
+  const [inventory,setInventory]=useState<SystemInventory|null>(null);
+  const [inventoryLoading,setInventoryLoading]=useState(false);
+  const [inventoryError,setInventoryError]=useState("");
   const refresh=()=>Promise.all([nexusApi.runtimeStatus(),nexusApi.tools()]).then(([r,t])=>{setRuntime(r);setTools(t.tools);setError("");}).catch((e:Error)=>setError(e.message)).finally(()=>setLoading(false));
   useEffect(()=>{void refresh();},[]);
+  const analyzeComputer=async()=>{setInventoryLoading(true);setInventoryError("");try{setInventory(await nexusApi.systemInventory());}catch(e){setInventoryError((e as Error).message);}finally{setInventoryLoading(false);}};
+  const bytes=(value:number)=>value>=1024**3?(value/1024**3).toFixed(1)+" GB":value>=1024**2?(value/1024**2).toFixed(0)+" MB":value+" B";
   return <section className="workspace-view">
     <div className="page-topline"><span className="eyebrow">NEXUS / SISTEMA</span><span className="subtle-count">DIAGNÓSTICO LOCAL</span></div>
     <div className="page-title-row"><div><h1>Configurações</h1><p>Estado dos serviços, hardware e software local.</p></div><button className="quiet-button" onClick={()=>{setLoading(true);void refresh();}}><RefreshCw size={14}/> Atualizar</button></div>
