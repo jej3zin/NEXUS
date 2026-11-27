@@ -120,6 +120,7 @@ export const nexusApi = {
   maintenanceReport: () => request<MaintenanceReport>("/maintenance/report"),
   webSettings: () => request<WebSettings>("/web/settings"),
   updateWebSettings: (settings:Omit<WebSettings,"updated_at">) => request<WebSettings>("/web/settings", {method:"PUT",body:JSON.stringify(settings)}),
+  searchWeb: (q:string) => request<WebSearchResult>(`/web/search?q=${encodeURIComponent(q)}`),
   researchWeb: (url:string,save_to_memory:boolean) => request<WebSource>("/web/research",json({url,save_to_memory})),
   webSources: () => request<WebSource[]>("/web/sources"),
   workspaceProjects: () => request<WorkspaceProject[]>("/workspace/projects"),
@@ -150,3 +151,5 @@ export type WebSettings = {enabled:boolean;allowed_domains:string[];updated_at:s
 export type WebSource = {id:string;url:string;domain:string;title:string;excerpt:string;content?:string;content_type:string;fetched_at:string;memory_id?:string|null};
 export type WorkspaceProject = {id:string;title:string;description:string;status:string;priority:number;due_at:string|null;created_at:string;updated_at:string};
 export type WorkspacePage = {id:string;project_id:string|null;title:string;content:string;tags:string[];created_at:string;updated_at:string};
+
+export type WebSearchResult = {query:string;provider:string;searched_at:string;results:{title:string;url:string;snippet:string}[]};
