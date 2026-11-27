@@ -20,6 +20,7 @@ from shared_intelligence import list_agents, list_events, register_agent, record
 from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
 from agent_worker import start_worker, stop_worker
 from developer_engine import create_proposal, list_proposals, get_proposal, review_change, analyze_files
+from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, list_notifications, mark_notification_read
 
 from vector_engine import (
     index_memory,
@@ -128,10 +129,12 @@ app.include_router(executor_router)
 @app.on_event("startup")
 def start_agent_worker():
     start_worker()
+    start_scheduler()
 
 
 @app.on_event("shutdown")
 def stop_agent_worker():
+    stop_scheduler()
     stop_worker()
 
 # Banco de dados
@@ -331,6 +334,48 @@ class DeveloperChangeReviewRequest(BaseModel):
 class DeveloperAnalyzeRequest(BaseModel):
     file_paths: list[str] = Field(min_length=1, max_length=3)
     focus: str = Field(default="Revisão geral: identificar bugs, riscos e otimizações seguras", max_length=1000)
+
+
+class ScheduleCreateRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=2000)
+    scheduled_at: str = Field(min_length=20, max_length=80)
+    recurrence: Literal["once", "daily", "weekly"] = "once"
+    job_type: Literal["reminder", "maintenance_check"] = "reminder"
+    timezone_name: str = Field(default="UTC", max_length=80)
+
+
+@app.post("/scheduler/jobs", status_code=201)
+def post_scheduler_job(request: ScheduleCreateRequest):
+    try:
+        return create_job(request.title, request.description, request.scheduled_at,
+                          request.recurrence, request.job_type, request.timezone_name)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/scheduler/jobs")
+def get_scheduler_jobs(include_disabled: bool = False, limit: int = Query(default=100, ge=1, le=300)):
+    return list_jobs(include_disabled=include_disabled, limit=limit)
+
+
+@app.delete("/scheduler/jobs/{job_id}")
+def delete_scheduler_job(job_id: str):
+    if not cancel_job(job_id):
+        raise HTTPException(status_code=404, detail="Agendamento não encontrado ou já desativado")
+    return {"cancelled": True, "id": job_id}
+
+
+@app.get("/notifications")
+def get_notifications(unread_only: bool = False, limit: int = Query(default=100, ge=1, le=300)):
+    return list_notifications(unread_only=unread_only, limit=limit)
+
+
+@app.post("/notifications/{notification_id}/read")
+def post_notification_read(notification_id: str):
+    if not mark_notification_read(notification_id):
+        raise HTTPException(status_code=404, detail="Notificação não encontrada ou já lida")
+    return {"read": True, "id": notification_id}
 
 
 @app.get("/intelligence/agents")
