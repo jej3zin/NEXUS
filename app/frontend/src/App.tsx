@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package } from "lucide-react";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package, Maximize2 } from "lucide-react";
 import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory } from "./api";
 
 type Section = "home" | "tasks" | "knowledge" | "timeline" | "settings";
@@ -51,6 +51,8 @@ function Tasks() {
     <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">{plans.length} PLANOS</span></div>
     <div className="page-title-row"><div><h1>Tarefas</h1><p>Planejamento e execução supervisionada.</p></div><button className="quiet-button" onClick={()=>run("refresh",refresh)}><RefreshCw size={14}/> Atualizar</button></div>
     <div className="task-summary"><div><span className="summary-number">{plans.filter(p=>p.status==="completed").length}</span><span>Concluídos</span></div><div><span className="summary-number">{plans.filter(p=>p.status==="active").length}</span><span>Ativos</span></div><div><span className="summary-number">{actions.filter(a=>a.status==="pending_approval").length}</span><span>Aguardando aprovação</span></div></div>
+    <div className="section-label">APARÊNCIA <span className="line"/></div>
+    <article className="settings-card scale-setting"><span className="settings-icon"><Maximize2 size={18}/></span><span className="settings-copy"><strong>Escala da interface</strong><small>Ajusta o tamanho global dos elementos. Atual: {scale}%</small><input aria-label="Escala da interface" type="range" min="80" max="130" step="5" value={scale} onChange={e=>setScale(Number(e.target.value))}/></span><button className="quiet-button" onClick={()=>setScale(100)}>Padrão</button></article>
     {error&&<ErrorBox text={error}/>}
     <div className="section-label">CRIAR PLANO <span className="line"/></div>
     <form className="inline-create" onSubmit={create}><input value={objective} onChange={e=>setObjective(e.target.value)} minLength={3} maxLength={1000} placeholder="Descreva um objetivo para o Planner..."/><button className="primary-button" disabled={busy==="create"||objective.trim().length<3}><Plus size={14}/> Gerar plano</button></form>
@@ -196,6 +198,8 @@ function Settings() {
   const [inventory,setInventory]=useState<SystemInventory|null>(null);
   const [inventoryLoading,setInventoryLoading]=useState(false);
   const [inventoryError,setInventoryError]=useState("");
+  const [scale,setScale]=useState(()=>Number(localStorage.getItem("nexus-ui-scale")||"100"));
+  useEffect(()=>{document.documentElement.style.zoom=String(scale/100);localStorage.setItem("nexus-ui-scale",String(scale));},[scale]);
   const refresh=()=>Promise.all([nexusApi.runtimeStatus(),nexusApi.tools()]).then(([r,t])=>{setRuntime(r);setTools(t.tools);setError("");}).catch((e:Error)=>setError(e.message)).finally(()=>setLoading(false));
   useEffect(()=>{void refresh();},[]);
   const analyzeComputer=async()=>{setInventoryLoading(true);setInventoryError("");try{setInventory(await nexusApi.systemInventory());}catch(e){setInventoryError((e as Error).message);}finally{setInventoryLoading(false);}};
@@ -252,7 +256,7 @@ function App() {
         <button type="button" className={section==="knowledge"?"selected":""} onClick={()=>setSection("knowledge")} aria-label="Conhecimento" data-tooltip="Conhecimento"><BookOpen size={19}/></button>
         <button type="button" className={section==="timeline"?"selected":""} onClick={()=>setSection("timeline")} aria-label="Timeline" data-tooltip="Timeline"><Clock3 size={19}/></button>
       </nav>
-      <div className="topbar-right"><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
+      <div className="topbar-right"><button type="button" className="fullscreen-trigger" title="Alternar tela cheia" aria-label="Alternar tela cheia" onClick={()=>void nexusApi.setFullscreen(true)}><Maximize2 size={16}/></button><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
     </header>
     <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:<Settings/>}</div>
     <div className="chat-dock">
