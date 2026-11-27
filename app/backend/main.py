@@ -16,7 +16,9 @@ import urllib.error
 from intelligence_engine import analyze_memories
 from system_inventory import collect_system_inventory
 from auth import get_or_create_api_token, verify_api_token
-from shared_intelligence import list_agents, list_events, register_agent, record_event, runtime_context\nfrom agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
+from shared_intelligence import list_agents, list_events, register_agent, record_event, runtime_context
+from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
+from agent_worker import start_worker, stop_worker
 
 from vector_engine import (
     index_memory,
@@ -120,6 +122,16 @@ async def enforce_local_api_boundary(request, call_next):
 
 app.include_router(planner_router)
 app.include_router(executor_router)
+
+
+@app.on_event("startup")
+def start_agent_worker():
+    start_worker()
+
+
+@app.on_event("shutdown")
+def stop_agent_worker():
+    stop_worker()
 
 # Banco de dados
 def connect_db():
@@ -276,6 +288,7 @@ class AgentTaskCreateRequest(BaseModel):
     priority: int = Field(default=3, ge=1, le=5)
     dependencies: list[str] = Field(default_factory=list, max_length=30)
     created_by: str | None = Field(default=None, max_length=80)
+    task_type: Literal["manual", "archivist_analysis"] = "manual"
 
 class AgentTaskStatusRequest(BaseModel):
     status: Literal["waiting", "completed", "failed", "cancelled", "queued"]
@@ -321,7 +334,7 @@ def get_agent_tasks(agent_id: str | None = Query(default=None, max_length=80), l
 @app.post("/intelligence/tasks", status_code=201)
 def post_agent_task(request: AgentTaskCreateRequest):
     try:
-        return create_task(request.agent_id, request.title, request.description, request.priority, request.dependencies, request.created_by)
+        return create_task(request.agent_id, request.title, request.description, request.priority, request.dependencies, request.created_by, request.task_type)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
