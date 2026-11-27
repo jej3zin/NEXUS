@@ -98,9 +98,9 @@ def create_task(agent_id, title, description="", priority=3, dependencies=None, 
 def list_tasks(agent_id=None, limit=100):
     with _connect() as db:
         if agent_id:
-            rows = db.execute("SELECT * FROM agent_tasks WHERE agent_id=? ORDER BY created_at DESC LIMIT=?", (agent_id, limit)).fetchall()
+            rows = db.execute("SELECT * FROM agent_tasks WHERE agent_id=? ORDER BY created_at DESC LIMIT ?", (agent_id, limit)).fetchall()
         else:
-            rows = db.execute("SELECT * FROM agent_tasks ORDER BY created_at DESC LIMIT=?", (limit,)).fetchall()
+            rows = db.execute("SELECT * FROM agent_tasks ORDER BY created_at DESC LIMIT ?", (limit,)).fetchall()
     result = []
     for row in rows:
         item = dict(row)
