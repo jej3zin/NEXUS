@@ -116,5 +116,10 @@ export const nexusApi = {
   proposeAction: (taskId: string, tool: string | undefined, arguments_: Record<string, unknown>) => request<{ action_id: string; status: string }>(`/agents/executor/tasks/${encodeURIComponent(taskId)}/propose`, json({ tool, arguments: arguments_ })),
   approveAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/approve`, json({})),
   rejectAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/reject`, json({})),
+  developerProposals: () => request<DeveloperProposal[]>("/developer/proposals?limit=100"),
+  analyzeCode: (file_paths:string[],focus:string) => request<DeveloperProposal|{status:"no_changes";summary:string}>("/developer/analyze",json({file_paths,focus})),
+  reviewDeveloperChange: (proposalId:string,changeId:string,decision:"approve"|"reject") => request<DeveloperProposal>(`/developer/proposals/${encodeURIComponent(proposalId)}/changes/${encodeURIComponent(changeId)}/review`,json({decision})),
   chat: (messages: ChatMessage[]) => request<{ role: "assistant"; content: string }>("/chat", json({ messages })),
 };
+export type DeveloperChange = { id:string; file_path:string; explanation:string; status:string; applied_at?:string|null; error?:string|null };
+export type DeveloperProposal = { id:string; summary:string; rationale:string; benefit:string; impact:string; risk:string; tests:string[]; status:string; created_at:string; changes:DeveloperChange[] };
