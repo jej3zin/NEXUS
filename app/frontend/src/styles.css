@@ -312,3 +312,20 @@ button { color: inherit; }
 .code-diff{max-height:320px;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--border-color);border-radius:9px;background:#09080d;color:#d8d2e4;font:11px/1.55 ui-monospace,SFMono-Regular,monospace;white-space:pre;tab-size:2}
 .developer-form{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}
 @media(max-width:760px){.developer-form{grid-template-columns:1fr}}
+
+
+/* NEXUS ecosystem application surfaces */
+.stats-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px; margin:18px 0; }
+.stats-grid article { display:flex; flex-direction:column; gap:8px; padding:16px; border:1px solid var(--border, #292632); border-radius:14px; background:rgba(255,255,255,.025); min-width:0; }
+.stats-grid small { color:var(--muted, #9993a5); font-size:12px; }
+.stats-grid strong { font-size:20px; overflow-wrap:anywhere; }
+.checkbox-row { display:flex; flex-direction:row !important; align-items:center; gap:10px; }
+.checkbox-row input { width:auto; accent-color:var(--purple, #a78bfa); }
+.panel-list a { color:var(--purple, #c4b5fd); text-decoration:none; font-size:13px; }
+.panel-list a:hover { text-decoration:underline; }
+.panel-list pre.code-diff { max-height:360px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px; }
+.panel-list .proposal-heading select { max-width:190px; }
+@media (max-width:700px) {
+  .stats-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .panel-list .proposal-heading { align-items:flex-start; gap:10px; }
+}
