@@ -113,8 +113,8 @@ def validate_tool_arguments(tool: str, arguments: dict):
         not isinstance(relative_path, str)
         or not relative_path.strip()
         or len(relative_path) > 500
-        or "\\x00" in relative_path
-        or "\\\\" in relative_path
+        or chr(0) in relative_path
+        or chr(92) in relative_path
     ):
         raise ValueError("Caminho inválido.")
     path = Path(relative_path)
