@@ -41,6 +41,7 @@ def init_scheduler():
             job_type TEXT NOT NULL, recurrence TEXT NOT NULL DEFAULT 'once',
             next_run_at TEXT NOT NULL, timezone_name TEXT NOT NULL DEFAULT 'UTC',
             enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL,
+            priority INTEGER NOT NULL DEFAULT 3, manual_order INTEGER NOT NULL DEFAULT 0, project_id TEXT,
             last_run_at TEXT, run_count INTEGER NOT NULL DEFAULT 0
         )""")
         db.execute("""CREATE TABLE IF NOT EXISTS notifications(
@@ -48,11 +49,16 @@ def init_scheduler():
             message TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL,
             read_at TEXT, severity TEXT NOT NULL DEFAULT 'info'
         )""")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(scheduled_jobs)")}
+        for name, definition in (("priority", "INTEGER NOT NULL DEFAULT 3"), ("manual_order", "INTEGER NOT NULL DEFAULT 0"), ("project_id", "TEXT")):
+            if name not in columns:
+                db.execute(f"ALTER TABLE scheduled_jobs ADD COLUMN {name} {definition}")
         db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_due ON scheduled_jobs(enabled, next_run_at)")
+        db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_priority ON scheduled_jobs(enabled, priority, manual_order)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(read_at, created_at DESC)")
 
 
-def create_job(title, description, scheduled_at, recurrence="once", job_type="reminder", timezone_name="UTC"):
+def create_job(title, description, scheduled_at, recurrence="once", job_type="reminder", timezone_name="UTC", priority=3, manual_order=0, project_id=None):
     title = str(title).strip()
     if not title or len(title) > 160:
         raise ValueError("Título deve ter entre 1 e 160 caracteres")
@@ -60,6 +66,8 @@ def create_job(title, description, scheduled_at, recurrence="once", job_type="re
         raise ValueError("Recorrência inválida")
     if job_type not in {"reminder", "maintenance_check"}:
         raise ValueError("Tipo de agendamento não permitido")
+    if int(priority) not in range(1, 6):
+        raise ValueError("Prioridade deve estar entre 1 e 5")
     due = _parse(scheduled_at)
     now = _now()
     if due < now - timedelta(minutes=1):
@@ -67,9 +75,9 @@ def create_job(title, description, scheduled_at, recurrence="once", job_type="re
     job_id = str(uuid.uuid4())
     with _connect() as db:
         db.execute("""INSERT INTO scheduled_jobs
-            (id,title,description,job_type,recurrence,next_run_at,timezone_name,created_at)
-            VALUES(?,?,?,?,?,?,?,?)""",
-            (job_id,title,str(description)[:2000],job_type,recurrence,due.isoformat(),timezone_name[:80],now.isoformat()))
+            (id,title,description,job_type,recurrence,next_run_at,timezone_name,created_at,priority,manual_order,project_id)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (job_id,title,str(description)[:2000],job_type,recurrence,due.isoformat(),timezone_name[:80],now.isoformat(),int(priority),int(manual_order),project_id))
     return get_job(job_id)
 
 
@@ -79,12 +87,13 @@ def get_job(job_id):
     return dict(row) if row else None
 
 
-def list_jobs(include_disabled=True, limit=100):
+def list_jobs(include_disabled=True, limit=100, sort_by="date"):
     query = "SELECT * FROM scheduled_jobs"
     params = []
     if not include_disabled:
         query += " WHERE enabled=1"
-    query += " ORDER BY next_run_at LIMIT ?"
+    ordering = "priority ASC, manual_order ASC, next_run_at ASC" if sort_by == "priority" else "manual_order ASC, next_run_at ASC" if sort_by == "manual" else "next_run_at ASC"
+    query += " ORDER BY " + ordering + " LIMIT ?"
     params.append(max(1,min(int(limit),300)))
     with _connect() as db:
         return [dict(row) for row in db.execute(query,params).fetchall()]
