@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+BACKEND_DIR="$PROJECT_ROOT/app/backend"
+
+if [[ -x "$PROJECT_ROOT/.venv/bin/uvicorn" ]]; then
+  UVICORN_BIN="$PROJECT_ROOT/.venv/bin/uvicorn"
+elif command -v uvicorn >/dev/null 2>&1; then
+  UVICORN_BIN="$(command -v uvicorn)"
+else
+  echo "uvicorn não encontrado. Ative o ambiente Python do NEXUS e instale as dependências." >&2
+  exit 1
+fi
+
+SERVICE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$SERVICE_DIR"
+
+cat > "$SERVICE_DIR/nexus-backend.service" <<EOF
+[Unit]
+Description=NEXUS local intelligence backend
+After=default.target
+
+[Service]
+Type=simple
+WorkingDirectory="$BACKEND_DIR"
+ExecStart="$UVICORN_BIN" main:app --host 127.0.0.1 --port 8000
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now nexus-backend.service
+
+echo "NEXUS backend habilitado para iniciar automaticamente na sessão do usuário."
+echo "Verifique com: systemctl --user status nexus-backend.service"
