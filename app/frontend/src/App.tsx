@@ -222,6 +222,7 @@ function Developer() {
       {proposal.changes.map(change=><div className="nested-task" key={change.id}>
         <div className="task-title-line"><strong>{change.file_path}</strong><span className="task-status">{labels[change.status]??change.status}</span></div>
         <p>{change.explanation}</p>
+        {change.diff&&<pre className="code-diff">{change.diff}</pre>}
         {change.error&&<p className="api-error">{change.error}</p>}
         {change.status==="pending"&&<div className="action-buttons"><button className="primary-button compact" disabled={!!busy} onClick={()=>void review(proposal,change.id,"approve")}><Check size={14}/> Aprovar esta alteração</button><button className="quiet-button compact" disabled={!!busy} onClick={()=>void review(proposal,change.id,"reject")}><X size={14}/> Rejeitar</button></div>}
       </div>)}
