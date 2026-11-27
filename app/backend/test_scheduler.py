@@ -40,6 +40,8 @@ class SchedulerTests(unittest.TestCase):
             scheduler.create_job("Shell","",future,job_type="shell")
         with self.assertRaises(ValueError):
             scheduler.create_job("Sem fuso","","2027-01-01T09:00:00")
+        with self.assertRaises(ValueError):
+            scheduler.create_job("Fuso inválido","",future,timezone_name="Mars/Olympus")
 
     def test_priority_sorting(self):
         future = (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
