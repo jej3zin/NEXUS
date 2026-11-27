@@ -494,7 +494,7 @@ def put_workspace_page(page_id: str, request: WorkspacePageRequest):
         raise HTTPException(status_code=400, detail=str(error)) from error
     if not page:
         raise HTTPException(status_code=404, detail="Página não encontrada")
-    return page
+    return _sync_workspace_page_memory(page)
 
 
 @app.get("/workspace/search")
