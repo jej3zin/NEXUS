@@ -8,7 +8,7 @@ import threading
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError\nfrom maintenance import collect_maintenance_report
 
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "data" / "database" / "nexus.db"
@@ -139,9 +139,25 @@ def run_due(now=None):
         for row in rows:
             job = dict(row)
             run_id = str(uuid.uuid4())
+            message = job["description"]
+            severity = "warning" if job["job_type"] == "maintenance_check" else "info"
+            if job["job_type"] == "maintenance_check":
+                try:
+                    report = collect_maintenance_report()
+                    updates = report.get("updates", {})
+                    if updates.get("check_available") and updates.get("returncode") == 0:
+                        message = (f"Diagnóstico concluído: {updates.get('count', 0)} atualização(ões) listada(s) "
+                                   f"na base local de pacotes. NEXUS {report.get('nexus_version', 'desconhecido')}. "
+                                   "Nenhuma atualização foi instalada. Abra Maintenance para revisar.")
+                    else:
+                        message = ("A verificação de manutenção não conseguiu consultar as atualizações: "
+                                   + str(updates.get("error") or "resultado indisponível")
+                                   + ". Nenhuma alteração foi feita.")
+                except Exception as error:
+                    logging.getLogger("nexus.scheduler").exception("Scheduled maintenance check failed")
+                    message = f"Falha no diagnóstico automático: {type(error).__name__}. Nenhuma alteração foi feita."
             db.execute("INSERT INTO notifications(id,job_id,title,message,created_at,severity) VALUES(?,?,?,?,?,?)",
-                       (run_id,job["id"],job["title"],job["description"],current.isoformat(),
-                        "warning" if job["job_type"]=="maintenance_check" else "info"))
+                       (run_id,job["id"],job["title"],message,current.isoformat(),severity))
             next_run = None
             if job["recurrence"] in {"daily", "weekly"}:
                 zone = ZoneInfo(job["timezone_name"])
@@ -158,7 +174,7 @@ def run_due(now=None):
             else:
                 db.execute("UPDATE scheduled_jobs SET enabled=0,last_run_at=?,run_count=run_count+1 WHERE id=?",
                            (current.isoformat(),job["id"]))
-            emitted.append({"notification_id":run_id,"job_id":job["id"],"title":job["title"],"message":job["description"],"severity":"warning" if job["job_type"]=="maintenance_check" else "info"})
+            emitted.append({"notification_id":run_id,"job_id":job["id"],"title":job["title"],"message":message,"severity":severity})
     for item in emitted:
         _show_desktop_notification(item["title"], item["message"], item["severity"])
     return emitted
