@@ -308,3 +308,7 @@ button { color: inherit; }
 .fullscreen-trigger{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:9px;background:#0c0b10;color:#918a9c;cursor:pointer}
 .fullscreen-trigger:hover{color:#eee;border-color:rgba(165,126,244,.35)}
 .scale-setting input[type=range]{display:block;width:min(100%,360px);margin-top:12px;accent-color:#9865ff}
+
+.code-diff{max-height:320px;overflow:auto;margin:10px 0;padding:12px;border:1px solid var(--border-color);border-radius:9px;background:#09080d;color:#d8d2e4;font:11px/1.55 ui-monospace,SFMono-Regular,monospace;white-space:pre;tab-size:2}
+.developer-form{display:grid;grid-template-columns:1fr 1fr auto;gap:8px}
+@media(max-width:760px){.developer-form{grid-template-columns:1fr}}
