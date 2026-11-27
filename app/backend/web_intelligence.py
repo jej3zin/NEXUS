@@ -1,6 +1,6 @@
 """Explicitly authorized, bounded web research with source provenance."""
 from html.parser import HTMLParser
-from urllib.parse import urlsplit, urlencode, urljoin
+from urllib.parse import urlsplit, urlencode, urljoin, parse_qs
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
 import ipaddress
