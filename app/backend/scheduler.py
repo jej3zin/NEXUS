@@ -69,6 +69,10 @@ def create_job(title, description, scheduled_at, recurrence="once", job_type="re
         raise ValueError("Tipo de agendamento não permitido")
     if int(priority) not in range(1, 6):
         raise ValueError("Prioridade deve estar entre 1 e 5")
+    try:
+        ZoneInfo(timezone_name)
+    except (ZoneInfoNotFoundError, TypeError):
+        raise ValueError("Fuso horário IANA inválido")
     due = _parse(scheduled_at)
     now = _now()
     if due < now - timedelta(minutes=1):
