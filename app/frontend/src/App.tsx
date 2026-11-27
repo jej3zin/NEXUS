@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package, Maximize2 } from "lucide-react";
-import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory, type DeveloperProposal } from "./api";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, CalendarDays, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package, Maximize2 } from "lucide-react";
+import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory, type DeveloperProposal, type ScheduledJob, type NotificationItem } from "./api";
 
-type Section = "home" | "tasks" | "knowledge" | "timeline" | "developer" | "settings";
+type Section = "home" | "tasks" | "knowledge" | "timeline" | "developer" | "agenda" | "settings";
 const agents = [
   { name:"Core", role:"Orquestração", className:"agent-core", icon:Brain },
   { name:"Archivist", role:"Memória", className:"agent-archivist", icon:Database },
@@ -189,6 +189,43 @@ function Timeline() {
 }
 
 
+function Agenda() {
+  const [jobs,setJobs]=useState<ScheduledJob[]>([]);
+  const [notifications,setNotifications]=useState<NotificationItem[]>([]);
+  const [title,setTitle]=useState("");
+  const [description,setDescription]=useState("");
+  const [scheduledAt,setScheduledAt]=useState("");
+  const [recurrence,setRecurrence]=useState<"once"|"daily"|"weekly">("once");
+  const [jobType,setJobType]=useState<"reminder"|"maintenance_check">("reminder");
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+  const refresh=async()=>{const [nextJobs,nextNotifications]=await Promise.all([nexusApi.scheduledJobs(),nexusApi.notifications()]);setJobs(nextJobs);setNotifications(nextNotifications);};
+  useEffect(()=>{let alive=true;Promise.all([nexusApi.scheduledJobs(),nexusApi.notifications()]).then(([j,n])=>{if(alive){setJobs(j);setNotifications(n);}}).catch((e:Error)=>{if(alive)setError(e.message);});return()=>{alive=false;};},[]);
+  const submit=async(e:FormEvent)=>{e.preventDefault();if(!title.trim()||!scheduledAt)return;setBusy(true);setError("");setNotice("");try{await nexusApi.createScheduledJob({title,description,scheduled_at:new Date(scheduledAt).toISOString(),recurrence,job_type:jobType,timezone_name:timezone});setTitle("");setDescription("");setScheduledAt("");setNotice("Agendamento salvo. O serviço local cuidará do disparo.");await refresh();}catch(err){setError((err as Error).message);}finally{setBusy(false);}};
+  const cancel=async(id:string)=>{try{await nexusApi.cancelScheduledJob(id);await refresh();}catch(err){setError((err as Error).message);}};
+  const read=async(id:string)=>{try{await nexusApi.markNotificationRead(id);await refresh();}catch(err){setError((err as Error).message);}};
+  return <section className="panel-view">
+    <div className="section-heading"><div><span className="eyebrow">ORGANIZAÇÃO PESSOAL</span><h1>Agenda & Planner</h1><p>Lembretes e rotinas persistentes, mesmo com a interface fechada.</p></div><button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Atualizar</button></div>
+    {error&&<ErrorBox text={error}/ >}{notice&&<p className="api-message">{notice}</p>}
+    <form className="developer-form" onSubmit={submit}>
+      <h2>Novo agendamento</h2>
+      <label>Título<input value={title} onChange={e=>setTitle(e.target.value)} maxLength={160} required placeholder="Ex.: Entregar projeto"/></label>
+      <label>Descrição<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={2000} placeholder="Detalhes ou instruções para lembrar"/></label>
+      <div className="form-grid">
+        <label>Data e horário<input type="datetime-local" value={scheduledAt} onChange={e=>setScheduledAt(e.target.value)} required/></label>
+        <label>Recorrência<select value={recurrence} onChange={e=>setRecurrence(e.target.value as "once"|"daily"|"weekly")}><option value="once">Uma vez</option><option value="daily">Diariamente</option><option value="weekly">Toda semana</option></select></label>
+      </div>
+      <label>Categoria<select value={jobType} onChange={e=>setJobType(e.target.value as "reminder"|"maintenance_check")}><option value="reminder">Lembrete</option><option value="maintenance_check">Verificação de manutenção (aviso)</option></select></label>
+      <p className="settings-footnote">Fuso horário detectado: {timezone}. Rotinas de manutenção apenas geram avisos nesta etapa; não executam comandos nem atualizam o sistema.</p>
+      <button className="primary-button" disabled={busy||!title.trim()||!scheduledAt}>{busy?<LoaderCircle size={15} className="spin-icon"/>:<Plus size={15}/>} Salvar agendamento</button>
+    </form>
+    <div className="panel-list"><h2>Próximos agendamentos</h2>{jobs.length===0?<p className="api-message">Nenhum agendamento ativo.</p>:jobs.map(job=><article className="developer-proposal" key={job.id}><div className="proposal-heading"><div><strong>{job.title}</strong><small>{new Date(job.next_run_at).toLocaleString()} · {job.recurrence==="once"?"Uma vez":job.recurrence==="daily"?"Diário":"Semanal"}</small></div><button className="icon-button" onClick={()=>void cancel(job.id)} aria-label="Cancelar agendamento"><X size={16}/></button></div>{job.description&&<p>{job.description}</p>}</article>)}</div>
+    <div className="panel-list"><h2>Notificações</h2>{notifications.length===0?<p className="api-message">Nenhuma notificação registrada.</p>:notifications.map(item=><article className="developer-proposal" key={item.id}><div className="proposal-heading"><div><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleString()} · {item.read_at?"Lida":"Não lida"}</small></div>{!item.read_at&&<button className="secondary-button" onClick={()=>void read(item.id)}>Marcar como lida</button>}</div>{item.message&&<p>{item.message}</p>}</article>)}</div>
+  </section>;
+}
+
 function Developer() {
   const [proposals,setProposals]=useState<DeveloperProposal[]>([]);
   const [paths,setPaths]=useState("app/backend/main.py");
@@ -294,6 +331,7 @@ function App() {
     <header className="topbar">
       <button type="button" className={"settings-trigger "+(section==="settings"?"selected":"")} onClick={()=>setSection("settings")} aria-label="Configurações" data-tooltip="Configurações"><Settings2 size={19}/></button>
       <nav className="main-nav" aria-label="Navegação principal">
+        <button type="button" className={section==="agenda"?"selected":""} onClick={()=>setSection("agenda")} aria-label="Agenda" data-tooltip="Agenda"><CalendarDays size={19}/></button>
         <button type="button" className={section==="tasks"?"selected":""} onClick={()=>setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas"><ListTodo size={19}/></button>
         <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>\n        <button type="button" className={section==="developer"?"selected":""} onClick={()=>setSection("developer")} aria-label="Developer" data-tooltip="Developer"><Code2 size={19}/></button>
         <button type="button" className={section==="knowledge"?"selected":""} onClick={()=>setSection("knowledge")} aria-label="Conhecimento" data-tooltip="Conhecimento"><BookOpen size={19}/></button>
@@ -301,7 +339,7 @@ function App() {
       </nav>
       <div className="topbar-right"><button type="button" className="fullscreen-trigger" title="Alternar tela cheia" aria-label="Alternar tela cheia" onClick={()=>void nexusApi.toggleFullscreen()}><Maximize2 size={16}/></button><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
     </header>
-    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:<Settings/>}</div>
+    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:section==="agenda"?<Agenda/>:<Settings/>}</div>
     <div className="chat-dock">
       {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
       {chatError&&<p className="chat-error">{chatError}</p>}
