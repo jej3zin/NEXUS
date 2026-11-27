@@ -41,7 +41,8 @@ Environment=PYTHONUNBUFFERED=1
 WantedBy=default.target
 EOF
 
-systemctl --user import-environment DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR 2>/dev/null || true\nsystemctl --user daemon-reload
+systemctl --user import-environment DISPLAY WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_RUNTIME_DIR 2>/dev/null || true
+systemctl --user daemon-reload
 systemctl --user enable --now nexus-backend.service
 
 echo "NEXUS backend habilitado para iniciar automaticamente na sessão do usuário."
