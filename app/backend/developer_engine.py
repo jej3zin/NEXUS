@@ -69,6 +69,9 @@ def init_developer():
             CREATE INDEX IF NOT EXISTS idx_developer_changes_proposal
             ON developer_changes(proposal_id);
         """)
+        columns = {row["name"] for row in db.execute("PRAGMA table_info(developer_changes)")}
+        if "original_content" not in columns:
+            db.execute("ALTER TABLE developer_changes ADD COLUMN original_content TEXT NOT NULL DEFAULT ''")
 
 
 def create_proposal(summary, rationale, benefit, impact, risk, tests, changes):
