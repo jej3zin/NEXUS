@@ -4,11 +4,19 @@ set -euo pipefail
 PROJECT_ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 BACKEND_DIR="$PROJECT_ROOT/app/backend"
 
-if [[ -x "$PROJECT_ROOT/.venv/bin/uvicorn" ]]; then
-  UVICORN_BIN="$PROJECT_ROOT/.venv/bin/uvicorn"
-elif command -v uvicorn >/dev/null 2>&1; then
+UVICORN_BIN=""
+for candidate in "$PROJECT_ROOT/.venv/bin/uvicorn" "$BACKEND_DIR/.venv/bin/uvicorn" "$BACKEND_DIR/venv/bin/uvicorn"; do
+  if [[ -x "$candidate" ]]; then
+    UVICORN_BIN="$candidate"
+    break
+  fi
+done
+
+if [[ -z "$UVICORN_BIN" ]] && command -v uvicorn >/dev/null 2>&1; then
   UVICORN_BIN="$(command -v uvicorn)"
-else
+fi
+
+if [[ -z "$UVICORN_BIN" ]]; then
   echo "uvicorn não encontrado. Ative o ambiente Python do NEXUS e instale as dependências." >&2
   exit 1
 fi
