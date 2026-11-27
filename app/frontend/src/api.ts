@@ -146,7 +146,7 @@ export type ScheduledJob = {id:string;title:string;description:string;job_type:"
 export type NotificationItem = {id:string;job_id:string|null;title:string;message:string;created_at:string;read_at:string|null;severity:"info"|"warning"};
 
 export type MonitorOverview = {checked_at:string;api:string;agents:unknown[];tasks:unknown[];scheduled_jobs:ScheduledJob[];unread_notifications:NotificationItem[];system:SystemInventory};
-export type MaintenanceReport = {checked_at:string;distribution:{id:string;name:string};package_manager:string|null;updates:{check_available:boolean;returncode:number|null;count:number;packages:string[];error:string};nexus_service:{available:boolean;active:boolean;state:string};policy:string};
+export type MaintenanceReport = {checked_at:string;distribution:{id:string;name:string};package_manager:string|null;nexus_version:string;desktop_notifications:{available:boolean;provider:string};updates:{check_available:boolean;returncode:number|null;count:number;packages:string[];error:string};nexus_service:{available:boolean;active:boolean;state:string};policy:string};
 export type WebSettings = {enabled:boolean;allowed_domains:string[];updated_at:string};
 export type WebSource = {id:string;url:string;domain:string;title:string;excerpt:string;content?:string;content_type:string;fetched_at:string;memory_id?:string|null};
 export type WorkspaceProject = {id:string;title:string;description:string;status:string;priority:number;due_at:string|null;created_at:string;updated_at:string};
