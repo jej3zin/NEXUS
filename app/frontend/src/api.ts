@@ -38,10 +38,23 @@ export type MemoryRelation = { id:string; relation_type:string; description:stri
 export type PlanDetail = { plan:Plan; tasks:PlanTask[]; progress:Plan["progress"] };
 export type PlannerLearning = { totals:Record<string,number>; common_blockers:unknown[]; average_completion_times:unknown[]; execution_statistics:unknown[]; recent_execution_failures:unknown[] };
 export type RuntimeStatus = { api: string; ollama: { online: boolean; models: string[] }; configured_model: string; offline_mode: boolean; executor: { shell_access: boolean; allowed_areas: string[] } };
+export type SystemInventory = {
+  collected_at: string;
+  scope: string;
+  operating_system: { name: string; id: string; version: string; kernel: string; platform: string };
+  cpu: { model: string; logical_cores: number; architecture: string };
+  memory: { total_bytes: number; available_bytes: number; used_bytes: number };
+  gpus: { name: string; vendor_id: string; device_id: string }[];
+  storage_devices: { name: string; model: string; size_bytes: number; rotational: boolean | null }[];
+  filesystem_usage: Record<string, { path: string; total_bytes: number; used_bytes: number; free_bytes: number }>;
+  software: { managers_detected: string[]; installed_count: number; packages: string[]; truncated: boolean };
+  processes: { running_count: number; top_processes: { name: string; instances: number }[] };
+};
 
 export const nexusApi = {
   health: () => request<{ status: string }>("/health"),
   runtimeStatus: () => request<RuntimeStatus>("/system/status"),
+  systemInventory: () => request<SystemInventory>("/system/inventory"),
   memories: (query = "") => request<Memory[]>(query ? `/memories/search?q=${encodeURIComponent(query)}&limit=30` : "/memories?limit=50"),
   semanticSearch: (query: string) => request<unknown>(`/memories/semantic-search?q=${encodeURIComponent(query)}&limit=20`),
   hybridSearch: (query: string) => request<unknown>(`/memories/hybrid-search?q=${encodeURIComponent(query)}&limit=20`),
