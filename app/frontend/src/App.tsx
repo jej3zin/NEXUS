@@ -204,7 +204,7 @@ function Agenda() {
   const [notice,setNotice]=useState("");
   const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const refresh=async()=>{const [nextJobs,nextNotifications]=await Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications()]);setJobs(nextJobs);setNotifications(nextNotifications);};
-  useEffect(()=>{let alive=true;Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications()]).then(([j,n])=>{if(alive){setJobs(j);setNotifications(n);}}).catch((e:Error)=>{if(alive)setError(e.message);});return()=>{alive=false;};},[]);
+  useEffect(()=>{let alive=true;Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications()]).then(([j,n])=>{if(alive){setJobs(j);setNotifications(n);}}).catch((e:Error)=>{if(alive)setError(e.message);});return()=>{alive=false;};},[sortBy]);
   const submit=async(e:FormEvent)=>{e.preventDefault();if(!title.trim()||!scheduledAt)return;setBusy(true);setError("");setNotice("");try{await nexusApi.createScheduledJob({title,description,scheduled_at:new Date(scheduledAt).toISOString(),recurrence,job_type:jobType,timezone_name:timezone,priority,manual_order:0,project_id:null});setTitle("");setDescription("");setScheduledAt("");setNotice("Agendamento salvo. O serviço local cuidará do disparo.");await refresh();}catch(err){setError((err as Error).message);}finally{setBusy(false);}};
   const cancel=async(id:string)=>{try{await nexusApi.cancelScheduledJob(id);await refresh();}catch(err){setError((err as Error).message);}};
   const read=async(id:string)=>{try{await nexusApi.markNotificationRead(id);await refresh();}catch(err){setError((err as Error).message);}};
