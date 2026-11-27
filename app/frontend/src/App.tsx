@@ -51,8 +51,6 @@ function Tasks() {
     <div className="page-topline"><span className="eyebrow">WORKSPACE / EXECUÇÃO</span><span className="subtle-count">{plans.length} PLANOS</span></div>
     <div className="page-title-row"><div><h1>Tarefas</h1><p>Planejamento e execução supervisionada.</p></div><button className="quiet-button" onClick={()=>run("refresh",refresh)}><RefreshCw size={14}/> Atualizar</button></div>
     <div className="task-summary"><div><span className="summary-number">{plans.filter(p=>p.status==="completed").length}</span><span>Concluídos</span></div><div><span className="summary-number">{plans.filter(p=>p.status==="active").length}</span><span>Ativos</span></div><div><span className="summary-number">{actions.filter(a=>a.status==="pending_approval").length}</span><span>Aguardando aprovação</span></div></div>
-    <div className="section-label">APARÊNCIA <span className="line"/></div>
-    <article className="settings-card scale-setting"><span className="settings-icon"><Maximize2 size={18}/></span><span className="settings-copy"><strong>Escala da interface</strong><small>Ajusta o tamanho global dos elementos. Atual: {scale}%</small><input aria-label="Escala da interface" type="range" min="80" max="130" step="5" value={scale} onChange={e=>setScale(Number(e.target.value))}/></span><button className="quiet-button" onClick={()=>setScale(100)}>Padrão</button></article>
     {error&&<ErrorBox text={error}/>}
     <div className="section-label">CRIAR PLANO <span className="line"/></div>
     <form className="inline-create" onSubmit={create}><input value={objective} onChange={e=>setObjective(e.target.value)} minLength={3} maxLength={1000} placeholder="Descreva um objetivo para o Planner..."/><button className="primary-button" disabled={busy==="create"||objective.trim().length<3}><Plus size={14}/> Gerar plano</button></form>
@@ -206,6 +204,8 @@ function Settings() {
   return <section className="workspace-view">
     <div className="page-topline"><span className="eyebrow">NEXUS / SISTEMA</span><span className="subtle-count">DIAGNÓSTICO LOCAL</span></div>
     <div className="page-title-row"><div><h1>Configurações</h1><p>Estado dos serviços, hardware e software local.</p></div><button className="quiet-button" onClick={()=>{setLoading(true);void refresh();}}><RefreshCw size={14}/> Atualizar</button></div>
+    <div className="section-label">APARÊNCIA <span className="line"/></div>
+    <article className="settings-card scale-setting"><span className="settings-icon"><Maximize2 size={18}/></span><span className="settings-copy"><strong>Escala da interface</strong><small>Ajusta o tamanho global dos elementos. Atual: {scale}%</small><input aria-label="Escala da interface" type="range" min="80" max="130" step="5" value={scale} onChange={e=>setScale(Number(e.target.value))}/></span><button className="quiet-button" onClick={()=>setScale(100)}>Padrão</button></article>
     {error&&<ErrorBox text={error}/>}
     {loading?<Loading/>:runtime&&<><div className="settings-list">
       <article className="settings-card"><span className="settings-icon"><Activity size={18}/></span><span className="settings-copy"><strong>API FastAPI</strong><small>Servidor local: {runtime.api}</small></span><span className="settings-status">ONLINE</span></article>
