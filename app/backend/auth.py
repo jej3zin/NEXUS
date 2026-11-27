@@ -8,9 +8,7 @@ TOKEN_FILE_NAME = "api-token"
 
 
 def token_file_path() -> Path:
-    data_home = os.environ.get("XDG_DATA_HOME")
-    base = Path(data_home).expanduser() if data_home else Path.home() / ".local" / "share"
-    return base / APP_DIR_NAME / TOKEN_FILE_NAME
+    return Path.home() / ".local" / "share" / APP_DIR_NAME / TOKEN_FILE_NAME
 
 
 def get_or_create_api_token() -> str:
@@ -51,3 +49,7 @@ def get_or_create_api_token() -> str:
     if len(token) < 40:
         raise RuntimeError("O token local do NEXUS está inválido.")
     return token
+
+
+def verify_api_token(supplied: str, expected: str) -> bool:
+    return isinstance(supplied, str) and secrets.compare_digest(supplied, expected)
