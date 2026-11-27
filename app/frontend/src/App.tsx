@@ -208,7 +208,7 @@ function Agenda() {
   const read=async(id:string)=>{try{await nexusApi.markNotificationRead(id);await refresh();}catch(err){setError((err as Error).message);}};
   return <section className="panel-view">
     <div className="section-heading"><div><span className="eyebrow">ORGANIZAÇÃO PESSOAL</span><h1>Agenda & Planner</h1><p>Lembretes e rotinas persistentes, mesmo com a interface fechada.</p></div><button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Atualizar</button></div>
-    {error&&<ErrorBox text={error}/ >}{notice&&<p className="api-message">{notice}</p>}
+    {error&&<ErrorBox text={error}/>}{notice&&<p className="api-message">{notice}</p>}
     <form className="developer-form" onSubmit={submit}>
       <h2>Novo agendamento</h2>
       <label>Título<input value={title} onChange={e=>setTitle(e.target.value)} maxLength={160} required placeholder="Ex.: Entregar projeto"/></label>
