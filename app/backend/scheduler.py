@@ -1,6 +1,9 @@
 """Persistent local scheduler. Jobs emit notifications; they never execute shell commands."""
 import json
 import sqlite3
+import shutil
+import subprocess
+import logging
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta
@@ -141,8 +144,24 @@ def run_due(now=None):
             else:
                 db.execute("UPDATE scheduled_jobs SET enabled=0,last_run_at=?,run_count=run_count+1 WHERE id=?",
                            (current.isoformat(),job["id"]))
-            emitted.append({"notification_id":run_id,"job_id":job["id"],"title":job["title"]})
+            emitted.append({"notification_id":run_id,"job_id":job["id"],"title":job["title"],"message":job["description"],"severity":"warning" if job["job_type"]=="maintenance_check" else "info"})
+    for item in emitted:
+        _show_desktop_notification(item["title"], item["message"], item["severity"])
     return emitted
+
+
+def _show_desktop_notification(title, message, severity="info"):
+    """Best-effort desktop notification using a fixed executable and argument vector."""
+    executable = shutil.which("notify-send")
+    if not executable:
+        return False
+    urgency = "critical" if severity == "warning" else "normal"
+    try:
+        result = subprocess.run([executable, "--app-name=NEXUS", f"--urgency={urgency}", title[:160], message[:1000]], capture_output=True, text=True, timeout=5, check=False)
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        logging.getLogger("nexus.scheduler").exception("Desktop notification failed")
+        return False
 
 
 def _loop():
