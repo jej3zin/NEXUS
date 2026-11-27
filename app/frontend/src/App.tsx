@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch } from "lucide-react";
-import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning } from "./api";
+import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory } from "./api";
 
 type Section = "home" | "tasks" | "knowledge" | "timeline" | "settings";
 const agents = [
@@ -197,7 +197,7 @@ function Settings() {
   useEffect(()=>{void refresh();},[]);
   return <section className="workspace-view">
     <div className="page-topline"><span className="eyebrow">NEXUS / SISTEMA</span><span className="subtle-count">DIAGNÓSTICO LOCAL</span></div>
-    <div className="page-title-row"><div><h1>Configurações</h1><p>Estado dos serviços e limites de segurança ativos.</p></div><button className="quiet-button" onClick={()=>{setLoading(true);void refresh();}}><RefreshCw size={14}/> Atualizar</button></div>
+    <div className="page-title-row"><div><h1>Configurações</h1><p>Estado dos serviços, hardware e software local.</p></div><button className="quiet-button" onClick={()=>{setLoading(true);void refresh();}}><RefreshCw size={14}/> Atualizar</button></div>
     {error&&<ErrorBox text={error}/>}
     {loading?<Loading/>:runtime&&<><div className="settings-list">
       <article className="settings-card"><span className="settings-icon"><Activity size={18}/></span><span className="settings-copy"><strong>API FastAPI</strong><small>Servidor local: {runtime.api}</small></span><span className="settings-status">ONLINE</span></article>
@@ -205,7 +205,24 @@ function Settings() {
       <article className="settings-card"><span className="settings-icon"><Database size={18}/></span><span className="settings-copy"><strong>Modelo configurado</strong><small>{runtime.configured_model}</small></span><span className="settings-status">{runtime.ollama.models.includes(runtime.configured_model)?"INSTALADO":"VERIFICAR"}</span></article>
       <article className="settings-card"><span className="settings-icon"><WifiOff size={18}/></span><span className="settings-copy"><strong>Privacidade</strong><small>Chat e inferência usam serviços em localhost.</small></span><span className="settings-status">OFFLINE FIRST</span></article>
       <article className="settings-card"><span className="settings-icon"><Shield size={18}/></span><span className="settings-copy"><strong>Executor</strong><small>Áreas: {runtime.executor.allowed_areas.join(", ")} · shell: {runtime.executor.shell_access?"habilitado":"bloqueado"}</small></span><span className="settings-status">RESTRITO</span></article>
-    </div><div className="section-label">FERRAMENTAS DISPONÍVEIS <span className="line"/></div><div className="source-list">{tools.map(tool=><div key={tool.name}><Terminal size={16}/><span><strong>{tool.name}</strong><small>{tool.description}</small></span><span className="source-state">RESTRITA</span></div>)}</div>
+    </div><div className="section-label">ANÁLISE DO COMPUTADOR <span className="line"/></div>
+    <p className="muted-note">Inventário somente leitura de hardware, sistema operacional, pacotes instalados e processos. Não abre documentos pessoais nem coleta argumentos de processos.</p>
+    <button className="primary-button" disabled={inventoryLoading} onClick={()=>void analyzeComputer()}><Activity size={14}/>{inventoryLoading?" Analisando...":" Analisar hardware e software"}</button>
+    {inventoryError&&<ErrorBox text={inventoryError}/>}
+    {inventory&&<div className="inventory-panel">
+      <p className="muted-note">Coletado em {new Date(inventory.collected_at).toLocaleString("pt-BR")} · {inventory.scope}</p>
+      <div className="task-summary"><div><span className="summary-number">{inventory.cpu.logical_cores}</span><span>Núcleos lógicos</span></div><div><span className="summary-number">{bytes(inventory.memory.total_bytes)}</span><span>Memória RAM</span></div><div><span className="summary-number">{inventory.software.installed_count}</span><span>Pacotes instalados</span></div><div><span className="summary-number">{inventory.processes.running_count}</span><span>Processos ativos</span></div></div>
+      <div className="settings-list">
+        <article className="settings-card"><span className="settings-copy"><strong>Sistema operacional</strong><small>{inventory.operating_system.name} · kernel {inventory.operating_system.kernel} · {inventory.cpu.architecture}</small></span></article>
+        <article className="settings-card"><span className="settings-copy"><strong>Processador</strong><small>{inventory.cpu.model}</small></span></article>
+        <article className="settings-card"><span className="settings-copy"><strong>GPU</strong><small>{inventory.gpus.length?inventory.gpus.map(g=>g.name+" ("+g.vendor_id+":"+g.device_id+")").join(", "):"Nenhuma GPU identificada"}</small></span></article>
+        <article className="settings-card"><span className="settings-copy"><strong>Armazenamento físico</strong><small>{inventory.storage_devices.length?inventory.storage_devices.map(d=>d.model+" · "+d.name+" · "+bytes(d.size_bytes)).join(" | "):"Nenhum dispositivo identificado"}</small></span></article>
+        <article className="settings-card"><span className="settings-copy"><strong>Gerenciadores de software</strong><small>{inventory.software.managers_detected.join(", ")||"Nenhum gerenciador conhecido detectado"} · lista limitada a 500 nomes</small></span></article>
+        <article className="settings-card"><span className="settings-copy"><strong>Uso dos sistemas de arquivos</strong><small>{Object.values(inventory.filesystem_usage).map(d=>d.path+": "+bytes(d.used_bytes)+" usados de "+bytes(d.total_bytes)).join(" | ")||"Indisponível"}</small></span></article>
+      </div>
+      <details className="proposal-details"><summary>Ver pacotes instalados e processos (resumo)</summary><div className="source-list">{inventory.software.packages.map(name=><div key={name}><Package size={14}/><span><strong>{name}</strong></span></div>)}</div><div className="source-list">{inventory.processes.top_processes.map(p=><div key={p.name}><Activity size={14}/><span><strong>{p.name}</strong><small>{p.instances} instância(s)</small></span></div>)}</div></details>
+    </div>}
+    <div className="section-label">FERRAMENTAS DISPONÍVEIS <span className="line"/></div><div className="source-list">{tools.map(tool=><div key={tool.name}><Terminal size={16}/><span><strong>{tool.name}</strong><small>{tool.description}</small></span><span className="source-state">RESTRITA</span></div>)}</div>
     <p className="settings-footnote">Esta tela consulta o estado real. Alterações de modelo e permissões ainda não são editáveis pela interface.</p></>}
   </section>;
 }
