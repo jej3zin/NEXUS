@@ -370,6 +370,9 @@ class ScheduleCreateRequest(BaseModel):
     recurrence: Literal["once", "daily", "weekly"] = "once"
     job_type: Literal["reminder", "maintenance_check"] = "reminder"
     timezone_name: str = Field(default="UTC", max_length=80)
+    priority: int = Field(default=3, ge=1, le=5)
+    manual_order: int = Field(default=0, ge=0, le=1000000)
+    project_id: str | None = None
 
 
 @app.get("/monitor/overview")
@@ -484,14 +487,15 @@ def get_workspace_search(q: str = Query(min_length=1, max_length=200)):
 def post_scheduler_job(request: ScheduleCreateRequest):
     try:
         return create_job(request.title, request.description, request.scheduled_at,
-                          request.recurrence, request.job_type, request.timezone_name)
+                          request.recurrence, request.job_type, request.timezone_name,
+                          request.priority, request.manual_order, request.project_id)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
 
 @app.get("/scheduler/jobs")
-def get_scheduler_jobs(include_disabled: bool = False, limit: int = Query(default=100, ge=1, le=300)):
-    return list_jobs(include_disabled=include_disabled, limit=limit)
+def get_scheduler_jobs(include_disabled: bool = False, limit: int = Query(default=100, ge=1, le=300), sort_by: Literal["date", "priority", "manual"] = "date"):
+    return list_jobs(include_disabled=include_disabled, limit=limit, sort_by=sort_by)
 
 
 @app.delete("/scheduler/jobs/{job_id}")
