@@ -4,7 +4,7 @@ import sqlite3
 import threading
 import uuid
 from datetime import datetime, timezone, timedelta
-from pathlib import Path
+from pathlib import Path\nfrom zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "data" / "database" / "nexus.db"
@@ -126,10 +126,15 @@ def run_due(now=None):
                        (run_id,job["id"],job["title"],job["description"],current.isoformat(),
                         "warning" if job["job_type"]=="maintenance_check" else "info"))
             next_run = None
-            if job["recurrence"] == "daily":
-                next_run = (_parse(job["next_run_at"]) + timedelta(days=1)).isoformat()
-            elif job["recurrence"] == "weekly":
-                next_run = (_parse(job["next_run_at"]) + timedelta(days=7)).isoformat()
+            if job["recurrence"] in {"daily", "weekly"}:
+                zone = ZoneInfo(job["timezone_name"])
+                local_next = _parse(job["next_run_at"]).astimezone(zone)
+                interval = timedelta(days=1 if job["recurrence"] == "daily" else 7)
+                local_next = local_next + interval
+                # If the machine was offline, emit one catch-up notification and skip missed repeats.
+                while local_next.astimezone(timezone.utc) <= current:
+                    local_next = local_next + interval
+                next_run = local_next.astimezone(timezone.utc).isoformat()
             if next_run:
                 db.execute("UPDATE scheduled_jobs SET next_run_at=?,last_run_at=?,run_count=run_count+1 WHERE id=?",
                            (next_run,current.isoformat(),job["id"]))
