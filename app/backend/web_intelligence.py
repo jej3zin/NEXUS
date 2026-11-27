@@ -235,6 +235,11 @@ def search_web(query, limit=10):
     for item in parser.results:
         target = urljoin(url, item["url"])
         parsed = urlsplit(target)
+        if parsed.hostname and parsed.hostname.endswith("duckduckgo.com"):
+            destination = parse_qs(parsed.query).get("uddg", [])
+            if destination:
+                target = destination[0]
+                parsed = urlsplit(target)
         if parsed.scheme != "https" or not parsed.hostname:
             continue
         results.append({"title":" ".join(item["title"].split())[:300],
