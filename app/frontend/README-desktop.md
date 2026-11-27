@@ -21,7 +21,7 @@ cargo install tauri-cli --version "^2"
 
 ```bash
 cd ~/NEXUS/app/frontend
-npm install
+npm ci
 npm run tauri:dev
 ```
 
