@@ -11,7 +11,8 @@ import uuid
 import json
 import urllib.request
 import urllib.error
-from intelligence_engine import analyze_memories from system_inventory import collect_system_inventory
+from intelligence_engine import analyze_memories
+from system_inventory import collect_system_inventory
 
 from vector_engine import (
     index_memory,
