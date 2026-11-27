@@ -192,6 +192,9 @@ function Timeline() {
 function Agenda() {
   const [jobs,setJobs]=useState<ScheduledJob[]>([]);
   const [notifications,setNotifications]=useState<NotificationItem[]>([]);
+  const [projects,setProjects]=useState<WorkspaceProject[]>([]);
+  const [projectId,setProjectId]=useState("");
+  const [manualOrder,setManualOrder]=useState(0);
   const [title,setTitle]=useState("");
   const [description,setDescription]=useState("");
   const [scheduledAt,setScheduledAt]=useState("");
