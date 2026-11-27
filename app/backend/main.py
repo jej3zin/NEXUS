@@ -132,7 +132,9 @@ app.include_router(executor_router)
 @app.on_event("startup")
 def start_agent_worker():
     start_worker()
-    start_scheduler()\n    init_web_intelligence()\n    init_workspace()
+    start_scheduler()
+    init_web_intelligence()
+    init_workspace()
 
 
 @app.on_event("shutdown")
