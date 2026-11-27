@@ -4,7 +4,7 @@ declare global {
   interface Window {
     __TAURI__?: {
       core?: {
-        invoke<T>(command: string): Promise<T>;
+        invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
       };
     };
   }
@@ -83,10 +83,10 @@ export type SystemInventory = {
 };
 
 export const nexusApi = {
-  setFullscreen: (fullscreen:boolean) => {
+  toggleFullscreen: () => {
     const invoke=window.__TAURI__?.core?.invoke;
     if(!invoke) return Promise.reject(new Error("Tela cheia disponível somente no aplicativo desktop."));
-    return invoke<void>("set_fullscreen",{fullscreen});
+    return invoke<boolean>("toggle_fullscreen");
   },
   health: () => request<{ status: string }>("/health"),
   runtimeStatus: () => request<RuntimeStatus>("/system/status"),
