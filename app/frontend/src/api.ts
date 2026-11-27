@@ -83,6 +83,11 @@ export type SystemInventory = {
 };
 
 export const nexusApi = {
+  setFullscreen: (fullscreen:boolean) => {
+    const invoke=window.__TAURI__?.core?.invoke;
+    if(!invoke) return Promise.reject(new Error("Tela cheia disponível somente no aplicativo desktop."));
+    return invoke<void>("set_fullscreen",{fullscreen});
+  },
   health: () => request<{ status: string }>("/health"),
   runtimeStatus: () => request<RuntimeStatus>("/system/status"),
   systemInventory: () => request<SystemInventory>("/system/inventory"),
