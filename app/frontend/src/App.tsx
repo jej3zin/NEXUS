@@ -43,7 +43,7 @@ function Tasks() {
   const [planDetail,setPlanDetail]=useState<PlanDetail|null>(null);
   const [learning,setLearning]=useState<PlannerLearning|null>(null);
   const refresh=async()=>{const [p,t,a]=await Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]);setPlans(p);setTasks(t);setActions(a);};
-  useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
+  useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[sortBy]);
   const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
   const create=async(e:FormEvent)=>{e.preventDefault();if(objective.trim().length<3)return;await run("create",async()=>{await nexusApi.createPlan(objective.trim());setObjective("");});};
   const proposal=async(e:FormEvent,task:PlanTask)=>{e.preventDefault();const d=drafts[task.id]??{tool:task.recommended_tool??"",args:defaultArgs(task.recommended_tool)};try{await run("proposal",()=>nexusApi.proposeAction(task.id,d.tool||undefined,JSON.parse(d.args)));}catch(err){setError(err instanceof SyntaxError?"Argumentos JSON inválidos.":(err as Error).message);}};
@@ -197,7 +197,8 @@ function Agenda() {
   const [scheduledAt,setScheduledAt]=useState("");
   const [recurrence,setRecurrence]=useState<"once"|"daily"|"weekly">("once");
   const [jobType,setJobType]=useState<"reminder"|"maintenance_check">("reminder");
-  const [priority,setPriority]=useState(3);\n  const [sortBy,setSortBy]=useState<"date"|"priority"|"manual">("date");
+  const [priority,setPriority]=useState(3);
+  const [sortBy,setSortBy]=useState<"date"|"priority"|"manual">("date");
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
