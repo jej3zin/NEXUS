@@ -1,0 +1,16 @@
+[package]
+name = "nexus-desktop"
+version = "0.1.0"
+description = "NEXUS desktop application"
+authors = ["NEXUS"]
+edition = "2021"
+
+[lib]
+name = "nexus_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2" }
+
+[dependencies]
+tauri = { version = "2" }
