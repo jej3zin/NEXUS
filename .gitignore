@@ -1,25 +1,37 @@
 # Python
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
 venv/
 
-# Node
+# Node / frontend
 node_modules/
 dist/
 
-# Dados locais
-data/database/
-data/vectors/
-data/models/
-data/logs/
-data/backups/
-data/cache/
+# Rust / Tauri build artifacts
+**/target/
+**/src-tauri/target/
 
-# Configurações privadas
+# Local runtime data (never commit user data)
+**/data/database/
+**/data/vectors/
+**/data/models/
+**/data/logs/
+**/data/backups/
+**/data/cache/
+**/vault/*
+**/exports/*
+
+# Local configuration and secrets
 .env
 .env.*
+!.env.example
 
-# Sistema
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+
+# Operating system
 .DS_Store
 Thumbs.db
