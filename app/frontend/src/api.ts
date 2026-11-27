@@ -1,11 +1,42 @@
 const API_BASE = (import.meta.env.VITE_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
 
+declare global {
+  interface Window {
+    __TAURI__?: {
+      core?: {
+        invoke<T>(command: string): Promise<T>;
+      };
+    };
+  }
+}
+
+let apiTokenPromise: Promise<string> | null = null;
+
+async function getApiToken(): Promise<string> {
+  const invoke = window.__TAURI__?.core?.invoke;
+  if (!invoke) {
+    throw new Error("O acesso à API protegida exige o aplicativo desktop NEXUS.");
+  }
+  if (!apiTokenPromise) {
+    apiTokenPromise = invoke<string>("get_api_token").catch((error) => {
+      apiTokenPromise = null;
+      throw new Error(String(error));
+    });
+  }
+  return apiTokenPromise;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let response: Response;
   try {
+    const token = await getApiToken();
     response = await fetch(`${API_BASE}${path}`, {
       ...init,
-      headers: { "Content-Type": "application/json", ...init?.headers },
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+        ...init?.headers,
+      },
     });
   } catch (error) {
     if (error instanceof TypeError) {
