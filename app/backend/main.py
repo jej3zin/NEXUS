@@ -427,7 +427,7 @@ def post_web_research(request: WebResearchRequest):
         raise HTTPException(status_code=400, detail=str(error)) from error
     if request.save_to_memory:
         memory = create_memory(MemoryCreate(type="source",
-            content=f"Fonte: {source['title']}\\nURL: {source['url']}\\nConsultado em: {source['fetched_at']}\\n\\n{source['content'][:12000]}",
+            content=f"Fonte: {source['title']}\nURL: {source['url']}\nConsultado em: {source['fetched_at']}\n\n{source['content'][:12000]}",
             source=source["url"]))
         link_memory(source["id"], memory["id"])
         source["memory_id"] = memory["id"]
