@@ -8,7 +8,8 @@ import threading
 import uuid
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError\nfrom maintenance import collect_maintenance_report
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+from maintenance import collect_maintenance_report
 
 ROOT = Path(__file__).resolve().parents[2]
 DB_PATH = ROOT / "data" / "database" / "nexus.db"
