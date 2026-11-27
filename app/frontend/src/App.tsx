@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, CalendarDays, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package, Maximize2 } from "lucide-react";
-import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory, type DeveloperProposal, type ScheduledJob, type NotificationItem } from "./api";
+import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, CalendarDays, FolderKanban, Globe2, Monitor, Wrench, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package, Maximize2 } from "lucide-react";
+import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory, type DeveloperProposal, type ScheduledJob, type NotificationItem, type MonitorOverview, type MaintenanceReport, type WebSettings, type WebSource, type WorkspaceProject, type WorkspacePage } from "./api";
 
-type Section = "home" | "tasks" | "knowledge" | "timeline" | "developer" | "agenda" | "settings";
+type Section = "home" | "tasks" | "knowledge" | "timeline" | "developer" | "agenda" | "workspace" | "web" | "monitor" | "maintenance" | "settings";
 const agents = [
   { name:"Core", role:"Orquestração", className:"agent-core", icon:Brain },
   { name:"Archivist", role:"Memória", className:"agent-archivist", icon:Database },
@@ -316,6 +316,54 @@ function Settings() {
   </section>;
 }
 
+function Workspace() {
+  const [projects,setProjects]=useState<WorkspaceProject[]>([]);
+  const [pages,setPages]=useState<WorkspacePage[]>([]);
+  const [title,setTitle]=useState(""); const [description,setDescription]=useState("");
+  const [pageTitle,setPageTitle]=useState(""); const [content,setContent]=useState("");
+  const [projectId,setProjectId]=useState(""); const [error,setError]=useState("");
+  const refresh=async()=>{const [p,g]=await Promise.all([nexusApi.workspaceProjects(),nexusApi.workspacePages()]);setProjects(p);setPages(g);};
+  useEffect(()=>{void refresh().catch(e=>setError((e as Error).message));},[]);
+  const addProject=async(e:FormEvent)=>{e.preventDefault();try{await nexusApi.createWorkspaceProject({title,description,priority:3,due_at:null});setTitle("");setDescription("");await refresh();}catch(e){setError((e as Error).message);}};
+  const addPage=async(e:FormEvent)=>{e.preventDefault();try{await nexusApi.createWorkspacePage({title:pageTitle,content,project_id:projectId||null,tags:[]});setPageTitle("");setContent("");await refresh();}catch(e){setError((e as Error).message);}};
+  return <section className="panel-view"><div className="section-heading"><div><span className="eyebrow">CONHECIMENTO E PROJETOS</span><h1>NEXUS Workspace</h1><p>Projetos e páginas locais, conectados à base do NEXUS.</p></div><button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Atualizar</button></div>
+    {error&&<ErrorBox text={error}/>}
+    <form className="developer-form" onSubmit={addProject}><h2>Novo projeto</h2><label>Nome<input value={title} onChange={e=>setTitle(e.target.value)} required maxLength={160}/></label><label>Descrição<textarea value={description} onChange={e=>setDescription(e.target.value)} maxLength={4000}/></label><button className="primary-button" disabled={!title.trim()}><Plus size={15}/> Criar projeto</button></form>
+    <div className="panel-list"><h2>Projetos</h2>{projects.length===0?<p className="api-message">Nenhum projeto cadastrado.</p>:projects.map(p=><article className="developer-proposal" key={p.id}><strong>{p.title}</strong><p>{p.description}</p><small>Prioridade {p.priority} · {p.due_at?new Date(p.due_at).toLocaleDateString():"Sem prazo"}</small></article>)}</div>
+    <form className="developer-form" onSubmit={addPage}><h2>Nova página</h2><label>Título<input value={pageTitle} onChange={e=>setPageTitle(e.target.value)} required maxLength={200}/></label><label>Projeto<select value={projectId} onChange={e=>setProjectId(e.target.value)}><option value="">Sem projeto</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label><label>Conteúdo<textarea value={content} onChange={e=>setContent(e.target.value)} maxLength={100000} rows={7}/></label><button className="primary-button" disabled={!pageTitle.trim()}><Plus size={15}/> Salvar página</button></form>
+    <div className="panel-list"><h2>Páginas</h2>{pages.map(p=><article className="developer-proposal" key={p.id}><strong>{p.title}</strong><p>{p.content.slice(0,500)}</p><small>Atualizada em {new Date(p.updated_at).toLocaleString()}</small></article>)}</div>
+  </section>;
+}
+
+function WebIntelligence() {
+  const [settings,setSettings]=useState<WebSettings|null>(null); const [domains,setDomains]=useState("");
+  const [url,setUrl]=useState(""); const [sources,setSources]=useState<WebSource[]>([]);
+  const [save,setSave]=useState(true); const [busy,setBusy]=useState(false); const [error,setError]=useState(""); const [notice,setNotice]=useState("");
+  const refresh=async()=>{const [cfg,list]=await Promise.all([nexusApi.webSettings(),nexusApi.webSources()]);setSettings(cfg);setDomains(cfg.allowed_domains.join(", "));setSources(list);};
+  useEffect(()=>{void refresh().catch(e=>setError((e as Error).message));},[]);
+  const saveSettings=async(e:FormEvent)=>{e.preventDefault();try{const cfg=await nexusApi.updateWebSettings({enabled:!!settings?.enabled,allowed_domains:domains.split(",").map(v=>v.trim()).filter(Boolean)});setSettings(cfg);setNotice("Permissões de internet atualizadas.");}catch(e){setError((e as Error).message);}};
+  const research=async(e:FormEvent)=>{e.preventDefault();setBusy(true);setError("");setNotice("");try{const result=await nexusApi.researchWeb(url,save);setNotice("Fonte consultada e armazenada"+(result.memory_id?" na memória compartilhada.":"."));setUrl("");await refresh();}catch(e){setError((e as Error).message);}finally{setBusy(false);}};
+  return <section className="panel-view"><div className="section-heading"><div><span className="eyebrow">PESQUISA EXTERNA</span><h1>Web Intelligence</h1><p>Internet desativada por padrão; fontes autorizadas e rastreáveis.</p></div></div>{error&&<ErrorBox text={error}/>}{notice&&<p className="api-message">{notice}</p>}
+    {settings&&<form className="developer-form" onSubmit={saveSettings}><h2>Permissão de conexão</h2><label className="checkbox-row"><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings({...settings,enabled:e.target.checked})}/> Permitir pesquisas externas</label><label>Domínios autorizados (separados por vírgula)<input value={domains} onChange={e=>setDomains(e.target.value)} placeholder="docs.python.org, developer.mozilla.org"/></label><p className="settings-footnote">Somente HTTPS, domínios listados, conteúdo até 1 MB. Endereços locais e redirecionamentos são bloqueados.</p><button className="primary-button">Salvar permissões</button></form>}
+    <form className="developer-form" onSubmit={research}><h2>Pesquisar fonte</h2><label>URL HTTPS<input value={url} onChange={e=>setUrl(e.target.value)} required type="url" placeholder="https://..."/></label><label className="checkbox-row"><input type="checkbox" checked={save} onChange={e=>setSave(e.target.checked)}/> Salvar conteúdo na memória compartilhada</label><button className="primary-button" disabled={busy||!settings?.enabled||!url.trim()}>{busy?<LoaderCircle size={15} className="spin-icon"/>:<Search size={15}/>} Consultar fonte</button></form>
+    <div className="panel-list"><h2>Fontes armazenadas</h2>{sources.map(item=><article className="developer-proposal" key={item.id}><strong>{item.title}</strong><p>{item.excerpt}</p><small>{item.domain} · {new Date(item.fetched_at).toLocaleString()}</small><a href={item.url} target="_blank" rel="noreferrer">Abrir fonte</a></article>)}</div>
+  </section>;
+}
+
+function Monitor() {
+  const [data,setData]=useState<MonitorOverview|null>(null); const [error,setError]=useState("");
+  const refresh=async()=>{setData(await nexusApi.monitorOverview());};
+  useEffect(()=>{void refresh().catch(e=>setError((e as Error).message));const timer=window.setInterval(()=>void refresh().catch(e=>setError((e as Error).message)),10000);return()=>window.clearInterval(timer);},[]);
+  return <section className="panel-view"><div className="section-heading"><div><span className="eyebrow">OBSERVABILIDADE</span><h1>NEXUS Monitor</h1><p>Estado operacional dos agentes, tarefas, agendamentos e computador.</p></div><button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Atualizar</button></div>{error&&<ErrorBox text={error}/ >}{data&&<><div className="stats-grid"><article><small>Agentes</small><strong>{data.agents.length}</strong></article><article><small>Tarefas</small><strong>{data.tasks.length}</strong></article><article><small>Agendamentos</small><strong>{data.scheduled_jobs.length}</strong></article><article><small>Notificações não lidas</small><strong>{data.unread_notifications.length}</strong></article></div><div className="panel-list"><h2>Agentes</h2>{data.agents.map((a:any)=><article className="developer-proposal" key={a.id||a.agent_id}><strong>{a.name||a.agent_id}</strong><small>{a.status||"Estado não informado"}</small></article>)}</div><div className="panel-list"><h2>Agendamentos e tarefas</h2><p>{data.tasks.length} tarefas persistentes · {data.scheduled_jobs.length} rotinas ativas</p></div><div className="panel-list"><h2>Recursos do sistema</h2><pre className="code-diff">{JSON.stringify(data.system,null,2).slice(0,12000)}</pre></div></>}</section>;
+}
+
+function Maintenance() {
+  const [report,setReport]=useState<MaintenanceReport|null>(null); const [error,setError]=useState("");
+  const refresh=async()=>{setReport(await nexusApi.maintenanceReport());};
+  useEffect(()=>{void refresh().catch(e=>setError((e as Error).message));},[]);
+  return <section className="panel-view"><div className="section-heading"><div><span className="eyebrow">SAÚDE DO AMBIENTE</span><h1>NEXUS Maintenance</h1><p>Diagnóstico somente leitura do EndeavourOS/Arch Linux.</p></div><button className="secondary-button" onClick={()=>void refresh()}><RefreshCw size={15}/> Verificar</button></div>{error&&<ErrorBox text={error}/ >}{report&&<><div className="stats-grid"><article><small>Distribuição</small><strong>{report.distribution.name}</strong></article><article><small>Atualizações</small><strong>{report.updates.count}</strong></article><article><small>NEXUS service</small><strong>{report.nexus_service.state}</strong></article></div><div className="panel-list"><h2>Pacotes disponíveis</h2>{report.updates.packages.length?report.updates.packages.map((p,i)=><p key={i}>{p}</p>):<p>{report.updates.error||"Nenhuma atualização listada."}</p>}</div><p className="settings-footnote">{report.policy} Atualizações com pacman -Syu ainda exigirão um fluxo administrativo aprovado, com recuperação testada.</p></>}</section>;
+}
+
 function App() {
   const [section,setSection]=useState<Section>("home");
   const [serverOnline,setServerOnline]=useState<boolean|null>(null);
@@ -333,13 +381,18 @@ function App() {
       <nav className="main-nav" aria-label="Navegação principal">
         <button type="button" className={section==="agenda"?"selected":""} onClick={()=>setSection("agenda")} aria-label="Agenda" data-tooltip="Agenda"><CalendarDays size={19}/></button>
         <button type="button" className={section==="tasks"?"selected":""} onClick={()=>setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas"><ListTodo size={19}/></button>
-        <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>\n        <button type="button" className={section==="developer"?"selected":""} onClick={()=>setSection("developer")} aria-label="Developer" data-tooltip="Developer"><Code2 size={19}/></button>
+        <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>
+        <button type="button" className={section==="developer"?"selected":""} onClick={()=>setSection("developer")} aria-label="Developer" data-tooltip="Developer"><Code2 size={19}/></button>
+        <button type="button" className={section==="workspace"?"selected":""} onClick={()=>setSection("workspace")} aria-label="Workspace" data-tooltip="Workspace"><FolderKanban size={19}/></button>
+        <button type="button" className={section==="web"?"selected":""} onClick={()=>setSection("web")} aria-label="Web Intelligence" data-tooltip="Web Intelligence"><Globe2 size={19}/></button>
+        <button type="button" className={section==="monitor"?"selected":""} onClick={()=>setSection("monitor")} aria-label="Monitor" data-tooltip="Monitor"><Monitor size={19}/></button>
+        <button type="button" className={section==="maintenance"?"selected":""} onClick={()=>setSection("maintenance")} aria-label="Maintenance" data-tooltip="Maintenance"><Wrench size={19}/></button>
         <button type="button" className={section==="knowledge"?"selected":""} onClick={()=>setSection("knowledge")} aria-label="Conhecimento" data-tooltip="Conhecimento"><BookOpen size={19}/></button>
         <button type="button" className={section==="timeline"?"selected":""} onClick={()=>setSection("timeline")} aria-label="Timeline" data-tooltip="Timeline"><Clock3 size={19}/></button>
       </nav>
       <div className="topbar-right"><button type="button" className="fullscreen-trigger" title="Alternar tela cheia" aria-label="Alternar tela cheia" onClick={()=>void nexusApi.toggleFullscreen()}><Maximize2 size={16}/></button><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
     </header>
-    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:section==="agenda"?<Agenda/>:<Settings/>}</div>
+    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:section==="agenda"?<Agenda/>:section==="workspace"?<Workspace/>:section==="web"?<WebIntelligence/>:section==="monitor"?<Monitor/>:section==="maintenance"?<Maintenance/>:<Settings/>}</div>
     <div className="chat-dock">
       {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
       {chatError&&<p className="chat-error">{chatError}</p>}
