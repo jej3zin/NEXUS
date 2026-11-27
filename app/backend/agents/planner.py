@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from retrieval_engine import hybrid_search
+from shared_intelligence import record_event
 
 
 router = APIRouter(prefix="/agents/planner", tags=["Planner"])
@@ -473,6 +474,7 @@ def _cancelled_count(plan_id):
 
 @router.post("/plans", status_code=201)
 def create_plan(request: PlanCreate):
+    record_event("planner", "started", "Preparando um novo plano.", payload={"objective": request.objective})
     try:
         retrieval = hybrid_search(request.objective, limit=5)
         context = retrieval.get("results", [])
@@ -497,6 +499,7 @@ def create_plan(request: PlanCreate):
             task.update(recommendation)
 
     except Exception as error:
+        record_event("planner", "failed", "Falha ao gerar um plano.", payload={"error": str(error)[:500]})
         raise HTTPException(status_code=502, detail=str(error))
 
     plan_id = str(uuid.uuid4())
@@ -541,6 +544,7 @@ def create_plan(request: PlanCreate):
                 task["tool_recommendation_samples"]
             ))
 
+    record_event("planner", "completed", "Plano criado e aguardando aprovação.", plan_id, {"task_count": len(generated["tasks"])})
     return {
         "plan_id": plan_id,
         "objective": request.objective,
