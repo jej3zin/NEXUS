@@ -1,6 +1,6 @@
 """Explicitly authorized, bounded web research with source provenance."""
 from html.parser import HTMLParser
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode, urljoin
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.error import URLError, HTTPError
 import ipaddress
@@ -175,3 +175,71 @@ def link_memory(source_id, memory_id):
     with _connect() as db:
         cursor = db.execute("UPDATE web_sources SET memory_id=? WHERE id=?", (memory_id,source_id))
     return cursor.rowcount > 0
+
+
+class _SearchResultsParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.results = []
+        self.current = None
+        self.capture_snippet = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        classes = attrs.get("class", "").split()
+        if tag == "a" and "result__a" in classes:
+            self.current = {"title": "", "url": attrs.get("href", ""), "snippet": ""}
+        if "result__snippet" in classes and self.results:
+            self.capture_snippet = True
+
+    def handle_endtag(self, tag):
+        if tag == "a" and self.current:
+            if self.current["title"] and self.current["url"]:
+                self.results.append(self.current)
+            self.current = None
+        if tag in {"a", "div"}:
+            self.capture_snippet = False
+
+    def handle_data(self, data):
+        if self.current:
+            self.current["title"] += data
+        elif self.capture_snippet and self.results:
+            self.results[-1]["snippet"] += data
+
+
+def search_web(query, limit=10):
+    settings = get_settings()
+    if not settings["enabled"]:
+        raise PermissionError("A conexão externa está desativada")
+    host = "html.duckduckgo.com"
+    _validate_public_url("https://" + host + "/", settings["allowed_domains"])
+    url = "https://" + host + "/html/?" + urlencode({"q": query[:300]})
+    request = Request(url, headers={"User-Agent": "NEXUS-WebIntelligence/1.0", "Accept": "text/html"})
+    try:
+        with build_opener(_NoRedirect()).open(request, timeout=TIMEOUT) as response:
+            if response.getcode() != 200 or response.headers.get_content_type() != "text/html":
+                raise ValueError("O mecanismo de pesquisa retornou uma resposta inválida")
+            payload = response.read(MAX_BYTES + 1)
+            if len(payload) > MAX_BYTES:
+                raise ValueError("Resultados excederam o limite de 1 MB")
+            charset = response.headers.get_content_charset() or "utf-8"
+    except HTTPError as error:
+        if 300 <= error.code < 400:
+            raise ValueError("Redirecionamento bloqueado durante a pesquisa")
+        raise ValueError("Falha HTTP no mecanismo de pesquisa") from error
+    except (URLError, TimeoutError) as error:
+        raise ValueError("Não foi possível consultar o mecanismo de pesquisa") from error
+    parser = _SearchResultsParser()
+    parser.feed(payload.decode(charset, errors="replace"))
+    results = []
+    for item in parser.results:
+        target = urljoin(url, item["url"])
+        parsed = urlsplit(target)
+        if parsed.scheme != "https" or not parsed.hostname:
+            continue
+        results.append({"title":" ".join(item["title"].split())[:300],
+                        "url":target,"snippet":" ".join(item["snippet"].split())[:1000]})
+        if len(results) >= max(1, min(int(limit), 20)):
+            break
+    return {"query":query[:300],"provider":"DuckDuckGo HTML","results":results,
+            "searched_at":datetime.now(timezone.utc).isoformat()}
