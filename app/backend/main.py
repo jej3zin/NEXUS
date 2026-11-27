@@ -204,6 +204,15 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
 
+@app.get("/system/inventory")
+def system_inventory():
+    """Inventário local somente leitura; não percorre documentos pessoais."""
+    try:
+        return collect_system_inventory()
+    except Exception as error:
+        raise HTTPException(status_code=500, detail=f"System inventory failed: {error}") from error
+
+
 @app.get("/system/status")
 def system_status():
     ollama = {"online": False, "models": []}
