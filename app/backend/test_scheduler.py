@@ -41,6 +41,14 @@ class SchedulerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scheduler.create_job("Sem fuso","","2027-01-01T09:00:00")
 
+    def test_priority_sorting(self):
+        future = (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
+        low = scheduler.create_job("Normal", "", future, priority=3)
+        high = scheduler.create_job("Urgente", "", future, priority=1)
+        ordered = scheduler.list_jobs(include_disabled=True, sort_by="priority")
+        self.assertEqual(ordered[0]["id"], high["id"])
+        self.assertEqual(ordered[1]["id"], low["id"])
+
     def test_cancel_job(self):
         future = (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
         job = scheduler.create_job("Lembrete","",future)
