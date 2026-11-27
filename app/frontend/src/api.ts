@@ -116,6 +116,18 @@ export const nexusApi = {
   proposeAction: (taskId: string, tool: string | undefined, arguments_: Record<string, unknown>) => request<{ action_id: string; status: string }>(`/agents/executor/tasks/${encodeURIComponent(taskId)}/propose`, json({ tool, arguments: arguments_ })),
   approveAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/approve`, json({})),
   rejectAction: (id: string) => request(`/agents/executor/actions/${encodeURIComponent(id)}/reject`, json({})),
+  monitorOverview: () => request<MonitorOverview>("/monitor/overview"),
+  maintenanceReport: () => request<MaintenanceReport>("/maintenance/report"),
+  webSettings: () => request<WebSettings>("/web/settings"),
+  updateWebSettings: (settings:WebSettings) => request<WebSettings>("/web/settings", {method:"PUT",body:JSON.stringify(settings)}),
+  researchWeb: (url:string,save_to_memory:boolean) => request<WebSource>("/web/research",json({url,save_to_memory})),
+  webSources: () => request<WebSource[]>("/web/sources"),
+  workspaceProjects: () => request<WorkspaceProject[]>("/workspace/projects"),
+  createWorkspaceProject: (data:Omit<WorkspaceProject,"id"|"status"|"created_at"|"updated_at">) => request<WorkspaceProject>("/workspace/projects",json(data)),
+  workspacePages: () => request<WorkspacePage[]>("/workspace/pages"),
+  createWorkspacePage: (data:Omit<WorkspacePage,"id"|"created_at"|"updated_at">) => request<WorkspacePage>("/workspace/pages",json(data)),
+  updateWorkspacePage: (id:string,data:Omit<WorkspacePage,"id"|"created_at"|"updated_at">) => request<WorkspacePage>(`/workspace/pages/${encodeURIComponent(id)}`,{method:"PUT",body:JSON.stringify(data)}),
+  searchWorkspace: (q:string) => request<{pages:WorkspacePage[];projects:WorkspaceProject[]}>(`/workspace/search?q=${encodeURIComponent(q)}`),
   scheduledJobs: () => request<ScheduledJob[]>("/scheduler/jobs?include_disabled=false"),
   createScheduledJob: (job: Omit<ScheduledJob,"id"|"enabled"|"created_at"|"last_run_at"|"run_count">) => request<ScheduledJob>("/scheduler/jobs",json(job)),
   cancelScheduledJob: (id:string) => request<{cancelled:boolean;id:string}>(`/scheduler/jobs/${encodeURIComponent(id)}`,{method:"DELETE"}),
@@ -131,3 +143,10 @@ export type DeveloperProposal = { id:string; summary:string; rationale:string; b
 
 export type ScheduledJob = {id:string;title:string;description:string;job_type:"reminder"|"maintenance_check";recurrence:"once"|"daily"|"weekly";next_run_at:string;timezone_name:string;enabled:boolean|number;created_at:string;last_run_at:string|null;run_count:number};
 export type NotificationItem = {id:string;job_id:string|null;title:string;message:string;created_at:string;read_at:string|null;severity:"info"|"warning"};
+
+export type MonitorOverview = {checked_at:string;api:string;agents:unknown[];tasks:unknown[];scheduled_jobs:ScheduledJob[];unread_notifications:NotificationItem[];system:SystemInventory};
+export type MaintenanceReport = {checked_at:string;distribution:{id:string;name:string};package_manager:string|null;updates:{check_available:boolean;returncode:number|null;count:number;packages:string[];error:string};nexus_service:{available:boolean;active:boolean;state:string};policy:string};
+export type WebSettings = {enabled:boolean;allowed_domains:string[];updated_at:string};
+export type WebSource = {id:string;url:string;domain:string;title:string;excerpt:string;content?:string;content_type:string;fetched_at:string;memory_id?:string|null};
+export type WorkspaceProject = {id:string;title:string;description:string;status:string;priority:number;due_at:string|null;created_at:string;updated_at:string};
+export type WorkspacePage = {id:string;project_id:string|null;title:string;content:string;tags:string[];created_at:string;updated_at:string};
