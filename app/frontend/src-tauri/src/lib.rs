@@ -1,3 +1,4 @@
+use tauri::{Manager, menu::{Menu, MenuItem}, tray::TrayIconBuilder};
 use std::fs;
 use std::path::PathBuf;
 
@@ -32,6 +33,45 @@ fn toggle_fullscreen(window: tauri::Window) -> Result<bool, String> {
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![get_api_token, toggle_fullscreen])
+        .setup(|app| {
+            let open = MenuItem::with_id(app, "open", "Abrir NEXUS", true, None::<&str>)?;
+            let hide = MenuItem::with_id(app, "hide", "Minimizar", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&open, &hide, &quit])?;
+            let mut tray = TrayIconBuilder::with_id("nexus-tray")
+                .tooltip("NEXUS")
+                .menu(&menu)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.unminimize();
+                            let _ = window.set_focus();
+                        }
+                    }
+                    "hide" => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.hide();
+                        }
+                    }
+                    "quit" => app.exit(0),
+                    _ => {}
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main" {
+                if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                    if window.hide().is_ok() {
+                        api.prevent_close();
+                    }
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running the NEXUS desktop application");
 }
