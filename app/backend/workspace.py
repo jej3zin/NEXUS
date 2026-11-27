@@ -24,9 +24,12 @@ def init_workspace():
         )""")
         db.execute("""CREATE TABLE IF NOT EXISTS workspace_pages(
             id TEXT PRIMARY KEY, project_id TEXT, title TEXT NOT NULL, content TEXT NOT NULL DEFAULT '',
-            tags TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+            tags TEXT NOT NULL DEFAULT '[]', memory_id TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
             FOREIGN KEY(project_id) REFERENCES workspace_projects(id) ON DELETE SET NULL
         )""")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(workspace_pages)")}
+        if "memory_id" not in columns:
+            db.execute("ALTER TABLE workspace_pages ADD COLUMN memory_id TEXT")
         db.execute("CREATE INDEX IF NOT EXISTS idx_workspace_projects_due ON workspace_projects(status,due_at)")
         db.execute("CREATE INDEX IF NOT EXISTS idx_workspace_pages_project ON workspace_pages(project_id,updated_at DESC)")
 
@@ -102,3 +105,9 @@ def search_workspace(query, limit=30):
             "SELECT id,title,description,priority,due_at FROM workspace_projects WHERE title LIKE ? OR description LIKE ? ORDER BY priority,due_at LIMIT ?",
             (needle,needle,limit))]
     return {"pages":pages,"projects":projects}
+
+
+def set_page_memory(page_id, memory_id):
+    with _connect() as db:
+        cursor = db.execute("UPDATE workspace_pages SET memory_id=? WHERE id=?", (memory_id,page_id))
+    return cursor.rowcount > 0
