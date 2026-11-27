@@ -179,6 +179,10 @@ def _show_desktop_notification(title, message, severity="info"):
 
 
 def _loop():
+    try:
+        run_due()  # Recover reminders that became due while the machine or service was offline.
+    except Exception:
+        logging.getLogger("nexus.scheduler").exception("Initial scheduler recovery failed")
     while not _stop.wait(POLL_SECONDS):
         try:
             run_due()
