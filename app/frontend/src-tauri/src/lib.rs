@@ -3,16 +3,13 @@ use std::path::PathBuf;
 
 #[tauri::command]
 fn get_api_token() -> Result<String, String> {
-    let data_dir = match std::env::var_os("XDG_DATA_HOME") {
-        Some(value) => PathBuf::from(value),
-        None => {
-            let home = std::env::var_os("HOME")
-                .ok_or_else(|| "Não foi possível localizar a pasta pessoal.".to_string())?;
-            PathBuf::from(home).join(".local").join("share")
-        }
-    };
-
-    let token_path = data_dir.join("nexus").join("api-token");
+    let home = std::env::var_os("HOME")
+        .ok_or_else(|| "Não foi possível localizar a pasta pessoal.".to_string())?;
+    let token_path = PathBuf::from(home)
+        .join(".local")
+        .join("share")
+        .join("nexus")
+        .join("api-token");
     let token = fs::read_to_string(&token_path)
         .map_err(|_| "Token local não encontrado. Inicie o serviço do NEXUS e tente novamente.".to_string())?;
     let token = token.trim().to_string();
