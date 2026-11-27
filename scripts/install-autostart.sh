@@ -31,7 +31,7 @@ After=default.target
 
 [Service]
 Type=simple
-WorkingDirectory="$BACKEND_DIR"
+WorkingDirectory=$BACKEND_DIR
 ExecStart="$UVICORN_BIN" main:app --host 127.0.0.1 --port 8000
 Restart=on-failure
 RestartSec=5
