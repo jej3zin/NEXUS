@@ -16,7 +16,7 @@ import urllib.error
 from intelligence_engine import analyze_memories
 from system_inventory import collect_system_inventory
 from auth import get_or_create_api_token, verify_api_token
-from shared_intelligence import list_agents, list_events, register_agent, record_event, runtime_context
+from shared_intelligence import list_agents, list_events, register_agent, record_event, runtime_context\nfrom agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
 
 from vector_engine import (
     index_memory,
@@ -269,6 +269,19 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(min_length=1, max_length=20)
 
+class AgentTaskCreateRequest(BaseModel):
+    agent_id: str = Field(min_length=1, max_length=80)
+    title: str = Field(min_length=1, max_length=240)
+    description: str = Field(default="", max_length=4000)
+    priority: int = Field(default=3, ge=1, le=5)
+    dependencies: list[str] = Field(default_factory=list, max_length=30)
+    created_by: str | None = Field(default=None, max_length=80)
+
+class AgentTaskStatusRequest(BaseModel):
+    status: Literal["waiting", "completed", "failed", "cancelled", "queued"]
+    result: str | None = Field(default=None, max_length=8000)
+    error: str | None = Field(default=None, max_length=2000)
+
 class AgentCreateRequest(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     role: str = Field(min_length=2, max_length=240)
@@ -300,6 +313,42 @@ def create_intelligence_agent(request: AgentCreateRequest):
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
+
+@app.get("/intelligence/tasks")
+def get_agent_tasks(agent_id: str | None = Query(default=None, max_length=80), limit: int = Query(default=100, ge=1, le=300)):
+    return list_tasks(agent_id=agent_id, limit=limit)
+
+@app.post("/intelligence/tasks", status_code=201)
+def post_agent_task(request: AgentTaskCreateRequest):
+    try:
+        return create_task(request.agent_id, request.title, request.description, request.priority, request.dependencies, request.created_by)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+@app.post("/intelligence/tasks/{task_id}/claim")
+def post_claim_agent_task(task_id: str, agent_id: str = Query(..., min_length=1, max_length=80)):
+    try:
+        return claim_task(agent_id, task_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+@app.post("/intelligence/tasks/{task_id}/heartbeat")
+def post_agent_task_heartbeat(task_id: str):
+    try:
+        return heartbeat(task_id)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
+
+@app.patch("/intelligence/tasks/{task_id}")
+def patch_agent_task(task_id: str, request: AgentTaskStatusRequest):
+    try:
+        return update_task_status(task_id, request.status, request.result, request.error)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+@app.post("/intelligence/recover")
+def recover_agent_tasks():
+    return {"recovered": recover_interrupted_tasks()}
 
 @app.get("/intelligence/events")
 def get_intelligence_events(
