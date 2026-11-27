@@ -1,4 +1,5 @@
 """Human-reviewed code change proposals for the NEXUS Developer agent."""
+import difflib
 import hashlib
 import json
 import os
@@ -59,7 +60,7 @@ def init_developer():
             CREATE TABLE IF NOT EXISTS developer_changes (
                 id TEXT PRIMARY KEY, proposal_id TEXT NOT NULL, file_path TEXT NOT NULL,
                 explanation TEXT NOT NULL, original_sha256 TEXT NOT NULL,
-                proposed_content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
+                original_content TEXT NOT NULL DEFAULT '', proposed_content TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',
                 applied_at TEXT, error TEXT,
                 FOREIGN KEY(proposal_id) REFERENCES developer_proposals(id)
             );
@@ -100,7 +101,7 @@ def create_proposal(summary, rationale, benefit, impact, risk, tests, changes):
             original.decode("utf-8")
         except UnicodeDecodeError as error:
             raise ValueError("Somente arquivos UTF-8 podem ser alterados.") from error
-        prepared.append((str(uuid.uuid4()), normalized, explanation.strip(), _digest(original), proposed))
+        prepared.append((str(uuid.uuid4()), normalized, explanation.strip(), _digest(original), original.decode("utf-8"), proposed))
     proposal_id, stamp = str(uuid.uuid4()), _now()
     with _connect() as db:
         db.execute("""INSERT INTO developer_proposals
@@ -109,10 +110,10 @@ def create_proposal(summary, rationale, benefit, impact, risk, tests, changes):
             (proposal_id, summary.strip(), rationale.strip(), benefit.strip(), impact.strip(),
              risk.strip(), json.dumps(tests, ensure_ascii=False), stamp))
         db.executemany("""INSERT INTO developer_changes
-            (id,proposal_id,file_path,explanation,original_sha256,proposed_content,status)
-            VALUES (?,?,?,?,?,?,'pending')""",
-            [(cid, proposal_id, path, explanation, digest, proposed)
-             for cid, path, explanation, digest, proposed in prepared])
+            (id,proposal_id,file_path,explanation,original_sha256,original_content,proposed_content,status)
+            VALUES (?,?,?,?,?,?,?,'pending')""",
+            [(cid, proposal_id, path, explanation, digest, original, proposed)
+             for cid, path, explanation, digest, original, proposed in prepared])
     return get_proposal(proposal_id)
 
 
@@ -120,10 +121,21 @@ def _serialize_proposal(db, row):
     item = dict(row)
     item["tests"] = json.loads(item.pop("tests_json"))
     changes = db.execute(
-        "SELECT id,file_path,explanation,original_sha256,status,applied_at,error FROM developer_changes WHERE proposal_id=? ORDER BY rowid",
+        "SELECT id,file_path,explanation,original_content,proposed_content,status,applied_at,error FROM developer_changes WHERE proposal_id=? ORDER BY rowid",
         (item["id"],)
     ).fetchall()
-    item["changes"] = [dict(change) for change in changes]
+    item["changes"] = []
+    for change in changes:
+        entry = dict(change)
+        diff = difflib.unified_diff(
+            entry.pop("original_content").splitlines(),
+            entry.pop("proposed_content").splitlines(),
+            fromfile="antes/" + entry["file_path"],
+            tofile="depois/" + entry["file_path"],
+            lineterm="",
+        )
+        entry["diff"] = "\n".join(diff)
+        item["changes"].append(entry)
     return item
 
 
