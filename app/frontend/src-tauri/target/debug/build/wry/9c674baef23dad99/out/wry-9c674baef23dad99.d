@@ -1,0 +1,20 @@
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/wry/9c674baef23dad99/out/wry-9c674baef23dad99.d: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/error.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/permissions.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/proxy.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/web_context.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/mod.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/drag_drop.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/synthetic_mouse_events.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/web_context.rs
+
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/wry/9c674baef23dad99/out/libwry-9c674baef23dad99.rlib: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/error.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/permissions.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/proxy.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/web_context.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/mod.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/drag_drop.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/synthetic_mouse_events.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/web_context.rs
+
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/wry/9c674baef23dad99/out/libwry-9c674baef23dad99.rmeta: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/error.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/permissions.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/proxy.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/web_context.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/mod.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/drag_drop.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/synthetic_mouse_events.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/web_context.rs
+
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/lib.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/error.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/permissions.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/proxy.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/web_context.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/mod.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/drag_drop.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/synthetic_mouse_events.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/wry-0.57.4/src/webkitgtk/web_context.rs:
+
+# env-dep:CARGO_PKG_NAME=wry
+# env-dep:CARGO_PKG_VERSION_MAJOR=0
+# env-dep:CARGO_PKG_VERSION_MINOR=57
+# env-dep:CARGO_PKG_VERSION_PATCH=4

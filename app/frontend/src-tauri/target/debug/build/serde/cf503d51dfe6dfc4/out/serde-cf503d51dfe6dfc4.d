@@ -1,0 +1,14 @@
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/cf503d51dfe6dfc4/out/serde-cf503d51dfe6dfc4.d: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/2c0de938df6297db/out/private.rs
+
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/cf503d51dfe6dfc4/out/libserde-cf503d51dfe6dfc4.rlib: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/2c0de938df6297db/out/private.rs
+
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/cf503d51dfe6dfc4/out/libserde-cf503d51dfe6dfc4.rmeta: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs /home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/2c0de938df6297db/out/private.rs
+
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/lib.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/integer128.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/mod.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/de.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/serde-1.0.229/src/private/ser.rs:
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/2c0de938df6297db/out/private.rs:
+
+# env-dep:OUT_DIR=/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/serde/2c0de938df6297db/out

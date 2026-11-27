@@ -1,0 +1,14 @@
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/6f9cdfb6e834de5f/out/thiserror-6f9cdfb6e834de5f.d: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/ffbc04eee34fe0c9/out/private.rs
+
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/6f9cdfb6e834de5f/out/libthiserror-6f9cdfb6e834de5f.rlib: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/ffbc04eee34fe0c9/out/private.rs
+
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/6f9cdfb6e834de5f/out/libthiserror-6f9cdfb6e834de5f.rmeta: /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs /home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs /home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/ffbc04eee34fe0c9/out/private.rs
+
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/lib.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/aserror.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/display.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/var.rs:
+/home/hamber/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/thiserror-2.0.21/src/private.rs:
+/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/ffbc04eee34fe0c9/out/private.rs:
+
+# env-dep:OUT_DIR=/home/hamber/NEXUS/app/frontend/src-tauri/target/debug/build/thiserror/ffbc04eee34fe0c9/out
