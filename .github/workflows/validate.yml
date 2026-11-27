@@ -35,5 +35,5 @@ jobs:
       - run: python -m pip install --upgrade pip fastapi pydantic lancedb
       - run: mkdir -p ../../data/database ../../vault ../../exports
       - run: python -m py_compile main.py system_inventory.py agents/planner.py agents/executor.py agents/archivist.py
-      - run: python -c "import main; assert any(getattr(route, 'path', None) == '/chat' for route in main.app.routes)"
+      - run: python -c "import main; paths={getattr(route, 'path', None) for route in main.app.routes}; assert {'/chat', '/system/inventory'}.issubset(paths); from system_inventory import collect_system_inventory; snapshot=collect_system_inventory(); assert 'cpu' in snapshot and 'software' in snapshot"
       - run: python -m unittest test_planner_recommendations test_executor_task_recommendations -v
