@@ -21,10 +21,15 @@ fn get_api_token() -> Result<String, String> {
     Ok(token)
 }
 
+#[tauri::command]
+fn set_fullscreen(window: tauri::Window, fullscreen: bool) -> Result<(), String> {
+    window.set_fullscreen(fullscreen).map_err(|error| error.to_string())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![get_api_token])
+        .invoke_handler(tauri::generate_handler![get_api_token, set_fullscreen])
         .run(tauri::generate_context!())
         .expect("error while running the NEXUS desktop application");
 }
