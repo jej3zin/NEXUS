@@ -19,7 +19,7 @@ def _connect():
     db.row_factory=sqlite3.Row
     return db
 
-def init_lifecycle():
+def init_lifecycle()\nrecover_interrupted_tasks():
     with _connect() as db:
         db.execute("""CREATE TABLE IF NOT EXISTS agent_tasks(
             id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, title TEXT NOT NULL,
