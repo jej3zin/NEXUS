@@ -130,7 +130,7 @@ export const nexusApi = {
   updateWorkspacePage: (id:string,data:Omit<WorkspacePage,"id"|"created_at"|"updated_at">) => request<WorkspacePage>(`/workspace/pages/${encodeURIComponent(id)}`,{method:"PUT",body:JSON.stringify(data)}),
   searchWorkspace: (q:string) => request<{pages:WorkspacePage[];projects:WorkspaceProject[]}>(`/workspace/search?q=${encodeURIComponent(q)}`),
   scheduledJobs: (sortBy:"date"|"priority"|"manual"="date") => request<ScheduledJob[]>(`/scheduler/jobs?include_disabled=false&sort_by=${sortBy}`),
-  createScheduledJob: (job: Omit<ScheduledJob,"id"|"enabled"|"created_at"|"last_run_at"|"run_count">) => request<ScheduledJob>("/scheduler/jobs",json(job)),
+  createScheduledJob: (job: ScheduledJobInput) => request<ScheduledJob>("/scheduler/jobs",json(job)),
   cancelScheduledJob: (id:string) => request<{cancelled:boolean;id:string}>(`/scheduler/jobs/${encodeURIComponent(id)}`,{method:"DELETE"}),
   notifications: () => request<NotificationItem[]>("/notifications?unread_only=false"),
   markNotificationRead: (id:string) => request<{read:boolean;id:string}>(`/notifications/${encodeURIComponent(id)}/read`,json({})),
@@ -153,3 +153,5 @@ export type WorkspaceProject = {id:string;title:string;description:string;status
 export type WorkspacePage = {id:string;project_id:string|null;title:string;content:string;tags:string[];created_at:string;updated_at:string};
 
 export type WebSearchResult = {query:string;provider:string;searched_at:string;results:{title:string;url:string;snippet:string}[]};
+
+export type ScheduledJobInput = {title:string;description:string;scheduled_at:string;recurrence:"once"|"daily"|"weekly";job_type:"reminder"|"maintenance_check";timezone_name:string;priority:number;manual_order:number;project_id:string|null};
