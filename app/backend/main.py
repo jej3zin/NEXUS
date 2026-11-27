@@ -19,7 +19,7 @@ from auth import get_or_create_api_token, verify_api_token
 from shared_intelligence import list_agents, list_events, register_agent, record_event, runtime_context
 from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
 from agent_worker import start_worker, stop_worker
-from developer_engine import create_proposal, list_proposals, get_proposal, review_change
+from developer_engine import create_proposal, list_proposals, get_proposal, review_change, analyze_files
 
 from vector_engine import (
     index_memory,
@@ -328,6 +328,10 @@ class DeveloperProposalCreateRequest(BaseModel):
 class DeveloperChangeReviewRequest(BaseModel):
     decision: Literal["approve", "reject"]
 
+class DeveloperAnalyzeRequest(BaseModel):
+    file_paths: list[str] = Field(min_length=1, max_length=3)
+    focus: str = Field(default="Revisão geral: identificar bugs, riscos e otimizações seguras", max_length=1000)
+
 
 @app.get("/intelligence/agents")
 def get_intelligence_agents():
@@ -404,6 +408,16 @@ def create_agent_event(agent_id: str, request: AgentEventRequest):
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/developer/analyze", status_code=201)
+def post_developer_analyze(request: DeveloperAnalyzeRequest):
+    try:
+        return analyze_files(request.file_paths, request.focus)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    except RuntimeError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
 
 
 @app.get("/developer/proposals")
