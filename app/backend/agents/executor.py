@@ -84,25 +84,85 @@ class ActionDecision(BaseModel):
     decision: str
 
 
+def validate_tool_arguments(tool: str, arguments: dict):
+    if tool not in {"list_directory", "read_file", "create_file"}:
+        raise ValueError("Ferramenta não autorizada.")
+    if not isinstance(arguments, dict):
+        raise ValueError("Os argumentos precisam ser um objeto JSON.")
+
+    allowed_keys = {
+        "list_directory": {"area", "path"},
+        "read_file": {"area", "path"},
+        "create_file": {"area", "path", "content"},
+    }[tool]
+    required_keys = {
+        "list_directory": {"area"},
+        "read_file": {"area", "path"},
+        "create_file": {"area", "path", "content"},
+    }[tool]
+
+    if set(arguments) - allowed_keys:
+        raise ValueError("A ferramenta recebeu argumentos não permitidos.")
+    if not required_keys.issubset(arguments):
+        raise ValueError("Faltam argumentos obrigatórios.")
+    if arguments.get("area") not in ALLOWED_ROOTS:
+        raise ValueError("Diretório não autorizado.")
+
+    relative_path = arguments.get("path", ".")
+    if (
+        not isinstance(relative_path, str)
+        or not relative_path.strip()
+        or len(relative_path) > 500
+        or "\\x00" in relative_path
+        or "\\\\" in relative_path
+    ):
+        raise ValueError("Caminho inválido.")
+    path = Path(relative_path)
+    if path.is_absolute() or ".." in path.parts:
+        raise ValueError("O caminho precisa permanecer dentro da área autorizada.")
+
+    if tool == "create_file":
+        content = arguments.get("content")
+        if not isinstance(content, str):
+            raise ValueError("O conteúdo precisa ser texto.")
+        if len(content.encode("utf-8")) > MAX_WRITE_SIZE:
+            raise ValueError("Conteúdo excede o limite permitido.")
+
+    serialized = json.dumps(arguments, ensure_ascii=False)
+    if len(serialized.encode("utf-8")) > MAX_WRITE_SIZE + 2048:
+        raise ValueError("Argumentos excedem o limite permitido.")
+    return relative_path
+
+
 def resolve_safe_path(area: str, relative_path: str):
     if area not in ALLOWED_ROOTS:
         raise ValueError("Diretório não autorizado.")
-
     if not isinstance(relative_path, str) or not relative_path.strip():
         raise ValueError("Caminho inválido.")
 
     base = ALLOWED_ROOTS[area].resolve()
-    target = (base / relative_path).resolve()
-
-    if not target.is_relative_to(base):
+    raw_path = Path(relative_path)
+    if raw_path.is_absolute() or ".." in raw_path.parts:
         raise ValueError("Acesso fora do diretório permitido.")
 
+    # Não permite links simbólicos em nenhum componente do caminho.
+    candidate = base
+    for part in raw_path.parts:
+        if part in {"", "."}:
+            continue
+        candidate = candidate / part
+        if candidate.is_symlink():
+            raise ValueError("Links simbólicos não são permitidos no caminho.")
+
+    target = candidate.resolve()
+    if not target.is_relative_to(base):
+        raise ValueError("Acesso fora do diretório permitido.")
     return target
 
 
 def execute_tool(tool: str, arguments: dict):
+    relative_path = validate_tool_arguments(tool, arguments)
     area = arguments.get("area")
-    relative_path = arguments.get("path")
 
     if tool == "list_directory":
         target = resolve_safe_path(area, relative_path or ".")
@@ -140,12 +200,6 @@ def execute_tool(tool: str, arguments: dict):
     if tool == "create_file":
         target = resolve_safe_path(area, relative_path)
         content = arguments.get("content")
-
-        if not isinstance(content, str):
-            raise ValueError("O conteúdo precisa ser texto.")
-
-        if len(content.encode("utf-8")) > MAX_WRITE_SIZE:
-            raise ValueError("Conteúdo excede o limite permitido.")
 
         if target.exists():
             raise ValueError(
@@ -217,27 +271,11 @@ def propose_action(action: ActionCreate):
             detail="O plano precisa estar ativo."
         )
 
-    # Validar o caminho antes de guardar a proposta.
+    # Validar integralmente a proposta antes de persistir qualquer ação.
     try:
-        if action.tool == "list_directory":
-            resolve_safe_path(
-                action.arguments.get("area"),
-                action.arguments.get("path", ".")
-            )
-        else:
-            resolve_safe_path(
-                action.arguments.get("area"),
-                action.arguments.get("path")
-            )
-
-        if action.tool == "create_file":
-            content = action.arguments.get("content")
-            if not isinstance(content, str):
-                raise ValueError("Conteúdo inválido.")
-            if len(content.encode("utf-8")) > MAX_WRITE_SIZE:
-                raise ValueError("Conteúdo excede o limite.")
-
-    except (ValueError, TypeError) as error:
+        relative_path = validate_tool_arguments(action.tool, action.arguments)
+        resolve_safe_path(action.arguments.get("area"), relative_path)
+    except (ValueError, TypeError, UnicodeError) as error:
         raise HTTPException(status_code=400, detail=str(error))
 
     action_id = str(uuid.uuid4())
@@ -350,16 +388,23 @@ def approve_action(action_id: str):
             )
 
         task = db.execute("""
-            SELECT tasks.id, plans.status AS plan_status
+            SELECT
+                tasks.id,
+                tasks.status AS task_status,
+                plans.status AS plan_status
             FROM tasks
             JOIN plans ON plans.id = tasks.plan_id
             WHERE tasks.id = ?
         """, (action["task_id"],)).fetchone()
 
-        if task is None or task["plan_status"] != "active":
+        if (
+            task is None
+            or task["plan_status"] != "active"
+            or task["task_status"] != "in_progress"
+        ):
             raise HTTPException(
                 status_code=409,
-                detail="A tarefa não pertence a um plano ativo."
+                detail="A tarefa precisa pertencer a um plano ativo e estar em andamento."
             )
 
         cursor = db.execute("""
@@ -447,11 +492,16 @@ def reject_action(action_id: str):
                 detail="Ação já revisada ou executada."
             )
 
-        db.execute("""
+        cursor = db.execute("""
             UPDATE execution_actions
             SET status = 'rejected', updated_at = ?
-            WHERE id = ?
+            WHERE id = ? AND status = 'pending_approval'
         """, (now(), action_id))
+        if cursor.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Esta ação já está sendo processada."
+            )
 
     return {
         "action_id": action_id,
