@@ -1,4 +1,5 @@
 import re
+import secrets
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
@@ -15,6 +16,7 @@ import urllib.request
 import urllib.error
 from intelligence_engine import analyze_memories
 from system_inventory import collect_system_inventory
+from auth import get_or_create_api_token
 
 from vector_engine import (
     index_memory,
@@ -40,6 +42,8 @@ app = FastAPI(
     description="Neural Engine for eXecution, Understanding and System",
     version="0.1.0"
 )
+
+API_TOKEN = get_or_create_api_token()
 
 # A interface local (Vite/Tauri) pode acessar a API sem abrir acesso público.
 app.add_middleware(
@@ -94,6 +98,23 @@ async def enforce_local_api_boundary(request, call_next):
             status_code=403,
             content={"detail": "A API do NEXUS aceita somente chamadas locais autorizadas."},
         )
+
+    # Health remains available for the local service monitor. All application
+    # endpoints require the per-user token supplied by the trusted Tauri shell.
+    if request.url.path != "/health" and request.method != "OPTIONS":
+        authorization = request.headers.get("authorization", "")
+        scheme, _, supplied_token = authorization.partition(" ")
+        if (
+            scheme.lower() != "bearer"
+            or not supplied_token
+            or not secrets.compare_digest(supplied_token, API_TOKEN)
+        ):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "Autenticação necessária para acessar a API do NEXUS."},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
     return await call_next(request)
 
 
