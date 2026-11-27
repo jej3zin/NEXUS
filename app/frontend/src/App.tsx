@@ -197,8 +197,7 @@ function Settings() {
   const [loading,setLoading]=useState(true);
   const [inventory,setInventory]=useState<SystemInventory|null>(null);
   const [inventoryLoading,setInventoryLoading]=useState(false);
-  const [inventoryError,setInventoryError]=useState("");
-  const [scale,setScale]=useState(()=>Number(localStorage.getItem("nexus-ui-scale")||"100"));
+  const [inventoryError,setInventoryError]=useState("");\n  const [scale,setScale]=useState(()=>Number(localStorage.getItem("nexus-ui-scale")||"100"));
   useEffect(()=>{document.documentElement.style.zoom=String(scale/100);localStorage.setItem("nexus-ui-scale",String(scale));},[scale]);
   const refresh=()=>Promise.all([nexusApi.runtimeStatus(),nexusApi.tools()]).then(([r,t])=>{setRuntime(r);setTools(t.tools);setError("");}).catch((e:Error)=>setError(e.message)).finally(()=>setLoading(false));
   useEffect(()=>{void refresh();},[]);
