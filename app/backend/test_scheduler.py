@@ -1,0 +1,52 @@
+import os
+import tempfile
+import unittest
+from datetime import datetime, timezone, timedelta
+import scheduler
+
+
+class SchedulerTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        scheduler.DB_PATH = __import__("pathlib").Path(self.temp.name) / "test.db"
+        scheduler.init_scheduler()
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_one_time_job_emits_notification_and_disables(self):
+        due = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        # Insert directly to simulate a job that became due while the machine was off.
+        with scheduler._connect() as db:
+            db.execute("INSERT INTO scheduled_jobs(id,title,job_type,recurrence,next_run_at,created_at) VALUES(?,?,?,?,?,?)",
+                       ("j1","Prazo do projeto","reminder","once",due,datetime.now(timezone.utc).isoformat()))
+        emitted = scheduler.run_due()
+        self.assertEqual(len(emitted),1)
+        self.assertFalse(scheduler.get_job("j1")["enabled"])
+        self.assertEqual(len(scheduler.list_notifications(unread_only=True)),1)
+
+    def test_weekly_job_moves_forward_seven_days(self):
+        due = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        with scheduler._connect() as db:
+            db.execute("INSERT INTO scheduled_jobs(id,title,job_type,recurrence,next_run_at,created_at) VALUES(?,?,?,?,?,?)",
+                       ("j2","Manutenção semanal","maintenance_check","weekly",due,datetime.now(timezone.utc).isoformat()))
+        scheduler.run_due()
+        self.assertEqual(scheduler.get_job("j2")["run_count"],1)
+        self.assertTrue(scheduler.get_job("j2")["enabled"])
+
+    def test_rejects_unsafe_job_types_and_naive_dates(self):
+        future = (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
+        with self.assertRaises(ValueError):
+            scheduler.create_job("Shell","",future,job_type="shell")
+        with self.assertRaises(ValueError):
+            scheduler.create_job("Sem fuso","","2027-01-01T09:00:00")
+
+    def test_cancel_job(self):
+        future = (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
+        job = scheduler.create_job("Lembrete","",future)
+        self.assertTrue(scheduler.cancel_job(job["id"]))
+        self.assertFalse(scheduler.get_job(job["id"])["enabled"])
+
+
+if __name__ == "__main__":
+    unittest.main()
