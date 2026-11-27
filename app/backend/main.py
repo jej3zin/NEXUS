@@ -443,7 +443,7 @@ def _sync_workspace_page_memory(page):
         return page
     project = page.get("project_id") or ""
     memory = MemoryCreate(type="concept",
-        content=("Workspace: " + page["title"] + "\\n\\n" + page["content"])[:12000],
+        content=("Workspace: " + page["title"] + "\n\n" + page["content"])[:12000],
         source="workspace://" + page["id"], project=project or None)
     if page.get("memory_id"):
         update_memory(page["memory_id"], memory)
@@ -472,7 +472,8 @@ def get_workspace_pages(project_id: str | None = None):
 @app.post("/workspace/pages", status_code=201)
 def post_workspace_page(request: WorkspacePageRequest):
     try:
-        page = create_page(request.title, request.content, request.project_id, request.tags)\n        return _sync_workspace_page_memory(page)
+        page = create_page(request.title, request.content, request.project_id, request.tags)
+        return _sync_workspace_page_memory(page)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
