@@ -3,6 +3,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone, timedelta
 import scheduler
+from unittest.mock import patch
 
 
 class SchedulerTests(unittest.TestCase):
@@ -50,6 +51,20 @@ class SchedulerTests(unittest.TestCase):
         ordered = scheduler.list_jobs(include_disabled=True, sort_by="priority")
         self.assertEqual(ordered[0]["id"], high["id"])
         self.assertEqual(ordered[1]["id"], low["id"])
+
+
+    def test_maintenance_job_runs_read_only_report_and_notifies(self):
+        due = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+        with scheduler._connect() as db:
+            db.execute("INSERT INTO scheduled_jobs(id,title,description,job_type,recurrence,next_run_at,created_at) VALUES(?,?,?,?,?,?,?)",
+                       ("j3","Manutenção","Revisar atualizações","maintenance_check","once",due,datetime.now(timezone.utc).isoformat()))
+        report = {"updates":{"check_available":True,"returncode":0,"count":4,"error":""},"nexus_version":"abc123"}
+        with patch.object(scheduler, "collect_maintenance_report", return_value=report), \
+             patch.object(scheduler, "_show_desktop_notification", return_value=True):
+            emitted = scheduler.run_due()
+        self.assertEqual(len(emitted), 1)
+        self.assertIn("4 atualização", emitted[0]["message"])
+        self.assertIn("Nenhuma atualização foi instalada", emitted[0]["message"])
 
     def test_cancel_job(self):
         future = (datetime.now(timezone.utc)+timedelta(days=1)).isoformat()
