@@ -913,16 +913,24 @@ def review_intelligence_suggestion(
 
 @app.post("/agents/archivist/run")
 def execute_archivist():
-
+    record_event("archivist", "started", "Analisando memórias e relações recentes.")
     try:
-        return run_archivist(
+        result = run_archivist(
             connect_db=connect_db,
             hybrid_search=hybrid_search,
             analyze_memories=analyze_memories,
             limit=5
         )
-
+        record_event(
+            "archivist",
+            "learned",
+            "Archivist concluiu uma análise de memória.",
+            payload={"result_summary": str(result)[:1200]},
+        )
+        record_event("archivist", "completed", "Análise de memória concluída.")
+        return result
     except Exception as error:
+        record_event("archivist", "failed", "Falha durante a análise de memória.", payload={"error": str(error)[:500]})
         raise HTTPException(
             status_code=500,
             detail=f"Archivist execution failed: {error}"
