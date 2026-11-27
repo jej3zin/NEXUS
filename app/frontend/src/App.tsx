@@ -43,7 +43,7 @@ function Tasks() {
   const [planDetail,setPlanDetail]=useState<PlanDetail|null>(null);
   const [learning,setLearning]=useState<PlannerLearning|null>(null);
   const refresh=async()=>{const [p,t,a]=await Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]);setPlans(p);setTasks(t);setActions(a);};
-  useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[sortBy]);
+  useEffect(()=>{let alive=true;Promise.all([nexusApi.plans(),nexusApi.executableTasks(),nexusApi.actions()]).then(([p,t,a])=>{if(alive){setPlans(p);setTasks(t);setActions(a);}}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
   const run=async(key:string,fn:()=>Promise<unknown>)=>{setBusy(key);setError("");try{await fn();await refresh();}catch(e){setError((e as Error).message);}finally{setBusy("");}};
   const create=async(e:FormEvent)=>{e.preventDefault();if(objective.trim().length<3)return;await run("create",async()=>{await nexusApi.createPlan(objective.trim());setObjective("");});};
   const proposal=async(e:FormEvent,task:PlanTask)=>{e.preventDefault();const d=drafts[task.id]??{tool:task.recommended_tool??"",args:defaultArgs(task.recommended_tool)};try{await run("proposal",()=>nexusApi.proposeAction(task.id,d.tool||undefined,JSON.parse(d.args)));}catch(err){setError(err instanceof SyntaxError?"Argumentos JSON inválidos.":(err as Error).message);}};
@@ -359,7 +359,7 @@ function WebIntelligence() {
   </section>;
 }
 
-function Monitor() {
+function NexusMonitor() {
   const [data,setData]=useState<MonitorOverview|null>(null); const [error,setError]=useState("");
   const refresh=async()=>{setData(await nexusApi.monitorOverview());};
   useEffect(()=>{void refresh().catch(e=>setError((e as Error).message));const timer=window.setInterval(()=>void refresh().catch(e=>setError((e as Error).message)),10000);return()=>window.clearInterval(timer);},[]);
@@ -402,7 +402,7 @@ function App() {
       </nav>
       <div className="topbar-right"><button type="button" className="fullscreen-trigger" title="Alternar tela cheia" aria-label="Alternar tela cheia" onClick={()=>void nexusApi.toggleFullscreen()}><Maximize2 size={16}/></button><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
     </header>
-    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:section==="agenda"?<Agenda/>:section==="workspace"?<Workspace/>:section==="web"?<WebIntelligence/>:section==="monitor"?<Monitor/>:section==="maintenance"?<Maintenance/>:<Settings/>}</div>
+    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:section==="agenda"?<Agenda/>:section==="workspace"?<Workspace/>:section==="web"?<WebIntelligence/>:section==="monitor"?<NexusMonitor/>:section==="maintenance"?<Maintenance/>:<Settings/>}</div>
     <div className="chat-dock">
       {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
       {chatError&&<p className="chat-error">{chatError}</p>}
