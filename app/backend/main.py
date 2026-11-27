@@ -2,6 +2,8 @@ import re
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from urllib.parse import urlsplit
 from pydantic import BaseModel, Field
 from typing import Literal
 from pathlib import Path
@@ -53,6 +55,47 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["Content-Type", "Authorization"],
 )
+
+def is_allowed_local_api_request(host: str, origin: str | None) -> bool:
+    """Allow only loopback Host headers and known local application origins."""
+    host_value = (host or "").strip().lower()
+    if not host_value:
+        return False
+
+    hostname = host_value.split(":", 1)[0].strip("[]")
+    if hostname not in {"127.0.0.1", "localhost"}:
+        return False
+
+    if not origin:
+        # CLI and local service clients may omit Origin; Host must still be loopback.
+        return True
+
+    try:
+        parsed = urlsplit(origin)
+        if parsed.scheme == "tauri" and parsed.hostname == "localhost":
+            return True
+        if parsed.scheme in {"http", "https"} and parsed.hostname == "tauri.localhost":
+            return True
+        return (
+            parsed.scheme == "http"
+            and parsed.hostname in {"127.0.0.1", "localhost"}
+            and parsed.port == 5173
+        )
+    except ValueError:
+        return False
+
+
+@app.middleware("http")
+async def enforce_local_api_boundary(request, call_next):
+    host = request.headers.get("host", "")
+    origin = request.headers.get("origin")
+    if not is_allowed_local_api_request(host, origin):
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "A API do NEXUS aceita somente chamadas locais autorizadas."},
+        )
+    return await call_next(request)
+
 
 app.include_router(planner_router)
 app.include_router(executor_router)
