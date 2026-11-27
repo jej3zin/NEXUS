@@ -28,11 +28,14 @@ def collect_maintenance_report():
         "available": False, "returncode": None, "stdout": "", "stderr": "Distribuição fora do escopo Arch"
     }
     service = _run_fixed(["systemctl", "--user", "is-active", "nexus-backend.service"])
+    version = _run_fixed(["git", "-C", str(__import__("pathlib").Path(__file__).resolve().parents[2]), "rev-parse", "--short", "HEAD"])
     updates = [line for line in packages["stdout"].splitlines() if line.strip()]
     return {
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "distribution": {"id": distro.get("ID", "unknown"), "name": distro.get("PRETTY_NAME", platform.platform())},
         "package_manager": "pacman" if is_arch_family else None,
+        "nexus_version": version["stdout"].strip() or "unknown",
+        "desktop_notifications": {"available": bool(shutil.which("notify-send")), "provider": "notify-send/libnotify"},
         "updates": {"check_available": packages["available"], "returncode": packages["returncode"],
                     "count": len(updates), "packages": updates[:200], "error": packages["stderr"]},
         "nexus_service": {"available": service["available"], "active": service["stdout"].strip() == "active",
