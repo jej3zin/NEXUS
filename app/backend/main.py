@@ -19,6 +19,7 @@ from auth import get_or_create_api_token, verify_api_token
 from shared_intelligence import list_agents, list_events, register_agent, record_event, runtime_context
 from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
 from agent_worker import start_worker, stop_worker
+from developer_engine import create_proposal, list_proposals, get_proposal, review_change
 
 from vector_engine import (
     index_memory,
@@ -308,6 +309,26 @@ class AgentEventRequest(BaseModel):
     payload: dict = Field(default_factory=dict)
 
 
+class DeveloperChangeInput(BaseModel):
+    file_path: str = Field(min_length=1, max_length=400)
+    explanation: str = Field(min_length=1, max_length=2000)
+    proposed_content: str = Field(max_length=1_000_000)
+
+
+class DeveloperProposalCreateRequest(BaseModel):
+    summary: str = Field(min_length=1, max_length=3000)
+    rationale: str = Field(min_length=1, max_length=3000)
+    benefit: str = Field(min_length=1, max_length=3000)
+    impact: str = Field(min_length=1, max_length=3000)
+    risk: str = Field(min_length=1, max_length=3000)
+    tests: list[str] = Field(default_factory=list, max_length=30)
+    changes: list[DeveloperChangeInput] = Field(min_length=1, max_length=20)
+
+
+class DeveloperChangeReviewRequest(BaseModel):
+    decision: Literal["approve", "reject"]
+
+
 @app.get("/intelligence/agents")
 def get_intelligence_agents():
     agents = list_agents()
@@ -383,6 +404,40 @@ def create_agent_event(agent_id: str, request: AgentEventRequest):
         )
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/developer/proposals")
+def get_developer_proposals(status: str | None = Query(default=None, max_length=40),
+                            limit: int = Query(default=100, ge=1, le=300)):
+    return list_proposals(status=status, limit=limit)
+
+
+@app.get("/developer/proposals/{proposal_id}")
+def get_developer_proposal(proposal_id: str):
+    try:
+        return get_proposal(proposal_id)
+    except ValueError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/developer/proposals", status_code=201)
+def post_developer_proposal(request: DeveloperProposalCreateRequest):
+    try:
+        return create_proposal(
+            request.summary, request.rationale, request.benefit, request.impact,
+            request.risk, request.tests, [item.model_dump() for item in request.changes]
+        )
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/developer/proposals/{proposal_id}/changes/{change_id}/review")
+def post_developer_change_review(proposal_id: str, change_id: str,
+                                 request: DeveloperChangeReviewRequest):
+    try:
+        return review_change(proposal_id, change_id, request.decision)
+    except ValueError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
 
 
 
