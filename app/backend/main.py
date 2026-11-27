@@ -21,7 +21,7 @@ from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, upda
 from agent_worker import start_worker, stop_worker
 from developer_engine import create_proposal, list_proposals, get_proposal, review_change, analyze_files
 from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, list_notifications, mark_notification_read
-from web_intelligence import init_web_intelligence, get_settings as get_web_settings, set_settings as set_web_settings, fetch_page, list_sources, get_source, link_memory
+from web_intelligence import init_web_intelligence, get_settings as get_web_settings, set_settings as set_web_settings, fetch_page, list_sources, get_source, link_memory, search_web
 from maintenance import collect_maintenance_report
 from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace, set_page_memory
 
@@ -403,6 +403,16 @@ def web_settings():
 def put_web_settings(request: WebSettingsRequest):
     try:
         return set_web_settings(request.enabled, request.allowed_domains)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/web/search")
+def get_web_search(q: str = Query(min_length=2, max_length=300)):
+    try:
+        return search_web(q, limit=15)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
