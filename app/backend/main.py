@@ -21,6 +21,9 @@ from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, upda
 from agent_worker import start_worker, stop_worker
 from developer_engine import create_proposal, list_proposals, get_proposal, review_change, analyze_files
 from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, list_notifications, mark_notification_read
+from web_intelligence import init_web_intelligence, get_settings as get_web_settings, set_settings as set_web_settings, fetch_page, list_sources, get_source, link_memory
+from maintenance import collect_maintenance_report
+from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace
 
 from vector_engine import (
     index_memory,
@@ -129,7 +132,7 @@ app.include_router(executor_router)
 @app.on_event("startup")
 def start_agent_worker():
     start_worker()
-    start_scheduler()
+    start_scheduler()\n    init_web_intelligence()\n    init_workspace()
 
 
 @app.on_event("shutdown")
@@ -336,6 +339,30 @@ class DeveloperAnalyzeRequest(BaseModel):
     focus: str = Field(default="Revisão geral: identificar bugs, riscos e otimizações seguras", max_length=1000)
 
 
+class WebSettingsRequest(BaseModel):
+    enabled: bool
+    allowed_domains: list[str] = Field(default_factory=list, max_length=50)
+
+
+class WebResearchRequest(BaseModel):
+    url: str = Field(min_length=10, max_length=2048)
+    save_to_memory: bool = False
+
+
+class WorkspaceProjectRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(default="", max_length=4000)
+    priority: int = Field(default=3, ge=1, le=5)
+    due_at: str | None = Field(default=None, max_length=80)
+
+
+class WorkspacePageRequest(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(default="", max_length=100000)
+    project_id: str | None = None
+    tags: list[str] = Field(default_factory=list, max_length=30)
+
+
 class ScheduleCreateRequest(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     description: str = Field(default="", max_length=2000)
@@ -343,6 +370,114 @@ class ScheduleCreateRequest(BaseModel):
     recurrence: Literal["once", "daily", "weekly"] = "once"
     job_type: Literal["reminder", "maintenance_check"] = "reminder"
     timezone_name: str = Field(default="UTC", max_length=80)
+
+
+@app.get("/monitor/overview")
+def monitor_overview():
+    tasks = list_tasks(limit=100)
+    agents = list_agents()
+    jobs = list_jobs(include_disabled=False, limit=100)
+    unread = list_notifications(unread_only=True, limit=100)
+    return {"checked_at": datetime.now(timezone.utc).isoformat(),
+            "api": "online", "agents": agents, "tasks": tasks,
+            "scheduled_jobs": jobs, "unread_notifications": unread,
+            "system": collect_system_inventory()}
+
+
+@app.get("/maintenance/report")
+def maintenance_report():
+    return collect_maintenance_report()
+
+
+@app.get("/web/settings")
+def web_settings():
+    return get_web_settings()
+
+
+@app.put("/web/settings")
+def put_web_settings(request: WebSettingsRequest):
+    try:
+        return set_web_settings(request.enabled, request.allowed_domains)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/web/research", status_code=201)
+def post_web_research(request: WebResearchRequest):
+    try:
+        source = fetch_page(request.url)
+    except PermissionError as error:
+        raise HTTPException(status_code=403, detail=str(error)) from error
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if request.save_to_memory:
+        memory = create_memory(MemoryCreate(type="source",
+            content=f"Fonte: {source['title']}\\nURL: {source['url']}\\nConsultado em: {source['fetched_at']}\\n\\n{source['content'][:12000]}",
+            source=source["url"]))
+        link_memory(source["id"], memory["id"])
+        source["memory_id"] = memory["id"]
+    source.pop("content", None)
+    return source
+
+
+@app.get("/web/sources")
+def get_web_sources(limit: int = Query(default=50, ge=1, le=200)):
+    return list_sources(limit)
+
+
+@app.get("/web/sources/{source_id}")
+def get_web_source(source_id: str):
+    source = get_source(source_id)
+    if not source:
+        raise HTTPException(status_code=404, detail="Fonte não encontrada")
+    return source
+
+
+@app.get("/workspace/projects")
+def get_workspace_projects():
+    return list_projects()
+
+
+@app.post("/workspace/projects", status_code=201)
+def post_workspace_project(request: WorkspaceProjectRequest):
+    return create_project(request.title, request.description, request.priority, request.due_at)
+
+
+@app.get("/workspace/pages")
+def get_workspace_pages(project_id: str | None = None):
+    return list_pages(project_id)
+
+
+@app.post("/workspace/pages", status_code=201)
+def post_workspace_page(request: WorkspacePageRequest):
+    try:
+        return create_page(request.title, request.content, request.project_id, request.tags)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.get("/workspace/pages/{page_id}")
+def get_workspace_page(page_id: str):
+    page = get_page(page_id)
+    if not page:
+        raise HTTPException(status_code=404, detail="Página não encontrada")
+    return page
+
+
+@app.put("/workspace/pages/{page_id}")
+def put_workspace_page(page_id: str, request: WorkspacePageRequest):
+    try:
+        page = update_page(page_id, request.title, request.content, request.project_id, request.tags)
+    except ValueError as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+    if not page:
+        raise HTTPException(status_code=404, detail="Página não encontrada")
+    return page
+
+
+@app.get("/workspace/search")
+def get_workspace_search(q: str = Query(min_length=1, max_length=200)):
+    return search_workspace(q)
 
 
 @app.post("/scheduler/jobs", status_code=201)
