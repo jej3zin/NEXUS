@@ -1,8 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Activity, ArrowUp, Brain, BookOpen, Check, Code2, Database, House, ListTodo, LoaderCircle, Plus, Search, Shield, Sparkles, Wifi, WifiOff, Settings2, Workflow, RefreshCw, Terminal, Trash2, X, Pause, Clock3, GitBranch, Package, Maximize2 } from "lucide-react";
-import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory } from "./api";
+import { nexusApi, type ChatMessage, type ExecutionAction, type Memory, type MemoryRelation, type Plan, type PlanTask, type RuntimeStatus, type Suggestion, type PlanDetail, type PlannerLearning, type SystemInventory, type DeveloperProposal } from "./api";
 
-type Section = "home" | "tasks" | "knowledge" | "timeline" | "settings";
+type Section = "home" | "tasks" | "knowledge" | "timeline" | "developer" | "settings";
 const agents = [
   { name:"Core", role:"Orquestração", className:"agent-core", icon:Brain },
   { name:"Archivist", role:"Memória", className:"agent-archivist", icon:Database },
@@ -188,6 +188,48 @@ function Timeline() {
   </section>;
 }
 
+
+function Developer() {
+  const [proposals,setProposals]=useState<DeveloperProposal[]>([]);
+  const [paths,setPaths]=useState("app/backend/main.py");
+  const [focus,setFocus]=useState("Identificar bugs, riscos e otimizações seguras.");
+  const [loading,setLoading]=useState(true);
+  const [busy,setBusy]=useState("");
+  const [error,setError]=useState("");
+  const [notice,setNotice]=useState("");
+  const refresh=async()=>{setProposals(await nexusApi.developerProposals());};
+  useEffect(()=>{let alive=true;nexusApi.developerProposals().then(items=>{if(alive)setProposals(items);}).catch((e:Error)=>{if(alive)setError(e.message);}).finally(()=>{if(alive)setLoading(false);});return()=>{alive=false;};},[]);
+  const analyze=async(e:FormEvent)=>{e.preventDefault();const selected=paths.split(",").map(x=>x.trim()).filter(Boolean);if(!selected.length)return;setBusy("analyze");setError("");setNotice("");try{const result=await nexusApi.analyzeCode(selected,focus);if("id" in result){setNotice("Proposta criada. Nenhum arquivo foi alterado.");await refresh();}else setNotice(result.summary);}catch(err){setError((err as Error).message);}finally{setBusy("");}};
+  const review=async(proposal:DeveloperProposal,changeId:string,decision:"approve"|"reject")=>{setBusy(changeId);setError("");setNotice("");try{await nexusApi.reviewDeveloperChange(proposal.id,changeId,decision);await refresh();setNotice(decision==="approve"?"Alteração aprovada e aplicada no repositório local.":"Alteração rejeitada; arquivo preservado.");}catch(err){setError((err as Error).message);}finally{setBusy("");}};
+  return <section className="workspace-view">
+    <div className="page-topline"><span className="eyebrow">NEXUS / ENGENHARIA</span><span className="subtle-count">{proposals.length} PROPOSTAS</span></div>
+    <div className="page-title-row"><div><h1>Developer</h1><p>Revisão de código e melhorias sob aprovação humana.</p></div><button className="quiet-button" onClick={()=>void refresh()}><RefreshCw size={14}/> Atualizar</button></div>
+    <div className="approval-note"><Shield size={17}/><div><strong>Controle por alteração</strong><p>O Developer só analisa os arquivos indicados. Cada arquivo precisa de aprovação individual antes de ser alterado. A aplicação ocorre no repositório local, sem commit ou push automático.</p></div></div>
+    <div className="section-label">NOVA ANÁLISE <span className="line"/></div>
+    <form className="inline-create developer-form" onSubmit={analyze}>
+      <input value={paths} onChange={e=>setPaths(e.target.value)} placeholder="app/backend/main.py, app/backend/..." aria-label="Caminhos dos arquivos separados por vírgula"/>
+      <input value={focus} onChange={e=>setFocus(e.target.value)} maxLength={1000} aria-label="Objetivo da análise"/>
+      <button className="primary-button" disabled={busy==="analyze"||!paths.trim()}><Code2 size={14}/>{busy==="analyze"?" Analisando...":" Analisar código"}</button>
+    </form>
+    <p className="muted-note">Até 3 arquivos por análise. Permitidos: app/backend e app/frontend/src. A análise usa o Ollama local e não altera arquivos.</p>
+    {error&&<ErrorBox text={error}/>}
+    {notice&&<p className="api-message">{notice}</p>}
+    <div className="section-label">PROPOSTAS <span className="line"/></div>
+    {loading?<Loading/>:proposals.length===0?<p className="api-message">Nenhuma proposta. Inicie uma análise acima.</p>:<div className="task-list">{proposals.map(proposal=><article className="task-card" key={proposal.id}>
+      <div className="task-title-line"><h3>{proposal.summary}</h3><span className="task-status">{labels[proposal.status]??proposal.status}</span></div>
+      <p>{proposal.rationale}</p><p><strong>Benefício:</strong> {proposal.benefit}</p><p><strong>Impacto:</strong> {proposal.impact}</p><p><strong>Risco:</strong> {proposal.risk}</p>
+      {proposal.tests.length>0&&<p><strong>Validação sugerida:</strong> {proposal.tests.join(" · ")}</p>}
+      {proposal.changes.map(change=><div className="nested-task" key={change.id}>
+        <div className="task-title-line"><strong>{change.file_path}</strong><span className="task-status">{labels[change.status]??change.status}</span></div>
+        <p>{change.explanation}</p>
+        {change.error&&<p className="api-error">{change.error}</p>}
+        {change.status==="pending"&&<div className="action-buttons"><button className="primary-button compact" disabled={!!busy} onClick={()=>void review(proposal,change.id,"approve")}><Check size={14}/> Aprovar esta alteração</button><button className="quiet-button compact" disabled={!!busy} onClick={()=>void review(proposal,change.id,"reject")}><X size={14}/> Rejeitar</button></div>}
+      </div>)}
+      <small className="muted-note">Criada em {new Date(proposal.created_at).toLocaleString("pt-BR")}</small>
+    </article>)}</div>}
+  </section>;
+}
+
 function Settings() {
   const [runtime,setRuntime]=useState<RuntimeStatus|null>(null);
   const [tools,setTools]=useState<{name:string;description:string}[]>([]);
@@ -252,13 +294,13 @@ function App() {
       <button type="button" className={"settings-trigger "+(section==="settings"?"selected":"")} onClick={()=>setSection("settings")} aria-label="Configurações" data-tooltip="Configurações"><Settings2 size={19}/></button>
       <nav className="main-nav" aria-label="Navegação principal">
         <button type="button" className={section==="tasks"?"selected":""} onClick={()=>setSection("tasks")} aria-label="Tarefas" data-tooltip="Tarefas"><ListTodo size={19}/></button>
-        <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>
+        <button type="button" className={section==="home"?"selected":""} onClick={()=>setSection("home")} aria-label="Início" data-tooltip="Início"><House size={19}/></button>\n        <button type="button" className={section==="developer"?"selected":""} onClick={()=>setSection("developer")} aria-label="Developer" data-tooltip="Developer"><Code2 size={19}/></button>
         <button type="button" className={section==="knowledge"?"selected":""} onClick={()=>setSection("knowledge")} aria-label="Conhecimento" data-tooltip="Conhecimento"><BookOpen size={19}/></button>
         <button type="button" className={section==="timeline"?"selected":""} onClick={()=>setSection("timeline")} aria-label="Timeline" data-tooltip="Timeline"><Clock3 size={19}/></button>
       </nav>
       <div className="topbar-right"><button type="button" className="fullscreen-trigger" title="Alternar tela cheia" aria-label="Alternar tela cheia" onClick={()=>void nexusApi.toggleFullscreen()}><Maximize2 size={16}/></button><span className="connection"><span className={"status-dot "+(serverOnline===true?"online":serverOnline===false?"offline":"checking")}/>API {serverOnline===true?"ONLINE":serverOnline===false?"OFFLINE":"..."}</span><span className="connection"><span className={"status-dot "+(ollamaOnline===true?"online":ollamaOnline===false?"offline":"checking")}/>IA {ollamaOnline===true?"ONLINE":ollamaOnline===false?"OFFLINE":"..."}</span><span className="network-status" title={networkOnline?"Rede disponível":"Sem rede"}>{networkOnline?<Wifi size={16}/>:<WifiOff size={16}/>}</span></div>
     </header>
-    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:<Settings/>}</div>
+    <div className="content-area">{section==="home"?<Home api={serverOnline} ollama={ollamaOnline}/>:section==="tasks"?<Tasks/>:section==="knowledge"?<Knowledge/>:section==="timeline"?<Timeline/>:section==="developer"?<Developer/>:<Settings/>}</div>
     <div className="chat-dock">
       {messages.length>0&&<div className="chat-transcript" aria-live="polite">{messages.slice(-8).map((item,i)=><div className={"chat-message "+item.role} key={i}><span>{item.role==="user"?"VOCÊ":"NEXUS"}</span><p>{item.content}</p></div>)}{sending&&<div className="chat-message assistant"><span>NEXUS</span><p><LoaderCircle size={14} className="spin-icon"/> Pensando...</p></div>}</div>}
       {chatError&&<p className="chat-error">{chatError}</p>}
