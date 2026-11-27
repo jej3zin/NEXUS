@@ -23,7 +23,7 @@ from developer_engine import create_proposal, list_proposals, get_proposal, revi
 from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, list_notifications, mark_notification_read
 from web_intelligence import init_web_intelligence, get_settings as get_web_settings, set_settings as set_web_settings, fetch_page, list_sources, get_source, link_memory
 from maintenance import collect_maintenance_report
-from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace
+from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace, set_page_memory
 
 from vector_engine import (
     index_memory,
@@ -438,6 +438,22 @@ def get_web_source(source_id: str):
     return source
 
 
+def _sync_workspace_page_memory(page):
+    if not page:
+        return page
+    project = page.get("project_id") or ""
+    memory = MemoryCreate(type="concept",
+        content=("Workspace: " + page["title"] + "\\n\\n" + page["content"])[:12000],
+        source="workspace://" + page["id"], project=project or None)
+    if page.get("memory_id"):
+        update_memory(page["memory_id"], memory)
+    else:
+        created = create_memory(memory)
+        set_page_memory(page["id"], created["id"])
+        page["memory_id"] = created["id"]
+    return page
+
+
 @app.get("/workspace/projects")
 def get_workspace_projects():
     return list_projects()
@@ -456,7 +472,7 @@ def get_workspace_pages(project_id: str | None = None):
 @app.post("/workspace/pages", status_code=201)
 def post_workspace_page(request: WorkspacePageRequest):
     try:
-        return create_page(request.title, request.content, request.project_id, request.tags)
+        page = create_page(request.title, request.content, request.project_id, request.tags)\n        return _sync_workspace_page_memory(page)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
