@@ -61,6 +61,9 @@ async def chat(body: ChatInput, request: Request):
                         }) as response:
                             response.raise_for_status()
                             async for line in response.aiter_lines():
+                                if request.app.state.core.guardian.status()["stopped"]:
+                                    yield json.dumps({"error": "Generation stopped", "done": True}) + "\n"
+                                    return
                                 if await request.is_disconnected():
                                     return
                                 if not line:
