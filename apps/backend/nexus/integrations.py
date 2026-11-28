@@ -1,6 +1,8 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from threading import RLock
+from contextlib import closing
+import sqlite3
 
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -10,10 +12,18 @@ class Manifest(BaseModel):
     capability: Literal["memory.search", "external.read"]
 
 class Registry:
-    def __init__(self):
+    def __init__(self, path=None):
         self.lock = RLock()
         self.items = {}
         self.enabled = set()
+        self.path = path
+        if path is not None:
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE IF NOT EXISTS integration_manifests (id TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
+                for (raw,) in db.execute("SELECT manifest FROM integration_manifests LIMIT 100"):
+                    m=Manifest.model_validate_json(raw)
+                    if m.id!="memory-search":
+                        self.items[m.id]=m
         self.register(Manifest(id="memory-search",version="1.0.0",protocol="builtin",capability="memory.search"))
 
     def register(self, manifest):
@@ -22,6 +32,9 @@ class Registry:
                 raise ValueError("Duplicate or full registry")
             if (manifest.protocol=="builtin") != (manifest.capability=="memory.search"):
                 raise ValueError("Invalid capability")
+            if self.path is not None and manifest.id!="memory-search":
+                with closing(sqlite3.connect(self.path.as_uri()+"?mode=rw",uri=True)) as db, db:
+                    db.execute("INSERT INTO integration_manifests VALUES (?,?)",(manifest.id,manifest.model_dump_json()))
             self.items[manifest.id]=manifest
 
     def list(self):
