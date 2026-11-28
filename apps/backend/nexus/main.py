@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.guardian import RuntimeGuardian, Policy
+from nexus.guardian_api import router as guardian_router
 from nexus.memory import MemoryStore
 from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
@@ -48,7 +50,11 @@ async def lifespan(app: FastAPI):
         db.execute("INSERT OR IGNORE INTO schema_version VALUES (1)")
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
-    app.state.core = Core()
+    app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
+        allowed=frozenset({"health.read", "models.read", "chat.generate", "memory.read",
+                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume"}),
+        approval_required=frozenset({"system.execute", "files.write", "network.external"})
+    )))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
     try:
@@ -69,7 +75,10 @@ async def local_boundary(request: Request, call_next):
         if not secrets.compare_digest(supplied.encode("utf-8"), ("Bearer " + request.app.state.token).encode("ascii")):
             logger.warning("Rejected unauthenticated Foundation request")
             return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except sqlite3.Error:
+        return JSONResponse(status_code=503, content={"detail": "Local database unavailable"})
     logger.info("Foundation request method=%s status=%s", request.method, response.status_code)
     return response
 
@@ -90,3 +99,5 @@ def health():
 app.include_router(intelligence_router)
 
 app.include_router(memory_router)
+
+app.include_router(guardian_router)

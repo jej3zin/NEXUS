@@ -1,5 +1,6 @@
 import json
 import asyncio
+import sqlite3
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -49,6 +50,9 @@ async def chat(body: ChatInput, request: Request):
     if generation.locked():
         raise HTTPException(429, "Generation already running")
 
+    guardian = request.app.state.core.guardian
+    epoch = getattr(guardian, 'epoch', 0)
+
     async def stream():
         async with generation:
             try:
@@ -60,9 +64,28 @@ async def chat(body: ChatInput, request: Request):
                             "keep_alive": 0
                         }) as response:
                             response.raise_for_status()
-                            async for line in response.aiter_lines():
+                            lines = response.aiter_lines()
+                            while True:
+                                if guardian.status()["stopped"] or guardian.epoch != epoch:
+                                    yield json.dumps({"error": "Generation stopped", "done": True}) + "\n"
+                                    return
                                 if await request.is_disconnected():
                                     return
+                                pending = asyncio.create_task(anext(lines))
+                                try:
+                                    while not pending.done():
+                                        await asyncio.wait({pending}, timeout=0.1)
+                                        if guardian.status()["stopped"] or guardian.epoch != epoch:
+                                            yield json.dumps({"error": "Generation stopped", "done": True}) + "\\n"
+                                            return
+                                    try:
+                                        line = pending.result()
+                                    except StopAsyncIteration:
+                                        break
+                                finally:
+                                    if not pending.done():
+                                        pending.cancel()
+                                        await asyncio.gather(pending, return_exceptions=True)
                                 if not line:
                                     continue
                                 item = json.loads(line)
@@ -76,7 +99,7 @@ async def chat(body: ChatInput, request: Request):
                                 if done:
                                     return
                             raise ValueError("Incomplete stream")
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError):
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError, sqlite3.Error):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")

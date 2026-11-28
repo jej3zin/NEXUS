@@ -64,6 +64,19 @@ async fn backend_memory(action: String, query: String, model: String) -> Result<
  if !response.status().is_success() { return Err("Memory operation failed".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+#[tauri::command]
+async fn backend_guardian(action: String) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/guardian";
+ let req = match action.as_str() {
+  "status" | "audit" => client.get(format!("{base}/{action}")),
+  "stop" | "resume" => client.post(format!("{base}/{action}")),
+  _ => return Err("Invalid guardian action".into())
+ };
+ let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err("Guardian unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
