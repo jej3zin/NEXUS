@@ -1,4 +1,4 @@
-"""Bounded, read-only research of public GitHub root files. Evidence is untrusted."""
+"""Bounded, read-only research of public GitHub files. Evidence is untrusted."""
 import asyncio
 import base64
 import binascii
@@ -23,8 +23,10 @@ EXTENSIONS = {".md", ".rst", ".txt", ".py", ".rs", ".ts", ".tsx", ".js", ".json"
 def validate(owner, repo, commit, filename):
     if not NAME.fullmatch(owner) or not NAME.fullmatch(repo) or not SHA.fullmatch(commit):
         raise ValueError("Invalid repository or revision")
-    if not FILE.fullmatch(filename) or filename in {".", ".."}:
-        raise ValueError("Only root-level files are supported")
+    parts = filename.split("/")
+    if len(parts) > 4 or len(filename) > 120 or any(not FILE.fullmatch(p) or p in {".", ".."} for p in parts):
+        raise ValueError("Invalid or overly deep file path")
+    filename = parts[-1]
     if filename not in {"README", "LICENSE", "COPYING", "Makefile"} and (
         "." not in filename or "." + filename.rsplit(".", 1)[1].lower() not in EXTENSIONS
     ):
@@ -109,7 +111,7 @@ class ResearchEngine:
         self.store = store
         self.busy = asyncio.Lock()
 
-    async def capture(self, guardian, owner, repo, commit, filename, *, confirmed):
+    async def capture(self, guardian, owner, repo, commit, filename, *, confirmed, expected_epoch=None):
         validate(owner, repo, commit, filename)
         if confirmed is not True:
             raise PermissionError("Explicit confirmation required")
@@ -120,6 +122,8 @@ class ResearchEngine:
             with guardian.lock:
                 guardian.require("research.capture")
                 epoch = guardian.epoch
+                if expected_epoch is not None and expected_epoch != epoch:
+                    raise PermissionError("Research revoked")
             prefix = f"{ORIGIN}/repos/{owner}/{repo}"
 
             async def read(suffix=""):
@@ -134,7 +138,7 @@ class ResearchEngine:
                     raise ValueError("Invalid GitHub response")
                 return result
 
-            async with asyncio.timeout(45):
+            async with asyncio.timeout(75):
                 metadata = await read()
                 full_name = metadata.get("full_name")
                 if (metadata.get("private") is not False or metadata.get("visibility") != "public"
@@ -148,13 +152,19 @@ class ResearchEngine:
                 if revision.get("sha") != commit or not isinstance(revision.get("tree"), dict):
                     raise ValueError("Revision mismatch")
                 tree_sha = require_sha(revision["tree"].get("sha"))
-                tree = await read("/git/trees/" + tree_sha)
-                if tree.get("sha") != tree_sha or tree.get("truncated") is not False or not isinstance(tree.get("tree"), list):
-                    raise ValueError("Incomplete or invalid tree")
-                matches = [entry for entry in tree["tree"] if isinstance(entry, dict) and entry.get("path") == filename]
-                if len(matches) != 1:
-                    raise ValueError("File not found or ambiguous")
-                entry = matches[0]
+                parts = filename.split("/")
+                for index, part in enumerate(parts):
+                    tree = await read("/git/trees/" + tree_sha)
+                    if tree.get("sha") != tree_sha or tree.get("truncated") is not False or not isinstance(tree.get("tree"), list):
+                        raise ValueError("Incomplete or invalid tree")
+                    matches = [entry for entry in tree["tree"] if isinstance(entry, dict) and entry.get("path") == part]
+                    if len(matches) != 1:
+                        raise ValueError("File not found or ambiguous")
+                    entry = matches[0]
+                    if index < len(parts) - 1:
+                        if entry.get("type") != "tree" or entry.get("mode") != "040000":
+                            raise ValueError("Only regular directories are supported")
+                        tree_sha = require_sha(entry.get("sha"))
                 if entry.get("type") != "blob" or entry.get("mode") not in {"100644", "100755"} or type(entry.get("size")) is not int or not 0 < entry["size"] <= MAX_BYTES:
                     raise ValueError("Only bounded regular files are supported")
                 blob_sha = require_sha(entry.get("sha"))
@@ -178,8 +188,77 @@ class ResearchEngine:
             evidence = self.store.get(evidence_id)
             if evidence is None:
                 raise KeyError(evidence_id)
-            source = f"https://github.com/{evidence['repository']}/blob/{evidence['revision']}/{evidence['filename']}"
+            source = evidence_source(evidence)
             content = (f"Proposta de conhecimento (revisão obrigatória)\nFonte: {source}\n"
-                       f"SHA-256: {evidence['digest']}\nLicença informada pelo GitHub: {evidence['license_reported']} (não verificada)\n"
+                       f"SHA-256: {evidence['digest']}\nLicença informada pela fonte: {evidence['license_reported']} (não verificada)\n"
                        f"Resumo fornecido pelo usuário:\n{summary}")
             return learning.propose("knowledge", content, source, 0.0)
+
+# Closed catalog. No user/model-supplied URL, redirect, proxy, browser JS or credentials.
+DOCUMENTS = {
+    "rfc2119": ("https://www.rfc-editor.org/rfc/rfc2119.txt", "rfc2119.txt"),
+    "rfc8174": ("https://www.rfc-editor.org/rfc/rfc8174.txt", "rfc8174.txt"),
+    "pep20": ("https://peps.python.org/pep-0020/", "pep20.html"),
+}
+
+
+def evidence_source(evidence):
+    if evidence["repository"] in {url for url, _ in DOCUMENTS.values()}:
+        return evidence["repository"]
+    return f"https://github.com/{evidence['repository']}/blob/{evidence['revision']}/{evidence['filename']}"
+
+
+async def capture_document(engine, guardian, key, *, confirmed):
+    if key not in DOCUMENTS:
+        raise ValueError("Unknown documentation source")
+    if confirmed is not True:
+        raise PermissionError("Explicit confirmation required")
+    if engine.busy.locked():
+        raise ValueError("Research already running")
+    url, filename = DOCUMENTS[key]
+    async with engine.busy:
+        engine.store.check_capacity()
+        with guardian.lock:
+            guardian.require("research.capture")
+            epoch = guardian.epoch
+            approval = guardian.approve("network.external", url)
+        raw = await ExternalTransport(url).request(guardian, approval, text_response=True)
+        if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
+            raise ValueError("Documentation size limit")
+        content = raw.decode("utf-8")
+        if any(ord(c) < 32 and c not in "\n\r\t\f" for c in content) or "\x7f" in content:
+            raise ValueError("Unsupported control characters")
+        digest = hashlib.sha256(raw).hexdigest()
+        with guardian.lock:
+            guardian.require("research.capture")
+            if guardian.epoch != epoch:
+                raise PermissionError("Research revoked")
+            return engine.store.save(url, digest, filename, "", digest, "UNKNOWN", content)
+
+
+def plan_files(owner, repo, commit, files):
+    if not 1 <= len(files) <= 3 or len(set(files)) != len(files):
+        raise ValueError("Choose one to three distinct files")
+    for filename in files:
+        validate(owner, repo, commit, filename)
+    ordered = sorted(files, key=lambda p: (not p.rsplit("/", 1)[-1].upper().startswith(("README", "LICENSE", "COPYING")), p))
+    return {"owner": owner, "repo": repo, "commit": commit, "files": ordered,
+            "max_requests": sum(3 + len(p.split("/")) for p in ordered),
+            "requires_confirmation": True}
+
+
+async def execute_plan(engine, guardian, owner, repo, commit, files, *, confirmed):
+    plan = plan_files(owner, repo, commit, files)
+    if confirmed is not True:
+        raise PermissionError("Explicit confirmation required")
+    with guardian.lock:
+        guardian.require("research.capture")
+        epoch = guardian.epoch
+    completed = []
+    # Fail closed; completed evidence persists, no implicit retry or expansion.
+    async with asyncio.timeout(120):
+        for filename in plan["files"]:
+            value = await engine.capture(guardian, owner, repo, commit, filename,
+                                         confirmed=True, expected_epoch=epoch)
+            completed.append(value["id"])
+    return {"evidence_ids": completed, "state": "completed"}
