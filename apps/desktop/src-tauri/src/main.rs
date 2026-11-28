@@ -119,10 +119,11 @@ async fn backend_integrations(action: String, enabled: bool, query: String) -> R
  let req=match action.as_str(){
  "list"=>client.get(base),
  "toggle"=>client.post(format!("{base}/memory-search/toggle")).json(&serde_json::json!({"enabled":enabled})),
+ "github"=>client.post(format!("{base}/github-public/read")).json(&serde_json::json!({"confirmed":enabled})),
  "invoke"=>client.post(format!("{base}/memory-search/invoke")).json(&serde_json::json!({"query":query})),
  _=>return Err("Invalid integration action".into())
  };
- let response=req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_|"Integration unavailable")?;
+ let response=req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(15)).send().await.map_err(|_|"Integration unavailable")?;
  if !response.status().is_success(){return Err("Integration denied".into());}
  response.json().await.map_err(|_|"Invalid response".into())
 }

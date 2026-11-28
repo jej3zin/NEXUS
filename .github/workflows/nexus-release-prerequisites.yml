@@ -1,0 +1,28 @@
+name: NEXUS Release Prerequisites
+on:
+  push:
+    branches: [feature/mvp-v1.0.0]
+  pull_request:
+    branches: [feature/beta-v0.9.0, master]
+    paths:
+      - 'scripts/release/**'
+      - 'apps/backend/pyproject.toml'
+      - 'apps/backend/uv.lock'
+      - 'apps/desktop/package*.json'
+      - 'apps/desktop/src-tauri/Cargo.*'
+      - 'apps/desktop/src-tauri/tauri.conf.json'
+      - '.github/workflows/nexus-release-prerequisites.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s scripts/release -p 'test_*.py' -v
+      - name: Report outstanding release prerequisites (not approval)
+        run: python scripts/release/release_preflight.py --report-only
