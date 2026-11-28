@@ -47,3 +47,20 @@ def invoke(request: Request,item: str,body: Invocation):
         return request.app.state.integrations.invoke(item,body.query,request.app.state.memory,request.app.state.core.guardian)
     except PermissionError:
         raise HTTPException(403,"Plugin unavailable")
+
+
+class ExternalApproval(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    approval: str=Field(min_length=1,max_length=128)
+
+@router.post("/github-public/read")
+async def github_public(request: Request,body: ExternalApproval):
+    import httpx
+    from nexus.external_integrations import github_read
+    authorize(request,"integrations.invoke")
+    try:
+        return await github_read(request.app.state.db.parent,request.app.state.core.guardian,body.approval)
+    except PermissionError:
+        raise HTTPException(403,"External access denied")
+    except (OSError,ValueError,httpx.HTTPError,TimeoutError):
+        raise HTTPException(503,"External service unavailable")
