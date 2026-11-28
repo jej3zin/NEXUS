@@ -19,6 +19,9 @@ def test_live_http(tmp_path):
                     raise AssertionError("Backend exited")
                 try:
                     response = client.get(url)
+                    assert response.status_code == 401
+                    client.headers["Authorization"] = "Bearer " + (tmp_path / "nexus/foundation/api-token").read_text()
+                    response = client.get(url)
                     break
                 except httpx.TransportError:
                     time.sleep(0.1)
