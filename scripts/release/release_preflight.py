@@ -1,5 +1,7 @@
 """Check local release prerequisites; never install, publish or modify files."""
 import argparse
+import ast
+import re
 import json
 from pathlib import Path
 import sys
@@ -42,6 +44,22 @@ def inspect(root: Path, expected: str = TARGET) -> list[str]:
                 issues.append(f"{relative}: version does not match {expected}")
         except (OSError, ValueError, KeyError, TypeError):
             issues.append(f"{relative}: missing or invalid version manifest")
+    try:
+        module = ast.parse((root / "apps/backend/nexus/main.py").read_text(encoding="utf-8"))
+        versions = [node.value.value for node in module.body
+                    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+                    and any(isinstance(t, ast.Name) and t.id == "VERSION" for t in node.targets)]
+        if versions != [expected]:
+            raise ValueError("runtime version mismatch")
+    except (OSError, SyntaxError, ValueError):
+        issues.append("apps/backend/nexus/main.py: runtime version mismatch or unreadable file")
+    try:
+        source = (root / "apps/desktop/src/health.ts").read_text(encoding="utf-8")
+        versions = re.findall(r'v\.version\s*===\s*"([^"]+)"', source)
+        if versions != [expected]:
+            raise ValueError("desktop health version mismatch")
+    except (OSError, ValueError):
+        issues.append("apps/desktop/src/health.ts: health contract version mismatch")
     for relative, kind in LOCKS.items():
         try:
             data = load(root, relative, kind)

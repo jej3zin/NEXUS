@@ -33,3 +33,9 @@ Para rollback, pare backend e desktop, conserve a base atual para diagnóstico e
 
 ## Limitações e gates
 Plugin de terceiros e isolamento devem satisfazer os gates da #10; recuperação, funcionamento offline e testes da #11 permanecem obrigatórios. A versão estável exige validação de instalação congelada com os locks revisados, testes completos, smoke test no hardware alvo, notas de versão e aprovação do commit exato. O preflight é apenas uma verificação estrutural; não certifica dependências, segurança, funcionamento ou autorização de release.
+
+## Build assistido
+Execute `bash scripts/release/build_linux.sh --help` para consultar os requisitos. O script exige Linux, usuário sem root, Node 22, ferramentas de build e lockfiles versionados sem alterações locais. Por padrão usa caches dos gerenciadores de pacotes; `--allow-network` permite baixar dependências explicitamente. A opção offline configura os gerenciadores, não é uma barreira de rede para scripts de dependências; para isolamento real utilize ambiente de build sem rede. Não instala pacotes do sistema, não inicia processos NEXUS nem publica release. Valida testes e build e recusa alterações nos locks. O build completo ainda requer validação Linux.
+
+## Compatibilidade de dados
+A versão da aplicação candidata é 1.0.0; o schema SQLite permanece 1. O backend recusa bancos sem schema ou de versão incompatível antes de inicializar os stores. Não realiza migrações automáticas. Use snapshot compatível em diretório separado; uma migração futura exige script específico, backup e validação.

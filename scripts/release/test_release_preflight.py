@@ -18,6 +18,8 @@ class ReleasePreflightTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
 
     def populate(self):
+        self.write("apps/backend/nexus/main.py", 'VERSION = "1.0.0"\n')
+        self.write("apps/desktop/src/health.ts", 'return v.version === "1.0.0";\n')
         self.write("apps/backend/pyproject.toml", '[project]\nversion="1.0.0"\n')
         self.write("apps/desktop/package.json", json.dumps({"version":"1.0.0"}))
         self.write("apps/desktop/src-tauri/Cargo.toml", '[package]\nversion="1.0.0"\n')
@@ -27,7 +29,7 @@ class ReleasePreflightTests(unittest.TestCase):
         self.write("apps/desktop/package-lock.json", json.dumps({"lockfileVersion":3,"packages":{"":{"version":"1.0.0"}}}))
 
     def test_missing_files_block(self):
-        self.assertEqual(len(inspect(self.root)), 7)
+        self.assertEqual(len(inspect(self.root)), 9)
 
     def test_consistent_files(self):
         self.populate()
@@ -37,6 +39,12 @@ class ReleasePreflightTests(unittest.TestCase):
         self.populate()
         self.write("apps/desktop/package.json", '{"version":"0.1.0"}')
         self.write("apps/backend/uv.lock", 'version=1\npackage=[]\n')
+        self.assertEqual(len(inspect(self.root)), 2)
+
+    def test_runtime_version_mismatch(self):
+        self.populate()
+        self.write("apps/backend/nexus/main.py", 'VERSION = "0.1.0"\n')
+        self.write("apps/desktop/src/health.ts", 'return v.version === "0.1.0";\n')
         self.assertEqual(len(inspect(self.root)), 2)
 
     def test_malformed_lock(self):

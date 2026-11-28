@@ -1,4 +1,4 @@
-from contextlib import asynccontextmanager, closing
+from contextlib import asynccontextmanager
 import logging
 import sqlite3
 from pathlib import Path
@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.schema import check_schema, initialize_schema
 from nexus.integrations import Registry
 from nexus.integrations_api import router as integrations_router
 from nexus.resources_api import router as resources_router
@@ -24,7 +25,7 @@ from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
 
 logger = logging.getLogger("nexus")
-VERSION = "0.1.0"
+VERSION = "1.0.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -50,11 +51,7 @@ async def lifespan(app: FastAPI):
     if len(app.state.token) != 64 or any(c not in "0123456789abcdef" for c in app.state.token):
         raise RuntimeError("Invalid Foundation token")
     app.state.db = root / "nexus.db"
-    if app.state.db.is_symlink():
-        raise RuntimeError("Unsafe database path")
-    with closing(sqlite3.connect(app.state.db)) as db, db:
-        db.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)")
-        db.execute("INSERT OR IGNORE INTO schema_version VALUES (1)")
+    initialize_schema(app.state.db)
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.learning = LearningStore(app.state.db)
@@ -99,10 +96,8 @@ def health():
     except PermissionError:
         raise HTTPException(status_code=403, detail="Forbidden")
     try:
-        with closing(sqlite3.connect(app.state.db.as_uri() + "?mode=ro", uri=True)) as db:
-            if db.execute("SELECT version FROM schema_version").fetchall() != [(1,)]:
-                raise sqlite3.DatabaseError("Unexpected schema")
-    except sqlite3.Error:
+        check_schema(app.state.db)
+    except (OSError, ValueError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Database unavailable")
     return {"status": "ok", "version": VERSION, "database": "ok"}
 
