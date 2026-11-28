@@ -53,7 +53,7 @@ class AgentTasks:
             plans = {"planner":"Define requirements; identify dependencies; propose milestones.",
                      "archivist":"Identify relevant records; propose classification; request review.",
                      "reviewer":"Identify assumptions; check evidence; flag risks for review."}
-            result = plans[item["agent"]]
+            result = "Objetivo: " + item["goal"] + "\n" + plans[item["agent"]]
             guardian.require("agents.run")
             self.transition(task,"running","completed",result)
         except Exception:
