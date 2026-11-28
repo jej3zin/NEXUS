@@ -1,0 +1,82 @@
+"""Authenticated same-user skill management. No agent-facing lifecycle mutation."""
+from typing import Literal
+from uuid import UUID
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+router = APIRouter(prefix="/api/v1/skills")
+
+
+class StrictBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Proposal(StrictBody):
+    slug: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    description: str = Field(min_length=1,max_length=500)
+    kind: Literal["text.normalize","memory.count"]
+    learning_id: UUID
+
+
+class Confirm(StrictBody):
+    confirmed: StrictBool
+
+
+class Review(Confirm):
+    decision: Literal["approved","rejected"]
+    note: str = Field(min_length=1,max_length=1000)
+
+
+class Run(StrictBody):
+    text: str = Field(min_length=1,max_length=200)
+
+
+def call(request, method, *args):
+    try:
+        return getattr(request.app.state.skills, method)(request.app.state.core.guardian, *args)
+    except PermissionError:
+        raise HTTPException(403,"Skill operation denied")
+    except KeyError:
+        raise HTTPException(404,"Unknown skill version")
+    except ValueError:
+        raise HTTPException(409,"Invalid skill or lifecycle transition")
+
+
+@router.get("")
+def listing(request: Request):
+    return call(request, "list")
+
+
+@router.get("/audit")
+def audit(request: Request):
+    return call(request, "audit")
+
+
+@router.post("", status_code=201)
+def propose(body: Proposal, request: Request):
+    return call(request, "propose", request.app.state.learning, body.slug, body.description, body.kind, str(body.learning_id))
+
+
+@router.post("/{slug}/{version}/evaluate")
+def evaluate(slug: str, version: int, request: Request):
+    return call(request, "validate", slug, version)
+
+
+@router.post("/{slug}/{version}/review")
+def review(slug: str, version: int, body: Review, request: Request):
+    return call(request, "review", slug, version, body.decision, body.note, body.confirmed)
+
+
+@router.post("/{slug}/{version}/activate")
+def activate(slug: str, version: int, body: Confirm, request: Request):
+    return call(request, "activate", slug, version, body.confirmed)
+
+
+@router.post("/{slug}/{version}/deactivate")
+def deactivate(slug: str, version: int, body: Confirm, request: Request):
+    return call(request, "deactivate", slug, version, body.confirmed)
+
+
+@router.post("/{slug}/{version}/run")
+def run(slug: str, version: int, body: Run, request: Request):
+    return call(request, "run", slug, version, body.text)

@@ -1,6 +1,6 @@
 # NEXUS Skills & Supervised Evolution — proposed v1.2.0
 
-Status: proposal awaiting scope approval. This document is not an implementation or a release.
+Status: initial declarative implementation on PR #14; validation pending.
 
 ## Objective
 Turn reviewed research, feedback and experience into reusable, versioned skills without granting new permissions or allowing uncontrolled self-modification.
@@ -24,3 +24,6 @@ PR #10 integration and isolation gates, #11 stability/recovery, #12 stable MVP a
 - Fixtures for valid/invalid skill execution, untrusted content, resource budgets and regressions.
 - Agent selection/invocation and desktop review integration with existing learning flow.
 - All applicable CI jobs pass on the final HEAD; controlled target Linux smoke test, documented limits, no unresolved critical defects.
+
+## Initial implementation
+Fixed operations text.normalize (whitespace normalization) and memory.count (up to five literal local matches, no raw memory disclosure). Input text 1–200 characters, output determined by operation; no arbitrary expressions, scripts, code or external tools. Provenance requires approved LearningStore record and SHA-256 of its content. Immutable versions, draft -> validated -> approved/rejected, active pointer separate from approval. Fixed positive/negative simulated fixtures; explicit review and separate activation. Reactivation of an earlier approved version is definition rollback. 100 versions, latest 1,000 local lifecycle events, 1-second operation deadline with SQLite progress handler; Guardian checks on every operation and before returning, no new permissions granted by definitions. No automatic skill activation or external effects. Same-user confirmation is not independent human attestation. Version candidate 1.0.0 unchanged until release integration.
