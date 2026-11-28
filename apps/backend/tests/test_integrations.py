@@ -174,3 +174,46 @@ def test_http_transport_revocation_cancels_pending_request(tmp_path, monkeypatch
         assert cancelled.is_set()
 
     asyncio.run(asyncio.wait_for(check_revocation(), timeout=5))
+
+
+def test_github_route_requires_confirmation_and_handles_timeout(tmp_path, monkeypatch):
+    import httpx
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.delenv("NEXUS_GITHUB_AUTH", raising=False)
+    requests = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"ok":true}'
+
+    def handler(request):
+        requests.append(request)
+        assert request.url == httpx.URL("https://api.github.com")
+        assert request.method == "GET"
+        assert "Authorization" not in request.headers
+        if len(requests) == 2:
+            raise httpx.ReadTimeout("mock timeout", request=request)
+        return httpx.Response(200, stream=Stream())
+
+    client = httpx.AsyncClient
+    mock = httpx.MockTransport(handler)
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(transport=mock, **kwargs))
+    route = "/api/v1/integrations/github-public/read"
+    with TestClient(app, base_url="http://127.0.0.1") as api:
+        assert api.post(route, json={"confirmed": True}).status_code == 401
+        api.headers["Authorization"] = "Bearer " + app.state.token
+        assert api.post(route, json={"confirmed": False}).status_code == 403
+        assert api.post(route, json={"confirmed": True, "url": "https://example.test"}).status_code == 422
+        assert not requests
+
+        response = api.post(route, json={"confirmed": True})
+        assert response.status_code == 200
+        assert response.json() == {"ok": True}
+        assert api.post(route, json={"confirmed": True}).status_code == 503
+
+        assert api.post("/api/v1/guardian/stop").status_code == 200
+        assert api.post(route, json={"confirmed": True}).status_code == 403
+        assert len(requests) == 2

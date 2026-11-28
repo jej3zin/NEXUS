@@ -12,11 +12,17 @@ class ExternalTransport:
         self.endpoint = endpoint
         self.token = token
 
-    async def request(self, guardian, approval, payload=None):
+    async def request(self, guardian, approval, payload=None, *, mcp_version=None):
         with guardian.lock:
             guardian.require("network.external", scope=self.endpoint, approval=approval)
             epoch = guardian.epoch
         headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
+        is_mcp = mcp_version is not None
+        notification = is_mcp and "id" not in payload
+        if is_mcp:
+            headers["Accept"] = "application/json, text/event-stream"
+            if mcp_version:
+                headers["MCP-Protocol-Version"] = mcp_version
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         async def exchange():
@@ -24,6 +30,12 @@ class ExternalTransport:
                 async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5) as client:
                     async with client.stream("GET" if payload is None else "POST", self.endpoint, headers=headers, json=payload) as response:
                         response.raise_for_status()
+                        if is_mcp and "mcp-session-id" in response.headers:
+                            raise ValueError("Stateful MCP sessions are unsupported")
+                        if is_mcp and not notification:
+                            content_type = response.headers.get("content-type", "").partition(";")[0]
+                            if content_type.strip().lower() != "application/json":
+                                raise ValueError("MCP requires a JSON response")
                         if response.headers.get("content-encoding", "identity").lower() != "identity":
                             raise ValueError("Compressed response unsupported")
                         data = bytearray()
@@ -35,6 +47,10 @@ class ExternalTransport:
                                 raise ValueError("Response too large")
                         if guardian.status()["stopped"] or guardian.epoch != epoch:
                             raise PermissionError("Revoked")
+                        if notification:
+                            if response.status_code != 202 or data:
+                                raise ValueError("Invalid MCP notification response")
+                            return None
                         return json.loads(data)
 
         task = asyncio.create_task(exchange())
