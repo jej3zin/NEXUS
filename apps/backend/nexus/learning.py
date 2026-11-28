@@ -30,9 +30,20 @@ class LearningStore:
             row = db.execute("SELECT * FROM learning_proposals WHERE id=?",(item,)).fetchone()
             return dict(row) if row else None
 
+    def related(self, content):
+        # Lexical candidates for human review, not a semantic contradiction verdict.
+        import re
+        words = list(dict.fromkeys(re.findall(r'\w{4,}', content.lower())))[:12]
+        if not words:
+            return []
+        conditions = ' OR '.join('instr(lower(content),?)>0' for _ in words)
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute('SELECT id,content,source FROM memories WHERE '+conditions+' ORDER BY created_at DESC,id LIMIT 5',words)]
+
     def list(self):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM learning_proposals ORDER BY created_at DESC,id LIMIT 100")]
+            items = [dict(row) for row in db.execute("SELECT * FROM learning_proposals ORDER BY created_at DESC,id LIMIT 100")]
+        return items
 
     def review(self,item,decision,note):
         if decision not in {"approved","rejected"} or not note.strip() or len(note)>2000:
