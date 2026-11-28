@@ -16,8 +16,13 @@ def test_planning(tmp_path, monkeypatch):
     class Memory:
         def search(self, query, limit):
             return []
+    calls = []
     def handler(request):
         assert request.url.path == "/api/chat"
+        calls.append(request)
+        if len(calls) == 1:
+            return httpx.Response(200,json={"message":{"tool_calls":[{"function":{"name":"memory_search","arguments":{"query":"objective"}}}]}})
+        assert b'"role":"tool"' in request.content
         return httpx.Response(200,json={"message":{"content":"Personalized plan"}})
     monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
     monkeypatch.setattr(planning,"client",lambda: httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
