@@ -6,8 +6,17 @@ from urllib.parse import urlsplit
 
 class ExternalTransport:
     def __init__(self, endpoint: str, token: str | None = None):
+        if any(character.isspace() or ord(character) < 32 or character == "\\" for character in endpoint):
+            raise ValueError("Invalid HTTPS endpoint")
         url = urlsplit(endpoint)
-        if url.scheme != "https" or not url.hostname or url.username or url.password or url.fragment or url.query:
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or "?" in endpoint
+            or "#" in endpoint
+        ):
             raise ValueError("HTTPS endpoint required")
         self.endpoint = endpoint
         self.token = token

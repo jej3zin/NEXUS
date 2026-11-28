@@ -22,7 +22,44 @@ def test_duplicate():
     with pytest.raises(ValueError):
         registry.register(Manifest(id="memory-search",version="1.0.0",protocol="builtin",capability="memory.search"))
 
-@pytest.mark.parametrize("url",["http://example.com","https://user:pass@example.com","https://example.com/?secret=x"])
+
+@pytest.mark.parametrize("protocol", ["builtin", "http", "mcp"])
+@pytest.mark.parametrize("capability", ["memory.search", "external.read"])
+def test_sdk_manifest_matches_registry(protocol, capability):
+    import json
+    from pathlib import Path
+    from jsonschema import Draft202012Validator
+
+    sdk = Path(__file__).resolve().parents[3] / "packages/sdk/integrations"
+    schema = json.loads((sdk / "manifest.schema.json").read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    payload = {
+        "id": "example-catalog",
+        "version": "1.0.0",
+        "protocol": protocol,
+        "capability": capability,
+    }
+    accepted = (protocol == "builtin") == (capability == "memory.search")
+    assert Draft202012Validator(schema).is_valid(payload) == accepted
+    registry = Registry()
+    manifest = Manifest.model_validate(payload)
+    if accepted:
+        registry.register(manifest)
+        assert registry.list()[-1] == dict(payload, enabled=False)
+    else:
+        with pytest.raises(ValueError, match="Invalid capability"):
+            registry.register(manifest)
+
+@pytest.mark.parametrize("url", [
+    "http://example.com",
+    "https://user:pass@example.com",
+    "https://@example.com",
+    "https://example.com/?secret=x",
+    "https://example.com/?",
+    "https://example.com/#",
+    "https://example.com/\\other",
+    "https://example.com/\tpath",
+])
 def test_invalid_endpoint(url):
     with pytest.raises(ValueError):
         ExternalTransport(url)
