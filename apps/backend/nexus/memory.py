@@ -10,10 +10,23 @@ class MemoryStore:
 
     def initialize(self):
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA secure_delete=ON")
             db.execute("""CREATE TABLE IF NOT EXISTS memories (
                 id TEXT PRIMARY KEY, content TEXT NOT NULL,
                 source TEXT NOT NULL, created_at TEXT NOT NULL
             )""")
+
+    def search_terms(self, query: str, limit: int = 20) -> list[dict]:
+        if not query.strip() or len(query) > 500 or not 1 <= limit <= 100:
+            raise ValueError("Invalid search")
+        # Derived index rebuilt transactionally on demand; no raw FTS syntax.
+        terms = " AND ".join('"' + word.replace('"', '""') + '"' for word in query.split())
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.row_factory = sqlite3.Row
+            db.execute("CREATE VIRTUAL TABLE temp.memory_fts USING fts5(id UNINDEXED, content)")
+            db.execute("INSERT INTO temp.memory_fts SELECT id,content FROM memories")
+            return [dict(row) for row in db.execute(
+                "SELECT m.* FROM memory_fts f JOIN memories m ON m.id=f.id WHERE memory_fts MATCH ? ORDER BY bm25(memory_fts),m.id LIMIT ?", (terms, limit))]
 
     def add(self, content: str, source: str = "user") -> dict:
         if not content.strip() or len(content) > 16000:
@@ -38,6 +51,7 @@ class MemoryStore:
 
     def delete(self, memory_id: str) -> bool:
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("PRAGMA secure_delete=ON")
             return db.execute("DELETE FROM memories WHERE id=?", (memory_id,)).rowcount == 1
 
     def export(self, limit: int = 100, offset: int = 0) -> list[dict]:
