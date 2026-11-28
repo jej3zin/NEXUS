@@ -47,6 +47,23 @@ async fn backend_chat(model: String, message: String, on_chunk: tauri::ipc::Chan
  }
  Err("Incomplete stream".into())
 }
+#[tauri::command]
+async fn backend_memory(action: String, query: String, model: String) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/memories";
+ let req = match action.as_str() {
+  "list" => client.get(format!("{base}/export")),
+  "search" => client.get(format!("{base}/search")).query(&[("q",query.as_str()),("terms","true")]),
+  "semantic" => client.get(format!("{base}/semantic")).query(&[("q",query.as_str()),("model",model.as_str())]),
+  "add" => client.post(base).json(&serde_json::json!({"content":query})),
+  "vault" => client.post(format!("{base}/vault/export")),
+  "delete" if query.len()==36 && query.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.delete(format!("{base}/{query}")),
+  _ => return Err("Invalid memory action".into())
+ };
+ let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err("Memory operation failed".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
