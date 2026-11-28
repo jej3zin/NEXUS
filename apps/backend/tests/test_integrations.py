@@ -93,7 +93,8 @@ def test_http_transport_mock(tmp_path, monkeypatch):
         async def __aiter__(self):
             yield b'{"ok":true}'
     def handler(request):
-        assert str(request.url)==endpoint+"/"
+        assert request.url == httpx.URL(endpoint)
+        assert request.url.raw_path == b"/"
         assert request.method=="GET"
         return httpx.Response(200,stream=Stream())
     monkeypatch.setattr(httpx,"AsyncClient",lambda **kw: original(transport=httpx.MockTransport(handler),**kw))
