@@ -136,11 +136,16 @@ async fn backend_research(action: String, item: String, payload: serde_json::Val
   "list" => client.get(base),
   "capture" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(base).json(&payload),
   "get" if valid_id => client.get(format!("{base}/{item}")),
+  "analysis" if valid_id => client.get(format!("{base}/{item}/analysis")),
+  "documents" => client.get("http://127.0.0.1:8765/api/v1/research/documents"),
+  "document" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/documents").json(&payload),
+  "plan" => client.post("http://127.0.0.1:8765/api/v1/research/plans").json(&payload),
+  "run-plan" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/plans/run").json(&payload),
   "delete" if valid_id => client.delete(format!("{base}/{item}")),
   "propose" if valid_id => client.post(format!("{base}/{item}/propose")).json(&payload),
   _ => return Err("Invalid research action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(50)).send().await.map_err(|_| "Research unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(125)).send().await.map_err(|_| "Research unavailable")?;
  if !response.status().is_success() { return Err("Research denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Research response interrupted")? {
