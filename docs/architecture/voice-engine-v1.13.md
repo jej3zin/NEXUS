@@ -53,3 +53,6 @@ Permitir usar a voz configurada do avatar NEXUS como alternativa aos sons conven
 
 ## Voz personalizável por avatar
 Permitir ao usuário escolher uma voz feminina, masculina ou outra voz disponível, independentemente da aparência e do apelido do avatar. A seleção poderá ser associada a uma aparência salva no Armário (#31) e utilizada em diálogo e feedback sonoro, respeitando preferências de áudio, silêncio e privacidade. Modelos e vozes locais por padrão; verificar licença e consentimento para vozes de pessoas reais. Não definir voz padrão sem decisão posterior. Implementação e testes pendentes.
+
+## Vozes das predefinições oficiais
+Ana terá voz feminina como predefinição editável; Arthur terá voz masculina como predefinição editável. O avatar padrão NEXUS é um círculo espectral não humano; sua voz inicial ainda não foi definida. A escolha de voz não altera a identidade central.
