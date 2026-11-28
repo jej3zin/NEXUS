@@ -22,3 +22,6 @@ def test_learning(tmp_path):
     rejected=store.propose("feedback","rejected content","user",0.5)
     store.review(rejected["id"],"rejected","not verified")
     assert memory.search("rejected content")==[]
+
+    assert any(m["id"]==old["id"] for m in store.related("existing knowledge is incorrect"))
+    assert store.related("xyzzy")==[]
