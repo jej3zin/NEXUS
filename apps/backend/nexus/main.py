@@ -1,0 +1,83 @@
+from contextlib import asynccontextmanager, closing
+import logging
+import sqlite3
+from pathlib import Path
+import os
+import secrets
+import stat
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+from nexus.core import Core
+
+logger = logging.getLogger("nexus")
+VERSION = "0.1.0"
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nexus" / "foundation"
+    root.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if not root.is_absolute() or root.is_symlink() or root.stat().st_uid != os.getuid():
+        raise RuntimeError("Unsafe Foundation data directory")
+    root.chmod(0o700)
+    token_path = root / "api-token"
+    try:
+        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "w") as handle:
+            handle.write(secrets.token_hex(32))
+    fd = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as handle:
+        meta = os.fstat(handle.fileno())
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            raise RuntimeError("Unsafe Foundation token")
+        app.state.token = handle.read(65).strip()
+    if len(app.state.token) != 64 or any(c not in "0123456789abcdef" for c in app.state.token):
+        raise RuntimeError("Invalid Foundation token")
+    app.state.db = root / "nexus.db"
+    if app.state.db.is_symlink():
+        raise RuntimeError("Unsafe database path")
+    with closing(sqlite3.connect(app.state.db)) as db, db:
+        db.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)")
+        db.execute("INSERT OR IGNORE INTO schema_version VALUES (1)")
+    app.state.core = Core()
+    app.state.core.events.publish("ready", {"version": VERSION})
+    logger.info("NEXUS Foundation initialized")
+    try:
+        yield
+    finally:
+        logger.info("NEXUS Foundation stopped")
+
+app = FastAPI(title="NEXUS Foundation", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+@app.middleware("http")
+async def local_boundary(request: Request, call_next):
+    if request.headers.get("origin") is not None:
+        logger.warning("Rejected browser-origin request")
+        return JSONResponse(status_code=403, content={"detail": "Local native clients only"})
+    if request.url.path == "/health":
+        supplied = request.headers.get("authorization", "")
+        if not secrets.compare_digest(supplied.encode("utf-8"), ("Bearer " + request.app.state.token).encode("ascii")):
+            logger.warning("Rejected unauthenticated Foundation request")
+            return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
+    response = await call_next(request)
+    logger.info("Foundation request method=%s status=%s", request.method, response.status_code)
+    return response
+
+@app.get("/health")
+def health():
+    try:
+        app.state.core.guardian.require("health.read")
+    except PermissionError:
+        raise HTTPException(status_code=403, detail="Forbidden")
+    try:
+        with closing(sqlite3.connect(app.state.db.as_uri() + "?mode=ro", uri=True)) as db:
+            if db.execute("SELECT version FROM schema_version").fetchall() != [(1,)]:
+                raise sqlite3.DatabaseError("Unexpected schema")
+    except sqlite3.Error:
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {"status": "ok", "version": VERSION, "database": "ok"}
