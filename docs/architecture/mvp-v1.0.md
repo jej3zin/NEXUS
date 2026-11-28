@@ -5,3 +5,6 @@ Release only after Integration and Beta are validated and merged. Verify offline
 ## Diretriz visual aprovada
 
 A identidade visual oficial do NEXUS é roxa, imutável como assinatura da marca e padrão visual da interface Linux. O futuro avatar personalizável preservará olhos roxos e assinatura visual roxa. A PR #23 define as invariantes de identidade e a PR #31 prevê a seção Armário para alterações permitidas do avatar. Esta anotação não antecipa a implementação do Armário nem altera os gates de lançamento do MVP; paleta exata e design inicial serão definidos posteriormente.
+
+## Experiência de navegação e áudio — decisão registrada
+O aplicativo desktop Linux terá animações de navegação e transições de interface, com opção de desativação completa e respeito à preferência de movimento reduzido do sistema quando disponível. Prever efeitos sonoros configuráveis para cliques, conclusão de tarefas e notificações, sem impedir a operação silenciosa. A personalização avançada de áudio e voz do avatar será detalhada nas PRs #25, #28 e #31, sem ampliar automaticamente os gates do MVP. Requisito documental; implementação pendente.
