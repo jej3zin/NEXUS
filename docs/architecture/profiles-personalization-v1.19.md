@@ -55,3 +55,11 @@ Prever uma seção denominada **Armário** no aplicativo desktop Linux (React/Ta
 A cor identitária roxa e os olhos roxos são invariantes protegidas da PR #23. O Armário não oferece controles para alterá-los nem permite que temas, variantes importadas, restauração ou troca de perfil os substituam. Variantes incompatíveis devem ser recusadas preservando o avatar anterior. Recursos externos somente após autorização, validação de formato, licença e segurança; não executar código proveniente de assets. Não definir gênero, estilo definitivo ou paleta hexadecimal sem aprovação posterior.
 
 Estado: requisito registrado para implementação futura; nenhum componente de interface ou funcionalidade implementado neste momento.
+
+## Personalização de movimento e áudio no aplicativo Linux
+- Configuração de animações de navegação: permitir ativar/desativar completamente transições e movimentos decorativos; respeitar movimento reduzido do sistema quando disponível. Não depender exclusivamente de animações para comunicar estados.
+- Configurações de áudio: ativar/desativar efeitos globalmente, controlar volume e selecionar efeitos por categoria (cliques, conclusão de tarefas, notificações).
+- Permitir sons convencionais personalizados e, para notificações e conclusão de tarefas, voz do avatar via #25; oferecer pré-visualização iniciada pelo usuário e opção silenciosa. Persistir preferências localmente; respeitar isolamento entre perfis e não alterar a identidade visual fixa.
+- Validar formatos e licenças de recursos importados, evitar reprodução automática durante importação e não executar código de assets. Sem transmissão externa por padrão.
+- Testar preferências, acessibilidade, fallback, volume, silenciamento e persistência entre sessões. Estilo de animação, sons iniciais, voz e volume padrão ainda não definidos.
+Estado: requisito registrado; implementação futura.
