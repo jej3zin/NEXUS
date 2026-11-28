@@ -1,0 +1,49 @@
+# NEXUS Voice Engine — proposta v1.13.0
+
+## Objetivo
+Oferecer interação verbal local com reconhecimento e síntese de voz.
+
+## Escopo e checklist
+### Implementação registrada
+- [x] Proposta de arquitetura e critérios documentados.
+
+### Implementação prevista
+- [ ] Adaptadores substituíveis de STT e TTS locais
+- [ ] Captura de microfone mediante consentimento e indicação visível
+- [ ] Push-to-talk, transcrição, reprodução e interrupção
+- [ ] Seleção de idioma, voz e parâmetros de recursos
+- [ ] Integração com chat e interface acessível; fallback textual
+- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
+
+### Pendências / limites conhecidos
+- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
+- Não confundir proposta com capacidade disponível.
+
+## Requisitos técnicos e dependências
+- PR #24 e dependências anteriores concluídas e mescladas; atualizar base após merge.
+- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
+
+## Arquivos principais
+- `docs/architecture/voice-engine-v1.13.md` — arquivo de arquitetura desta PR.
+- Módulos, APIs, SDK, interface e testes a definir durante implementação.
+
+## Segurança
+- [ ] Microfone desligado por padrão, sem gravação oculta ou envio remoto; voz não é autenticação suficiente para ações críticas.
+- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
+
+## Testes e evidências
+- [ ] Áudios de teste, ruído, latência, cancelamento, negação de microfone, fallback e uso de recursos.
+- [ ] Testes unitários, integração, segurança e regressão.
+- [ ] Smoke test controlado no Linux alvo, quando aplicável.
+- [ ] CI verde no HEAD final, com SHA e links dos resultados.
+
+Nenhum teste funcional executado nesta proposta.
+
+## Critérios de aceitação e merge
+- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
+- [ ] Casos negativos e limites de segurança validados.
+- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
+- [ ] Aprovação para merge.
+
+## Estado
+Rascunho — proposta pós-MVP; implementação pendente.
