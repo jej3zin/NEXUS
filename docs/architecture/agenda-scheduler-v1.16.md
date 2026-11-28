@@ -1,0 +1,49 @@
+# NEXUS NEXUS Agenda & Scheduler — proposta v1.16.0
+
+## Objetivo
+Gerenciar calendário, recorrência, tarefas e notificações contextuais de forma local e controlada.
+
+## Escopo e checklist
+### Implementação registrada
+- [x] Proposta de arquitetura e critérios documentados.
+
+### Implementação prevista
+- [ ] Calendário e agenda com timezone explícito e eventos persistentes
+- [ ] Recorrência, prioridades, lembretes e dependências de tarefas
+- [ ] Scheduler local com limites, pausa, retomada e prevenção de duplicação
+- [ ] Notificações contextuais configuráveis e histórico
+- [ ] Integração com projetos, agentes e importação/exportação de calendário
+- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
+
+### Pendências / limites conhecidos
+- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
+- Não confundir proposta com capacidade disponível.
+
+## Requisitos técnicos e dependências
+- PR #27 e dependências anteriores concluídas e mescladas; atualizar base após merge.
+- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
+
+## Arquivos principais
+- `docs/architecture/agenda-scheduler-v1.16.md` — arquivo de arquitetura desta PR.
+- Módulos, APIs, SDK, interface e testes a definir durante implementação.
+
+## Segurança
+- [ ] Sem envio de mensagens, reserva ou alteração externa sem autorização; automações opt-in, revogáveis e sem reativação após parada.
+- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
+
+## Testes e evidências
+- [ ] Timezones e horário de verão, recorrência, reinício, cancelamento, duplicação e permissões.
+- [ ] Testes unitários, integração, segurança e regressão.
+- [ ] Smoke test controlado no Linux alvo, quando aplicável.
+- [ ] CI verde no HEAD final, com SHA e links dos resultados.
+
+Nenhum teste funcional executado nesta proposta.
+
+## Critérios de aceitação e merge
+- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
+- [ ] Casos negativos e limites de segurança validados.
+- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
+- [ ] Aprovação para merge.
+
+## Estado
+Rascunho — proposta pós-MVP; implementação pendente.
