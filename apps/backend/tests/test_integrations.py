@@ -103,3 +103,74 @@ def test_http_transport_mock(tmp_path, monkeypatch):
     assert asyncio.run(transport.request(guardian,approval))=={"ok":True}
     with pytest.raises(PermissionError):
         asyncio.run(transport.request(guardian,approval))
+
+
+def test_http_transport_rejects_oversized_response(tmp_path, monkeypatch):
+    import asyncio
+    import httpx
+    from nexus.guardian import Policy, RuntimeGuardian
+
+    class OversizedStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'"' + b"x" * 65536 + b'"'
+
+    endpoint = "https://api.github.com"
+    guardian = RuntimeGuardian(
+        tmp_path / "guardian.db",
+        Policy(approval_required=frozenset({"network.external"})),
+    )
+    client = httpx.AsyncClient
+    mock = httpx.MockTransport(
+        lambda request: httpx.Response(200, stream=OversizedStream())
+    )
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(transport=mock, **kwargs))
+
+    approval = guardian.approve("network.external", endpoint)
+    with pytest.raises(ValueError, match="Response too large"):
+        asyncio.run(ExternalTransport(endpoint).request(guardian, approval))
+
+
+def test_http_transport_revocation_cancels_pending_request(tmp_path, monkeypatch):
+    import asyncio
+    import httpx
+    from nexus.guardian import Policy, RuntimeGuardian
+
+    endpoint = "https://api.github.com"
+    guardian = RuntimeGuardian(
+        tmp_path / "guardian.db",
+        Policy(
+            allowed=frozenset({"guardian.stop"}),
+            approval_required=frozenset({"network.external"}),
+        ),
+    )
+    client = httpx.AsyncClient
+
+    async def check_revocation():
+        entered = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def handler(request):
+            entered.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        mock = httpx.MockTransport(handler)
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kwargs: client(transport=mock, **kwargs))
+        approval = guardian.approve("network.external", endpoint)
+        transport = ExternalTransport(endpoint)
+
+        async def expect_revocation():
+            with pytest.raises(PermissionError, match="Revoked"):
+                await transport.request(guardian, approval)
+
+        async with asyncio.TaskGroup() as tasks:
+            tasks.create_task(expect_revocation())
+            await asyncio.wait_for(entered.wait(), timeout=2)
+            guardian.set_stopped(True)
+
+        assert cancelled.is_set()
+
+    asyncio.run(asyncio.wait_for(check_revocation(), timeout=5))
