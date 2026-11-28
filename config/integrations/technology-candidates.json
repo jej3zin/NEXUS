@@ -1,0 +1,180 @@
+{
+  "schema_version": 1,
+  "status": "candidate-inventory-not-runtime-config",
+  "note": "License labels are preliminary, not legal clearance. Pin an upstream revision and review its actual license, dependencies, model licenses, network behavior and security before enabling. This catalog grants no permission and does not change existing Ollama configuration.",
+  "technologies": [
+    {
+      "id": "opencode",
+      "name": "OpenCode",
+      "repository": "https://github.com/anomalyco/opencode",
+      "license_reported": "MIT",
+      "strategy": "optional-adapter",
+      "related_prs": [
+        10,
+        13,
+        19,
+        20
+      ],
+      "scope": "Developer agent via isolated local service; no unrestricted shell",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "repository": "https://github.com/ollama/ollama",
+      "license_reported": "MIT",
+      "strategy": "existing-provider",
+      "related_prs": [
+        4,
+        5,
+        9,
+        19,
+        32
+      ],
+      "scope": "Primary local provider; existing integration remains unchanged",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "llama-cpp",
+      "name": "llama.cpp",
+      "repository": "https://github.com/ggml-org/llama.cpp",
+      "license_reported": "MIT",
+      "strategy": "optional-provider",
+      "related_prs": [
+        19,
+        32
+      ],
+      "scope": "Local HTTP inference; benchmark hardware before enabling",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "open-webui",
+      "name": "Open WebUI",
+      "repository": "https://github.com/open-webui/open-webui",
+      "license_reported": "custom; branding restrictions require review",
+      "strategy": "reference-only",
+      "related_prs": [
+        18,
+        26,
+        27,
+        31
+      ],
+      "scope": "UX reference; no code incorporation without license review",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "anythingllm",
+      "name": "AnythingLLM",
+      "repository": "https://github.com/Mintplex-Labs/anything-llm",
+      "license_reported": "MIT",
+      "strategy": "optional-adapter",
+      "related_prs": [
+        18,
+        27
+      ],
+      "scope": "Optional local RAG API; NEXUS owns canonical memory",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "goose",
+      "name": "Goose",
+      "repository": "https://github.com/aaif-goose/goose",
+      "license_reported": "Apache-2.0",
+      "strategy": "optional-adapter",
+      "related_prs": [
+        10,
+        14,
+        20
+      ],
+      "scope": "Isolated MCP/agent adapter",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "crewai",
+      "name": "CrewAI",
+      "repository": "https://github.com/crewAIInc/crewAI",
+      "license_reported": "MIT",
+      "strategy": "reference-only",
+      "related_prs": [
+        15,
+        33
+      ],
+      "scope": "Reference for orchestration, not replacement of Agent Engine",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "aider",
+      "name": "Aider",
+      "repository": "https://github.com/Aider-AI/aider",
+      "license_reported": "Apache-2.0",
+      "strategy": "optional-adapter",
+      "related_prs": [
+        13,
+        14,
+        20
+      ],
+      "scope": "Approved workspace only; review diffs and tests",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "localai",
+      "name": "LocalAI",
+      "repository": "https://github.com/mudler/LocalAI",
+      "license_reported": "MIT",
+      "strategy": "optional-provider",
+      "related_prs": [
+        19,
+        25,
+        26,
+        32
+      ],
+      "scope": "Local compatible API; test modality and model compatibility",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    },
+    {
+      "id": "flowise",
+      "name": "Flowise",
+      "repository": "https://github.com/FlowiseAI/Flowise",
+      "license_reported": "Apache-2.0; commercial exclusions require review",
+      "strategy": "reference-only",
+      "related_prs": [
+        14,
+        15,
+        27,
+        28
+      ],
+      "scope": "Workflow reference; optional local API requires separate review",
+      "revision": null,
+      "license_verified": false,
+      "security_reviewed": false,
+      "enabled": false
+    }
+  ]
+}
