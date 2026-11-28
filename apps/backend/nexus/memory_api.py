@@ -62,3 +62,12 @@ async def semantic(request: Request, q: str = Query(min_length=1,max_length=500)
         return await semantic_search(request.app.state.memory, q, model, limit)
     except (httpx.HTTPError, ValueError, TypeError, KeyError):
         raise HTTPException(503, "Local embeddings unavailable")
+
+@router.post("/vault/export")
+def vault_export(request: Request):
+    authorize(request, "memory.write")
+    store = request.app.state.memory
+    try:
+        return {"created": store.sync_markdown(store.path.parent / "Vault")}
+    except (OSError, ValueError):
+        raise HTTPException(503, "Vault unavailable")
