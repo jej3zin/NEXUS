@@ -24,5 +24,5 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s scripts/release -p 'test_*.py' -v
-      - name: Report outstanding release prerequisites (not approval)
-        run: python scripts/release/release_preflight.py --report-only
+      - name: Enforce version and dependency lock prerequisites
+        run: python scripts/release/release_preflight.py

@@ -1,6 +1,6 @@
 # NEXUS MVP Stable v1.0.0
 
-Release only after Integration and Beta are validated and merged. Verify offline essentials, persistent memory and provenance, authorized Linux operations, Guardian stop and denial, backup and restore, model switching without data loss, resource limits and desktop startup on target hardware. Require documented installation, migration, rollback, known limitations, reproducible dependency locks and passing CI on the release commit. Do not enable external integrations or third-party execution until their security acceptance gates pass. Publish version metadata and release notes only after acceptance; no stable tag before approval.
+Release only after Integration and Beta are validated and merged. Verify offline essentials, persistent memory and provenance, authorized Linux operations, Guardian stop and denial, backup and restore, model switching without data loss, resource limits and desktop startup on target hardware. Require documented installation, migration, rollback, known limitations, reproducible dependency locks and passing CI on the release commit. Do not enable external integrations or third-party execution until their security acceptance gates pass. Prepare candidate version metadata and draft release notes on this branch; publish only after acceptance. No stable tag before approval.
 
 ## Diretriz visual aprovada
 
