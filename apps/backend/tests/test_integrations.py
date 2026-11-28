@@ -46,3 +46,20 @@ def test_credentials(tmp_path):
     token.chmod(0o644)
     with pytest.raises(PermissionError):
         read_token(tmp_path,"remote")
+
+
+def test_builtin_permissions(tmp_path):
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.memory import MemoryStore
+    path=tmp_path/"nexus.db"
+    memory=MemoryStore(path)
+    memory.initialize()
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"integrations.invoke","memory.read","guardian.stop"})))
+    registry=Registry()
+    with pytest.raises(PermissionError):
+        registry.invoke("memory-search","example",memory,guardian)
+    registry.toggle("memory-search",True)
+    assert registry.invoke("memory-search","example",memory,guardian)==[]
+    guardian.set_stopped(True)
+    with pytest.raises(PermissionError):
+        registry.invoke("memory-search","example",memory,guardian)
