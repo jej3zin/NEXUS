@@ -82,6 +82,8 @@ class SkillStore:
 
     @staticmethod
     def row(db, slug, version):
+        if not isinstance(slug, str) or not SLUG.fullmatch(slug) or type(version) is not int or not 1 <= version <= LIMIT:
+            raise ValueError("Invalid skill identifier or version")
         row = db.execute("SELECT * FROM skill_versions WHERE slug=? AND version=?", (slug, version)).fetchone()
         if row is None:
             raise KeyError("Unknown skill version")
@@ -130,12 +132,12 @@ class SkillStore:
     def validate(self, guardian, slug, version):
         with guardian.lock, closing(self.connect()) as db, db:
             guardian.require("skills.evaluate")
-            db.execute("BEGIN IMMEDIATE")
             value = self.row(db, slug, version)
             if value["state"] != "draft":
                 raise ValueError("Only draft skills may be evaluated")
             for cap in value["capabilities"]:
                 guardian.require(cap)
+            db.execute("BEGIN IMMEDIATE")
             report = evaluate(value["operation"])
             if report["passed"] != report["total"]:
                 raise ValueError("Evaluation failed")
@@ -151,13 +153,13 @@ class SkillStore:
             raise ValueError("Invalid review")
         with guardian.lock, closing(self.connect()) as db, db:
             guardian.require("skills.review")
-            db.execute("BEGIN IMMEDIATE")
             value = self.row(db, slug, version)
             if value["state"] != "validated":
                 raise ValueError("Validated skill required")
             if decision == "approved":
                 for cap in value["capabilities"]:
                     guardian.require(cap)
+            db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE skill_versions SET state=?,review_note=? WHERE slug=? AND version=?", (decision,note,slug,version))
             self.event(db, slug, version, decision)
             return self.row(db, slug, version)
@@ -167,12 +169,12 @@ class SkillStore:
             raise PermissionError("Explicit confirmation required")
         with guardian.lock, closing(self.connect()) as db, db:
             guardian.require("skills.activate")
-            db.execute("BEGIN IMMEDIATE")
             value = self.row(db, slug, version)
             if value["state"] != "approved":
                 raise ValueError("Approved skill required")
             for cap in value["capabilities"]:
                 guardian.require(cap)
+            db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO skill_active VALUES (?,?) ON CONFLICT(slug) DO UPDATE SET version=excluded.version", (slug,version))
             self.event(db, slug, version, "activated")
             return self.row(db, slug, version)

@@ -59,7 +59,7 @@ async def plan(task: UUID, body: PlanInput, request: Request):
     check_resources(request)
     try:
         return await execute(request.app.state.agents, request.app.state.memory,
-                             request.app.state.core.guardian, str(task), body.model)
+                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
