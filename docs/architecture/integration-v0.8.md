@@ -13,6 +13,9 @@ including declined confirmation, rejected extra fields, timeout handling and
 Guardian stop. Transport tests cover approval replay, revocation while waiting
 and the response size limit. The stateless MCP handshake is tested against a
 mock server, including negotiation and rejected session and streaming responses.
+An interoperability test also starts the MCP Python SDK server on loopback
+HTTPS with a verified test certificate and exercises initialization and tool
+listing over the network.
 
 The Bubblewrap probe checks availability for a fixed diagnostic command. It is
 not evidence that third-party plugins can execute safely. Third-party plugin
