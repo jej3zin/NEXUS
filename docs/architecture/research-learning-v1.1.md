@@ -16,3 +16,13 @@ POST/GET /api/v1/research/evidence; GET/DELETE /evidence/{UUID}; POST /evidence/
 #10–#12 acceptance before integration; no merge now. Tests of mocked transport, authorization, nested traversal, plan budget/revocation, deterministic analysis and license linkage. Full integrated API, native build, live documentation/GitHub smoke tests, CI and security review must be verified. No claim of general browser navigation, semantic understanding, automated legal clearance or open-ended agent research; extending these capabilities requires separate validation.
 
 The live HTTP health regression test now matches the inherited MVP 1.0.0 contract. This is a test correction on this branch, not a new release.
+
+## Verification commands
+From apps/backend after the locked development environment is prepared:
+
+```sh
+uv run --locked pytest -v tests/test_research.py tests/test_research_transport.py tests/test_agent_tools.py tests/test_agent_planning.py
+uv run --locked python -m nexus.research_smoke OWNER REPOSITORY COMMIT_SHA README.md --document rfc2119 --allow-network
+```
+
+The second command is optional, explicitly authorizes live network requests for the given scope, creates a temporary XDG data directory and does not touch the user's live database or install dependencies. Supply a valid public repository and exact commit; it is not a claim of live test success. Do not use production secrets or private repositories. Full desktop build and native smoke remain separate gates.
