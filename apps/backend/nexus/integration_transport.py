@@ -24,11 +24,11 @@ class ExternalTransport:
                     response.raise_for_status()
                     data = bytearray()
                     async for chunk in response.aiter_bytes(chunk_size=4096):
-                        if guardian.stopped or guardian.epoch != epoch:
+                        if guardian.status()["stopped"] or guardian.epoch != epoch:
                             raise PermissionError("Revoked")
                         data.extend(chunk)
                         if len(data)>65536:
                             raise ValueError("Response too large")
-                    if guardian.stopped or guardian.epoch != epoch:
+                    if guardian.status()["stopped"] or guardian.epoch != epoch:
                         raise PermissionError("Revoked")
                     return json.loads(data)
