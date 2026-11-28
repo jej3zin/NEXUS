@@ -80,3 +80,25 @@ def test_external_approval_scope(tmp_path):
     approval=guardian.approve("network.external","https://api.github.com")
     with pytest.raises(PermissionError):
         guardian.require("network.external",scope="https://example.com",approval=approval)
+
+
+def test_http_transport_mock(tmp_path, monkeypatch):
+    import asyncio
+    import httpx
+    from nexus.guardian import RuntimeGuardian, Policy
+    guardian=RuntimeGuardian(tmp_path/"guardian.db",Policy(approval_required=frozenset({"network.external"})))
+    endpoint="https://api.github.com"
+    original=httpx.AsyncClient
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b'{"ok":true}'
+    def handler(request):
+        assert str(request.url)==endpoint+"/"
+        assert request.method=="GET"
+        return httpx.Response(200,stream=Stream())
+    monkeypatch.setattr(httpx,"AsyncClient",lambda **kw: original(transport=httpx.MockTransport(handler),**kw))
+    transport=ExternalTransport(endpoint)
+    approval=guardian.approve("network.external",endpoint)
+    assert asyncio.run(transport.request(guardian,approval))=={"ok":True}
+    with pytest.raises(PermissionError):
+        asyncio.run(transport.request(guardian,approval))
