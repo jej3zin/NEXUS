@@ -60,5 +60,28 @@ class ToolRecommendationTests(unittest.TestCase):
         )
 
 
+    def test_negative_and_unsupported_intents(self):
+        for title in ("Não criar arquivo", "Nunca ler arquivo", "Ler ou criar arquivo",
+                      "Ler arquivo e excluir documento", "Talvez criar arquivo"):
+            with self.subTest(title=title):
+                self.assertIsNone(self.recommend(title)["recommended_tool"])
+
+    def test_invalid_history(self):
+        task = {"title": "Ler arquivo"}
+        baseline = recommend_tool(task)
+        for rows in (None, {}, [None, {"tool": []}], [{"tool": "read_file",
+                     "successful": -1, "failed": "invalid", "success_rate": float("nan"),
+                     "average_duration_seconds": float("inf")}]):
+            with self.subTest(rows=rows):
+                result = recommend_tool(task, {"execution_statistics": rows})
+                self.assertEqual(result["recommended_tool"], "read_file")
+                self.assertEqual(result["tool_recommendation_score"], baseline["tool_recommendation_score"])
+
+    def test_shared_policy(self):
+        from agents.planner import TOOL_RULES
+        from agents.tool_policy import ALLOWED_TOOLS
+        self.assertEqual(set(TOOL_RULES), ALLOWED_TOOLS)
+
+
 if __name__ == "__main__":
     unittest.main()
