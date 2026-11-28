@@ -26,3 +26,23 @@ def test_duplicate():
 def test_invalid_endpoint(url):
     with pytest.raises(ValueError):
         ExternalTransport(url)
+
+
+def test_persistent_registry(tmp_path):
+    path=tmp_path/"registry.db"
+    registry=Registry(path)
+    registry.register(Manifest(id="remote",version="1.0.0",protocol="http",capability="external.read"))
+    registry.toggle("memory-search",True)
+    restored=Registry(path)
+    assert {m["id"] for m in restored.list()}=={"remote","memory-search"}
+    assert not any(m["enabled"] for m in restored.list())
+
+def test_credentials(tmp_path):
+    from nexus.integration_credentials import read_token
+    token=tmp_path/"integration-remote.token"
+    token.write_text("example-token")
+    token.chmod(0o600)
+    assert read_token(tmp_path,"remote")=="example-token"
+    token.chmod(0o644)
+    with pytest.raises(PermissionError):
+        read_token(tmp_path,"remote")
