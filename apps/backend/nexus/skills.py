@@ -184,6 +184,7 @@ class SkillStore:
             raise PermissionError("Explicit confirmation required")
         with guardian.lock, closing(self.connect()) as db, db:
             guardian.require("skills.activate")
+            self.row(db, slug, version)
             if db.execute("DELETE FROM skill_active WHERE slug=? AND version=?", (slug,version)).rowcount != 1:
                 raise ValueError("Skill version not active")
             self.event(db, slug, version, "deactivated")
