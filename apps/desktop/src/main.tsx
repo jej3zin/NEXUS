@@ -78,6 +78,26 @@ function LearningPanel(){
  }
  return <section><h2>Aprendizado supervisionado</h2><label>Tipo <select value={kind} onChange={e=>setKind(e.target.value)}>{["feedback","correction","experience","knowledge"].map(k=><option key={k}>{k}</option>)}</select></label><label>Conteúdo <textarea maxLength={16000} value={content} onChange={e=>setContent(e.target.value)}/></label><label>Fonte <input maxLength={500} value={source} onChange={e=>setSource(e.target.value)}/></label><label>Confiança declarada (0–1) <input type="number" min="0" max="1" step="0.1" value={confidence} onChange={e=>setConfidence(e.target.value)}/></label><button disabled={busy||!content.trim()||!source.trim()||!confidence.trim()||Number(confidence)<0||Number(confidence)>1} onClick={()=>run("propose")}>Propor aprendizado</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><label>Justificativa da revisão <textarea maxLength={2000} value={note} onChange={e=>setNote(e.target.value)}/></label><p role="alert">{error}</p>{items.map(p=><article key={p.id}><p>{p.kind} — {p.state} — {p.confidence}</p><p>{p.content}</p><small>{p.source}</small>{p.related?.map(m=><p key={m.id}>Memória relacionada (revisar): {m.content}</p>)}<p>{p.review_note}</p><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>{if(window.confirm("Aprovar e adicionar à memória sem substituir registros existentes?"))run("review",p.id,"approved");}}>Aprovar</button><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>run("review",p.id,"rejected")}>Rejeitar</button></article>)}</section>;
 }
+type Resources = {cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number}[]};
+function ResourcesPanel(){
+ const [data,setData]=useState<Resources|null>(null);
+ const [error,setError]=useState("");
+ React.useEffect(()=>{
+  let active=true, busy=false;
+  async function refresh(){
+   if(busy)return;
+   busy=true;
+   try{const value=await invoke<Resources>("backend_resources");if(active){setData(value);setError("");}}
+   catch{if(active){setData(null);setError("Monitoramento indisponível.");}}
+   finally{busy=false;}
+  }
+  void refresh();
+  const timer=setInterval(refresh,5000);
+  return ()=>{active=false;clearInterval(timer);};
+ },[]);
+ const gib=(n:number)=>(n/1073741824).toFixed(1);
+ return <section><h2>Recursos locais</h2><p role="status">{error||(!data?"Consultando…":"Atualização a cada 5 segundos")}</p>{data&&<><p>CPU: {data.cpu.logical??"?"} núcleos lógicos · carga: {data.cpu.load?.map(n=>n.toFixed(2)).join(" / ")??"indisponível"}</p><p>RAM disponível: {data.ram?gib(data.ram.available)+" / "+gib(data.ram.total)+" GiB":"indisponível"}</p><p>Disco livre: {gib(data.disk.free)} / {gib(data.disk.total)} GiB</p>{data.gpu.length===0?<p>GPU NVIDIA não detectada ou indisponível.</p>:data.gpu.map((g,i)=><p key={i}>{g.name}: {g.used_mib} / {g.total_mib} MiB VRAM · {g.utilization}% GPU</p>)}</>}</section>;
+}
 function App(){
  const [models,setModels]=useState<string[]>([]);
  const [model,setModel]=useState("");
@@ -115,6 +135,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><ResourcesPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);
