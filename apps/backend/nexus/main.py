@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.intelligence import router as intelligence_router
 
 logger = logging.getLogger("nexus")
 VERSION = "0.1.0"
@@ -59,7 +60,7 @@ async def local_boundary(request: Request, call_next):
     if request.headers.get("origin") is not None:
         logger.warning("Rejected browser-origin request")
         return JSONResponse(status_code=403, content={"detail": "Local native clients only"})
-    if request.url.path == "/health":
+    if request.url.path == "/health" or request.url.path.startswith("/api/v1/"):
         supplied = request.headers.get("authorization", "")
         if not secrets.compare_digest(supplied.encode("utf-8"), ("Bearer " + request.app.state.token).encode("ascii")):
             logger.warning("Rejected unauthenticated Foundation request")
@@ -81,3 +82,5 @@ def health():
     except sqlite3.Error:
         raise HTTPException(status_code=503, detail="Database unavailable")
     return {"status": "ok", "version": VERSION, "database": "ok"}
+
+app.include_router(intelligence_router)
