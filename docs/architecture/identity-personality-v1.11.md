@@ -57,3 +57,6 @@ Rascunho — proposta pós-MVP; implementação pendente.
 - Separar atributos identitários protegidos de preferências mutáveis. Validar as invariantes ao criar, importar, selecionar, restaurar ou atualizar um avatar; recusar variantes incompatíveis sem perder a configuração anterior.
 - O Armário, previsto na PR #31, será a interface de personalização no aplicativo Linux. A PR #12 registra a diretriz visual base, sem antecipar o Armário completo.
 - Estado: decisão registrada; implementação, avatar inicial, paleta exata e testes pendentes. Não foram definidos gênero, formato ou estilo visual definitivo.
+
+## Identidade do sistema versus identidade de apresentação do avatar
+O nome oficial NEXUS, a cor identitária roxa e os olhos roxos permanecem protegidos e imutáveis. Cada avatar pode ter um apelido de apresentação escolhido pelo usuário (por exemplo, Anã ou Arthur), sem alterar o nome, a identidade persistente, a memória, os objetivos ou as permissões do sistema. Aparência feminina, masculina, andrógina ou outra representação, voz e atributos corporais são personalizáveis e independentes entre si. A representação visual não implica gênero, corpo biológico ou sentimentos reais do sistema. Não inferir a aparência ou voz a partir do apelido. Requisito aprovado para implementação futura.
