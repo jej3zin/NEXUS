@@ -1,0 +1,49 @@
+# NEXUS Profiles & Personalization — proposta v1.19.0
+
+## Objetivo
+Oferecer perfis isolados e preferências configuráveis, com modos de funcionamento adaptativos.
+
+## Escopo e checklist
+### Implementação registrada
+- [x] Proposta de arquitetura e critérios documentados.
+
+### Implementação prevista
+- [ ] Perfis locais com separação de dados, memória e permissões
+- [ ] Preferências explícitas, editáveis e exportáveis
+- [ ] Modos econômico, equilibrado, desempenho, offline, privado e desenvolvimento
+- [ ] Troca de perfil com limpeza de contexto e validação de permissões
+- [ ] Configurações de retenção, acessibilidade e painel de gerenciamento
+- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
+
+### Pendências / limites conhecidos
+- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
+- Não confundir proposta com capacidade disponível.
+
+## Requisitos técnicos e dependências
+- PR #30 e dependências anteriores concluídas e mescladas; atualizar base após merge.
+- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
+
+## Arquivos principais
+- `docs/architecture/profiles-personalization-v1.19.md` — arquivo de arquitetura desta PR.
+- Módulos, APIs, SDK, interface e testes a definir durante implementação.
+
+## Segurança
+- [ ] Impedir vazamento entre perfis; personalização não amplia permissões nem infere dados sensíveis sem autorização.
+- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
+
+## Testes e evidências
+- [ ] Testes de isolamento, troca de perfil, reset, exportação, migração, acessibilidade e aplicação de modos.
+- [ ] Testes unitários, integração, segurança e regressão.
+- [ ] Smoke test controlado no ambiente alvo, quando aplicável.
+- [ ] CI verde no HEAD final, com SHA e links dos resultados.
+
+Nenhum teste funcional executado nesta proposta.
+
+## Critérios de aceitação e merge
+- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
+- [ ] Casos negativos e limites de segurança validados.
+- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
+- [ ] Aprovação para merge.
+
+## Estado
+Rascunho — proposta pós-MVP; implementação pendente.
