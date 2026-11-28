@@ -75,7 +75,10 @@ async def local_boundary(request: Request, call_next):
         if not secrets.compare_digest(supplied.encode("utf-8"), ("Bearer " + request.app.state.token).encode("ascii")):
             logger.warning("Rejected unauthenticated Foundation request")
             return JSONResponse(status_code=401, content={"detail": "Unauthorized"})
-    response = await call_next(request)
+    try:
+        response = await call_next(request)
+    except sqlite3.Error:
+        return JSONResponse(status_code=503, content={"detail": "Local database unavailable"})
     logger.info("Foundation request method=%s status=%s", request.method, response.status_code)
     return response
 
