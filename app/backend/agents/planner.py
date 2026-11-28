@@ -278,8 +278,10 @@ def contains_term(text: str, terms: list[str]) -> bool:
     )
 
 
-# Esta lista deve permanecer sincronizada com execute_tool() no Executor.
-# A recomendação nunca pode introduzir ferramentas fora dessa allowlist.
+from agents.tool_policy import ALLOWED_TOOLS
+import math
+
+# Regras de intenção; autorização vem da política compartilhada.
 TOOL_RULES = {
     "list_directory": {
         "actions": (
@@ -330,15 +332,33 @@ def recommend_tool(task: dict, learning_context: dict | None = None) -> dict:
     )
     learning_context = learning_context or {}
 
-    statistics = {
-        item["tool"]: item
-        for item in learning_context.get("execution_statistics", [])
-        if item.get("tool") in TOOL_RULES
-    }
+    def abstain(reason):
+        return {"recommended_tool": None, "tool_recommendation_reason": reason,
+                "tool_recommendation_score": None, "tool_recommendation_samples": 0}
+
+    if contains_term(task_text, ("nao", "nunca", "jamais", "evitar", "proibido", "sem", "talvez", "ou", "se", "apagar", "excluir", "sobrescrever", "executar", "enviar", "mover", "renomear", "alterar", "editar", "deletar", "remover")):
+        return abstain("Intenção negativa, condicional ou operação não suportada. Análise manual necessária.")
+
+    def count(value):
+        return value if type(value) is int and 0 <= value <= 10**12 else 0
+
+    def metric(value, maximum):
+        if type(value) not in (int, float) or not 0 <= value <= maximum:
+            return None
+        return float(value) if math.isfinite(value) else None
+
+    statistics = {}
+    rows = learning_context.get("execution_statistics", []) if isinstance(learning_context, dict) else []
+    if isinstance(rows, list):
+        for item in rows:
+            if isinstance(item, dict) and isinstance(item.get("tool"), str) and item["tool"] in ALLOWED_TOOLS:
+                statistics[item["tool"]] = item
 
     candidates = []
 
     for tool_name, rule in TOOL_RULES.items():
+        if tool_name not in ALLOWED_TOOLS:
+            continue
         action_match = contains_term(task_text, rule["actions"])
         object_match = contains_term(task_text, rule["objects"])
 
@@ -346,11 +366,11 @@ def recommend_tool(task: dict, learning_context: dict | None = None) -> dict:
             continue
 
         stats = statistics.get(tool_name, {})
-        successful = stats.get("successful") or 0
-        failed = stats.get("failed") or 0
+        successful = count(stats.get("successful"))
+        failed = count(stats.get("failed"))
         samples = successful + failed
-        success_rate = stats.get("success_rate")
-        average_duration = stats.get("average_duration_seconds")
+        success_rate = metric(stats.get("success_rate"), 100)
+        average_duration = metric(stats.get("average_duration_seconds"), 10**9)
 
         # Quatro amostras equivalem a 50% de confiança no histórico.
         confidence = samples / (samples + 4) if samples else 0.0
@@ -417,8 +437,8 @@ def recommend_tool(task: dict, learning_context: dict | None = None) -> dict:
         )
     else:
         reason += (
-            f" Histórico: {selected['samples']} execuções concluídas, "
-            f"taxa de sucesso de {selected['success_rate']}%."
+            f" Histórico: {selected['samples']} execuções concluídas, " +
+            (f"taxa de sucesso de {selected['success_rate']}%." if selected["success_rate"] is not None else "taxa de sucesso indisponível.")
         )
 
     return {
