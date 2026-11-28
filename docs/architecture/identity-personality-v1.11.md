@@ -47,3 +47,13 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Identidade visual permanente — decisão aprovada
+
+- NEXUS possui nome, identidade própria e continuidade entre versões e perfis.
+- Roxo é a cor identitária oficial, imutável e padrão da marca, da interface e do avatar. A tonalidade exata e a paleta complementar ficam para futura especificação; nenhuma configuração, perfil, tema ou atualização de avatar pode substituir o roxo como assinatura identitária.
+- Os olhos do avatar são sempre roxos. Qualquer variante de avatar deve preservar olhos roxos reconhecíveis e a assinatura visual roxa. Aparências abstratas ou não humanas devem preservar representação visual equivalente dos olhos.
+- Avatar personalizável: rosto, cabelo, vestuário, acessórios, estilo artístico, expressões, poses e aparência contextual podem variar sem descaracterizar a identidade fixa. A representação não implica consciência ou emoções reais.
+- Separar atributos identitários protegidos de preferências mutáveis. Validar as invariantes ao criar, importar, selecionar, restaurar ou atualizar um avatar; recusar variantes incompatíveis sem perder a configuração anterior.
+- O Armário, previsto na PR #31, será a interface de personalização no aplicativo Linux. A PR #12 registra a diretriz visual base, sem antecipar o Armário completo.
+- Estado: decisão registrada; implementação, avatar inicial, paleta exata e testes pendentes. Não foram definidos gênero, formato ou estilo visual definitivo.
