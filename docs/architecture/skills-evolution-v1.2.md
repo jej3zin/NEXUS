@@ -1,0 +1,26 @@
+# NEXUS Skills & Supervised Evolution — proposed v1.2.0
+
+Status: proposal awaiting scope approval. This document is not an implementation or a release.
+
+## Objective
+Turn reviewed research, feedback and experience into reusable, versioned skills without granting new permissions or allowing uncontrolled self-modification.
+
+## Architecture and scope
+- Skill catalog: declarative, versioned definitions with identifiers, provenance, prerequisites, allowed capabilities, input/output contracts and lifecycle states (draft, validated, approved, active, retired).
+- Skill proposals originate from reviewed learning records and user feedback. Research content remains untrusted; references identify the source and revision.
+- Validate schemas and capability compatibility before evaluation. Reject unknown tools, permissions and dependencies. Use only tools already approved by Guardian.
+- Evaluation harness: bounded simulated execution against fixtures, expected outputs, negative cases, regression checks and resource budgets. No arbitrary downloaded code execution.
+- Explicit human review before activation or replacement; preserve versions and support rollback to the last approved definition. A rollback does not undo external effects.
+- Integrate approved skill selection with Agent Engine, Memory and Learning; validate permissions for each invocation and honor Guardian stop/cancellation.
+- Local catalog, audit records and desktop management; offline default. No automatic installation, permission escalation, autonomous code editing, model-weight training or changes to protected system goals.
+
+## Dependencies
+PR #10 integration and isolation gates, #11 stability/recovery, #12 stable MVP and #13 supervised research must be completed and merged. Rebase or retarget after predecessors merge. Scope requires approval before expanding beyond declarative skills.
+
+## Acceptance tests
+- Catalog persistence, version uniqueness, state transitions, invalid definitions and migration/rollback.
+- Provenance, review and activation: unapproved skills never execute; rejected proposals never become active.
+- Guardian denial, permission non-escalation, stop/revocation and cancellation.
+- Fixtures for valid/invalid skill execution, untrusted content, resource budgets and regressions.
+- Agent selection/invocation and desktop review integration with existing learning flow.
+- All applicable CI jobs pass on the final HEAD; controlled target Linux smoke test, documented limits, no unresolved critical defects.
