@@ -14,7 +14,7 @@ class EventBus:
 
 @dataclass(frozen=True)
 class Guardian:
-    allowed: frozenset[str] = frozenset({"health.read"})
+    allowed: frozenset[str] = frozenset({"health.read", "models.read", "chat.generate"})
 
     def require(self, action: str) -> None:
         if action not in self.allowed:
