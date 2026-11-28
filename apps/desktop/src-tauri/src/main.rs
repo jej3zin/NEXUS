@@ -77,6 +77,21 @@ async fn backend_guardian(action: String) -> Result<serde_json::Value, String> {
  if !response.status().is_success() { return Err("Guardian unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+#[tauri::command]
+async fn backend_agents(action: String, agent: String, goal: String, task: String) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/agents/tasks";
+ let req = match action.as_str() {
+  "list" => client.get(base),
+  "submit" => client.post(base).json(&serde_json::json!({"agent":agent,"goal":goal})),
+  "plan" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/plan")).timeout(std::time::Duration::from_secs(125)).json(&serde_json::json!({"model":goal})),
+  "run" | "cancel" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/{action}")),
+  _ => return Err("Invalid agent action".into())
+ };
+ let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err("Agent operation failed".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

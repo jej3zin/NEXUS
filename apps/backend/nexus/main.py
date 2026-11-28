@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.agents import AgentTasks
+from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_api import router as guardian_router
 from nexus.memory import MemoryStore
@@ -50,9 +52,10 @@ async def lifespan(app: FastAPI):
         db.execute("INSERT OR IGNORE INTO schema_version VALUES (1)")
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
+    app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
         allowed=frozenset({"health.read", "models.read", "chat.generate", "memory.read",
-                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume"}),
+                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
@@ -101,3 +104,5 @@ app.include_router(intelligence_router)
 app.include_router(memory_router)
 
 app.include_router(guardian_router)
+
+app.include_router(agents_router)

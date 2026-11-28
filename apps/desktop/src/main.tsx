@@ -39,6 +39,23 @@ function GuardianPanel(){
  }
  return <section><h2>Guardian — Segurança</h2><p role="status">{stopped===null?"Não verificado":stopped?"Bloqueado":"Ativo"}</p><button disabled={busy} onClick={()=>run("status")}>Atualizar</button><button disabled={busy} onClick={()=>run("stop")}>Bloquear operações</button><button disabled={busy||stopped!==true} onClick={()=>{if(window.confirm("Retomar operações permitidas?"))run("resume");}}>Retomar</button><p role="alert">{error}</p><h3>Auditoria recente</h3>{audit.map(a=><p key={a.id}>{a.timestamp} — {a.action}: {a.decision}</p>)}</section>;
 }
+function AgentPanel({model}:{model:string}){
+ const [agent,setAgent]=useState("planner");
+ const [goal,setGoal]=useState("");
+ const [tasks,setTasks]=useState<{id:string;agent:string;goal:string;state:string;result:string|null}[]>([]);
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState("");
+ async function run(action:string,task=""){
+  setBusy(true);setError("");
+  try {
+   if(action!=="list")await invoke("backend_agents",{action,agent,goal:action==="plan"?model:goal,task});
+   setTasks(await invoke("backend_agents",{action:"list",agent:"",goal:"",task:""}));
+   if(action==="submit")setGoal("");
+  } catch {setError("Operação de agente indisponível.");}
+  finally {setBusy(false);}
+ }
+ return <section><h2>Agentes locais</h2><label>Agente <select value={agent} onChange={e=>setAgent(e.target.value)}><option value="planner">Planejador</option><option value="archivist">Arquivista</option><option value="reviewer">Revisor</option></select></label><label>Objetivo <textarea maxLength={4000} value={goal} onChange={e=>setGoal(e.target.value)}/></label><button disabled={busy||!goal.trim()} onClick={()=>run("submit")}>Criar tarefa</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><p role="alert">{error}</p>{tasks.map(t=><article key={t.id}><p>{t.agent} — {t.state}: {t.goal}</p><p>{t.result}</p><button disabled={busy||t.state!=="queued"} onClick={()=>run("run",t.id)}>Plano básico</button><button disabled={busy||!model||t.state!=="queued"} onClick={()=>run("plan",t.id)}>Planejar com IA</button><button disabled={busy||!["queued","running"].includes(t.state)} onClick={()=>run("cancel",t.id)}>Cancelar</button></article>)}</section>;
+}
 function App(){
  const [models,setModels]=useState<string[]>([]);
  const [model,setModel]=useState("");
@@ -76,6 +93,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><GuardianPanel/><MemoryPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);
