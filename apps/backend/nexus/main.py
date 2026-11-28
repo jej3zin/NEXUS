@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.memory import MemoryStore
+from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
 
 logger = logging.getLogger("nexus")
@@ -44,6 +46,8 @@ async def lifespan(app: FastAPI):
     with closing(sqlite3.connect(app.state.db)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY)")
         db.execute("INSERT OR IGNORE INTO schema_version VALUES (1)")
+    app.state.memory = MemoryStore(app.state.db)
+    app.state.memory.initialize()
     app.state.core = Core()
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
@@ -84,3 +88,5 @@ def health():
     return {"status": "ok", "version": VERSION, "database": "ok"}
 
 app.include_router(intelligence_router)
+
+app.include_router(memory_router)
