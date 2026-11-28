@@ -39,7 +39,7 @@ class RuntimeGuardian:
             db.execute("INSERT OR IGNORE INTO guardian_state VALUES (1,0)")
 
     def require(self, action: str) -> None:
-        with self.lock, closing(sqlite3.connect(self.path)) as db, db:
+        with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
             stopped = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0]
             decision = self.policy.evaluate(action)
             if stopped and action not in {"health.read", "guardian.read", "guardian.stop", "guardian.resume"}:
@@ -54,17 +54,17 @@ class RuntimeGuardian:
                    (datetime.now(timezone.utc).isoformat(), action[:200], decision))
 
     def set_stopped(self, stopped: bool):
-        with self.lock, closing(sqlite3.connect(self.path)) as db, db:
+        with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
             action = "guardian.stop" if stopped else "guardian.resume"
             self.policy.require(action)
             db.execute("UPDATE guardian_state SET stopped=? WHERE id=1", (int(stopped),))
             self._audit(db, action, "allow")
 
     def status(self):
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
             return {"stopped": bool(db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0])}
 
     def audit(self, limit: int = 100):
-        with closing(sqlite3.connect(self.path)) as db:
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute("SELECT * FROM guardian_audit ORDER BY id DESC LIMIT ?", (max(1,min(limit,100)),))]
