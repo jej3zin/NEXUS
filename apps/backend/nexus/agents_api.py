@@ -2,6 +2,13 @@ from uuid import UUID
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field
 from nexus.intelligence import authorize
+from nexus.resources import admit
+
+def check_resources(request):
+    try:
+        admit(request.app.state.db.parent)
+    except (RuntimeError, OSError):
+        raise HTTPException(503,"Insufficient local resources")
 
 router = APIRouter(prefix="/api/v1/agents")
 
@@ -25,6 +32,7 @@ def tasks(request: Request):
 @router.post("/tasks/{task}/run")
 def run(task: UUID, request: Request):
     authorize(request,"agents.run")
+    check_resources(request)
     try:
         return request.app.state.agents.run(str(task),request.app.state.core.guardian)
     except ValueError:
@@ -48,6 +56,7 @@ class PlanInput(BaseModel):
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
+    check_resources(request)
     try:
         return await execute(request.app.state.agents, request.app.state.memory,
                              request.app.state.core.guardian, str(task), body.model)
