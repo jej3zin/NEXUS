@@ -63,3 +63,20 @@ def test_builtin_permissions(tmp_path):
     guardian.set_stopped(True)
     with pytest.raises(PermissionError):
         registry.invoke("memory-search","example",memory,guardian)
+
+
+def test_external_approval_single_use(tmp_path):
+    from nexus.guardian import RuntimeGuardian, Policy
+    guardian=RuntimeGuardian(tmp_path/"guardian.db",Policy(approval_required=frozenset({"network.external"})))
+    endpoint="https://api.github.com"
+    approval=guardian.approve("network.external",endpoint)
+    guardian.require("network.external",scope=endpoint,approval=approval)
+    with pytest.raises(PermissionError):
+        guardian.require("network.external",scope=endpoint,approval=approval)
+
+def test_external_approval_scope(tmp_path):
+    from nexus.guardian import RuntimeGuardian, Policy
+    guardian=RuntimeGuardian(tmp_path/"guardian.db",Policy(approval_required=frozenset({"network.external"})))
+    approval=guardian.approve("network.external","https://api.github.com")
+    with pytest.raises(PermissionError):
+        guardian.require("network.external",scope="https://example.com",approval=approval)
