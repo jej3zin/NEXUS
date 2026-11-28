@@ -1,0 +1,49 @@
+# NEXUS NEXUS Maintenance — proposta v1.17.0
+
+## Objetivo
+Detectar falhas, diagnosticar o ambiente e oferecer manutenção preventiva e recuperação segura.
+
+## Escopo e checklist
+### Implementação registrada
+- [x] Proposta de arquitetura e critérios documentados.
+
+### Implementação prevista
+- [ ] Inventário autorizado de software e hardware e indicadores de saúde
+- [ ] Diagnóstico contínuo com sinais verificáveis e alertas configuráveis
+- [ ] Verificação de integridade e políticas de backup, restauração e retenção
+- [ ] Planejamento de atualizações, verificação de origem e migração
+- [ ] Prévia de alterações, aprovação, rollback e relatórios de manutenção
+- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
+
+### Pendências / limites conhecidos
+- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
+- Não confundir proposta com capacidade disponível.
+
+## Requisitos técnicos e dependências
+- PR #28 e dependências anteriores concluídas e mescladas; atualizar base após merge.
+- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
+
+## Arquivos principais
+- `docs/architecture/maintenance-v1.17.md` — arquivo de arquitetura desta PR.
+- Módulos, APIs, SDK, interface e testes a definir durante implementação.
+
+## Segurança
+- [ ] Diagnóstico somente leitura por padrão; nenhuma atualização, remoção, alteração de configuração ou elevação de privilégio sem autorização apropriada.
+- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
+
+## Testes e evidências
+- [ ] Falha de disco simulada, diagnóstico degradado, backup/restauração, atualização inválida, cancelamento e rollback.
+- [ ] Testes unitários, integração, segurança e regressão.
+- [ ] Smoke test controlado no Linux alvo, quando aplicável.
+- [ ] CI verde no HEAD final, com SHA e links dos resultados.
+
+Nenhum teste funcional executado nesta proposta.
+
+## Critérios de aceitação e merge
+- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
+- [ ] Casos negativos e limites de segurança validados.
+- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
+- [ ] Aprovação para merge.
+
+## Estado
+Rascunho — proposta pós-MVP; implementação pendente.
