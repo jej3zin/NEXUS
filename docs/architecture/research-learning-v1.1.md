@@ -1,6 +1,6 @@
 # NEXUS Autonomous Research & Learning — proposed v1.1.0
 
-Status: proposal for review, not an approved design or implemented feature.
+Status: initial bounded research backend implemented; complete validation and additional scope pending.
 
 ## Scope
 - Research public repositories and documentation through approved read-only GitHub API and browser adapters.
@@ -14,3 +14,9 @@ PR #10 integration security and protocol gates, PR #11 recovery and stability ga
 
 ## Acceptance gates
 Mocked transport and repository fixtures; explicit approval and denial; response and task limits; stop/revocation tests; hostile-content handling; source and license provenance; supervised learning proposal and review; no executable code loading; full CI and a controlled local smoke test. Actual browser automation and code analysis are implementation tasks, not completed functionality.
+
+## Implemented initial research slice
+Authenticated local API: POST /api/v1/research/evidence (owner, repo, exact 40-character commit SHA, filename at repository root, confirmed: true), GET /evidence, GET/DELETE /evidence/{UUID}, POST /evidence/{UUID}/propose (user-provided summary). The capture requests only fixed api.github.com endpoints: repository metadata, Git commit, its root tree and a regular text blob. No arbitrary URLs, redirects, credentials or code execution. Four requests maximum per capture; per-request transport limit 64 KiB, evidence 24,000 bytes, total deadline 45 seconds, one concurrent capture per process, 100 records maximum. Guardian scope and epoch checked throughout; stop revokes work. Git blob SHA and SHA-256 recorded; reported repository license is not a verified license at the commit. No automatic interpretation or promotion of remote text. The summary creates a pending LearningStore proposal with confidence 0 and requires independent human review. Deleting evidence does not delete previously created proposals or memory. The existing authenticated same-user confirmation model is not independent proof of human consent.
+
+## Remaining scope
+Browser adapter, nested file traversal, autonomous planning and summaries, desktop presentation and native confirmation, license-file analysis and real GitHub smoke test remain pending. Never feed raw remote content as trusted instructions. No new runtime dependencies or release tag. No merge at this stage.

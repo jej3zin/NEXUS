@@ -9,3 +9,24 @@
 - Review dependency locks, migrations, security boundaries and release instructions.
 
 External integrations and third-party execution must remain disabled until their security and protocol acceptance tests pass. No claim of production readiness without evidence.
+
+## Foundation database recovery
+
+From `apps/backend`, pass an existing Foundation database and a new destination
+file to the backup command. The destination directory must already exist.
+
+```sh
+.venv/bin/python -m nexus.database_backup /path/to/live/nexus.db /path/to/backup.db
+.venv/bin/python -m nexus.database_backup /path/to/backup.db /path/to/recovery/nexus/foundation/nexus.db
+```
+
+For verification, start Foundation with `XDG_DATA_HOME=/path/to/recovery` and
+check health and recovered data. This keeps the original data directory
+available if the recovery fails. The command refuses to overwrite an existing
+destination.
+
+The copy uses SQLite's backup API, includes committed WAL data and verifies
+integrity and the Foundation schema version before publishing a private
+file. The snapshot contains database records and needs private storage. The
+API token, integration token files and Vault exports are separate from SQLite
+and are outside this backup.
