@@ -38,3 +38,22 @@ def cancel(task: UUID, request: Request):
     if not request.app.state.agents.cancel(str(task)):
         raise HTTPException(409,"Task not cancellable")
     return {"cancelled":True}
+
+from nexus.agent_planning import execute
+import httpx
+
+class PlanInput(BaseModel):
+    model: str = Field(min_length=1,max_length=200)
+
+@router.post("/tasks/{task}/plan")
+async def plan(task: UUID, body: PlanInput, request: Request):
+    authorize(request,"agents.run")
+    try:
+        return await execute(request.app.state.agents, request.app.state.memory,
+                             request.app.state.core.guardian, str(task), body.model)
+    except PermissionError:
+        raise HTTPException(403,"Forbidden or stopped")
+    except ValueError:
+        raise HTTPException(409,"Task or model unavailable")
+    except (httpx.HTTPError, TimeoutError, KeyError, TypeError):
+        raise HTTPException(503,"Local planning failed")
