@@ -56,6 +56,28 @@ function AgentPanel({model}:{model:string}){
  }
  return <section><h2>Agentes locais</h2><label>Agente <select value={agent} onChange={e=>setAgent(e.target.value)}><option value="planner">Planejador</option><option value="archivist">Arquivista</option><option value="reviewer">Revisor</option></select></label><label>Objetivo <textarea maxLength={4000} value={goal} onChange={e=>setGoal(e.target.value)}/></label><button disabled={busy||!goal.trim()} onClick={()=>run("submit")}>Criar tarefa</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><p role="alert">{error}</p>{tasks.map(t=><article key={t.id}><p>{t.agent} — {t.state}: {t.goal}</p><p>{t.result}</p><button disabled={busy||t.state!=="queued"} onClick={()=>run("run",t.id)}>Plano básico</button><button disabled={busy||!model||t.state!=="queued"} onClick={()=>run("plan",t.id)}>Planejar com IA</button><button disabled={busy||!["queued","running"].includes(t.state)} onClick={()=>run("cancel",t.id)}>Cancelar</button></article>)}</section>;
 }
+type Proposal = {id:string;kind:string;content:string;source:string;confidence:number;state:string;review_note:string|null;related?:Memory[]};
+function LearningPanel(){
+ const [items,setItems]=useState<Proposal[]>([]);
+ const [kind,setKind]=useState("feedback");
+ const [content,setContent]=useState("");
+ const [source,setSource]=useState("user");
+ const [confidence,setConfidence]=useState("0.5");
+ const [note,setNote]=useState("");
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState("");
+ async function run(action:string,item="",decision=""){
+  setBusy(true);setError("");
+  try{
+   if(action!=="list")await invoke("backend_learning",{action,item,payload:action==="propose"?{kind,content,source,confidence:Number(confidence)}:{decision,note}});
+   setItems(await invoke<Proposal[]>("backend_learning",{action:"list",item:"",payload:{}}));
+   if(action==="propose")setContent("");
+   if(action==="review")setNote("");
+  }catch{setError("Operação de aprendizado indisponível.");}
+  finally{setBusy(false);}
+ }
+ return <section><h2>Aprendizado supervisionado</h2><label>Tipo <select value={kind} onChange={e=>setKind(e.target.value)}>{["feedback","correction","experience","knowledge"].map(k=><option key={k}>{k}</option>)}</select></label><label>Conteúdo <textarea maxLength={16000} value={content} onChange={e=>setContent(e.target.value)}/></label><label>Fonte <input maxLength={500} value={source} onChange={e=>setSource(e.target.value)}/></label><label>Confiança declarada (0–1) <input type="number" min="0" max="1" step="0.1" value={confidence} onChange={e=>setConfidence(e.target.value)}/></label><button disabled={busy||!content.trim()||!source.trim()||!confidence.trim()||Number(confidence)<0||Number(confidence)>1} onClick={()=>run("propose")}>Propor aprendizado</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><label>Justificativa da revisão <textarea maxLength={2000} value={note} onChange={e=>setNote(e.target.value)}/></label><p role="alert">{error}</p>{items.map(p=><article key={p.id}><p>{p.kind} — {p.state} — {p.confidence}</p><p>{p.content}</p><small>{p.source}</small>{p.related?.map(m=><p key={m.id}>Memória relacionada (revisar): {m.content}</p>)}<p>{p.review_note}</p><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>{if(window.confirm("Aprovar e adicionar à memória sem substituir registros existentes?"))run("review",p.id,"approved");}}>Aprovar</button><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>run("review",p.id,"rejected")}>Rejeitar</button></article>)}</section>;
+}
 function App(){
  const [models,setModels]=useState<string[]>([]);
  const [model,setModel]=useState("");
@@ -93,6 +115,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);
