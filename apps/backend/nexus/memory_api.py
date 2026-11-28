@@ -47,3 +47,18 @@ def delete(memory_id: UUID, request: Request):
     if not request.app.state.memory.delete(str(memory_id)):
         raise HTTPException(404, "Memory not found")
     return {"deleted": True}
+
+@router.get("/semantic")
+async def semantic(request: Request, q: str = Query(min_length=1,max_length=500),
+                   model: str = Query(min_length=1,max_length=200), limit: int = Query(20,ge=1,le=100)):
+    import httpx
+    from nexus.semantic import semantic_search
+    from nexus.intelligence import models
+    authorize(request, "memory.read")
+    authorize(request, "models.read")
+    try:
+        if model not in await models():
+            raise HTTPException(400, "Model not installed locally")
+        return await semantic_search(request.app.state.memory, q, model, limit)
+    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        raise HTTPException(503, "Local embeddings unavailable")
