@@ -1,9 +1,9 @@
 name: NEXUS Foundation
 on:
   push:
-    branches: [master, 'feature/foundation-v0.1.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0']
   pull_request:
-    branches: [master]
+    branches: [master, 'feature/foundation-v0.1.0']
 permissions:
   contents: read
 jobs:
