@@ -92,6 +92,20 @@ async fn backend_agents(action: String, agent: String, goal: String, task: Strin
  if !response.status().is_success() { return Err("Agent operation failed".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+#[tauri::command]
+async fn backend_learning(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/learning/proposals";
+ let req = match action.as_str() {
+  "list" => client.get(base),
+  "propose" => client.post(base).json(&payload),
+  "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
+  _ => return Err("Invalid learning action".into())
+ };
+ let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err("Learning operation failed".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
