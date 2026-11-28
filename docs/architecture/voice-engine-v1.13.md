@@ -47,3 +47,6 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Voz do avatar em eventos do aplicativo
+Permitir usar a voz configurada do avatar NEXUS como alternativa aos sons convencionais de notificação e conclusão de tarefas. A geração e reprodução devem ser locais por padrão, com autorização separada para qualquer provedor remoto. Respeitar volume, silêncio, cancelamento e preferências de acessibilidade. Quando a voz estiver desabilitada ou indisponível, usar som convencional apenas se autorizado, ou permanecer em silêncio. Não falar conteúdo sensível de notificações por padrão. Integração com #28 e #31. Requisito registrado; implementação e testes pendentes.
