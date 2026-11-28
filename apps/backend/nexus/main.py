@@ -58,7 +58,7 @@ async def lifespan(app: FastAPI):
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.learning = LearningStore(app.state.db)
-    app.state.integrations = Registry()
+    app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
         allowed=frozenset({"health.read", "models.read", "chat.generate", "memory.read",
