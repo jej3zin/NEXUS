@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.integrations import Registry
+from nexus.integrations_api import router as integrations_router
 from nexus.resources_api import router as resources_router
 from nexus.learning import LearningStore
 from nexus.learning_api import router as learning_router
@@ -56,10 +58,11 @@ async def lifespan(app: FastAPI):
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.learning = LearningStore(app.state.db)
+    app.state.integrations = Registry()
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
         allowed=frozenset({"health.read", "models.read", "chat.generate", "memory.read",
-                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read"}),
+                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "integrations.read", "integrations.write", "integrations.invoke"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
@@ -114,3 +117,5 @@ app.include_router(agents_router)
 app.include_router(learning_router)
 
 app.include_router(resources_router)
+
+app.include_router(integrations_router)
