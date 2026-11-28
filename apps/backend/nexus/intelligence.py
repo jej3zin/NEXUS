@@ -41,6 +41,11 @@ async def list_models(request: Request):
 @router.post("/chat")
 async def chat(body: ChatInput, request: Request):
     authorize(request, "chat.generate")
+    from nexus.resources import admit
+    try:
+        admit(request.app.state.db.parent)
+    except (RuntimeError, OSError):
+        raise HTTPException(503, "Insufficient local resources")
     try:
         available = await models()
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
