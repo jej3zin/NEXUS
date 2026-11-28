@@ -49,17 +49,24 @@ def invoke(request: Request,item: str,body: Invocation):
         raise HTTPException(403,"Plugin unavailable")
 
 
-class ExternalApproval(BaseModel):
+# Same-user native clients are trusted for explicit confirmation.
+# No general-purpose approval issuance is exposed to HTTP or agents.
+class ExternalConfirmation(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    approval: str=Field(min_length=1,max_length=128)
+    confirmed: StrictBool
 
 @router.post("/github-public/read")
-async def github_public(request: Request,body: ExternalApproval):
+async def github_public(request: Request,body: ExternalConfirmation):
     import httpx
-    from nexus.external_integrations import github_read
+    from nexus.external_integrations import configured_transport
     authorize(request,"integrations.invoke")
+    if not body.confirmed:
+        raise HTTPException(403,"Confirmation required")
+    guardian=request.app.state.core.guardian
     try:
-        return await github_read(request.app.state.db.parent,request.app.state.core.guardian,body.approval)
+        transport=configured_transport(request.app.state.db.parent,"github-public")
+        approval=guardian.approve("network.external",transport.endpoint)
+        return await transport.request(guardian,approval)
     except PermissionError:
         raise HTTPException(403,"External access denied")
     except (OSError,ValueError,httpx.HTTPError,TimeoutError):
