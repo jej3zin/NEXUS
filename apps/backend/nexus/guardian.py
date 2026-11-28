@@ -21,3 +21,50 @@ class Policy:
     def require(self, action: str) -> None:
         if self.evaluate(action) != Decision.ALLOW:
             raise PermissionError(action)
+
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+import sqlite3
+from threading import RLock
+
+class RuntimeGuardian:
+    def __init__(self, path: Path, policy: Policy):
+        self.path = path
+        self.policy = policy
+        self.lock = RLock()
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO guardian_state VALUES (1,0)")
+
+    def require(self, action: str) -> None:
+        with self.lock, closing(sqlite3.connect(self.path)) as db, db:
+            stopped = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0]
+            decision = self.policy.evaluate(action)
+            if stopped and action not in {"health.read", "guardian.read", "guardian.stop", "guardian.resume"}:
+                decision = Decision.DENY
+            self._audit(db, action, decision.value)
+        if decision != Decision.ALLOW:
+            raise PermissionError(action)
+
+    @staticmethod
+    def _audit(db, action, decision):
+        db.execute("INSERT INTO guardian_audit(timestamp,action,decision) VALUES (?,?,?)",
+                   (datetime.now(timezone.utc).isoformat(), action[:200], decision))
+
+    def set_stopped(self, stopped: bool):
+        with self.lock, closing(sqlite3.connect(self.path)) as db, db:
+            action = "guardian.stop" if stopped else "guardian.resume"
+            self.policy.require(action)
+            db.execute("UPDATE guardian_state SET stopped=? WHERE id=1", (int(stopped),))
+            self._audit(db, action, "allow")
+
+    def status(self):
+        with closing(sqlite3.connect(self.path)) as db:
+            return {"stopped": bool(db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0])}
+
+    def audit(self, limit: int = 100):
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute("SELECT * FROM guardian_audit ORDER BY id DESC LIMIT ?", (max(1,min(limit,100)),))]
