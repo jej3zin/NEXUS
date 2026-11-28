@@ -19,10 +19,11 @@ def add(body: MemoryInput, request: Request):
 
 @router.get("/search")
 def search(request: Request, q: str = Query(min_length=1, max_length=500),
-           limit: int = Query(20, ge=1, le=100)):
+           limit: int = Query(20, ge=1, le=100), terms: bool = False):
     authorize(request, "memory.read")
     try:
-        return request.app.state.memory.search(q, limit)
+        store = request.app.state.memory
+        return store.search_terms(q, limit) if terms else store.search(q, limit)
     except ValueError:
         raise HTTPException(422, "Invalid query")
 
