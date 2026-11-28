@@ -35,3 +35,15 @@ class MemoryStore:
                 """SELECT id,content,source,created_at FROM memories
                    WHERE instr(lower(content),lower(?)) > 0
                    ORDER BY created_at DESC,id LIMIT ?""", (query, limit))]
+
+    def delete(self, memory_id: str) -> bool:
+        with closing(sqlite3.connect(self.path)) as db, db:
+            return db.execute("DELETE FROM memories WHERE id=?", (memory_id,)).rowcount == 1
+
+    def export(self, limit: int = 100, offset: int = 0) -> list[dict]:
+        if not 1 <= limit <= 100 or offset < 0:
+            raise ValueError("Invalid pagination")
+        with closing(sqlite3.connect(self.path)) as db:
+            db.row_factory = sqlite3.Row
+            return [dict(row) for row in db.execute(
+                "SELECT * FROM memories ORDER BY created_at,id LIMIT ? OFFSET ?", (limit, offset))]
