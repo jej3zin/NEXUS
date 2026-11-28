@@ -1,9 +1,9 @@
 name: NEXUS Foundation
 on:
   push:
-    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/agents-v0.5.0']
   pull_request:
-    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0']
 permissions:
   contents: read
 jobs:
