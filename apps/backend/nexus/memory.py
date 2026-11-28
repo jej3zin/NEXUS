@@ -61,3 +61,21 @@ class MemoryStore:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute(
                 "SELECT * FROM memories ORDER BY created_at,id LIMIT ? OFFSET ?", (limit, offset))]
+
+    def sync_markdown(self, directory: Path) -> int:
+        # Explicit export only, never overwrite externally edited notes.
+        import os
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if directory.is_symlink() or directory.stat().st_uid != os.getuid():
+            raise ValueError("Unsafe vault directory")
+        count = 0
+        for item in self.export(100):
+            path = directory / (item["id"] + ".md")
+            try:
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except FileExistsError:
+                continue
+            with os.fdopen(fd,"w") as f:
+                f.write("# Memory " + item["id"] + "\n\n" + item["content"])
+            count += 1
+        return count
