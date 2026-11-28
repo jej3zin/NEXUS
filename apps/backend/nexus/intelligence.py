@@ -1,0 +1,74 @@
+import json
+import asyncio
+import httpx
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, Field
+
+router = APIRouter(prefix="/api/v1")
+OLLAMA = "http://127.0.0.1:11434"
+generation = asyncio.Semaphore(1)
+
+def client():
+    return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
+                             timeout=httpx.Timeout(60, connect=3))
+
+class ChatInput(BaseModel):
+    model: str = Field(min_length=1, max_length=200)
+    message: str = Field(min_length=1, max_length=16000)
+
+async def models():
+    async with client() as c:
+        response = await c.get("/api/tags")
+        response.raise_for_status()
+        return [item["name"] for item in response.json()["models"] if isinstance(item.get("name"), str)]
+
+@router.get("/models")
+async def list_models():
+    try:
+        return {"models": await models()}
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(503, "Local model provider unavailable")
+
+@router.post("/chat")
+async def chat(body: ChatInput, request: Request):
+    try:
+        available = await models()
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(503, "Local model provider unavailable")
+    if body.model not in available:
+        raise HTTPException(400, "Model not installed locally")
+    if generation.locked():
+        raise HTTPException(429, "Generation already running")
+
+    async def stream():
+        async with generation:
+            try:
+                async with asyncio.timeout(180):
+                    async with client() as c:
+                        async with c.stream("POST", "/api/chat", json={
+                            "model": body.model, "messages": [{"role": "user", "content": body.message}],
+                            "stream": True, "options": {"num_predict": 1024, "num_ctx": 2048},
+                            "keep_alive": 0
+                        }) as response:
+                            response.raise_for_status()
+                            async for line in response.aiter_lines():
+                                if await request.is_disconnected():
+                                    return
+                                if not line:
+                                    continue
+                                item = json.loads(line)
+                                if item.get("error"):
+                                    raise ValueError("Provider error")
+                                content = item.get("message", {}).get("content", "")
+                                if not isinstance(content, str):
+                                    raise ValueError("Invalid content")
+                                done = item.get("done") is True
+                                yield json.dumps({"content": content, "done": done}) + "\n"
+                                if done:
+                                    return
+                            raise ValueError("Incomplete stream")
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError):
+                yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
+
+    return StreamingResponse(stream(), media_type="application/x-ndjson")
