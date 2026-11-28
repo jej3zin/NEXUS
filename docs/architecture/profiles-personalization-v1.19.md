@@ -47,3 +47,11 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Armário — personalização do avatar (decisão aprovada)
+
+Prever uma seção denominada **Armário** no aplicativo desktop Linux (React/Tauri), acessível pela interface de personalização. A seção permite visualizar, selecionar, combinar e modificar aspectos permitidos do avatar NEXUS, incluindo vestuário, acessórios, cabelo, rosto, estilo, poses e expressões. Prever visualização antes da aplicação, seleção de aparências salvas e retorno ao avatar padrão. Persistir preferências e recursos localmente; respeitar isolamento entre perfis quando aplicável.
+
+A cor identitária roxa e os olhos roxos são invariantes protegidas da PR #23. O Armário não oferece controles para alterá-los nem permite que temas, variantes importadas, restauração ou troca de perfil os substituam. Variantes incompatíveis devem ser recusadas preservando o avatar anterior. Recursos externos somente após autorização, validação de formato, licença e segurança; não executar código proveniente de assets. Não definir gênero, estilo definitivo ou paleta hexadecimal sem aprovação posterior.
+
+Estado: requisito registrado para implementação futura; nenhum componente de interface ou funcionalidade implementado neste momento.
