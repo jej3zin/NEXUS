@@ -106,6 +106,12 @@ async fn backend_learning(action: String, item: String, payload: serde_json::Val
  if !response.status().is_success() { return Err("Learning operation failed".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+#[tauri::command]
+async fn backend_resources() -> Result<serde_json::Value, String> {
+ let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/resources/status").timeout(std::time::Duration::from_secs(5)).bearer_auth(local_token()?).send().await.map_err(|_| "Resources unavailable")?;
+ if !response.status().is_success() { return Err("Resources unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
