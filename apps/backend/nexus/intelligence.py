@@ -23,8 +23,15 @@ async def models():
         response.raise_for_status()
         return [item["name"] for item in response.json()["models"] if isinstance(item.get("name"), str)]
 
+def authorize(request: Request, action: str):
+    try:
+        request.app.state.core.guardian.require(action)
+    except PermissionError:
+        raise HTTPException(403, "Forbidden")
+
 @router.get("/models")
-async def list_models():
+async def list_models(request: Request):
+    authorize(request, "models.read")
     try:
         return {"models": await models()}
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
@@ -32,6 +39,7 @@ async def list_models():
 
 @router.post("/chat")
 async def chat(body: ChatInput, request: Request):
+    authorize(request, "chat.generate")
     try:
         available = await models()
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
