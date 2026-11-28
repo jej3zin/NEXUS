@@ -3,6 +3,7 @@ import json
 import sqlite3
 import uuid
 import time
+from agents.tool_policy import ALLOWED_TOOLS
 
 from pathlib import Path
 from datetime import datetime, timezone
@@ -85,7 +86,7 @@ class ActionDecision(BaseModel):
 
 
 def validate_tool_arguments(tool: str, arguments: dict):
-    if tool not in {"list_directory", "read_file", "create_file"}:
+    if tool not in ALLOWED_TOOLS:
         raise ValueError("Ferramenta não autorizada.")
     if not isinstance(arguments, dict):
         raise ValueError("Os argumentos precisam ser um objeto JSON.")
@@ -244,11 +245,7 @@ def list_tools():
 
 @router.post("/actions", status_code=201)
 def propose_action(action: ActionCreate):
-    if action.tool not in (
-        "list_directory",
-        "read_file",
-        "create_file"
-    ):
+    if action.tool not in ALLOWED_TOOLS:
         raise HTTPException(
             status_code=400,
             detail="Ferramenta não autorizada."
