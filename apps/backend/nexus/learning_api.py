@@ -26,7 +26,9 @@ def propose(body: Proposal,request: Request):
 @router.get("/proposals")
 def proposals(request: Request):
     authorize(request,"learning.read")
-    return request.app.state.learning.list()
+    authorize(request,"memory.read")
+    store = request.app.state.learning
+    return [dict(item, related=store.related(item["content"]) if item["state"]=="pending" else []) for item in store.list()]
 
 @router.post("/proposals/{item}/review")
 def review(item: UUID,body: Review,request: Request):
