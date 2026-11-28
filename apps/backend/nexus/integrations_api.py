@@ -1,0 +1,49 @@
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field, ConfigDict, StrictBool
+from nexus.integrations import Manifest
+from nexus.intelligence import authorize
+
+router=APIRouter(prefix="/api/v1/integrations")
+
+class Toggle(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    enabled: StrictBool
+
+class Invocation(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    query: str=Field(min_length=1,max_length=200)
+
+@router.get("")
+def list_plugins(request: Request):
+    authorize(request,"integrations.read")
+    return request.app.state.integrations.list()
+
+@router.post("",status_code=201)
+def register(request: Request, manifest: Manifest):
+    authorize(request,"integrations.write")
+    try:
+        request.app.state.integrations.register(manifest)
+    except ValueError:
+        raise HTTPException(409,"Invalid or duplicate manifest")
+    return manifest
+
+@router.post("/{item}/toggle")
+def toggle(request: Request,item: str,body: Toggle):
+    authorize(request,"integrations.write")
+    try:
+        request.app.state.integrations.toggle(item,body.enabled)
+    except KeyError:
+        raise HTTPException(404,"Unknown plugin")
+    except PermissionError:
+        raise HTTPException(403,"Plugin unavailable")
+    return {"enabled":body.enabled}
+
+@router.post("/{item}/invoke")
+def invoke(request: Request,item: str,body: Invocation):
+    authorize(request,"integrations.invoke")
+    if not body.query.strip():
+        raise HTTPException(422,"Empty query")
+    try:
+        return request.app.state.integrations.invoke(item,body.query,request.app.state.memory,request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403,"Plugin unavailable")
