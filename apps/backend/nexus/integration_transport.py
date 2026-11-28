@@ -13,17 +13,20 @@ class ExternalTransport:
         self.token = token
 
     async def request(self, guardian, approval, payload=None):
-        guardian.require("network.external", scope=self.endpoint, approval=approval)
-        epoch = guardian.epoch
-        headers = {"Accept": "application/json"}
+        with guardian.lock:
+            guardian.require("network.external", scope=self.endpoint, approval=approval)
+            epoch = guardian.epoch
+        headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
         async with asyncio.timeout(10):
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False, timeout=5) as client:
                 async with client.stream("GET" if payload is None else "POST", self.endpoint, headers=headers, json=payload) as response:
                     response.raise_for_status()
+                    if response.headers.get("content-encoding", "identity").lower() != "identity":
+                        raise ValueError("Compressed response unsupported")
                     data = bytearray()
-                    async for chunk in response.aiter_bytes(chunk_size=4096):
+                    async for chunk in response.aiter_raw(chunk_size=4096):
                         if guardian.status()["stopped"] or guardian.epoch != epoch:
                             raise PermissionError("Revoked")
                         data.extend(chunk)
