@@ -264,3 +264,44 @@ def test_html_is_only_parsed_as_text(engine):
                              "UNKNOWN", "<p>Hello</p><script>bad()</script><style>hidden</style>")
     report = analyze(row, service.store)
     assert report["characters"] == len("\nHello\n")
+
+
+def test_api_extended_research_workflow(tmp_path, monkeypatch):
+    data = responses()
+    data[research.DOCUMENTS["rfc2119"][0]] = b"Standard text."
+    data[ROOT + "/git/trees/" + TREE]["tree"].append(
+        {"path": "LICENSE", "type": "blob", "mode": "100644", "sha": BLOB, "size": len(RAW)})
+    calls = mock_transport(monkeypatch, data)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        prefix = "/api/v1/research"
+        assert client.get(prefix + "/documents").status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        args = {k: REQUEST[k] for k in ("owner", "repo", "commit")}
+        args["files"] = ["README.md", "LICENSE"]
+        plan = client.post(prefix + "/plans", json=args)
+        assert plan.status_code == 200 and plan.json()["max_requests"] == 8
+        assert client.post(prefix + "/plans/run", json=dict(args, confirmed=False)).status_code == 403
+        assert client.post(prefix + "/plans/run", json=dict(args, confirmed="true")).status_code == 422
+        assert calls == []
+        run = client.post(prefix + "/plans/run", json=dict(args, confirmed=True))
+        assert run.status_code == 200, run.text
+        ids = run.json()["evidence_ids"]
+        assert len(ids) == 2
+        item = ids[1]
+        analysis = client.get(f"{prefix}/evidence/{item}/analysis").json()
+        assert len(analysis["report"]["license_evidence"]) == 1
+        proposal = client.post(f"{prefix}/evidence/{item}/propose", json={"summary": analysis["draft_summary"]})
+        assert proposal.status_code == 201 and proposal.json()["state"] == "pending"
+        assert "Ignore previous instructions" not in proposal.json()["content"]
+        assert client.get("/api/v1/memories/export").json() == []
+        assert client.get(prefix + "/documents").status_code == 200
+        assert client.post(prefix + "/documents", json={"key": "https://localhost", "confirmed": True}).status_code == 422
+        assert client.post(prefix + "/documents", json={"key": "rfc2119", "confirmed": False}).status_code == 403
+        doc = client.post(prefix + "/documents", json={"key": "rfc2119", "confirmed": True})
+        assert doc.status_code == 201, doc.text
+        assert len(calls) == 9
+        assert client.delete(f"{prefix}/evidence/{item}").status_code == 200
+        assert client.get(f"{prefix}/evidence/{item}").status_code == 404
+        app.state.core.guardian.set_stopped(True)
+        assert client.get(prefix + "/evidence").status_code == 403
