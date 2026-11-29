@@ -40,7 +40,7 @@ button { color: inherit; }
 .status-dot.online { background:#66c99a; box-shadow:0 0 9px #43b98088; }
 .status-dot.offline { background:#d46c78; box-shadow:0 0 9px #d46c7888; }
 .status-dot.checking { background:#b18cff; box-shadow:0 0 9px #9259ff88; animation:statusBlink 1.2s ease-in-out infinite; }
-.content-area { flex:1; min-height:0; display:flex; justify-content:center; overflow:auto; }
+.content-area { flex:1; min-height:0; display:flex; justify-content:center; }
 .home-view { width:min(100%,1040px); min-height:610px; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:28px 24px 12px; position:relative; }
 .home-heading { text-align:center; z-index:1; margin-top:8px; }
 .home-heading .eyebrow { justify-content:center; }
@@ -196,7 +196,7 @@ button:disabled { cursor: default; opacity: .45; }
 }
 .foundation-panels h2 { margin: 0 0 14px; font-size: 1rem; }
 .foundation-panels p, .foundation-panels small, .chat-settings p { color: #b1aabf; }
-.foundation-panels label, .chat-settings label { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.foundation-panels label, .chat-settings label { max-width: 100%; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .foundation-panels button:not(.memory-node), .chat-settings button {
   margin: 3px;
   padding: 7px 11px;
@@ -288,3 +288,6 @@ button:disabled { cursor: default; opacity: .45; }
 }
 .chat-dictation button { margin: .25rem; }
 .chat-dictation p { margin: .4rem 0; }
+
+html { scroll-padding-top: 74px; }
+@media (max-width: 510px) { html { scroll-padding-top: 108px; } }

@@ -97,9 +97,15 @@ def main():
             ))).click()
 
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".core-sphere")))
-        wait.until(conditions.visibility_of_element_located((
-            By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']",
-        )))
+        composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
+        wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
+        navigate("Configurações")
+        wait.until(conditions.visibility_of_element_located((By.XPATH, "//h1[.='Configurações']")))
+        navigate("Início")
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".core-sphere")))
+        draft = browser.find_element(*composer)
+        assert draft.get_attribute("value") == "Rascunho do smoke"
+        draft.clear()
         navigate("Configurações")
 
         health = (By.XPATH, "//section[h2='Backend local']//*[@role='status']")

@@ -11,7 +11,7 @@ import {ResourcesPanel} from "./ResourcesPanel";
 import {IntegrationPanel} from "./IntegrationPanel";
 import {ModelRouterPanel, type ChatRoute} from "./ModelRouterPanel";
 import {AdvancedMemoryPanel} from "./AdvancedMemoryPanel";
-import {useEffect, useState} from "react";
+import {useEffect, useLayoutEffect, useState} from "react";
 import { BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
@@ -51,7 +51,9 @@ function readScale() {
 }
 
 function App() {
-  const [page, setPage] = useState<Page>("home");
+  const [{ page, visited }, setNavigation] = useState<{ page: Page; visited: ReadonlySet<Page> }>(
+    () => ({ page: "home", visited: new Set(["home"]) }),
+  );
   const [model, setModel] = useState("");
   const [routing, setRouting] = useState<ChatRoute | null>(null);
   const [health, setHealth] = useState<boolean | null>(null);
@@ -95,9 +97,13 @@ function App() {
     }
   }, [scale]);
 
+  useLayoutEffect(() => { window.scrollTo(0, 0); }, [page]);
+
   function navigate(next: Page) {
-    setPage(next);
-    window.scrollTo(0, 0);
+    setNavigation(previous => previous.page === next ? previous : {
+      page: next,
+      visited: previous.visited.has(next) ? previous.visited : new Set([...previous.visited, next]),
+    });
   }
 
   async function toggleFullscreen() {
@@ -117,7 +123,7 @@ function App() {
     research: <><ResearchPanel/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel/><LinuxDiagnosticsPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
     settings: <><section className="scale-setting"><h2>Aparência</h2>
       <label>Escala da interface <input aria-label="Escala da interface" type="range" min={80} max={130}
         step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
@@ -155,7 +161,7 @@ function App() {
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
       <div hidden={page !== "home"}><Home api={health}/></div>
-      {(Object.keys(views) as (keyof typeof views)[]).map(id => <div key={id} hidden={page !== id}
+      {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
         <div className="foundation-panels">{views[id]}</div>
