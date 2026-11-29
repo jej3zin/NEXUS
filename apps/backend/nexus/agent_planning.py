@@ -72,6 +72,9 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                     else:
                         message = await provider.complete_messages(selected_model, messages, 512, tools if step < 3 else [])
                     check()
+                    if pinned is not None:
+                        await planning_selection(guardian, catalog, root, epoch, "agents.run", pinned, provider=provider)
+                        check()
                     calls = message.get("tool_calls", [])
                     if not calls:
                         result = message["content"]
