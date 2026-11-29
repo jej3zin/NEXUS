@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.advanced_memory import AdvancedMemory
+from nexus.advanced_memory_api import router as advanced_memory_router
 from nexus.metacognition import ReviewSessions
 from nexus.metacognition_api import router as metacognition_router
 from nexus.cognition_store import CognitionStore
@@ -64,6 +66,7 @@ async def lifespan(app: FastAPI):
     initialize_schema(app.state.db)
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
+    app.state.advanced_memory = AdvancedMemory(app.state.db)
     app.state.learning = LearningStore(app.state.db)
     app.state.skills = SkillStore(app.state.db)
     app.state.projects = ProjectStore(app.state.db)
@@ -140,3 +143,5 @@ app.include_router(projects_router)
 app.include_router(cognition_router)
 
 app.include_router(metacognition_router)
+
+app.include_router(advanced_memory_router)

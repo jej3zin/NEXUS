@@ -1,5 +1,6 @@
 """Versioned declarative skills. Only fixed, local, read-only operations."""
 from contextlib import closing
+from nexus.memory import active_clause
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -243,7 +244,7 @@ class SkillStore:
                 db.execute("PRAGMA query_only=ON")
                 db.set_progress_handler(lambda: int(monotonic() >= deadline or guardian.epoch != epoch), 1000)
                 try:
-                    return db.execute("SELECT count(*) FROM (SELECT 1 FROM memories WHERE instr(lower(content),lower(?))>0 LIMIT 5)", (query,)).fetchone()[0]
+                    return db.execute("SELECT count(*) FROM (SELECT 1 FROM memories WHERE instr(lower(content),lower(?))>0 AND "+active_clause(db)+" LIMIT 5)", (query,)).fetchone()[0]
                 except sqlite3.OperationalError as error:
                     raise ValueError("Local search interrupted or unavailable") from error
 

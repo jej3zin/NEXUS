@@ -1,9 +1,9 @@
 name: NEXUS Foundation
 on:
   push:
-    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/agents-v0.5.0', 'feature/learning-v0.6.0', 'feature/resources-v0.7.0', 'feature/integration-v0.8.0', 'feature/beta-v0.9.0', 'feature/mvp-v1.0.0', 'feature/research-learning-v1.1.0', 'feature/skills-evolution-v1.2.0', 'feature/strategic-planning-v1.3.0', 'feature/cognition-v1.4.0', 'feature/metacognition-v1.5.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/agents-v0.5.0', 'feature/learning-v0.6.0', 'feature/resources-v0.7.0', 'feature/integration-v0.8.0', 'feature/beta-v0.9.0', 'feature/mvp-v1.0.0', 'feature/research-learning-v1.1.0', 'feature/skills-evolution-v1.2.0', 'feature/strategic-planning-v1.3.0', 'feature/cognition-v1.4.0', 'feature/metacognition-v1.5.0', 'feature/advanced-memory-v1.6.0']
   pull_request:
-    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/beta-v0.9.0', 'feature/mvp-v1.0.0', 'feature/research-learning-v1.1.0', 'feature/skills-evolution-v1.2.0', 'feature/strategic-planning-v1.3.0', 'feature/cognition-v1.4.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/beta-v0.9.0', 'feature/mvp-v1.0.0', 'feature/research-learning-v1.1.0', 'feature/skills-evolution-v1.2.0', 'feature/strategic-planning-v1.3.0', 'feature/cognition-v1.4.0', 'feature/metacognition-v1.5.0']
   workflow_dispatch:
 permissions:
   contents: read
