@@ -10,7 +10,7 @@ class AgentTasks:
         self.path = path
         with closing(self.connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)")
-            db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state='running'")
+            db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping')")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)
@@ -24,6 +24,8 @@ class AgentTasks:
         task = str(uuid4())
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if not self.controls.enabled(agent, db):
+                raise PermissionError("Agent or area disabled")
             if db.execute("SELECT count(*) FROM agent_tasks WHERE state IN ('queued','running')").fetchone()[0]>=100:
                 raise ValueError("Queue full")
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
@@ -45,9 +47,12 @@ class AgentTasks:
         self.controls.require(item["agent"])
 
     def transition(self, task, before, after, result=None):
-        if after in {"running", "completed"}:
-            self.require_enabled(task)
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if after in {"running", "completed"}:
+                row = db.execute("SELECT agent FROM agent_tasks WHERE id=?", (task,)).fetchone()
+                if row is None or not self.controls.enabled(row["agent"], db):
+                    raise PermissionError("Agent or area disabled")
             return db.execute("UPDATE agent_tasks SET state=?,result=? WHERE id=? AND state=?",(after,result,task,before)).rowcount==1
 
     def cancel(self, task):
@@ -77,4 +82,6 @@ class AgentTasks:
         except Exception:
             self.transition(task,"running","failed")
             raise
+        finally:
+            self.transition(task,"stopping","interrupted")
         return self.get(task)
