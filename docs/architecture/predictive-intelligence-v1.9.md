@@ -65,3 +65,19 @@ fora do horizonte.
 
 A primeira entrega é uma avaliação sob demanda sem coleta contínua.
 Uma previsão não altera o estado de um projeto, inicia ações ou envia alertas.
+
+## Avaliação retrospectiva implementada
+
+O painel Cognição oferece avaliação retrospectiva sob demanda pela rota local
+autenticada `POST /api/v1/cognition/backtest` e exige `cognition.analyze` do
+Guardian. O lote contém uma coorte e até 100 previsões informadas pelo usuário,
+com até 10 observações por previsão. As datas incluem fuso horário. A hora em
+que cada observação se tornou disponível deve estar entre a hora da observação
+e o corte da previsão. O resultado precisa ter sido observado do horizonte até
+a data da avaliação. Casos com fontes declaradas revogadas são excluídos.
+
+A resposta informa o motivo de cada exclusão e reaproveita Brier e calibração
+por coorte. Menos de 20 resultados elegíveis geram abstinência. A ferramenta
+avalia as probabilidades e datas declaradas. A origem dos dados e o cálculo
+original da probabilidade dependem do usuário. A operação não persiste dados,
+coleta sinais automaticamente ou produz alertas.

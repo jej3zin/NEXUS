@@ -7,6 +7,7 @@ from nexus.cognition_neural import propose
 from uuid import UUID
 from nexus.cognition_logic import abstract
 from nexus.cognition import evidence_report, simulate, estimate
+from nexus.predictive_backtest import Backtest, evaluate_backtest
 
 router=APIRouter(prefix="/api/v1/cognition")
 
@@ -64,6 +65,11 @@ def simulation(body: Simulation,request: Request):
 @router.post("/estimate")
 def estimation(body: Estimate,request: Request):
     return compute(request,estimate,**body.model_dump())
+
+
+@router.post("/backtest")
+def backtest(body: Backtest, request: Request):
+    return compute(request, evaluate_backtest, body=body)
 
 
 class Abstract(Body):
