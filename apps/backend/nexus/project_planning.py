@@ -118,7 +118,10 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                                 raw.extend(chunk)
                                 if len(raw)>65536:
                                     raise ValueError("Preview too large")
-                    message=json.loads(raw)["message"]
+                    value = json.loads(raw)
+                    if not isinstance(value, dict) or value.get("error") or value.get("model") not in (None, selected_model) or value.get("done") is False:
+                        raise ValueError("Invalid or mismatched planner response")
+                    message = value["message"]
                 else:
                     message=await provider.complete_messages(selected_model,messages,1800,json_mode=True)
                 check()
