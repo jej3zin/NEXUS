@@ -19,3 +19,22 @@ def test_review_lifecycle(tmp_path):
     assert reopened.approved_review(key)["head_sha"] == "b"*40
     with pytest.raises(ValueError):
         reopened.bind_review(key, "sample", "a"*40, "c"*40)
+
+
+def test_restore_does_not_restore_approval(tmp_path):
+    source = tmp_path / "source.db"
+    target = tmp_path / "target.db"
+    source.touch()
+    target.touch()
+    original = DeveloperStore(source)
+    key = original.create("review", "Review", "Local change")
+    original.bind_review(key, "sample", "a"*40, "b"*40)
+    original.change(key, "open", "")
+    original.change(key, "approve", "", True)
+    restored = DeveloperStore(target)
+    assert restored.restore(original.export()) == 1
+    assert restored.list()[0]["state"] == "open"
+    with pytest.raises(PermissionError):
+        restored.approved_review(key)
+    with pytest.raises(ValueError):
+        restored.restore(original.export())
