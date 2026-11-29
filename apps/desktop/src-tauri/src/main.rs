@@ -208,19 +208,28 @@ async fn backend_projects(action: String, project: String, key: String, payload:
  serde_json::from_slice(&bytes).map_err(|_| "Invalid project response".into())
 }
 #[tauri::command]
-async fn backend_cognition(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
- let endpoint = match action.as_str() {
-  "evidence" => "http://127.0.0.1:8765/api/v1/cognition/evidence",
-  "simulate" => "http://127.0.0.1:8765/api/v1/cognition/simulate",
-  "estimate" => "http://127.0.0.1:8765/api/v1/cognition/estimate",
+async fn backend_cognition(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let base = "http://127.0.0.1:8765/api/v1/cognition";
+ let client = intelligence_client()?;
+ let valid_id = item.len() == 36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+ let valid_cohort = !item.is_empty() && item.len() <= 40 && item.as_bytes()[0].is_ascii_lowercase() && item.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+ let confirmed = payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true);
+ let req = match action.as_str() {
+  "evidence" | "simulate" | "estimate" | "abstract" => client.post(format!("{base}/{action}")).json(&payload),
+  "propose" if confirmed => client.post(format!("{base}/propose")).json(&payload),
+  "records" => client.get(format!("{base}/records")),
+  "cases" | "forecasts" if confirmed => client.post(format!("{base}/{action}")).json(&payload),
+  "case" if valid_id => client.get(format!("{base}/cases/{item}")),
+  "delete" if valid_id && confirmed => client.post(format!("{base}/cases/{item}/delete")).json(&payload),
+  "resolve" if valid_id && confirmed => client.post(format!("{base}/forecasts/{item}/resolve")).json(&payload),
+  "scores" if valid_cohort => client.get(format!("{base}/scores/{item}")),
   _ => return Err("Invalid cognition action".into())
  };
- let client = intelligence_client()?;
- let mut response = client.post(endpoint).bearer_auth(local_token()?).json(&payload).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_| "Cognition unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(65)).send().await.map_err(|_| "Cognition unavailable")?;
  if !response.status().is_success() { return Err("Cognition denied or invalid input".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Cognition response interrupted")? {
-  if bytes.len().saturating_add(chunk.len()) > 131072 { return Err("Cognition response too large".into()); }
+  if bytes.len().saturating_add(chunk.len()) > 2097152 { return Err("Cognition response too large".into()); }
   bytes.extend_from_slice(&chunk);
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid cognition response".into())
