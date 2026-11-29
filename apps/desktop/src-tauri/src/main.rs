@@ -16,7 +16,10 @@ mod agents;
 mod system;
 mod research;
 mod memory;
+mod voice;
+#[cfg(target_os = "linux")]
+mod voice_linux;
 
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![system::backend_health, chat::backend_models, chat::backend_chat, memory::backend_memory, guardian::backend_guardian, agents::backend_agents, agents::backend_agent_controls, agents::backend_learning, system::backend_resources, system::backend_linux_diagnostics, system::backend_integrations, research::backend_research, agents::backend_skills, agents::backend_projects, research::backend_cognition, research::backend_metacognition, memory::backend_advanced_memory, chat::backend_model_router]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().manage(voice::VoiceJob::default()).invoke_handler(tauri::generate_handler![system::backend_health, chat::backend_models, chat::backend_chat, memory::backend_memory, guardian::backend_guardian, agents::backend_agents, agents::backend_agent_controls, agents::backend_learning, system::backend_resources, system::backend_linux_diagnostics, system::backend_integrations, research::backend_research, agents::backend_skills, agents::backend_projects, research::backend_cognition, research::backend_metacognition, memory::backend_advanced_memory, chat::backend_model_router, voice::voice_capabilities, voice::voice_control, voice::voice_transcribe, voice::voice_speak]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

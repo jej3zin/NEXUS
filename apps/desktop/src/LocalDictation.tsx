@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Mic } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -37,7 +38,8 @@ type Session = {
   transcript: string;
 };
 
-export function LocalDictation({ disabled, recording, setRecording, onTranscript }: {
+export function LocalDictation({ nativeAvailable, disabled, recording, setRecording, onTranscript }: {
+  nativeAvailable: boolean;
   disabled: boolean;
   recording: boolean;
   setRecording: (recording: boolean) => void;
@@ -49,6 +51,36 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
   const [status, setStatus] = useState("");
   const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
   const active = useRef<Session | null>(null);
+  const nativeSession = useRef<{ timer: number; canceled: boolean } | null>(null);
+
+  function controlNative(finish: boolean) {
+    const session = nativeSession.current;
+    if (!session) return;
+    window.clearTimeout(session.timer);
+    if (!finish) session.canceled = true;
+    setStatus(finish ? "Transcrevendo localmente…" : "Cancelando ditado…");
+    void invoke("voice_control", { finish }).catch(() => setStatus("Controle de voz indisponível."));
+  }
+
+  function startNative() {
+    const session = {
+      canceled: false,
+      timer: window.setTimeout(() => setStatus("Transcrevendo localmente…"), 17000),
+    };
+    nativeSession.current = session;
+    setRecording(true);
+    setStatus("Microfone em uso. A captura dura até 15 segundos.");
+    void invoke<string>("voice_transcribe", { language }).then(text => {
+      if (!session.canceled) onTranscript(text);
+      setStatus(session.canceled ? "Ditado descartado." : "Transcrição inserida. Revise antes de enviar.");
+    }).catch(error => {
+      setStatus(session.canceled ? "Ditado descartado." : String(error));
+    }).finally(() => {
+      window.clearTimeout(session.timer);
+      nativeSession.current = null;
+      setRecording(false);
+    });
+  }
 
   function discard() {
     const session = active.current;
@@ -58,10 +90,22 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
     try { session.recognition.abort(); } catch { /* The engine may have already stopped. */ }
   }
 
-  useEffect(() => discard, []);
+  useEffect(() => () => {
+    discard();
+    const session = nativeSession.current;
+    if (session) {
+      session.canceled = true;
+      window.clearTimeout(session.timer);
+      void invoke("voice_control", { finish: false }).catch(() => {});
+    }
+  }, []);
 
   function start() {
-    if (disabled || active.current) return;
+    if (disabled || active.current || nativeSession.current) return;
+    if (nativeAvailable) {
+      startNative();
+      return;
+    }
     const recognition = localRecognizer(window as Window & RecognitionHost);
     if (!recognition) {
       setStatus("Reconhecimento local indisponível. Digite sua mensagem.");
@@ -122,7 +166,7 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
       <Mic size={17} aria-hidden="true"/>
     </button>
     <fieldset id={panelId} className="chat-dictation" hidden={!open}>
-    {!supported ? <p role="status">Ditado local indisponível neste WebView. Você pode digitar sua mensagem.</p> : <>
+    {!supported && !nativeAvailable ? <p role="status">Ditado local indisponível. No Linux, configure arecord, whisper-cli e NEXUS_WHISPER_MODEL ou digite sua mensagem.</p> : <>
 
     <label>Idioma do ditado <select value={language} disabled={recording || disabled}
       onChange={event => setLanguage(event.target.value)}>
@@ -132,6 +176,7 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
     </select></label>
     <button type="button" disabled={disabled || recording} onClick={start}>Ativar microfone</button>
     <button type="button" disabled={!recording} onClick={() => {
+      if (nativeSession.current) { controlNative(true); return; }
       setStatus("Finalizando ditado…");
       try {
         active.current?.recognition.stop();
@@ -142,6 +187,7 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
       }
     }}>Concluir ditado</button>
     <button type="button" disabled={!recording} onClick={() => {
+      if (nativeSession.current) { controlNative(false); return; }
       discard();
       setRecording(false);
       setStatus("Ditado descartado.");

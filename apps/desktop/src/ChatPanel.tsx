@@ -1,7 +1,7 @@
 import {LocalDictation} from "./LocalDictation";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
 import {ArrowUp, Sparkles} from "lucide-react";
-import React, {useRef, useState} from "react";
+import React, {useEffect, useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
 import type {ChatRoute} from "./ModelRouterPanel";
@@ -41,6 +41,14 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
+ const [nativeVoice,setNativeVoice]=useState({dictation:false,synthesis:false});
+ useEffect(() => {
+  let active = true;
+  invoke<{dictation:boolean;synthesis:boolean}>("voice_capabilities")
+   .then(capabilities => { if (active && capabilities) setNativeVoice(capabilities); })
+   .catch(() => {});
+  return () => { active = false; };
+ }, []);
  const [loading,setLoading]=useState(false);
  const [contextStatus,setContextStatus]=useState("");
  function changeStyle(next: ChatStyle){
@@ -139,12 +147,12 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  {contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
  <details className="chat-settings"><summary>Prévia de voz</summary>
-   <VoicePreviewPanel reply={history.at(-1)?.assistant}/>
+   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating}/>
  </details>
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
      value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}/>
- <LocalDictation disabled={generating} recording={dictating} setRecording={setDictating}
+ <LocalDictation nativeAvailable={nativeVoice.dictation} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    <button type="submit" className="send-button" aria-label="Enviar mensagem"
      disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
