@@ -52,3 +52,22 @@ Autonomous is only a stored preference until installation safety gates are
 implemented and validated. Changing modes or removing the network marker
 affects subsequent checks, not a Git fetch already running. The current
 remote timer must still be stopped to interrupt an in-flight fetch.
+
+
+## Release integrity gate
+
+Install release_integrity.py beside launch-managed.py. Trusted provisioning must
+retain the SHA-256 returned by tree_digest(release) in
+managed/approvals/<commit-sha>.sha256 (private directory 0700, file 0600).
+The launcher refuses an absent or mismatched digest. The inventory includes
+file content, permissions and directory entries, including approved-release.
+Use a quiesced staged tree containing only ordinary files and directories:
+symlinks, hard links, special files and group/world-writable entries are rejected.
+Package Python environments with actual copies rather than cache hard links;
+ordinary venv layouts may need conversion. Real packaging is not yet validated.
+
+A digest is not a signature or independent build provenance. The staging and
+approval directories must remain outside candidate write access, and the
+trusted provisioning process must coordinate with a lifecycle lock. This check
+does not protect against arbitrary same-user writers after verification.
+Unattended installation remains disabled.
