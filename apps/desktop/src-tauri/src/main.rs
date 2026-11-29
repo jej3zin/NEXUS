@@ -261,6 +261,34 @@ async fn backend_metacognition(action: String, item: String, payload: serde_json
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid review response".into())
 }
+#[tauri::command]
+async fn backend_advanced_memory(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/advanced-memory";
+ let valid = item.len() == 36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+ let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
+ let req = match action.as_str() {
+  "search" => {
+   let query = payload.get("query").and_then(|v|v.as_str()).ok_or("Invalid query")?;
+   let archived = if payload.get("include_archived").and_then(|v|v.as_bool()) == Some(true) {"true"} else {"false"};
+   client.get(format!("{base}/search")).query(&[("q",query),("include_archived",archived),("limit","20")])
+  },
+  "get" if valid => client.get(format!("{base}/records/{item}")),
+  "graph" if valid => client.get(format!("{base}/graph/{item}")),
+  "review" | "duplicates" => client.get(format!("{base}/{action}")),
+  "classify" if valid && confirmed => client.post(format!("{base}/records/{item}/classify")).json(&payload),
+  "link" if confirmed => client.post(format!("{base}/links")).json(&payload),
+  _ => return Err("Invalid advanced memory action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(15)).send().await.map_err(|_| "Memory unavailable")?;
+ if !response.status().is_success() { return Err("Memory action denied or unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Memory response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 8388608 { return Err("Memory response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid memory response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition, backend_metacognition]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition, backend_metacognition, backend_advanced_memory]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

@@ -84,6 +84,7 @@ class AdvancedMemory:
             datetime.strptime(review_after,"%Y-%m-%d")
         with g.lock,closing(self.connect()) as db,db:
             g.require("memory.write")
+            g.require("memory.read")
             db.execute("BEGIN IMMEDIATE")
             row=self.row(db,memory_id)
             if row["revision"]!=expected_revision:
@@ -143,7 +144,7 @@ class AdvancedMemory:
             seeds=sorted((i for i in candidates if candidates[i]),key=lambda i:(-candidates[i],i))[:20]
             related=set()
             for seed in seeds:
-                for edge in db.execute("SELECT left_id,right_id FROM memory_links WHERE left_id=? OR right_id=? LIMIT 50",(seed,seed)):
+                for edge in db.execute("SELECT left_id,right_id FROM memory_links WHERE left_id=? OR right_id=? ORDER BY left_id,right_id,relation LIMIT 50",(seed,seed)):
                     other=edge["right_id"] if edge["left_id"]==seed else edge["left_id"]
                     if other in candidates:
                         related.add(other)
