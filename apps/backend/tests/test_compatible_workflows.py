@@ -1,0 +1,133 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nexus import agent_planning, model_router_api, model_router_execution, model_router_runtime, project_planning
+from nexus.agents import AgentTasks
+from nexus.guardian import Policy, RuntimeGuardian
+from nexus.main import app
+from nexus.model_compatible import CompatibleProvider
+from nexus.model_router import ModelCatalog
+from test_projects import setup, task, ACTIONS
+
+
+def provider(tmp_path, provider_id="llamacpp"):
+    path = tmp_path / ("model-" + provider_id + "-identities.json")
+    path.write_text(json.dumps({"port": 8080, "models": {"local": "a"*64}}))
+    path.chmod(0o600)
+    return CompatibleProvider(tmp_path, provider_id)
+
+
+def profile():
+    return dict(name="local", digest="a"*64, tasks=["chat","planning"], context_tokens=4096,
+                quantization="Q4", device="cpu", ram_mib=512, vram_mib=0, quality=4, latency=3)
+
+
+def mock_budget(monkeypatch):
+    for module in (model_router_api, model_router_runtime, model_router_execution):
+        monkeypatch.setattr(module, "snapshot", lambda root: {"ram": {"available": 4096*1024**2}})
+        monkeypatch.setattr(module, "gpu_snapshot", lambda: [])
+
+
+def completion(message, reason="stop"):
+    return {"model": "local", "choices": [{"finish_reason": reason, "message": message}]}
+
+
+def test_compatible_chat_with_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    mock_budget(monkeypatch)
+    adapter = provider(tmp_path)
+    calls = []
+    async def request(method, endpoint, payload=None):
+        if endpoint == "/v1/models":
+            return {"data": [{"id": "local"}]}
+        calls.append(payload)
+        assert endpoint == "/v1/chat/completions" and "tools" not in payload
+        return completion({"content": "Local answer"})
+    monkeypatch.setattr(adapter, "_request", request)
+    original = model_router_api.local_provider
+    monkeypatch.setattr(model_router_api, "local_provider",
+                        lambda request, name, inference=False: adapter if name == "llamacpp" else original(request, name, inference))
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        c.headers["Authorization"] = "Bearer " + app.state.token
+        g = app.state.core.guardian
+        app.state.model_catalogs["llamacpp"].save(g, profile(), [{"name":"local","digest":"a"*64}], 0, True)
+        body = {"model": "local", "message": "next", "history": [{"user":"old","assistant":"answer"}],
+                "style": "concise", "routing": {"provider":"llamacpp","digest":"a"*64,
+                "context_tokens":4096,"task":"chat","preference":"balanced"}}
+        response = c.post("/api/v1/chat", json=body)
+        assert response.status_code == 200, response.text
+        assert json.loads(response.text)["content"] == "Local answer"
+        assert calls[0]["messages"][0]["role"] == "system"
+        assert calls[0]["messages"][-3:] == [{"role":"user","content":"old"},
+               {"role":"assistant","content":"answer"},{"role":"user","content":"next"}]
+        body["routing"]["digest"] = "b"*64
+        assert c.post("/api/v1/chat", json=body).status_code == 409
+        assert len(calls) == 1
+
+
+@pytest.mark.parametrize("invalid",[False,True])
+def test_compatible_agent_tool_roundtrip(tmp_path, monkeypatch, invalid):
+    import sqlite3
+    mock_budget(monkeypatch)
+    path = tmp_path / "tasks.db"
+    sqlite3.connect(path).close()
+    g = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run","models.read","models.configure",
+        "resources.read","chat.generate","memory.read"})))
+    tasks = AgentTasks(path)
+    catalog = ModelCatalog(path,"llamacpp")
+    catalog.save(g, profile(), [{"name":"local","digest":"a"*64}],0,True)
+    adapter = provider(tmp_path)
+    calls = []
+    async def request(method, endpoint, payload=None):
+        if endpoint == "/v1/models":
+            return {"data":[{"id":"local"}]}
+        calls.append(payload)
+        if len(calls) == 1:
+            return completion({"tool_calls":[{"id":"call_1","type":"function","function":{
+                "name":"not_offered" if invalid else "memory_search","arguments":json.dumps({"query":"goal"})}}]}, "tool_calls")
+        assert payload["messages"][-1]["tool_call_id"] == "call_1"
+        assert payload["messages"][-2]["tool_calls"][0]["id"] == "call_1"
+        return completion({"content":"Reviewed plan"})
+    monkeypatch.setattr(adapter,"_request",request)
+    class Memory:
+        def search(self, query, limit):
+            return []
+    item = tasks.submit("planner","goal")
+    if invalid:
+        with pytest.raises(ValueError):
+            asyncio.run(agent_planning.execute(tasks,Memory(),g,item["id"],None,
+                        catalog=catalog,root=tmp_path,provider=adapter))
+        assert tasks.get(item["id"])["state"] == "failed"
+        assert len(calls) == 1
+    else:
+        result = asyncio.run(agent_planning.execute(tasks,Memory(),g,item["id"],None,
+                            catalog=catalog,root=tmp_path,provider=adapter))
+        assert result["state"] == "completed" and result["result"] == "Reviewed plan"
+        assert len(calls) == 2
+
+
+def test_compatible_project_preview(setup, monkeypatch):
+    store, _, skills = setup
+    g = RuntimeGuardian(store.path, Policy(allowed=frozenset(ACTIONS | {
+        "models.read","models.configure","resources.read","chat.generate"})))
+    catalog = ModelCatalog(store.path,"localai")
+    catalog.save(g,profile(),[{"name":"local","digest":"a"*64}],0,True)
+    mock_budget(monkeypatch)
+    monkeypatch.setattr(project_planning,"admit",lambda root:None)
+    adapter = provider(store.path.parent,"localai")
+    candidate = {"tasks":[task("review")],"plan":{"milestones":["review"],"max_attempts":1}}
+    async def request(method, endpoint, payload=None):
+        if endpoint == "/v1/models":
+            return {"data":[{"id":"local"}]}
+        assert payload["response_format"] == {"type":"json_object"}
+        assert "tools" not in payload
+        return completion({"content":json.dumps(candidate)})
+    monkeypatch.setattr(adapter,"_request",request)
+    result = asyncio.run(project_planning.preview(g,skills,store.path,"Review",None,
+                         model_catalog=catalog,provider=adapter))
+    assert result["tasks"] == candidate["tasks"]
+    assert store.list(g) == []
