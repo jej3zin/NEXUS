@@ -147,6 +147,8 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
                 attempts.append({"identity": ident, "outcome": "provider_unavailable"})
                 continue
             elapsed = round((monotonic() - start) * 1000, 2)
+            if not await candidates(g, catalog, root, provider, epoch, action, task, context, preference, ident):
+                raise ValueError("Model changed during inference")
             attempts.append({"identity": ident, "outcome": "completed", "elapsed_ms": elapsed})
             after = snapshot(root).get("ram")
             gpu_after = gpu_snapshot()
@@ -172,6 +174,8 @@ async def embed_local(g, catalog, root, name, digest, text, context,
             raise ValueError("Embedding identity unavailable")
         start = monotonic()
         vector = await guarded(g, epoch, action, lambda: provider.embed(name, text, context))
+        if not await candidates(g, catalog, root, provider, epoch, action, "embedding", context, "balanced", ident):
+            raise ValueError("Model changed during embedding")
         dimensions = len(vector)
         if expected_dimensions is not None and dimensions != expected_dimensions:
             raise ValueError("Embedding dimensions changed")
