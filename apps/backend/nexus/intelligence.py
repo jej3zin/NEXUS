@@ -14,11 +14,35 @@ STYLE_GUIDANCE = {
     "concise": "Answer concisely and keep essential qualifications.",
     "step_by_step": "Use ordered steps when helpful and keep essential qualifications.",
 }
+MAX_STREAM_BYTES = 1048576
+MAX_LINE_BYTES = 65536
 STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
 
 def client():
     return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
                              timeout=httpx.Timeout(60, connect=3))
+
+async def bounded_lines(response):
+    """Frame NDJSON before decoding; cap each line and the entire response."""
+    buffer = bytearray()
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > MAX_STREAM_BYTES:
+            raise ValueError("Provider stream too large")
+        buffer.extend(chunk)
+        while b"\n" in buffer:
+            end = buffer.index(b"\n")
+            if end > MAX_LINE_BYTES:
+                raise ValueError("Provider frame too large")
+            line = bytes(buffer[:end])
+            del buffer[:end + 1]
+            yield line.decode("utf-8")
+        if len(buffer) > MAX_LINE_BYTES:
+            raise ValueError("Provider frame too large")
+    if buffer:
+        yield bytes(buffer).decode("utf-8")
+
 
 class ChatTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -68,6 +92,7 @@ async def chat(body: ChatInput, request: Request):
     guardian = request.app.state.core.guardian
     with guardian.lock:
         authorize(request, "chat.generate")
+        authorize(request, "models.read")
         if body.memory_query is not None:
             authorize(request, "memory.read")
         epoch = guardian.epoch
@@ -133,6 +158,17 @@ async def chat(body: ChatInput, request: Request):
         messages.insert(0, {"role": "system", "content": " ".join(instructions)})
     messages.append({"role": "user", "content": content})
 
+    def check_stream():
+        with guardian.lock:
+            if guardian.epoch != epoch:
+                raise PermissionError("Generation revoked")
+            guardian.require("chat.generate")
+            guardian.require("models.read")
+            if body.routing is not None:
+                guardian.require("resources.read")
+            if body.memory_query is not None:
+                guardian.require("memory.read")
+
     async def stream():
         async with generation:
             try:
@@ -192,6 +228,7 @@ async def chat(body: ChatInput, request: Request):
                             return
                         yield json.dumps({"content": result["content"], "done": True}) + "\n"
                         return
+                    check_stream()
                     async with client() as c:
                         async with c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
@@ -201,7 +238,7 @@ async def chat(body: ChatInput, request: Request):
                             response.raise_for_status()
                             if excerpts and not guardian.status()["stopped"] and guardian.epoch == epoch:
                                 yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
-                            lines = response.aiter_lines()
+                            lines = bounded_lines(response)
                             while True:
                                 if guardian.status()["stopped"] or guardian.epoch != epoch:
                                     yield STOPPED_CHUNK
@@ -227,9 +264,12 @@ async def chat(body: ChatInput, request: Request):
                                         await asyncio.gather(pending, return_exceptions=True)
                                 if not line:
                                     continue
+                                check_stream()
                                 item = json.loads(line)
-                                if item.get("error"):
+                                if not isinstance(item, dict) or item.get("error"):
                                     raise ValueError("Provider error")
+                                if item.get("model") not in (None, body.model) or item.get("message", {}).get("tool_calls"):
+                                    raise ValueError("Unexpected model or tool request")
                                 content = item.get("message", {}).get("content", "")
                                 if not isinstance(content, str):
                                     raise ValueError("Invalid content")
@@ -242,13 +282,18 @@ async def chat(body: ChatInput, request: Request):
                                             yield json.dumps({"error": "Context differs from request", "reason": "context_mismatch", "done": True}) + "\n"
                                             return
                                         chunk["effective_context"] = effective
+                                if done and body.routing is not None:
+                                    current = await route_preview()
+                                    if not current["selected"] or current["selected"]["identity"] != identity(body.model, choice.digest):
+                                        raise ValueError("Model changed during generation")
+                                check_stream()
                                 yield json.dumps(chunk) + "\n"
                                 if done:
                                     return
                             raise ValueError("Incomplete stream")
             except PermissionError:
                 yield STOPPED_CHUNK
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, TimeoutError, sqlite3.Error, OSError, RuntimeError):
+            except (HTTPException, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, TimeoutError, sqlite3.Error, OSError, RuntimeError):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
