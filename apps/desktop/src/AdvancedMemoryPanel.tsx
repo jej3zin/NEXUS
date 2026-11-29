@@ -17,6 +17,11 @@ export function AdvancedMemoryPanel(){
  const [status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
  const [model,setModel]=useState("");
+ const [embeddingProvider,setEmbeddingProvider]=useState("ollama");
+ const [embeddingDigest,setEmbeddingDigest]=useState("");
+ const [embeddingContext,setEmbeddingContext]=useState("4096");
+ const embeddingValid=/^(sha256:)?[0-9a-f]{64}$/.test(embeddingDigest)&&Number.isInteger(Number(embeddingContext))&&Number(embeddingContext)>=256&&Number(embeddingContext)<=1048576;
+ const embeddingOptions={model,provider:embeddingProvider,digest:embeddingDigest,context_tokens:Number(embeddingContext)};
  const [content,setContent]=useState("");
  const [note,setNote]=useState("");
  const [entity,setEntity]=useState("");
@@ -55,9 +60,9 @@ export function AdvancedMemoryPanel(){
   setBusy(true);setOutput("");setStatus("");
   try{
    if(action==="rebuild"||action==="clear"){
-    setOutput(JSON.stringify(await call(action,"",action==="rebuild"?{model,confirmed:true}:{confirmed:true}),null,2));
+    setOutput(JSON.stringify(await call(action,"",action==="rebuild"?{...embeddingOptions,confirmed:true}:{confirmed:true}),null,2));
    }else if(action==="hybrid"){
-    const result=await call<{items:Memory[];cached_candidates:number}>("hybrid","",{query,model,limit:20,confirmed:true});
+    const result=await call<{items:Memory[];cached_candidates:number}>("hybrid","",{query,...embeddingOptions,limit:20,confirmed:true});
     setItems(result.items);setStatus("Índice compatível: "+result.cached_candidates+" candidatos; consulta não inclui arquivadas.");
    }else if(selected){
     const expected={expected_digest:selected.digest,expected_revision:selected.revision,confirmed:true};
@@ -86,9 +91,12 @@ export function AdvancedMemoryPanel(){
  <label>Consulta <input maxLength={500} disabled={busy} value={query} onChange={e=>setQuery(e.target.value)}/></label>
  <label><input type="checkbox" disabled={busy} checked={archived} onChange={e=>setArchived(e.target.checked)}/>Incluir arquivadas na pesquisa avançada</label>
  <button disabled={busy||!query.trim()} onClick={()=>run("search")}>Pesquisar texto e relações</button>
+ <label>Provedor de embeddings <select disabled={busy} value={embeddingProvider} onChange={e=>{setEmbeddingProvider(e.target.value);setEmbeddingDigest("");}}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>
+ <label>Digest do perfil revisado <input maxLength={71} disabled={busy} value={embeddingDigest} onChange={e=>setEmbeddingDigest(e.target.value)}/></label>
+ <label>Contexto do índice <input type="number" min={256} max={1048576} disabled={busy} value={embeddingContext} onChange={e=>setEmbeddingContext(e.target.value)}/></label>
  <label>Modelo de embeddings local instalado <input maxLength={200} disabled={busy} value={model} onChange={e=>setModel(e.target.value)}/></label>
- <button disabled={busy||!model.trim()} onClick={()=>extended("rebuild")}>Reconstruir índice local (64 registros recentes)</button>
- <button disabled={busy||!model.trim()||!query.trim()||archived} onClick={()=>extended("hybrid")}>Pesquisar híbrido</button>
+ <button disabled={busy||!model.trim()||!embeddingValid} onClick={()=>extended("rebuild")}>Reconstruir índice local (64 registros recentes)</button>
+ <button disabled={busy||!model.trim()||!embeddingValid||!query.trim()||archived} onClick={()=>extended("hybrid")}>Pesquisar híbrido</button>
  <button disabled={busy} onClick={()=>extended("clear")}>Limpar índice derivado</button>
  <button disabled={busy} onClick={()=>run("review")}>Memórias para revisão</button>
  <button disabled={busy} onClick={()=>run("duplicates")}>Duplicatas exatas</button>
