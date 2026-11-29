@@ -14,8 +14,10 @@ class StrictBody(BaseModel):
 class Proposal(StrictBody):
     slug: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
     description: str = Field(min_length=1,max_length=500)
-    kind: Literal["text.normalize","memory.count"]
+    kind: Literal["text.normalize","text.lower","text.upper","text.words","memory.count"]
     learning_id: UUID
+    dependencies: list[dict] = Field(default_factory=list,max_length=3)
+    fixtures: list[dict] = Field(default_factory=list,max_length=8)
 
 
 class Confirm(StrictBody):
@@ -54,7 +56,7 @@ def audit(request: Request):
 
 @router.post("", status_code=201)
 def propose(body: Proposal, request: Request):
-    return call(request, "propose", request.app.state.learning, body.slug, body.description, body.kind, str(body.learning_id))
+    return call(request, "propose", request.app.state.learning, body.slug, body.description, body.kind, str(body.learning_id), body.dependencies, body.fixtures)
 
 
 @router.post("/{slug}/{version}/evaluate")
@@ -80,3 +82,16 @@ def deactivate(slug: str, version: int, body: Confirm, request: Request):
 @router.post("/{slug}/{version}/run")
 def run(slug: str, version: int, body: Run, request: Request):
     return call(request, "run", slug, version, body.text)
+
+class Compare(StrictBody):
+    baseline: int = Field(ge=1,le=100,strict=True)
+
+
+@router.get("/active")
+def active(request: Request):
+    return call(request, "discover")
+
+
+@router.post("/{slug}/{version}/compare")
+def compare(slug: str, version: int, body: Compare, request: Request):
+    return call(request, "compare", slug, version, body.baseline)
