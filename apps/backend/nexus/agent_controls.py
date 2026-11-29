@@ -18,12 +18,14 @@ class AgentControls:
     def connect(self):
         return sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)
 
-    def enabled(self, agent):
+    def enabled(self, agent, db=None):
         area = next((a for a, agents in CATALOG.items() if agent in agents), None)
         if area is None:
             return False
-        with closing(self.connect()) as db:
-            return not db.execute("SELECT 1 FROM agent_availability WHERE enabled=0 AND ((kind='area' AND name=?) OR (kind='agent' AND name=?))", (area, agent)).fetchone()
+        if db is None:
+            with closing(self.connect()) as connection:
+                return self.enabled(agent, connection)
+        return not db.execute("SELECT 1 FROM agent_availability WHERE enabled=0 AND ((kind='area' AND name=?) OR (kind='agent' AND name=?))", (area, agent)).fetchone()
 
     def require(self, agent):
         if not self.enabled(agent):
@@ -33,7 +35,12 @@ class AgentControls:
         if type(enabled) is not bool or not ((kind == "area" and name in CATALOG) or (kind == "agent" and any(name in a for a in CATALOG.values()))):
             raise ValueError("Invalid availability preference")
         with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             db.execute("INSERT INTO agent_availability VALUES (?,?,?) ON CONFLICT(kind,name) DO UPDATE SET enabled=excluded.enabled", (kind,name,int(enabled)))
+            if not enabled:
+                names = list(CATALOG[name]) if kind == "area" else [name]
+                for agent in names:
+                    db.execute("UPDATE agent_tasks SET state=CASE WHEN state='running' THEN 'stopping' ELSE 'interrupted' END WHERE agent=? AND state IN ('queued','running')", (agent,))
 
     def list(self):
         with closing(self.connect()) as db:
