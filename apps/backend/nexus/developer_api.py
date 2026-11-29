@@ -44,3 +44,23 @@ def execute(body: Execution, request: Request):
         raise HTTPException(403, "Execution denied")
     except (OSError, ValueError, RuntimeError):
         raise HTTPException(409, "Workspace or sandbox unavailable")
+
+class RecordChange(BaseModel):
+    action: Literal["comment", "open", "request_changes", "reopen", "approve", "close"]
+    note: str = Field(default="", max_length=16000)
+    confirmed: bool = Field(default=False, strict=True)
+
+@router.post("/records/{key}/change")
+def change(key: str, body: RecordChange, request: Request):
+    authorize(request, "developer.write")
+    if body.action == "approve":
+        authorize(request, "developer.approve")
+    try:
+        return request.app.state.developer.change(key, body.action, body.note, body.confirmed)
+    except ValueError:
+        raise HTTPException(409, "Invalid record transition")
+
+@router.get("/records/{key}/history")
+def history(key: str, request: Request):
+    authorize(request, "developer.read")
+    return request.app.state.developer.history(key)
