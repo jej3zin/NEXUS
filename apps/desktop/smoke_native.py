@@ -14,7 +14,7 @@ from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
 @contextmanager
@@ -121,6 +121,30 @@ def main():
             By.XPATH, "//section[h2='Roteiro de ideias']//h4[.='Recombinar']",
         )))
         print("Native Tauri ideation worksheet passed")
+
+        style_input = (By.CSS_SELECTOR, "select[aria-label='Estilo de resposta']")
+        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("concise")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "concise")
+        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("standard")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "standard")
+        print("Native Tauri chat style persistence and reset passed")
+
+        proposal = "//section[h2='Revisão de proposta']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//label[starts-with(., 'Objetivo da proposta')]/input",
+        ))).send_keys("Revisar manual")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//label[starts-with(., 'Revisão (minutos')]/input",
+        ))).send_keys("10")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//button[.='Revisar proposta']",
+        ))).click()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, proposal + "//*[@role='status']",
+        ), "10 de 30 min"))
+        print("Native Tauri autonomy proposal review passed")
 
 
 if __name__ == "__main__":
