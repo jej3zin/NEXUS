@@ -280,7 +280,7 @@ class SkillStore:
         with guardian.lock, closing(self.connect()) as db:
             guardian.require("skills.read")
             result = []
-            for row in db.execute("SELECT slug,version FROM skill_active ORDER BY slug LIMIT 100"):
+            for row in db.execute("SELECT slug,version FROM skill_active ORDER BY slug LIMIT 100").fetchall():
                 value = self.row(db, *row)
                 try:
                     guardian.require("skills.run")
