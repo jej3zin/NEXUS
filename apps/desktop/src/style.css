@@ -15,3 +15,21 @@
 .nexus-avatar--arthur {
   background: repeating-radial-gradient(circle at 50% 50%, #9561ef, #542696 12%, #261348 22%);
 }
+
+.chat-turn select:focus-visible {
+  outline: 3px solid white;
+  outline-offset: 3px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chat-motion .chat-turn,
+  .chat-motion .chat-generating,
+  .chat-motion .chat-reaction {
+    animation: chat-appear 160ms ease-out;
+  }
+}
+
+@keyframes chat-appear {
+  from { opacity: .55; }
+  to { opacity: 1; }
+}
