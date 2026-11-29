@@ -154,6 +154,32 @@ async fn backend_research(action: String, item: String, payload: serde_json::Val
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid research response".into())
 }
+#[tauri::command]
+async fn backend_skills(action: String, slug: String, version: u32, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/skills";
+ let valid = !slug.is_empty() && slug.len() <= 40 && slug.as_bytes()[0].is_ascii_lowercase() && slug.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && (1..=100).contains(&version);
+ let confirmed = payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true);
+ let req = match action.as_str() {
+   "list" => client.get(base),
+   "audit" => client.get(format!("{base}/audit")),
+   "propose" => client.post(base).json(&payload),
+   "suggest" => client.post(format!("{base}/suggest")).json(&payload),
+   "compare" if valid => client.post(format!("{base}/{slug}/{version}/compare")).json(&payload),
+   "evaluate" if valid => client.post(format!("{base}/{slug}/{version}/evaluate")),
+   "review" | "activate" | "deactivate" if valid && confirmed => client.post(format!("{base}/{slug}/{version}/{action}")).json(&payload),
+   "run" if valid => client.post(format!("{base}/{slug}/{version}/run")).json(&payload),
+   _ => return Err("Invalid skill action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(50)).send().await.map_err(|_| "Skills unavailable")?;
+ if !response.status().is_success() { return Err("Skill operation denied or unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Skill response interrupted")? {
+   if bytes.len().saturating_add(chunk.len()) > 1048576 { return Err("Skill response too large".into()); }
+   bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid skill response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
