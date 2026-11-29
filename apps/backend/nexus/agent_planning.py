@@ -111,14 +111,23 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                     if not offered:
                         messages.append({"role": "user", "content": "Tool use is finished. Return only a concise textual plan based on the results already available. Do not request or describe additional tool calls. Mark missing information as uncertain."})
                     if provider is None:
-                        response = await c.post("/api/chat", json={
+                        async with c.stream("POST", "/api/chat", json={
                             "model": selected_model, "stream": False, "keep_alive": 0,
                             "options": {"num_predict": 512, "num_ctx": 4096, "temperature": 0},
                             "messages": messages, "tools": offered
-                        })
-                        check()
-                        response.raise_for_status()
-                        message = response.json()["message"]
+                        }) as response:
+                            check()
+                            response.raise_for_status()
+                            raw = bytearray()
+                            async for chunk in response.aiter_bytes(chunk_size=4096):
+                                check()
+                                raw.extend(chunk)
+                                if len(raw) > 1048576:
+                                    raise ValueError("Agent response too large")
+                        value = json.loads(raw)
+                        if not isinstance(value, dict) or value.get("error") or value.get("model") not in (None, selected_model) or value.get("done") is False:
+                            raise ValueError("Invalid or mismatched agent response")
+                        message = value["message"]
                     else:
                         message = await provider.complete_messages(selected_model, messages, 512, offered)
                     check()
