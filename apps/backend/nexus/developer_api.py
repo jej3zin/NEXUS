@@ -27,3 +27,20 @@ def create(body: Record, request: Request):
 def export(request: Request):
     authorize(request, "developer.read")
     return {"backup": request.app.state.developer.export()}
+
+class Execution(BaseModel):
+    workspace: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    task: Literal["python-tests", "git-status"]
+    confirmed: bool = Field(strict=True)
+
+@router.post("/execute")
+def execute(body: Execution, request: Request):
+    from nexus.developer_sandbox import run_task
+    authorize(request, "developer.execute")
+    root = request.app.state.db.parent / "workspaces"
+    try:
+        return run_task(root / body.workspace, root, body.task, request.app.state.core.guardian, body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Execution denied")
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(409, "Workspace or sandbox unavailable")
