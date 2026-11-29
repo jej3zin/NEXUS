@@ -1,30 +1,33 @@
-import {AgentControlsPanel} from "./AgentControlsPanel";
-import {AvatarPanel} from "./AvatarPanel";
-import {AutonomyPreviewPanel} from "./AutonomyPreviewPanel";
-import {CreativeIdeationPanel} from "./CreativeIdeationPanel";
-import {LinuxDiagnosticsPanel} from "./LinuxDiagnosticsPanel";
-import {MemoryPanel} from "./MemoryPanel";
-import {GuardianPanel} from "./GuardianPanel";
-import {AgentPanel} from "./AgentPanel";
-import {LearningPanel} from "./LearningPanel";
-import {ResourcesPanel} from "./ResourcesPanel";
-import {IntegrationPanel} from "./IntegrationPanel";
-import {ModelRouterPanel, type ChatRoute} from "./ModelRouterPanel";
-import {AdvancedMemoryPanel} from "./AdvancedMemoryPanel";
-import {useEffect, useLayoutEffect, useState} from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
-import {ResearchPanel} from "./ResearchPanel";
-import {SkillsPanel} from "./SkillsPanel";
-import {ProjectsPanel} from "./ProjectsPanel";
-import {CognitionPanel} from "./CognitionPanel";
-import {MetacognitionPanel} from "./MetacognitionPanel";
 import "./style.css";
 import {ChatPanel} from "./ChatPanel";
+import type { ChatRoute } from "./ModelRouterPanel";
+
+const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
+const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
+const AutonomyPreviewPanel = lazy(() => import("./AutonomyPreviewPanel").then(module => ({ default: module.AutonomyPreviewPanel })));
+const CreativeIdeationPanel = lazy(() => import("./CreativeIdeationPanel").then(module => ({ default: module.CreativeIdeationPanel })));
+const LinuxDiagnosticsPanel = lazy(() => import("./LinuxDiagnosticsPanel").then(module => ({ default: module.LinuxDiagnosticsPanel })));
+const MemoryPanel = lazy(() => import("./MemoryPanel").then(module => ({ default: module.MemoryPanel })));
+const GuardianPanel = lazy(() => import("./GuardianPanel").then(module => ({ default: module.GuardianPanel })));
+const AgentPanel = lazy(() => import("./AgentPanel").then(module => ({ default: module.AgentPanel })));
+const LearningPanel = lazy(() => import("./LearningPanel").then(module => ({ default: module.LearningPanel })));
+const ResourcesPanel = lazy(() => import("./ResourcesPanel").then(module => ({ default: module.ResourcesPanel })));
+const IntegrationPanel = lazy(() => import("./IntegrationPanel").then(module => ({ default: module.IntegrationPanel })));
+const ModelRouterPanel = lazy(() => import("./ModelRouterPanel").then(module => ({ default: module.ModelRouterPanel })));
+const AdvancedMemoryPanel = lazy(() => import("./AdvancedMemoryPanel").then(module => ({ default: module.AdvancedMemoryPanel })));
+const ResearchPanel = lazy(() => import("./ResearchPanel").then(module => ({ default: module.ResearchPanel })));
+const SkillsPanel = lazy(() => import("./SkillsPanel").then(module => ({ default: module.SkillsPanel })));
+const ProjectsPanel = lazy(() => import("./ProjectsPanel").then(module => ({ default: module.ProjectsPanel })));
+const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ default: module.CognitionPanel })));
+const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
+
 const pages = [
   { id: "tasks", label: "Tarefas", icon: ListTodo },
   { id: "workspace", label: "Workspace", icon: FolderKanban },
@@ -164,7 +167,9 @@ function App() {
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
-        <div className="foundation-panels">{views[id]}</div>
+        <div className="foundation-panels">
+          <Suspense fallback={<p role="status">Carregando painel…</p>}>{views[id]}</Suspense>
+        </div>
       </div>)}
     </div>
     <ChatPanel model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
