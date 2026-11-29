@@ -47,3 +47,10 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Notas locais implementadas
+
+Criação, edição e pesquisa de até 50 notas Markdown no armazenamento do
+WebView. A edição trabalha com texto Markdown. A primeira versão não
+renderiza HTML, sincroniza vaults ou compartilha notas entre instalações.
+Versionamento, vínculos com projetos e exportação permanecem pendentes.
