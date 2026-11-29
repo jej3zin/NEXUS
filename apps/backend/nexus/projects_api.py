@@ -1,0 +1,87 @@
+"""Local authenticated project management routes."""
+from typing import Literal
+from uuid import UUID
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from nexus.resources import admit
+
+router=APIRouter(prefix="/api/v1/projects")
+
+
+class Body(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+
+
+class Task(Body):
+    key: str=Field(min_length=1,max_length=40)
+    title: str=Field(min_length=1,max_length=200)
+    acceptance: str=Field(min_length=1,max_length=500)
+    depends_on: list[str]=Field(max_length=30)
+    kind: Literal["manual","skill"]
+    arguments: dict
+
+
+class Create(Body):
+    objective: str=Field(min_length=1,max_length=2000)
+    tasks: list[Task]=Field(min_length=1,max_length=30)
+
+
+class Confirm(Body):
+    confirmed: StrictBool
+
+
+class Accept(Confirm):
+    note: str=Field(min_length=1,max_length=1000)
+
+
+def call(request,method,*args):
+    try:
+        return getattr(request.app.state.projects,method)(request.app.state.core.guardian,*args)
+    except PermissionError:
+        raise HTTPException(403,"Project action denied")
+    except KeyError:
+        raise HTTPException(404,"Unknown project or task")
+    except ValueError:
+        raise HTTPException(409,"Invalid graph, state or execution budget")
+    except (RuntimeError,OSError):
+        raise HTTPException(503,"Local execution unavailable")
+
+
+@router.get("")
+def listing(request: Request):
+    return call(request,"list")
+
+
+@router.post("",status_code=201)
+def create(body: Create,request: Request):
+    return call(request,"create",body.objective,[t.model_dump() for t in body.tasks])
+
+
+@router.get("/{project}")
+def get(project: UUID,request: Request):
+    return call(request,"get",str(project))
+
+
+@router.get("/{project}/audit")
+def audit(project: UUID,request: Request):
+    return call(request,"audit",str(project))
+
+
+@router.post("/{project}/control/{action}")
+def control(project: UUID,action: Literal["approve","pause","resume","cancel"],body: Confirm,request: Request):
+    return call(request,"transition",str(project),action,body.confirmed)
+
+
+@router.post("/{project}/tasks/{key}/run")
+def run(project: UUID,key: str,body: Confirm,request: Request):
+    return call(request,"run",request.app.state.skills,str(project),key,body.confirmed,admit)
+
+
+@router.post("/{project}/tasks/{key}/accept")
+def accept(project: UUID,key: str,body: Accept,request: Request):
+    return call(request,"finish",str(project),key,body.note,body.confirmed)
+
+
+@router.post("/{project}/tasks/{key}/retry")
+def retry(project: UUID,key: str,body: Confirm,request: Request):
+    return call(request,"reconcile",str(project),key,body.confirmed)

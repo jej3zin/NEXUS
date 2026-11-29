@@ -1,6 +1,6 @@
 # NEXUS Strategic Planning & Task Orchestration — proposed v1.3.0
 
-Status: proposed post-MVP scope awaiting approval. Not implemented.
+Status: initial persistent project engine and API implemented; further scope and validation pending.
 
 ## Objective
 Extend the existing Agent Engine and approved skill catalog to plan, coordinate and evaluate complex multi-step projects with explicit user objectives and bounded autonomy.
@@ -20,3 +20,6 @@ PRs #10–#14 must satisfy their acceptance gates and merge before release. Reus
 
 ## Acceptance gates
 Test graph validation, dependency ordering, cancellation, bounded retries, resource admission, restart recovery, duplicate-effect prevention, permission denial, approval of material changes, and desktop integration. Use simulated agents first and a controlled Linux smoke test. Full CI on final HEAD, documented limitations, no critical blockers.
+
+## Initial implementation
+Immutable project graph of 1–30 tasks, 50 projects total, DAG validation and acceptance criteria. Draft approval activates the project; manual tasks require explicit acceptance and skill tasks execute only by explicit request, using an exact already-approved active local skill. Results await human acceptance before dependents become ready. One claimed task globally, two attempts maximum, resource admission and Guardian checks, epoch/claim validation before result persistence. Pause/cancel invalidate claims; restart marks running tasks interrupted and pauses active projects. Explicit retry only for failed/interrupted bounded read-only operations; no background scheduler, arbitrary external effects or automatic retry. Skill deadline is inherited; 5-second elapsed check is not hard preemption. Audit is bounded to 2,000 events. Single backend process assumption. Material changes require a new graph and explicit approval. Agent planning, adaptive revisions, richer budgets, milestones and desktop integration remain pending.
