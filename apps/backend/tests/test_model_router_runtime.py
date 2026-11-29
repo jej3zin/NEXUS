@@ -209,3 +209,50 @@ def test_compatible_rejects_duplicate_tool_arguments(tmp_path, monkeypatch):
     tools = [{"type":"function","function":{"name":"memory_search"}}]
     with pytest.raises(ValueError, match="Duplicate JSON key"):
         asyncio.run(adapter.complete_messages("local", [{"role":"user","content":"hello"}], 64, tools))
+
+
+@pytest.mark.parametrize("provider", ["llamacpp", "localai"])
+@pytest.mark.parametrize("operation,expected_read", [
+    ("catalog", 60), ("chat", 60), ("embedding", 60), ("structured", 150),
+])
+def test_compatible_read_budget_is_specific_to_structured_chat(tmp_path, monkeypatch, provider, operation, expected_read):
+    manifest(tmp_path, provider)
+    adapter = CompatibleProvider(tmp_path, provider)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.host == "127.0.0.1"
+        assert request.extensions["timeout"] == {
+            "connect": 3, "read": expected_read, "write": 60, "pool": 60,
+        }
+        if operation == "catalog":
+            assert request.method == "GET" and request.url.path == "/v1/models"
+            return httpx.Response(200, json={"data": [{"id": "local"}]})
+        body = json.loads(request.content)
+        assert body["model"] == "local"
+        if operation == "embedding":
+            assert request.url.path == "/v1/embeddings"
+            return httpx.Response(200, json={"model": "local", "data": [{"index": 0, "embedding": [0.1]}]})
+        assert request.url.path == "/v1/chat/completions"
+        assert ("response_format" in body) == (operation == "structured")
+        assert "tools" not in body
+        return httpx.Response(200, json={"model": "local", "choices": [
+            {"finish_reason": "stop", "message": {"content": "{}"}}]})
+
+    original = httpx.AsyncClient
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    if operation == "catalog":
+        assert len(asyncio.run(adapter.installed())) == 1
+    elif operation == "embedding":
+        assert asyncio.run(adapter.embed("local", "test", 2048)) == [0.1]
+    else:
+        result = asyncio.run(adapter.complete_messages(
+            "local", [{"role": "user", "content": "test"}], 128,
+            json_mode=operation == "structured"))
+        assert result == {"content": "{}"}
+    assert len(calls) == 1
