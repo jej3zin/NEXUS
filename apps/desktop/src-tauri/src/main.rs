@@ -294,6 +294,27 @@ async fn backend_advanced_memory(action: String, item: String, payload: serde_js
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid memory response".into())
 }
+#[tauri::command]
+async fn backend_model_router(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/model-router";
+ let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
+ let req = match action.as_str() {
+  "catalog" => client.get(format!("{base}/catalog")),
+  "save" if confirmed => client.post(format!("{base}/profiles")).json(&payload),
+  "remove" if confirmed => client.post(format!("{base}/profiles/remove")).json(&payload),
+  "preview" => client.post(format!("{base}/preview")).json(&payload),
+  _ => return Err("Invalid model routing action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Model router unavailable")?;
+ if !response.status().is_success() { return Err("Model router denied or invalid".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Model catalog response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 1048576 { return Err("Model catalog response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid model catalog response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition, backend_metacognition, backend_advanced_memory]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition, backend_metacognition, backend_advanced_memory, backend_model_router]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

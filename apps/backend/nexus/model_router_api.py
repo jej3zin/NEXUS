@@ -56,7 +56,7 @@ async def checked(request,operation):
 
 @router.get("/catalog")
 async def catalog(request: Request):
-    return await checked(request,lambda g,installed:{"installed":installed,"profiles":request.app.state.model_catalog.list(g)})
+    return await checked(request,lambda g,installed:{"installed":installed,"profiles":request.app.state.model_catalog.list(g),"revisions":request.app.state.model_catalog.revisions(g)})
 
 
 @router.post("/profiles")

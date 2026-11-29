@@ -30,9 +30,9 @@ class OllamaCatalog:
                 raise ValueError("Invalid model")
             name,digest=row.get("name"),row.get("digest")
             ident=identity(name,digest)
-            if ident in seen:
+            if name in seen:
                 raise ValueError("Duplicate model identity")
-            seen.add(ident)
+            seen.add(name)
             size=integer(row.get("size"),0,2**50)
             details=row.get("details") or {}
             if not isinstance(details,dict):
