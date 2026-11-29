@@ -60,3 +60,12 @@ por etapa para revisão humana.
 A API rejeita categorias e campos desconhecidos. O cálculo usa apenas o
 conteúdo fornecido, sem criar projetos, iniciar tarefas ou gravar a proposta.
 Orçamentos de execução, iniciativas, isolamento e rollback continuam pendentes.
+
+## Histórico de revisão
+
+A rota local autenticada `/api/v1/projects/autonomy-review` consulta a
+última revisão com `projects.read` e registra ou restaura uma versão com
+`projects.propose` e confirmação explícita. O SQLite guarda até 50 versões,
+sem sobrescrever as antigas. Restaurar uma versão anterior grava uma nova
+revisão. Propostas acima do orçamento e revisões desatualizadas são
+recusadas. Registrar ou restaurar uma proposta não cria nem inicia tarefas.

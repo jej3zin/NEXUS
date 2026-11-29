@@ -70,6 +70,8 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
    "create" => client.post(base).json(&payload),
    "preview" if confirmed => client.post(format!("{base}/preview")).json(&payload),
    "autonomy-preview" => client.post(format!("{base}/autonomy-preview")).json(&payload),
+   "autonomy-review" => client.get(format!("{base}/autonomy-review")),
+   "autonomy-save" if confirmed => client.post(format!("{base}/autonomy-review")).json(&payload),
    "batch" if valid_project && confirmed => client.post(format!("{base}/{project}/batch")).json(&payload),
    "get" if valid_project => client.get(format!("{base}/{project}")),
    "audit" if valid_project => client.get(format!("{base}/{project}/audit")),

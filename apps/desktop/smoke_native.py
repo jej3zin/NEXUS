@@ -146,6 +146,17 @@ def main():
         ), "10 de 30 min"))
         print("Native Tauri autonomy proposal review passed")
 
+        avatar = "//section[h2='Avatar do NEXUS']"
+        avatar_select = (By.XPATH, avatar + "//select")
+        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "ana")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
+        ))).click()
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
+        print("Native Tauri avatar persistence and reset passed")
+
 
 if __name__ == "__main__":
     main()
