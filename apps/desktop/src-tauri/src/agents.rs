@@ -90,10 +90,14 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
 pub(crate) async fn backend_developer(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/developer";
+ let key = payload.get("key").and_then(|v| v.as_str()).unwrap_or("");
+ let valid_key = key.len()==36 && key.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-');
  let req = match action.as_str() {
   "list" => client.get(format!("{base}/records")),
   "create" => client.post(format!("{base}/records")).json(&payload),
   "export" => client.get(format!("{base}/export")),
+  "history" if valid_key => client.get(format!("{base}/records/{key}/history")),
+  "change" if valid_key => client.post(format!("{base}/records/{key}/change")).json(&payload),
   "execute" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(format!("{base}/execute")).json(&payload),
   _ => return Err("Invalid developer action".into())
  };
