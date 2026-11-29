@@ -44,6 +44,12 @@ def launch_plan(root, security, component):
     # This marker is provisioned by a trusted installer, never candidate code.
     if private_file(release / "approved-release").read_text() != sha + "\n":
         raise PermissionError("Release approval missing or mismatched")
+    # The digest is held outside the release tree by trusted provisioning.
+    from release_integrity import verify_release
+    approval = private_file(private_dir(root / "approvals") / (sha + ".sha256"))
+    with approval.open("rb") as stream:
+        expected = stream.read(66).decode("ascii").strip()
+    verify_release(release, expected)
     state = private_dir(private_dir(root / "state") / sha)
     private_dir(private_dir(state / "nexus") / "foundation")
     if component == "backend":
