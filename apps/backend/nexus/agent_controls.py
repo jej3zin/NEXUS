@@ -1,0 +1,44 @@
+"""Local availability preferences, independent of Guardian permissions."""
+from contextlib import closing
+import sqlite3
+
+CATALOG = {
+    "planning": {"planner": "Planejamento de tarefas"},
+    "memory": {"archivist": "Organização de conhecimento"},
+    "review": {"reviewer": "Revisão de resultados"},
+    "coding": {"developer": "Programação (reservado para integração futura)"},
+}
+
+class AgentControls:
+    def __init__(self, path):
+        self.path = path
+        with closing(self.connect()) as db, db:
+            db.execute("CREATE TABLE IF NOT EXISTS agent_availability (kind TEXT, name TEXT, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(kind,name))")
+
+    def connect(self):
+        return sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)
+
+    def enabled(self, agent):
+        area = next((a for a, agents in CATALOG.items() if agent in agents), None)
+        if area is None:
+            return False
+        with closing(self.connect()) as db:
+            return not db.execute("SELECT 1 FROM agent_availability WHERE enabled=0 AND ((kind='area' AND name=?) OR (kind='agent' AND name=?))", (area, agent)).fetchone()
+
+    def require(self, agent):
+        if not self.enabled(agent):
+            raise PermissionError("Agent or area disabled")
+
+    def set(self, kind, name, enabled):
+        if type(enabled) is not bool or not ((kind == "area" and name in CATALOG) or (kind == "agent" and any(name in a for a in CATALOG.values()))):
+            raise ValueError("Invalid availability preference")
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO agent_availability VALUES (?,?,?) ON CONFLICT(kind,name) DO UPDATE SET enabled=excluded.enabled", (kind,name,int(enabled)))
+
+    def list(self):
+        with closing(self.connect()) as db:
+            prefs = {(k,n):bool(e) for k,n,e in db.execute("SELECT kind,name,enabled FROM agent_availability")}
+        return [{"area":area,"enabled":prefs.get(("area",area),True),"agents":[
+            {"name":name,"description":description,"enabled":prefs.get(("agent",name),True),
+             "effective":prefs.get(("area",area),True) and prefs.get(("agent",name),True),
+             "implemented":name!="developer"} for name,description in agents.items()]} for area,agents in CATALOG.items()]
