@@ -54,7 +54,7 @@ class RecordChange(BaseModel):
 def change(key: str, body: RecordChange, request: Request):
     authorize(request, "developer.write")
     if body.action == "approve":
-        authorize(request, "developer.approve")
+        raise HTTPException(403, "Use trusted local terminal controller for review approval")
     try:
         return request.app.state.developer.change(key, body.action, body.note, body.confirmed)
     except ValueError:
