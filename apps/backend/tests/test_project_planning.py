@@ -95,3 +95,22 @@ def test_preview_schema_excludes_skill_without_catalog():
     manual = next(k for k in kinds if k["properties"]["kind"]["enum"] == ["manual"])
     assert manual["properties"]["arguments"]["additionalProperties"] is False
     assert manual["properties"]["arguments"]["properties"] == {}
+
+
+@pytest.mark.parametrize("mode", ["model", "incomplete"])
+def test_preview_rejects_invalid_provider_envelope(setup, monkeypatch, mode):
+    store, _, skills = setup
+    g = RuntimeGuardian(store.path, Policy(allowed=frozenset(ACTIONS | {"models.read", "chat.generate"})))
+    calls = []
+    def handler(request):
+        calls.append(request)
+        return httpx.Response(200, json={"model":"different" if mode == "model" else "local",
+            "done": mode != "incomplete",
+            "message":{"content":json.dumps({"tasks":[task("review")],"plan":{}})}})
+    monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "admit", lambda _: None)
+    monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)))
+    with pytest.raises(ValueError):
+        asyncio.run(planning.preview(g, skills, store.path, "Review", "local"))
+    assert len(calls) == 1 and store.list(g) == []
