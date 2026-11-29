@@ -55,7 +55,7 @@ def launch_plan(root, security, component):
     if component == "backend":
         cwd = release / "apps/backend"
         executable = cwd / ".venv/bin/python"
-        argv = [str(executable), "-I", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(cwd), "--host", "127.0.0.1", "--port", "8765"]
+        argv = [str(executable), "-I", "-B", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(cwd), "--host", "127.0.0.1", "--port", "8765"]
     elif component == "desktop":
         cwd = release / "apps/desktop"
         executable = cwd / "src-tauri/target/release/nexus-desktop"
@@ -67,7 +67,7 @@ def launch_plan(root, security, component):
     env = dict(os.environ)
     for name in ("PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH"):
         env.pop(name, None)
-    env.update(XDG_DATA_HOME=str(state), NEXUS_GUARDIAN_ROOT=str(security))
+    env.update(XDG_DATA_HOME=str(state), NEXUS_GUARDIAN_ROOT=str(security), NEXUS_MANAGED_RELEASE=sha)
     return cwd, argv, env
 
 
