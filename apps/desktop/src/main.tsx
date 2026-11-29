@@ -1,9 +1,19 @@
+import {LinuxDiagnosticsPanel} from "./LinuxDiagnosticsPanel";
+import {ModelRouterPanel} from "./ModelRouterPanel";
+import {AdvancedMemoryPanel} from "./AdvancedMemoryPanel";
 import React, {useState} from "react";
 import {createRoot} from "react-dom/client";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
+import {ResearchPanel} from "./ResearchPanel";
+import {SkillsPanel} from "./SkillsPanel";
+import {ProjectsPanel} from "./ProjectsPanel";
+import {CognitionPanel} from "./CognitionPanel";
+import {MetacognitionPanel} from "./MetacognitionPanel";
 import "./style.css";
-type Chunk = {content?: string; done?: boolean; error?: string};
+type ChatTurn = {user: string; assistant: string};
+type MemoryExcerpt = {id: string; text: string};
+type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; memory_excerpts?: MemoryExcerpt[]};
 type Memory = {id:string;content:string;source:string};
 function MemoryPanel(){
  const [items,setItems]=useState<Memory[]>([]);
@@ -106,18 +116,22 @@ function IntegrationPanel(){
  async function run(action:string,enabled=false){
   setBusy(true);setResult("");
   try{
-   if(action!=="list"){const data=await invoke("backend_integrations",{action,enabled,query});if(action==="invoke")setResult(JSON.stringify(data,null,2));}
+   if(action!=="list"){const data=await invoke("backend_integrations",{action,enabled,query});if(action==="invoke"||action==="github")setResult(JSON.stringify(data,null,2));}
    setItems(await invoke<typeof items>("backend_integrations",{action:"list",enabled:false,query:""}));
   }catch{setResult("Integração indisponível ou não autorizada.");}
   finally{setBusy(false);}
  }
- return <section><h2>Integrações</h2><button disabled={busy} onClick={()=>run("list")}>Atualizar plugins</button>{items.map(p=><article key={p.id}><p>{p.id} · {p.version} · {p.protocol} · {p.enabled?"Ativo":"Desativado"}</p>{p.id==="memory-search"&&<button disabled={busy} onClick={()=>{if(p.enabled||window.confirm("Ativar pesquisa local de memória?"))run("toggle",!p.enabled);}}>{p.enabled?"Desativar":"Ativar"}</button>}</article>)}<label>Consulta <input value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/></label><button disabled={busy||!query.trim()||!items.some(p=>p.id==="memory-search"&&p.enabled)} onClick={()=>run("invoke")}>Pesquisar com plugin</button><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result}</pre></section>;
+ return <section><h2>Integrações</h2><button disabled={busy} onClick={()=>run("list")}>Atualizar plugins</button>{items.map(p=><article key={p.id}><p>{p.id} · {p.version} · {p.protocol} · {p.enabled?"Ativo":"Desativado"}</p>{p.id==="memory-search"&&<button disabled={busy} onClick={()=>{if(p.enabled||window.confirm("Ativar pesquisa local de memória?"))run("toggle",!p.enabled);}}>{p.enabled?"Desativar":"Ativar"}</button>}</article>)}<label>Consulta <input value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/></label><button disabled={busy||!query.trim()||!items.some(p=>p.id==="memory-search"&&p.enabled)} onClick={()=>run("invoke")}>Pesquisar com plugin</button><button disabled={busy} onClick={()=>{if(window.confirm("Permitir uma consulta HTTPS à API pública do GitHub?"))run("github",true);}}>Consultar GitHub</button><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result}</pre></section>;
 }
 function App(){
  const [models,setModels]=useState<string[]>([]);
  const [model,setModel]=useState("");
  const [message,setMessage]=useState("");
  const [answer,setAnswer]=useState("");
+ const [history,setHistory]=useState<ChatTurn[]>([]);
+ const [useMemory,setUseMemory]=useState(false);
+ const [memoryQuery,setMemoryQuery]=useState("");
+ const [excerpts,setExcerpts]=useState<MemoryExcerpt[]>([]);
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [loading,setLoading]=useState(false);
@@ -131,16 +145,36 @@ function App(){
   finally {setLoading(false);}
  }
  async function send(){
-  if(generating||!model||!message.trim())return;
-  setGenerating(true);setAnswer("");setError("");
+  if(generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim()))return;
+  const user=message;
+  setMessage("");setGenerating(true);setAnswer("");setError("");setExcerpts([]);
+  let reply="";
   const channel=new Channel<Chunk>();
   channel.onmessage=chunk=>{
-   if(chunk.error)setError("Falha na geração local.");
-   if(typeof chunk.content==="string")setAnswer(old=>old+chunk.content);
+   if(chunk.memory_excerpts)setExcerpts(chunk.memory_excerpts);
+   if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
+   else if(chunk.error)setError("Falha na geração local.");
+   if(chunk.error)setMessage(user);
+   if(typeof chunk.content==="string"){
+    reply+=chunk.content;
+    setAnswer(reply);
+   }
+   if(chunk.done&&!chunk.error&&reply.trim()){
+    setHistory(previous=>[...previous,{user,assistant:reply}].slice(-3));
+    setAnswer("");
+   }
   };
-  try {await invoke("backend_chat",{model,message,onChunk:channel});}
-  catch {setError("Geração interrompida ou indisponível.");}
+  try {
+   await invoke("backend_chat",{
+    model,message:user,onChunk:channel,
+    history:history.map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
+    memoryQuery:useMemory?memoryQuery.trim():null,
+   });
+  } catch {setMessage(user);setError("Geração interrompida ou indisponível.");}
   finally {setGenerating(false);}
+ }
+ function clearChat(){
+  setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
  }
  const [status,setStatus]=useState("Não verificado");
  const [busy,setBusy]=useState(false);
@@ -150,6 +184,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><ResourcesPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><button disabled={generating} onClick={clearChat}>Nova conversa</button>{history.map((turn,index)=><article key={index}><p><strong>Você:</strong> {turn.user}</p><p><strong>NEXUS:</strong> {turn.assistant}</p></article>)}<p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}{excerpts.length>0&&<details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}<label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim())} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><ModelRouterPanel/><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/><ResearchPanel/><SkillsPanel/><ProjectsPanel/><CognitionPanel/><MetacognitionPanel/><ResourcesPanel/><LinuxDiagnosticsPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

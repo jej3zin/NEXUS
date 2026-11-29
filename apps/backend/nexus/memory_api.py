@@ -43,9 +43,18 @@ def markdown(request: Request, limit: int = Query(100, ge=1, le=100),
 
 @router.delete("/{memory_id}")
 def delete(memory_id: UUID, request: Request):
-    authorize(request, "memory.delete")
-    if not request.app.state.memory.delete(str(memory_id)):
-        raise HTTPException(404, "Memory not found")
+    import os
+    g=request.app.state.core.guardian
+    with g.lock:
+        authorize(request,"memory.delete")
+        legacy=request.app.state.memory.path.parent / "Vault" / (str(memory_id)+".md")
+        if os.path.lexists(legacy):
+            raise HTTPException(409,"Remove or relocate the legacy Markdown copy before deleting the memory")
+        try:
+            if not request.app.state.memory.delete(str(memory_id)):
+                raise HTTPException(404, "Memory not found")
+        except PermissionError:
+            raise HTTPException(403,"Protected memory or tracked export")
     return {"deleted": True}
 
 @router.get("/semantic")
@@ -65,9 +74,12 @@ async def semantic(request: Request, q: str = Query(min_length=1,max_length=500)
 
 @router.post("/vault/export")
 def vault_export(request: Request):
-    authorize(request, "memory.write")
+    g=request.app.state.core.guardian
     store = request.app.state.memory
     try:
-        return {"created": store.sync_markdown(store.path.parent / "Vault")}
+        with g.lock:
+            authorize(request,"memory.write")
+            authorize(request,"memory.read")
+            return {"created": store.sync_markdown(store.path.parent / "Vault")}
     except (OSError, ValueError):
         raise HTTPException(503, "Vault unavailable")

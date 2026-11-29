@@ -47,3 +47,21 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Primeiro recorte proposto
+
+Reutilizar o registro de previsões e a calibração por coorte do Cognition
+Engine. O primeiro fluxo usa observações locais explicitamente fornecidas
+pelo usuário para uma previsão binária de projeto ou capacidade. Cada
+observação registra fonte, instante de observação e valor. Cada previsão
+registra o instante de corte e o prazo em que o resultado pode ser observado.
+
+Na avaliação retrospectiva, aceitar apenas observações disponíveis até o
+instante de corte. Registrar o resultado separadamente depois do prazo.
+Relatar abstinência quando faltarem sinais ou amostras. Comparar Brier e
+calibração por coorte usando a mesma janela de avaliação. Incluir testes
+para observações futuras, fontes revogadas, dados insuficientes e resultados
+fora do horizonte.
+
+A primeira entrega é uma avaliação sob demanda sem coleta contínua.
+Uma previsão não altera o estado de um projeto, inicia ações ou envia alertas.

@@ -47,3 +47,16 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Diagnóstico implementado
+
+O endpoint autenticado `GET /api/v1/resources/linux-diagnostics` expõe a
+versão e arquitetura do kernel, o PID do próprio backend, a presença
+do banco e do Vault no diretório da Foundation e a detecção de Ollama,
+NVIDIA SMI e Bubblewrap em diretórios fixos do sistema. O painel Diagnóstico
+Linux consulta esse mesmo endpoint pelo cliente Tauri.
+
+A consulta exige `linux.diagnostics.read`, descarta resultados após revogação
+e inspeciona apenas metadados de nomes fixos, sem seguir links simbólicos.
+Detectar um binário indica sua presença no caminho consultado. As capacidades
+de isolamento e execução continuam pendentes.
