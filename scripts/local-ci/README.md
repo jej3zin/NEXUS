@@ -34,3 +34,21 @@ transaction. It does not yet coordinate with an exclusive lifecycle lock,
 start/stop desktop processes as a group, provide a health-gated publication
 barrier, or verify signed build provenance. Do not enable unattended
 installation until those requirements and native Linux validation are met.
+
+
+## Discovery modes
+
+Install update_settings.py alongside monitor.py in the trusted monitor directory
+before replacing monitor.py. Stop both discovery timers while replacing the
+files. The existing remote service still requires the explicit allow-network
+marker; the monitor checks it again before fetching. No mode grants network
+access or installation permission.
+
+The trusted local command `python3 ~/.local/lib/nexus-local-ci/update_settings.py`
+shows the requested mode. Pass disabled, manual, supervised or autonomous to
+persist that preference. Default is supervised. Manual discovery requires
+the monitor's explicit --manual flag; disabled blocks even manual discovery.
+Autonomous is only a stored preference until installation safety gates are
+implemented and validated. Changing modes or removing the network marker
+affects subsequent checks, not a Git fetch already running. The current
+remote timer must still be stopped to interrupt an in-flight fetch.
