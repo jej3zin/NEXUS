@@ -88,12 +88,18 @@ def main():
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--allow-network", action="store_true")
+    parser.add_argument("--manual", action="store_true")
     args = parser.parse_args()
     try:
+        from update_settings import config_dir, discovery_gate
+        denial = discovery_gate(config_dir(), manual=args.manual, network=args.allow_network)
+        if denial:
+            publish(args.state, {"state": denial})
+            return 0
         result = inspect(args.repo.resolve(strict=True), args.allow_network)
         args.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
         record_discovery(args.state.parent, result)
-    except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError) as exc:
+    except (ImportError, OSError, subprocess.SubprocessError, sqlite3.Error, ValueError) as exc:
         publish(args.state, {"state": "blocked", "error": type(exc).__name__})
         return 1
     publish(args.state, result)
