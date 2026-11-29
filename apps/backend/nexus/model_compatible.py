@@ -1,0 +1,145 @@
+"""Explicitly configured loopback llama.cpp and LocalAI adapters.
+
+OpenAI-compatible /v1/models does not guarantee a weight digest. A private
+operator manifest binds served IDs to reviewed artifact digests. This is an
+operator attestation, not independent proof of what the server has loaded.
+"""
+import asyncio
+import json
+import math
+import os
+import stat
+
+import httpx
+
+from nexus.model_router import identity, integer
+
+PROVIDERS = ("llamacpp", "localai")
+
+
+def read_manifest(root, provider):
+    if provider not in PROVIDERS:
+        raise ValueError("Unknown provider")
+    path = root / ("model-" + provider + "-identities.json")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        meta = os.fstat(handle.fileno())
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            raise PermissionError("Unsafe provider manifest")
+        raw = handle.read(65537)
+    if len(raw) > 65536:
+        raise ValueError("Manifest too large")
+    data = json.loads(raw)
+    if not isinstance(data, dict) or set(data) != {"port", "models"}:
+        raise ValueError("Invalid provider manifest")
+    port = integer(data["port"], 1024, 65535)
+    # Avoid accidentally treating Foundation or Ollama as an alternate provider.
+    if port in (8765, 11434):
+        raise ValueError("Reserved port")
+    models = data["models"]
+    if not isinstance(models, dict) or not 1 <= len(models) <= 100:
+        raise ValueError("Invalid model manifest")
+    normalized = {}
+    for name, digest in models.items():
+        identity(name, digest)
+        normalized[name] = digest.removeprefix("sha256:")
+    return port, normalized
+
+
+class CompatibleProvider:
+    def __init__(self, root, provider):
+        self.root = root
+        self.provider_id = provider
+        self.config = read_manifest(root, provider)
+
+    def _check_config(self):
+        if read_manifest(self.root, self.provider_id) != self.config:
+            raise ValueError("Provider manifest changed")
+
+    async def _request(self, method, endpoint, payload=None):
+        self._check_config()
+        async with httpx.AsyncClient(
+            base_url="http://127.0.0.1:" + str(self.config[0]),
+            trust_env=False, follow_redirects=False,
+            timeout=httpx.Timeout(60, connect=3),
+        ) as c:
+            async with c.stream(method, endpoint, **({"json": payload} if payload is not None else {})) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=4096):
+                    raw.extend(chunk)
+                    if len(raw) > 1048576:
+                        raise ValueError("Provider response too large")
+        self._check_config()
+        value = json.loads(raw)
+        if not isinstance(value, dict) or value.get("error"):
+            raise ValueError("Invalid provider response")
+        return value
+
+    async def installed(self):
+        async with asyncio.timeout(10):
+            result = await self._request("GET", "/v1/models")
+        rows = result.get("data")
+        if not isinstance(rows, list) or len(rows) > 100:
+            raise ValueError("Invalid provider catalog")
+        seen = set()
+        found = []
+        for row in rows:
+            if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+                raise ValueError("Invalid provider model")
+            name = row["id"]
+            if name in seen:
+                raise ValueError("Ambiguous provider model")
+            seen.add(name)
+            digest = self.config[1].get(name)
+            if digest is None:
+                continue
+            advertised = row.get("digest")
+            if advertised is not None:
+                identity(name, advertised)
+                if advertised.removeprefix("sha256:") != digest:
+                    continue
+            found.append({"name": name, "digest": digest, "size_bytes": 0,
+                          "quantization_reported": "unknown", "family_reported": "unknown",
+                          "identity_source": "operator_manifest"})
+        return found
+
+    async def generate(self, name, prompt, context, output):
+        if name not in self.config[1]:
+            raise ValueError("Unknown reviewed model")
+        value = await self._request("POST", "/v1/chat/completions", {
+            "model": name, "messages": [{"role": "user", "content": prompt}],
+            "stream": False, "max_tokens": output,
+        })
+        if value.get("model") != name:
+            raise ValueError("Provider returned a different model")
+        choices = value.get("choices")
+        if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+            raise ValueError("Invalid completion")
+        choice = choices[0]
+        if choice.get("finish_reason") not in ("stop", "length"):
+            raise ValueError("Incomplete completion")
+        message = choice.get("message")
+        if not isinstance(message, dict) or message.get("tool_calls"):
+            raise ValueError("Unexpected tool request")
+        text = message.get("content")
+        if not isinstance(text, str) or not text.strip() or len(text) > 65536:
+            raise ValueError("Invalid completion text")
+        # OpenAI-compatible servers own their context allocation; do not claim an effective context.
+        return {"text": text, "effective_context": None}
+
+    async def embed(self, name, text, context):
+        if name not in self.config[1]:
+            raise ValueError("Unknown reviewed model")
+        value = await self._request("POST", "/v1/embeddings", {"model": name, "input": text})
+        if value.get("model") != name:
+            raise ValueError("Provider returned a different embedding model")
+        rows = value.get("data")
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict) or rows[0].get("index") != 0:
+            raise ValueError("Invalid embedding response")
+        vector = rows[0].get("embedding")
+        if not isinstance(vector, list) or not 1 <= len(vector) <= 16384:
+            raise ValueError("Invalid embedding dimensions")
+        if any(type(x) not in (int, float) or abs(x) > 1e10 or not math.isfinite(x) for x in vector):
+            raise ValueError("Invalid embedding values")
+        return vector
