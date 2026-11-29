@@ -5,3 +5,6 @@ Functional review, not consciousness or privileged access to model reasoning. RA
 
 ## API e interface
 POST /api/v1/metacognition/sessions (contexto, prioridade, complexidade, risco, UUID cognitivo opcional); GET/DELETE /sessions/{UUID}; POST /sessions/{UUID}/revise (contexto, mesmo caso, expected_round estrito); POST /sessions/{UUID}/correction (nota, confirmed=true). Revisões rejeitam rodadas desatualizadas; risco pode subir até três rodadas, sem redução. Painel desktop usa IPC fixo, apresenta orçamento, omissões, conflitos e revisão, permite descarte e envio de correção. Limpar interface não confirma descarte backend; TTL e stop controlam sessão. Contexto é JSON manual, sem tokenização neural nem integração automática ao chat. Compilação e autenticação ponta a ponta ainda pendentes.
+
+## Verificação
+Em apps/backend: `uv run --locked pytest -v tests/test_metacognition.py tests/test_metacognition_api.py`. Casos de pressão de contexto em UTF-8, omissões, conflitos, validação, replay, limite de rodadas, escopo, TTL, revogação, capacidade, correção pendente e descarte. O teste integrado requer a Foundation completa. A revisão funciona sobre registros selecionados; não há monitoramento automático do chat/modelo ou alegação de consciência.
