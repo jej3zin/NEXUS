@@ -159,3 +159,99 @@ def test_catalog_limit(setup,monkeypatch):
 def test_evaluation_fixtures():
     assert evaluate("text.normalize")["passed"] == 6
     assert evaluate("memory.count")["passed"] == 6
+
+
+@pytest.mark.parametrize("kind",["text.lower","text.upper","text.words"])
+def test_extended_operation_fixtures(kind):
+    assert evaluate(kind)["passed"] == 6
+
+
+def test_composition_and_version_pin(setup):
+    skills,g,learning,memory = setup
+    source = approved_learning(learning)
+    dependency = approved(setup,"text.lower","lower")
+    skills.activate(g,"lower",dependency,True)
+    args = (g,learning,"combined","Normalize after lowercase","text.normalize",source["id"])
+    recipe = [{"slug":"lower","version":dependency}]
+    cases = [{"text":"  HELLO   WORLD ","expected":{"text":"hello world"}}]
+    created = skills.propose(*args,dependencies=recipe,fixtures=cases)
+    assert created["dependencies"] == recipe
+    evaluated = skills.validate(g,"combined",1)
+    assert evaluated["evaluation"]["passed"] == 7
+    skills.review(g,"combined",1,"approved","Checked",True)
+    skills.activate(g,"combined",1,True)
+    assert skills.run(g,"combined",1,"  TEST   DATA ")["output"] == {"text":"test data"}
+    assert {x["slug"] for x in dispatch("skill_list",{},memory,g,skills)} == {"lower","combined"}
+    newer = approved(setup,"text.upper","lower")
+    skills.activate(g,"lower",newer,True)
+    with pytest.raises(PermissionError):
+        skills.run(g,"combined",1,"hello")
+    assert "combined" not in {x["slug"] for x in skills.discover(g)}
+    assert not next(x for x in skills.list(g) if x["slug"]=="combined")["dependencies_ready"]
+    skills.activate(g,"lower",dependency,True)
+    assert skills.run(g,"combined",1,"  TEST   DATA ")["output"] == {"text":"test data"}
+
+
+def test_recipe_comparison_and_failed_evaluation(setup):
+    skills,g,learning,_ = setup
+    old = approved(setup,"text.normalize","sample")
+    source = approved_learning(learning)
+    fixtures = [{"text":"NEXUS","expected":{"text":"nexus"}}]
+    candidate = skills.propose(g,learning,"sample","Lower","text.lower",source["id"],fixtures=fixtures)
+    report = skills.compare(g,"sample",candidate["version"],old)
+    assert report["candidate"]["passed"] == 1 and report["baseline"]["passed"] == 0
+    failed = skills.propose(g,learning,"sample","Wrong","text.upper",source["id"],fixtures=fixtures)
+    result = skills.validate(g,"sample",failed["version"])
+    assert result["state"] == "draft" and result["evaluation"]["passed"] == 6
+    with pytest.raises(ValueError):
+        skills.review(g,"sample",failed["version"],"approved","No",True)
+
+
+def test_recipe_invalid_dependencies(setup):
+    skills,g,learning,_ = setup
+    source = approved_learning(learning)
+    approved(setup,"text.lower","lower")
+    args = (g,learning,"lower","Invalid","text.normalize",source["id"])
+    fixtures = [{"text":"NEXUS","expected":{"text":"nexus"}}]
+    with pytest.raises(ValueError):
+        skills.propose(*args,dependencies=[{"slug":"lower","version":1}],fixtures=fixtures)
+    with pytest.raises(ValueError):
+        skills.propose(g,learning,"other","No fixtures","text.normalize",source["id"],
+                       dependencies=[{"slug":"lower","version":1}])
+    with pytest.raises(ValueError):
+        skills.propose(g,learning,"other","Duplicate","text.normalize",source["id"],
+                       dependencies=[{"slug":"lower","version":1}]*2,fixtures=fixtures)
+
+
+def test_revocation_during_execution(setup,monkeypatch):
+    from nexus import skills as module
+    skills,g,_,_ = setup
+    approved(setup)
+    skills.activate(g,"sample",1,True)
+    original = module.operation
+    def revoked(*args):
+        result = original(*args)
+        g.set_stopped(True)
+        g.set_stopped(False)
+        return result
+    monkeypatch.setattr(module,"operation",revoked)
+    with pytest.raises(PermissionError):
+        skills.run(g,"sample",1,"test")
+    assert skills.audit(g)[0]["action"] == "activated"
+
+
+def test_deactivation_reactivation_during_execution(setup,monkeypatch):
+    from nexus import skills as module
+    skills,g,_,_ = setup
+    approved(setup)
+    skills.activate(g,"sample",1,True)
+    original = module.operation
+    def changed(*args):
+        result = original(*args)
+        skills.deactivate(g,"sample",1,True)
+        skills.activate(g,"sample",1,True)
+        return result
+    monkeypatch.setattr(module,"operation",changed)
+    with pytest.raises(PermissionError):
+        skills.run(g,"sample",1,"test")
+    assert skills.audit(g)[0]["action"] == "activated"

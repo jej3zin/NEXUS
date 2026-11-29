@@ -1,7 +1,7 @@
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 
-type Skill = {slug:string;version:number;description:string;operation:string;learning_id:string;source_digest:string;state:string;active:boolean;capabilities:string[];evaluation:{passed:number;total:number;suite:string}|null;review_note:string|null;dependencies:{slug:string;version:number}[];fixtures:{text:string;expected:unknown}[]};
+type Skill = {slug:string;version:number;description:string;operation:string;learning_id:string;source_digest:string;state:string;active:boolean;dependencies_ready:boolean;capabilities:string[];evaluation:{passed:number;total:number;suite:string}|null;review_note:string|null;dependencies:{slug:string;version:number}[];fixtures:{text:string;expected:unknown}[]};
 type Learning = {id:string;state:string;kind:string;content:string};
 type Event = {id:number;slug:string;version:number;action:string;timestamp:string};
 export function SkillsPanel(){
@@ -76,7 +76,7 @@ export function SkillsPanel(){
  <label>Entrada para execução <textarea disabled={busy} maxLength={200} value={input} onChange={e=>setInput(e.target.value)}/></label>
  <label>Versão de referência <input type="number" min="1" max="100" value={baseline} disabled={busy} onChange={e=>setBaseline(e.target.value)}/></label>
  <p role="status">{status}</p>
- {items.map(item=><article key={item.slug+":"+item.version}><h3>{item.slug} v{item.version} — {item.active?"Ativa":item.state}</h3><p>{item.description}</p><p>{item.operation} · Capacidades: {item.capabilities.join(", ")||"nenhuma adicional"}</p><small>Aprendizado: {item.learning_id} · SHA-256: {item.source_digest}</small>
+ {items.map(item=><article key={item.slug+":"+item.version}><h3>{item.slug} v{item.version} — {item.active?(item.dependencies_ready?"Ativa":"Ativa — dependência indisponível"):item.state}</h3><p>{item.description}</p><p>{item.operation} · Capacidades: {item.capabilities.join(", ")||"nenhuma adicional"}</p><small>Aprendizado: {item.learning_id} · SHA-256: {item.source_digest}</small>
  {item.evaluation&&<p>Avaliação simulada: {item.evaluation.passed}/{item.evaluation.total} ({item.evaluation.suite})</p>}{item.review_note&&<p>Revisão: {item.review_note}</p>}
  <p>Dependências: {item.dependencies.map(d=>d.slug+" v"+d.version).join(", ")||"nenhuma"}</p><p>Casos personalizados: {item.fixtures.length}</p>
  <button disabled={busy||!item.fixtures.length||Number(baseline)===item.version||!Number.isInteger(Number(baseline))||Number(baseline)<1||Number(baseline)>100} onClick={()=>run("compare",item)}>Comparar versões</button>
@@ -85,7 +85,7 @@ export function SkillsPanel(){
  <button disabled={busy||item.state!=="validated"||!note.trim()} onClick={()=>run("review",item,"rejected")}>Rejeitar</button>
  <button disabled={busy||item.state!=="approved"||item.active} onClick={()=>run("activate",item)}>Ativar / restaurar versão</button>
  <button disabled={busy||!item.active} onClick={()=>run("deactivate",item)}>Desativar</button>
- <button disabled={busy||!item.active||!input.trim()} onClick={()=>run("run",item)}>Executar</button></article>)}
+ <button disabled={busy||!item.active||!item.dependencies_ready||!input.trim()} onClick={()=>run("run",item)}>Executar</button></article>)}
  {output&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{output}</pre>}
  <h3>Histórico recente</h3>{events.map(e=><p key={e.id}>{e.timestamp} · {e.slug} v{e.version}: {e.action}</p>)}
  </section>;

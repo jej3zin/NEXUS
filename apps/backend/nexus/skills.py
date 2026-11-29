@@ -79,6 +79,8 @@ class SkillStore:
               fixtures TEXT NOT NULL, PRIMARY KEY(slug,version))""")
             db.execute("""CREATE TABLE IF NOT EXISTS skill_active (
               slug TEXT PRIMARY KEY, version INTEGER NOT NULL)""")
+            db.execute("CREATE TABLE IF NOT EXISTS skill_generation (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO skill_generation VALUES (1,0)")
             db.execute("""CREATE TABLE IF NOT EXISTS skill_events (
               id INTEGER PRIMARY KEY, slug TEXT NOT NULL, version INTEGER NOT NULL,
               action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
@@ -108,6 +110,7 @@ class SkillStore:
         value["fixtures"] = json.loads(recipe["fixtures"]) if recipe else []
         value["capabilities"] = list(CAPABILITIES[value["operation"]])
         value["active"] = db.execute("SELECT 1 FROM skill_active WHERE slug=? AND version=?", (slug, version)).fetchone() is not None
+        value["dependencies_ready"] = all(db.execute("SELECT 1 FROM skill_active WHERE slug=? AND version=?", (ref["slug"],ref["version"])).fetchone() is not None for ref in value["dependencies"])
         return value
 
     def list(self, guardian):
@@ -122,7 +125,7 @@ class SkillStore:
             return [dict(r) for r in db.execute("SELECT * FROM skill_events ORDER BY id DESC LIMIT 100")]
 
     def propose(self, guardian, learning, slug, description, kind, learning_id, dependencies=None, fixtures=None):
-        if not isinstance(slug, str) or not SLUG.fullmatch(slug) or kind not in CAPABILITIES:
+        if not isinstance(slug, str) or not SLUG.fullmatch(slug) or not isinstance(kind, str) or kind not in CAPABILITIES:
             raise ValueError("Invalid skill or operation")
         if not isinstance(description, str) or not description.strip() or len(description) > 500:
             raise ValueError("Invalid description")
@@ -167,11 +170,10 @@ class SkillStore:
                 for fixture in value["fixtures"]:
                     report["total"] += 1
                     report["passed"] += int(matches_fixture(kinds, value["operation"], fixture))
-            if report["passed"] != report["total"]:
-                raise ValueError("Evaluation failed")
-            db.execute("UPDATE skill_versions SET state='validated',evaluation=? WHERE slug=? AND version=?",
-                       (json.dumps(report), slug, version))
-            self.event(db, slug, version, "validated")
+            passed = report["passed"] == report["total"]
+            db.execute("UPDATE skill_versions SET state=?,evaluation=? WHERE slug=? AND version=?",
+                       ("validated" if passed else "draft", json.dumps(report), slug, version))
+            self.event(db, slug, version, "validated" if passed else "evaluation_failed")
             return self.row(db, slug, version)
 
     def review(self, guardian, slug, version, decision, note, confirmed):
@@ -205,6 +207,7 @@ class SkillStore:
             db.execute("BEGIN IMMEDIATE")
             self.dependencies(db, slug, value["dependencies"], active=True)
             db.execute("INSERT INTO skill_active VALUES (?,?) ON CONFLICT(slug) DO UPDATE SET version=excluded.version", (slug,version))
+            db.execute("UPDATE skill_generation SET revision=revision+1 WHERE id=1")
             self.event(db, slug, version, "activated")
             return self.row(db, slug, version)
 
@@ -216,6 +219,7 @@ class SkillStore:
             self.row(db, slug, version)
             if db.execute("DELETE FROM skill_active WHERE slug=? AND version=?", (slug,version)).rowcount != 1:
                 raise ValueError("Skill version not active")
+            db.execute("UPDATE skill_generation SET revision=revision+1 WHERE id=1")
             self.event(db, slug, version, "deactivated")
             return self.row(db, slug, version)
 
@@ -256,7 +260,7 @@ class SkillStore:
 
     @staticmethod
     def activation_revision(db):
-        return db.execute("SELECT coalesce(max(id),0) FROM skill_events WHERE action IN ('activated','deactivated')").fetchone()[0]
+        return db.execute("SELECT revision FROM skill_generation WHERE id=1").fetchone()[0]
 
     def dependencies(self, db, slug, references, *, active):
         # Only leaf text transforms from distinct skills: no recursion or dependency cycles.
