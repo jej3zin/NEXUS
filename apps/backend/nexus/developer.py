@@ -38,3 +38,34 @@ class DeveloperStore:
     def export(self):
         with closing(self.connect()) as db:
             return json.dumps({"version":1,"records":[dict(r) for r in db.execute("SELECT * FROM developer_records")],"events":[dict(r) for r in db.execute("SELECT * FROM developer_events")]},ensure_ascii=False)
+
+    def change(self, key, action, note, confirmed=False):
+        if not isinstance(note, str) or len(note)>16000:
+            raise ValueError("Invalid note")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT * FROM developer_records WHERE id=?", (key,)).fetchone()
+            if row is None:
+                raise ValueError("Unknown record")
+            state = row["state"]
+            if action == "comment" and note.strip():
+                target = state
+            elif action == "open" and state == "draft":
+                target = "open"
+            elif action == "request_changes" and row["kind"] == "review" and state == "open":
+                target = "changes_requested"
+            elif action == "reopen" and state == "changes_requested":
+                target = "open"
+            elif action == "approve" and row["kind"] == "review" and state == "open" and confirmed is True:
+                target = "approved"
+            elif action == "close" and row["kind"] == "issue" and state == "open" and confirmed is True:
+                target = "closed"
+            else:
+                raise ValueError("Invalid transition or missing confirmation")
+            db.execute("UPDATE developer_records SET state=? WHERE id=?", (target,key))
+            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)", (str(uuid4()),key,json.dumps({"action":action,"before":state,"after":target,"note":note},ensure_ascii=False),self.now()))
+            return {"id":key,"state":target}
+
+    def history(self, key):
+        with closing(self.connect()) as db:
+            return [dict(r) for r in db.execute("SELECT * FROM developer_events WHERE record_id=? ORDER BY created_at,id",(key,))]
