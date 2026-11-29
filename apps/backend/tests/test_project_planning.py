@@ -1,0 +1,50 @@
+import asyncio
+import json
+from unittest.mock import AsyncMock
+import httpx
+import pytest
+from nexus import project_planning as planning
+from nexus.guardian import Policy, RuntimeGuardian
+from test_projects import setup, task, skill_task, ACTIONS
+
+
+@pytest.mark.parametrize("value",[
+    {"tasks":[task("a",["a"])],"plan":{}},
+    {"tasks":[skill_task()],"plan":{}},
+    {"tasks":[task("a")],"plan":{"max_attempts":True}},
+    {"tasks":[task("a")],"plan":{"milestones":["absent"]}},
+    {"tasks":[task("a")],"plan":{"confirmed":True}},
+    {"tasks":[task("a")],"plan":{},"execute":True},
+])
+def test_reject_invalid_preview(value):
+    with pytest.raises(ValueError):
+        planning.parse_preview(value,set())
+
+
+@pytest.mark.parametrize("revoke",[False,True])
+def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
+    store,_,skills=setup
+    g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
+    candidate={"tasks":[skill_task()],"plan":{"alternatives":["Manual review"],"risks":["Unverified result"],"assumptions":["Local model available"],"milestones":["execute"],"max_attempts":2}}
+    calls=[]
+    def handler(request):
+        calls.append(request)
+        body=json.loads(request.content)
+        assert request.url.host=="127.0.0.1" and "tools" not in body
+        assert body["format"]=="json"
+        assert json.loads(body["messages"][-1]["content"])["catalog"][0]["slug"]=="normalize"
+        if revoke:
+            g.set_stopped(True)
+            g.set_stopped(False)
+        return httpx.Response(200,json={"message":{"content":json.dumps(candidate)}})
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"admit",lambda _:None)
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    if revoke:
+        with pytest.raises(PermissionError):
+            asyncio.run(planning.preview(g,skills,store.path,"Normalize","local"))
+    else:
+        result=asyncio.run(planning.preview(g,skills,store.path,"Normalize","local"))
+        assert result["tasks"]==candidate["tasks"]
+        assert result["plan"]["milestones"]==["execute"]
+    assert len(calls)==1 and store.list(g)==[]
