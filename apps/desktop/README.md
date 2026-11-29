@@ -1,3 +1,13 @@
-# NEXUS Desktop
+# NEXUS Foundation Desktop
 
-Run the backend on 127.0.0.1:8765 first. Install Linux Tauri prerequisites, then run `npm install` and `npm run tauri -- dev`. The dashboard only exposes a fixed health request. No shell or filesystem plugin is enabled.
+Start the [Foundation backend](../backend/README.md) on `127.0.0.1:8765`.
+With Node.js 22, npm, Rust/Cargo and the Linux Tauri build prerequisites
+installed, run from this directory:
+
+```sh
+npm ci
+npm run tauri -- dev
+```
+
+For local validation or the native smoke test, see the
+[repository README](../../README.md).

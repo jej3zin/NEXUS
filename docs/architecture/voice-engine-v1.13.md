@@ -47,3 +47,19 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Voz do avatar em eventos do aplicativo
+Permitir usar a voz configurada do avatar NEXUS como alternativa aos sons convencionais de notificação e conclusão de tarefas. A geração e reprodução devem ser locais por padrão, com autorização separada para qualquer provedor remoto. Respeitar volume, silêncio, cancelamento e preferências de acessibilidade. Quando a voz estiver desabilitada ou indisponível, usar som convencional apenas se autorizado, ou permanecer em silêncio. Não falar conteúdo sensível de notificações por padrão. Integração com #28 e #31. Requisito registrado; implementação e testes pendentes.
+
+## Voz personalizável por avatar
+Permitir ao usuário escolher uma voz feminina, masculina ou outra voz disponível, independentemente da aparência e do apelido do avatar. A seleção poderá ser associada a uma aparência salva no Armário (#31) e utilizada em diálogo e feedback sonoro, respeitando preferências de áudio, silêncio e privacidade. Modelos e vozes locais por padrão; verificar licença e consentimento para vozes de pessoas reais. Não definir voz padrão sem decisão posterior. Implementação e testes pendentes.
+
+## Vozes das predefinições oficiais
+Ana terá voz feminina como predefinição editável; Arthur terá voz masculina como predefinição editável. O avatar padrão NEXUS é um círculo espectral não humano; sua voz inicial ainda não foi definida. A escolha de voz não altera a identidade central.
+
+## Prévia implementada
+
+A prévia sintetiza até 500 caracteres após clicar em Ouvir. A interface
+só lista vozes que o WebView identifica como locais e permite interromper
+a reprodução. Em sistemas sem voz local, o chat textual segue disponível.
+Captura, STT e integração de áudio com o chat ainda estão pendentes.
