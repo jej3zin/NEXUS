@@ -70,6 +70,7 @@ async def lifespan(app: FastAPI):
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)
     app.state.model_catalog = ModelCatalog(app.state.db)
+    app.state.model_catalogs = {name: ModelCatalog(app.state.db, name) for name in ("llamacpp", "localai")}
     app.state.learning = LearningStore(app.state.db)
     app.state.skills = SkillStore(app.state.db)
     app.state.projects = ProjectStore(app.state.db)
