@@ -8,11 +8,20 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import resource
+import datetime
+import hashlib
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("validation_plan", HERE / "validation-plan.py")
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+
+
+def limits():
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (1024**3, 1024**3))
+    resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
 
 
 def validate(repo, base, head):
@@ -29,10 +38,15 @@ def validate(repo, base, head):
         archive = root / "candidate.tar"
         with archive.open("wb") as output:
             subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", head],
-                           stdout=output, check=True, timeout=120)
+                           stdout=output, check=True, timeout=120, preexec_fn=limits)
         import tarfile
         with tarfile.open(archive) as tar:
-            tar.extractall(source, filter="data")
+            members = tar.getmembers()
+            if len(members) > 50000 or sum(m.size for m in members) > 512 * 1024**2:
+                raise RuntimeError("Candidate archive exceeds limits")
+            if any(not (m.isfile() or m.isdir()) for m in members):
+                raise RuntimeError("Candidate archive contains unsupported links or special files")
+            tar.extractall(source, members=members, filter="data")
         for check in plan["checks"]:
             cwd = "/work/" + check["cwd"]
             cmd = [
@@ -47,7 +61,14 @@ def validate(repo, base, head):
                 "--chdir", cwd, "--", *check["argv"],
             ]
             try:
-                result = subprocess.run(cmd, timeout=900, stdin=subprocess.DEVNULL)
+                # Require a cgroup-managed transient service; never fall back to unbounded execution.
+                bounded = ["systemd-run", "--user", "--wait", "--pipe", "--collect",
+                           "--property=MemoryMax=4G", "--property=CPUQuota=200%",
+                           "--property=TasksMax=128", "--property=RuntimeMaxSec=900",
+                           "--property=KillMode=control-group", "--", *cmd]
+                result = subprocess.run(bounded, timeout=960, stdin=subprocess.DEVNULL,
+                                        preexec_fn=limits, stdout=subprocess.DEVNULL,
+                                        stderr=subprocess.DEVNULL)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 124
@@ -65,7 +86,18 @@ if __name__ == "__main__":
     parser.add_argument("--repo", type=Path, required=True)
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
+    parser.add_argument("--report-dir", required=True, type=Path)
     args = parser.parse_args()
     result = validate(args.repo.resolve(strict=True), args.base, args.head)
+    result["checked_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    result["executor_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+    args.report_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=args.report_dir, prefix="report-",
+                                     suffix=".json", delete=False) as report:
+        json.dump(result, report, indent=2)
+        report.write("\\n")
+        report.flush()
+        os.fsync(report.fileno())
     print(json.dumps(result, indent=2))
+    print("Report:", report.name)
     raise SystemExit(0 if result["state"] == "checks_completed" else 1)
