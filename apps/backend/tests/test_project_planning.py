@@ -32,6 +32,8 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
         body=json.loads(request.content)
         assert request.url.host=="127.0.0.1" and "tools" not in body
         assert body["format"]=="json"
+        assert request.extensions["timeout"]["read"] == 150
+        assert request.extensions["timeout"]["connect"] == 3
         assert json.loads(body["messages"][-1]["content"])["catalog"][0]["slug"]=="normalize"
         if revoke:
             g.set_stopped(True)
