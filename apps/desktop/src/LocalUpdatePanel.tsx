@@ -2,7 +2,7 @@ import React, {useEffect, useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 
 type Monitor = {
- state: "unavailable"|"invalid"|"blocked"|"up_to_date"|"review_required";
+ state: "unavailable"|"invalid"|"blocked"|"up_to_date"|"review_required"|"disabled"|"manual_required"|"network_denied";
  checked_at?: string;
  stale?: boolean;
  dirty?: boolean;
