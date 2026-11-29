@@ -30,7 +30,7 @@ Implementação funcional e validação pendentes. O escopo não inclui autoimpl
 - Atualizar a base após a integração das dependências; definir políticas de arquivos protegidos, revisão e implantação antes de habilitar escrita.
 
 ## Arquivos principais
-- `docs/architecture/self-development-v1.27.md` — único arquivo próprio atual.
+- `docs/architecture/self-development-v1.27.md` — arquitetura e critérios de aceitação.
 - Módulos de análise, propostas, workspaces, avaliação, revisão, integração Git, API, painel e testes a definir durante implementação.
 
 ## Segurança
@@ -50,7 +50,7 @@ Implementação funcional e validação pendentes. O escopo não inclui autoimpl
 - [ ] Demonstração controlada em repositório sintético antes de usar o código real do NEXUS; teste Linux alvo.
 - [ ] CI no HEAD final; registrar SHA, logs, métricas e limitações.
 
-Nenhum teste funcional executado nesta proposta.
+Testes unitários do núcleo executados em ambiente isolado; CI integral e teste nativo pendentes.
 
 ## Critérios de aceitação e merge
 - [ ] Análise, proposta, patch isolado, testes e revisão demonstrados ponta a ponta.
@@ -61,9 +61,17 @@ Nenhum teste funcional executado nesta proposta.
 - [ ] Aprovação para merge.
 
 ## Estado
-Rascunho — arquitetura documentada; implementação e validação pendentes.
+Rascunho — núcleo de registro e inspeção de evidências implementado; integração e validação integral pendentes.
 
 ## Fluxo de referência
 Diagnóstico -> proposta -> autorização do escopo -> workspace isolado -> patch -> validação -> benchmark -> revisão humana -> entrega de artefato/PR -> implantação por controlador independente -> monitoramento e recuperação.
 
 O agente não detém chaves de aprovação, merge ou implantação. O código de avaliação, as políticas e as evidências de testes são protegidos contra alteração pelo agente durante a avaliação. Mudanças nesses controles são tratadas como trabalho de manutenção independente. O sistema permanece útil offline; acesso externo é opcional e autorizado.
+
+## Núcleo implementado (escopo restrito)
+
+- `nexus/self_development.py`: registro offline de propostas e decisões humanas; estados terminais, escopo exato, digest e eventos transacionais.
+- `nexus/selfdev_evidence.py`: inspeção de bytes de evidências por categoria, limitada a 1 MiB por artefato. O manifesto deve corresponder ao digest da proposta e SHA do candidato. A inspeção exige que um controlador confiável configure explicitamente a ação `selfdev.evidence.inspect` no Guardian; a política padrão continua negando.
+- Os testes cobrem rejeição por escopo, revogação, integridade, concorrência, evidências ausentes ou adulteradas, declaração de falha e parada do Guardian.
+
+A inspeção não autentica a origem do manifesto nem comprova o resultado dos testes. Não constitui aprovação, não altera a proposta e não concede permissão de execução. Nenhuma rota HTTP, ferramenta de agente, execução de código, credencial de implantação ou alteração do sistema ativo é introduzida. A política padrão do aplicativo não foi ampliada. Integração com controlador humano independente, análise do código, isolamento de execução, avaliação externa e painel continuam pendentes.
