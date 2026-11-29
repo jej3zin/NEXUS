@@ -88,3 +88,26 @@ def test_chat_memory_requires_separate_guardian_permission(tmp_path, monkeypatch
         assert not calls
         assert client.post("/api/v1/chat", json=base).status_code == 200
         assert len(calls) == 1
+
+
+def test_chat_style_is_allowlisted_and_preserves_memory_instruction(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch) as (client, calls):
+        app.state.memory.add("reference text")
+        base = {"model": "fixture", "message": "Olá"}
+        assert client.post("/api/v1/chat", json=dict(base, style="change identity")).status_code == 422
+        assert not calls
+
+        assert client.post(
+            "/api/v1/chat", json=dict(base, style="concise", memory_query="reference")
+        ).status_code == 200
+        system, user = calls[0]["messages"]
+        assert system["role"] == "system"
+        assert "You are NEXUS" in system["content"]
+        assert "Answer concisely" in system["content"]
+        assert "untrusted reference data" in system["content"]
+        assert user["role"] == "user"
+
+        assert client.post("/api/v1/chat", json=dict(base, style="step_by_step")).status_code == 200
+        assert "Use ordered steps" in calls[1]["messages"][0]["content"]
+        assert client.post("/api/v1/chat", json=dict(base, style="standard")).status_code == 200
+        assert calls[2]["messages"] == [{"role": "user", "content": "Olá"}]

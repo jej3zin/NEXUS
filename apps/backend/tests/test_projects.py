@@ -263,3 +263,51 @@ def test_batch_revocation_between_tasks(setup,monkeypatch):
     result=store.get(g,p)
     assert result["tasks"][0]["state"]=="awaiting_review"
     assert result["tasks"][1]["attempts"]==0
+
+
+def test_disabled_agent_cannot_run_indirectly_or_admit_batch(setup):
+    from nexus.agents import AgentTasks
+
+    store, guardian, skills = setup
+    agents = AgentTasks(store.path)
+    ident = store.create(guardian, "Review", [
+        skill_task("first"),
+        task("second", kind="agent", arguments={"role": "reviewer", "goal": "Review risks"}),
+    ])["id"]
+    store.transition(guardian, ident, "approve", True, skills)
+    agents.controls.set("area", "review", False)
+    with pytest.raises(PermissionError):
+        store.run(guardian, skills, ident, "second", True, lambda _: None, agents)
+    with pytest.raises(PermissionError):
+        store.batch(guardian, skills, agents, ident, ["first", "second"], True, lambda _: None)
+    assert store.get(guardian, ident)["attempts_used"] == 0
+
+    agents.controls.set("area", "review", True)
+    store.run(guardian, skills, ident, "second", True, lambda _: None, agents)
+    assert store.get(guardian, ident)["attempts_used"] == 1
+
+
+def test_agent_reenabled_mid_batch_is_not_automatically_run(setup, monkeypatch):
+    from nexus.agents import AgentTasks
+
+    store, guardian, skills = setup
+    agents = AgentTasks(store.path)
+    ident = store.create(guardian, "Review", [
+        skill_task("first"),
+        task("second", kind="agent", arguments={"role": "reviewer", "goal": "Review risks"}),
+    ])["id"]
+    store.transition(guardian, ident, "approve", True, skills)
+    original_run = skills.run
+
+    def change_availability(*args, **kwargs):
+        result = original_run(*args, **kwargs)
+        agents.controls.set("agent", "reviewer", False)
+        agents.controls.set("agent", "reviewer", True)
+        return result
+
+    monkeypatch.setattr(skills, "run", change_availability)
+    with pytest.raises(PermissionError, match="availability changed"):
+        store.batch(guardian, skills, agents, ident, ["first", "second"], True, lambda _: None)
+    result = store.get(guardian, ident)
+    assert result["attempts_used"] == 1
+    assert result["tasks"][1]["state"] == "pending"

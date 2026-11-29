@@ -14,7 +14,7 @@ from selenium import webdriver
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
-from selenium.webdriver.support.ui import WebDriverWait
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 
 @contextmanager
@@ -106,6 +106,62 @@ def main():
             By.XPATH, "//section[h2='Diagnóstico Linux']//dt[.='Banco SQLite']/following-sibling::dd[1]",
         ), "Presente"))
         print("Native Tauri health, plugin listing and Linux diagnostics passed")
+
+        backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
+        wait.until(conditions.element_to_be_clickable(backtest_button)).click()
+        backtest_output = (By.XPATH, "//section[h2='Cognição e evidências']/pre")
+        wait.until(conditions.text_to_be_present_in_element(backtest_output, "abstain"))
+        print("Native Tauri predictive backtest passed")
+
+        ideation_goal = (By.XPATH, "//section[h2='Roteiro de ideias']//input")
+        wait.until(conditions.element_to_be_clickable(ideation_goal)).send_keys("Organizar notas")
+        ideation_button = (By.XPATH, "//button[normalize-space()='Preparar roteiro']")
+        wait.until(conditions.element_to_be_clickable(ideation_button)).click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[h2='Roteiro de ideias']//h4[.='Recombinar']",
+        )))
+        print("Native Tauri ideation worksheet passed")
+
+        style_input = (By.CSS_SELECTOR, "select[aria-label='Estilo de resposta']")
+        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("concise")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "concise")
+        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("standard")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "standard")
+        print("Native Tauri chat style persistence and reset passed")
+
+        proposal = "//section[h2='Revisão de proposta']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//label[starts-with(., 'Objetivo da proposta')]/input",
+        ))).send_keys("Revisar manual")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//label[starts-with(., 'Revisão (minutos')]/input",
+        ))).send_keys("10")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//button[.='Revisar proposta']",
+        ))).click()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, proposal + "//*[@role='status']",
+        ), "10 de 30 min"))
+        print("Native Tauri autonomy proposal review passed")
+
+        avatar = "//section[h2='Avatar do NEXUS']"
+        avatar_select = (By.XPATH, avatar + "//select")
+        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "ana")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
+        ))).click()
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
+        print("Native Tauri avatar persistence and reset passed")
+
+        agent_settings = "//section[h2='Configurações — Agentes e áreas']"
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
+        )))
+        print("Native Tauri agent availability loaded")
 
 
 if __name__ == "__main__":

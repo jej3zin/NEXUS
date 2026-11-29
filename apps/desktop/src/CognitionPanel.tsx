@@ -7,10 +7,21 @@ const examples={
  abstract:{concepts:["animal","bird","sparrow"],relations:[{child:"bird",parent:"animal"},{child:"sparrow",parent:"bird"}],properties:[{concept:"bird",property:"feathers",value:true}],subject:"sparrow",property_name:"feathers"},
  estimate:{prior:0.2,likelihood_true:0.8,likelihood_false:0.1,assumption:"Probabilidades fornecidas apenas para exemplo."}
 };
+const backtestExample = {
+ as_of: "2026-01-10T00:00:00Z",
+ cohort: "projetos",
+ revoked_sources: [],
+ cases: [{
+  case_id: "projeto-exemplo", cutoff: "2026-01-01T00:00:00Z", horizon: "2026-01-07T00:00:00Z", probability: 0.7,
+  observations: [{source: "registro local", observed_at: "2025-12-31T12:00:00Z", available_at: "2025-12-31T13:00:00Z", value: true}],
+  outcome: {value: true, observed_at: "2026-01-07T12:00:00Z"}
+ }]
+};
 type Mode=keyof typeof examples;
 export function CognitionPanel(){
  const [mode,setMode]=useState<Mode>("evidence");
  const [input,setInput]=useState(JSON.stringify(examples.evidence,null,2));
+ const [backtest,setBacktest]=useState(JSON.stringify(backtestExample,null,2));
  const [question,setQuestion]=useState("");
  const [model,setModel]=useState("");
  const [links,setLinks]=useState("[]");
@@ -39,7 +50,7 @@ export function CognitionPanel(){
   if(["propose","cases","forecasts","resolve","delete"].includes(action)&&!window.confirm("Confirmar "+action+"? A análise não comprova fatos nem aprova tarefas."))return;
   setBusy(true);setStatus("");setOutput("");
   try{
-   const payload=action==="propose"?{question,model,confirmed:true}:action==="cases"?{method:mode,payload:JSON.parse(input),links:JSON.parse(links),note,confirmed:true}:action==="forecasts"?{cohort,event,probability:Number(prob),assumption,confirmed:true}:action==="resolve"?{outcome:outcome==="true",note,confirmed:true}:action==="delete"?{confirmed:true}:{};
+   const payload=action==="backtest"?JSON.parse(backtest):action==="propose"?{question,model,confirmed:true}:action==="cases"?{method:mode,payload:JSON.parse(input),links:JSON.parse(links),note,confirmed:true}:action==="forecasts"?{cohort,event,probability:Number(prob),assumption,confirmed:true}:action==="resolve"?{outcome:outcome==="true",note,confirmed:true}:action==="delete"?{confirmed:true}:{};
    const result=await invoke<unknown>("backend_cognition",{action,item:action==="scores"?cohort:item,payload});
    setOutput(JSON.stringify(result,null,2));
    if(action==="propose"){
@@ -77,6 +88,10 @@ export function CognitionPanel(){
  <label>Resultado observado <select disabled={busy} value={outcome} onChange={e=>setOutcome(e.target.value)}><option value="true">Ocorreu</option><option value="false">Não ocorreu</option></select></label>
  <button disabled={busy||item.length!==36||!note.trim()} onClick={()=>extra("resolve")}>Registrar resultado uma única vez</button>
  <button disabled={busy||!cohort.trim()} onClick={()=>extra("scores")}>Avaliar Brier e calibração empírica</button>
+ <h3>Avaliação retrospectiva</h3>
+ <p>Envie previsões e observações com datas. O resultado exclui evidências indisponíveis no momento da previsão e indica quando a amostra é insuficiente.</p>
+ <label>Previsões e observações (JSON) <textarea maxLength={200000} disabled={busy} value={backtest} onChange={e=>setBacktest(e.target.value)}/></label>
+ <button disabled={busy||!backtest.trim()} onClick={()=>extra("backtest")}>Avaliar previsões anteriores</button>
  <p role="status">{status}</p>
  {output&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{output}</pre>}
  </section>;

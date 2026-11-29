@@ -1,1 +1,17 @@
 *{box-sizing:border-box}body{margin:0;background:#10141b;color:#e5eaf0;font:16px system-ui}main{max-width:760px;margin:auto;padding:48px 24px}small{color:#91b6e5;letter-spacing:.15em}section{border:1px solid #384352;border-radius:12px;padding:24px}button{background:#b8d5ff;color:#10141b;border:0;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.6}button:focus-visible{outline:3px solid white;outline-offset:4px}
+.nexus-avatar {
+  width: 5rem;
+  height: 5rem;
+  border: 2px solid #b99aff;
+  border-radius: 50%;
+  background: radial-gradient(circle at 38% 30%, #edddff, #9561ef 25%, #542696 54%, #261348 76%);
+  box-shadow: 0 0 16px #9561ef70;
+}
+
+.nexus-avatar--ana {
+  background: radial-gradient(ellipse at 48% 25%, #edddff, #9561ef 25%, #542696 54%, #261348 76%);
+}
+
+.nexus-avatar--arthur {
+  background: repeating-radial-gradient(circle at 50% 50%, #9561ef, #542696 12%, #261348 22%);
+}

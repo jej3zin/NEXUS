@@ -77,6 +77,7 @@ class AvailabilityInput(BaseModel):
 
 @router.get("/availability")
 def availability(request: Request):
+    authorize(request, "agents.read")
     store = request.app.state.agents
     return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] in {"running", "stopping"}]}
 
@@ -84,7 +85,10 @@ def availability(request: Request):
 def change_availability(body: AvailabilityInput, request: Request):
     store = request.app.state.agents
     try:
-        store.controls.set(body.kind, body.name, body.enabled)
+        with request.app.state.core.guardian.lock:
+            authorize(request, "agents.read")
+            authorize(request, "agents.write")
+            store.controls.set(body.kind, body.name, body.enabled)
+            return availability(request)
     except ValueError:
         raise HTTPException(422, "Invalid availability preference")
-    return availability(request)
