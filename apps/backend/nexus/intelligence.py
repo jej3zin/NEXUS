@@ -4,6 +4,7 @@ import sqlite3
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1")
@@ -21,10 +22,19 @@ class ChatTurn(BaseModel):
     assistant: str = Field(min_length=1, max_length=1000)
 
 
+class RouteSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(min_length=64, max_length=71)
+    context_tokens: int = Field(ge=1, le=1048576, strict=True)
+    task: Literal["chat", "planning", "coding", "reasoning"]
+    preference: Literal["balanced", "quality", "speed"]
+
+
 class ChatInput(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=16000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=3)
+    routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
 
 async def models():
@@ -66,6 +76,17 @@ async def chat(body: ChatInput, request: Request):
         raise HTTPException(503, "Local model provider unavailable")
     if body.model not in available:
         raise HTTPException(400, "Model not installed locally")
+    if body.routing is not None:
+        from nexus.model_router_api import preview, Preview
+        from nexus.model_router import identity
+        try:
+            choice = body.routing
+            result = await preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request)
+            selected = result["selected"]
+            if not selected or selected["identity"] != identity(body.model, choice.digest):
+                raise HTTPException(409, "Recommendation no longer available; review routing again")
+        except ValueError:
+            raise HTTPException(422, "Invalid routing selection")
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
@@ -104,7 +125,7 @@ async def chat(body: ChatInput, request: Request):
                     async with client() as c:
                         async with c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
-                            "stream": True, "options": {"num_predict": 1024, "num_ctx": 2048},
+                            "stream": True, "options": {"num_predict": 1024, "num_ctx": body.routing.context_tokens if body.routing else 2048},
                             "keep_alive": 0
                         }) as response:
                             response.raise_for_status()
@@ -143,7 +164,15 @@ async def chat(body: ChatInput, request: Request):
                                 if not isinstance(content, str):
                                     raise ValueError("Invalid content")
                                 done = item.get("done") is True
-                                yield json.dumps({"content": content, "done": done}) + "\n"
+                                chunk = {"content": content, "done": done}
+                                if body.routing is not None:
+                                    effective = item.get("context_length")
+                                    if type(effective) is int and effective > 0:
+                                        if effective != body.routing.context_tokens:
+                                            yield json.dumps({"error": "Context differs from request", "reason": "context_mismatch", "done": True}) + "\n"
+                                            return
+                                        chunk["effective_context"] = effective
+                                yield json.dumps(chunk) + "\n"
                                 if done:
                                     return
                             raise ValueError("Incomplete stream")
