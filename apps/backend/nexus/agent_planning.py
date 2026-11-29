@@ -4,7 +4,7 @@ import httpx
 from nexus.intelligence import client, models, generation
 from nexus.agent_tools import dispatch
 
-async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None):
+async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None):
     guardian.require("agents.run")
     guardian.require("models.read")
     guardian.require("chat.generate")
@@ -25,7 +25,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             pinned = None
             if model is None:
                 from nexus.model_router_execution import planning_selection
-                selected = await planning_selection(guardian, catalog, root, epoch, "agents.run")
+                selected = await planning_selection(guardian, catalog, root, epoch, "agents.run", provider=provider)
                 selected_model = selected["profile"]["name"]
                 pinned = selected["identity"]
             elif model not in await models():
@@ -50,20 +50,28 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                     "parameters": {"type": "object", "properties": {"slug": {"type": "string"},
                         "version": {"type": "integer"}, "text": {"type": "string", "maxLength": 200}},
                         "required": ["slug", "version", "text"], "additionalProperties": False}}})
-            async with client() as c:
+            # Keep the original Ollama path for manual and Ollama-routed plans.
+            from contextlib import AsyncExitStack
+            used_call_ids = set()
+            async with AsyncExitStack() as stack:
+                c = await stack.enter_async_context(client()) if provider is None else None
                 for step in range(4):
                     check()
                     if pinned is not None:
-                        await planning_selection(guardian, catalog, root, epoch, "agents.run", pinned)
+                        await planning_selection(guardian, catalog, root, epoch, "agents.run", pinned, provider=provider)
                         check()
                     guardian.require("chat.generate")
-                    response = await c.post("/api/chat", json={
-                        "model": selected_model, "stream": False, "keep_alive": 0,
-                        "options": {"num_predict": 512, "num_ctx": 4096},
-                        "messages": messages, "tools": tools if step < 3 else []
-                    })
-                    response.raise_for_status()
-                    message = response.json()["message"]
+                    if provider is None:
+                        response = await c.post("/api/chat", json={
+                            "model": selected_model, "stream": False, "keep_alive": 0,
+                            "options": {"num_predict": 512, "num_ctx": 4096},
+                            "messages": messages, "tools": tools if step < 3 else []
+                        })
+                        response.raise_for_status()
+                        message = response.json()["message"]
+                    else:
+                        message = await provider.complete_messages(selected_model, messages, 512, tools if step < 3 else [])
+                    check()
                     calls = message.get("tool_calls", [])
                     if not calls:
                         result = message["content"]
@@ -74,9 +82,21 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         raise ValueError("Tool budget exceeded")
                     call = calls[0]["function"]
                     check()
+                    if provider is not None:
+                        call_id = calls[0]["id"]
+                        if call_id in used_call_ids:
+                            raise ValueError("Repeated tool call identity")
+                        used_call_ids.add(call_id)
                     records = dispatch(call["name"], call["arguments"], memory, guardian, skills, advanced) if advanced is not None else dispatch(call["name"], call["arguments"], memory, guardian, skills)
-                    messages.append({"role": "assistant", "content": "", "tool_calls": calls})
-                    messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(records, ensure_ascii=False)[:4000]})
+                    if provider is None:
+                        messages.append({"role": "assistant", "content": "", "tool_calls": calls})
+                        messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(records, ensure_ascii=False)[:4000]})
+                    else:
+                        messages.append({"role": "assistant", "content": "", "tool_calls": [{
+                            "id": call_id, "type": "function", "function": {"name": call["name"],
+                            "arguments": json.dumps(call["arguments"], ensure_ascii=False)}}]})
+                        messages.append({"role": "tool", "tool_call_id": call_id,
+                                         "content": json.dumps(records, ensure_ascii=False)[:4000]})
                 else:
                     raise ValueError("No final plan")
             check()
