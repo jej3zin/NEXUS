@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export function VoicePreviewPanel({ reply }: { reply?: string }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
@@ -7,6 +7,7 @@ export function VoicePreviewPanel({ reply }: { reply?: string }) {
   const [status, setStatus] = useState("");
   const [rate, setRate] = useState(1);
   const speech = window.speechSynthesis;
+  const current = useRef<SpeechSynthesisUtterance | null>(null);
 
   useEffect(() => {
     if (!speech) return;
@@ -15,6 +16,7 @@ export function VoicePreviewPanel({ reply }: { reply?: string }) {
     speech.addEventListener("voiceschanged", refresh);
     return () => {
       speech.removeEventListener("voiceschanged", refresh);
+      current.current = null;
       speech.cancel();
     };
   }, [speech]);
@@ -22,16 +24,25 @@ export function VoicePreviewPanel({ reply }: { reply?: string }) {
   function speak() {
     const voice = speech?.getVoices().find(item => item.localService && item.voiceURI === voiceId);
     if (!voice || !text.trim()) return;
+    current.current = null;
     speech.cancel();
     const utterance = new SpeechSynthesisUtterance(text.trim());
     utterance.voice = voice;
     utterance.lang = voice.lang;
     utterance.rate = rate;
-    utterance.onend = () => setStatus("Reprodução concluída.");
+    utterance.onend = () => {
+      if (current.current !== utterance) return;
+      current.current = null;
+      setStatus("Reprodução concluída.");
+    };
     utterance.onerror = event => {
-      if (event.error !== "canceled" && event.error !== "interrupted") setStatus("Voz local indisponível.");
+      if (current.current !== utterance) return;
+      current.current = null;
+      setStatus(event.error === "canceled" || event.error === "interrupted"
+        ? "Reprodução interrompida." : "Voz local indisponível.");
     };
     setStatus("Reproduzindo…");
+    current.current = utterance;
     speech.speak(utterance);
   }
 
@@ -52,7 +63,7 @@ export function VoicePreviewPanel({ reply }: { reply?: string }) {
     </button>
     <label>Texto da prévia <textarea maxLength={500} value={text} onChange={event => setText(event.target.value)}/></label>
     <button disabled={!voices.some(voice => voice.voiceURI === voiceId) || !text.trim()} onClick={speak}>Ouvir prévia</button>
-    <button disabled={!speech} onClick={() => { speech?.cancel(); setStatus("Reprodução interrompida."); }}>Parar áudio</button>
+    <button disabled={!speech} onClick={() => { current.current = null; speech?.cancel(); setStatus("Reprodução interrompida."); }}>Parar áudio</button>
     {status && <p role="status">{status}</p>}
   </section>;
 }

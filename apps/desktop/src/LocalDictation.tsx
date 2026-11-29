@@ -36,13 +36,14 @@ type Session = {
   transcript: string;
 };
 
-export function LocalDictation({ disabled, onTranscript }: {
+export function LocalDictation({ disabled, recording, setRecording, onTranscript }: {
   disabled: boolean;
+  recording: boolean;
+  setRecording: (recording: boolean) => void;
   onTranscript: (text: string) => void;
 }) {
   const [language, setLanguage] = useState("pt-BR");
   const [status, setStatus] = useState("");
-  const [recording, setRecording] = useState(false);
   const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
   const active = useRef<Session | null>(null);
 
@@ -51,7 +52,7 @@ export function LocalDictation({ disabled, onTranscript }: {
     if (!session) return;
     active.current = null;
     window.clearTimeout(session.timer);
-    session.recognition.abort();
+    try { session.recognition.abort(); } catch { /* The engine may have already stopped. */ }
   }
 
   useEffect(() => discard, []);
@@ -124,7 +125,13 @@ export function LocalDictation({ disabled, onTranscript }: {
     <button disabled={disabled || recording} onClick={start}>Ativar microfone</button>
     <button disabled={!recording} onClick={() => {
       setStatus("Finalizando ditado…");
-      active.current?.recognition.stop();
+      try {
+        active.current?.recognition.stop();
+      } catch {
+        discard();
+        setRecording(false);
+        setStatus("Não foi possível concluir o ditado.");
+      }
     }}>Concluir ditado</button>
     <button disabled={!recording} onClick={() => {
       discard();

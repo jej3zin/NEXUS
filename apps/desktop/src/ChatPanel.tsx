@@ -1,5 +1,6 @@
-import {VoicePreviewPanel} from "./VoicePreviewPanel";
 import {LocalDictation} from "./LocalDictation";
+import {VoicePreviewPanel} from "./VoicePreviewPanel";
+import {ArrowUp, Sparkles} from "lucide-react";
 import React, {useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
@@ -39,6 +40,7 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [excerpts,setExcerpts]=useState<MemoryExcerpt[]>([]);
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
+ const [dictating,setDictating]=useState(false);
  const [loading,setLoading]=useState(false);
  const [contextStatus,setContextStatus]=useState("");
  function changeStyle(next: ChatStyle){
@@ -69,7 +71,7 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
   finally {setLoading(false);}
  }
  async function send(){
-  if(generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim()))return;
+  if(generating||dictating||!model||!message.trim()||(useMemory&&!memoryQuery.trim()))return;
   const user=message;
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   const selectedRoute=routing;
@@ -108,11 +110,16 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  function clearChat(){
   setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
  }
- return <section className={motion?"chat-motion":undefined}><h2>Chat local</h2><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating} onClick={clearChat}>Nova conversa</button>{history.map((turn,index)=><article key={turn.id} className="chat-turn">
+ return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local">
+ <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
+ <details className="chat-settings"><summary>Configurações do chat</summary>
+ <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
+ {(history.length > 0 || generating || answer) && <div className="chat-transcript" aria-label="Conversa">
+ {history.map((turn,index)=><article key={turn.id} className="chat-turn">
  {messageSides.map(side=>{
   const author=side==="user"?"Você":"NEXUS";
-  return <div key={side}>
-   <p><strong>{author}:</strong> {turn[side]}</p>
+  return <div key={side} className={`chat-message ${side}`}>
+   <span>{author}</span><p>{turn[side]}</p>
    <label> Sua reação
     <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
@@ -125,5 +132,24 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
    {turn.reactions?.[side]&&<span key={turn.reactions[side]} className="chat-reaction" aria-hidden="true"> {turn.reactions[side]}</span>}
   </div>;
  })}
- </article>)}<p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}{excerpts.length>0&&<details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}<LocalDictation disabled={generating} onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim())} onClick={send}>{generating?"Gerando…":"Enviar"}</button>{generating&&<p className="chat-generating" role="status">NEXUS está respondendo…</p>}<p role="status">{contextStatus}</p><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre><VoicePreviewPanel reply={history.at(-1)?.assistant}/></section>;
+ </article>)}
+ {(generating || answer) && <div className="chat-message assistant" role="status"><span>NEXUS</span><p>{answer || "NEXUS está respondendo…"}</p></div>}
+ </div>}
+ {excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
+ {contextStatus && <p role="status">{contextStatus}</p>}
+ {error && <p className="chat-error" role="alert">{error}</p>}
+ <LocalDictation disabled={generating} recording={dictating} setRecording={setDictating}
+   onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
+ <details className="chat-settings"><summary>Prévia de voz</summary>
+   <VoicePreviewPanel reply={history.at(-1)?.assistant}/>
+ </details>
+ <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
+   <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
+     value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}/>
+   <button type="submit" className="send-button" aria-label="Enviar mensagem"
+     disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
+     <ArrowUp size={17} aria-hidden="true"/>
+   </button>
+ </form>
+ </section>;
 }
