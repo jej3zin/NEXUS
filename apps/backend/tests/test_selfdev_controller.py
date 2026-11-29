@@ -160,3 +160,40 @@ def test_retention_report_through_controller(case, tmp_path):
     guardian.set_stopped(True)
     with pytest.raises(PermissionError):
         service.backup_retention_report()
+
+
+def test_prepare_recovery_copy(case, tmp_path):
+    service, _, ledger, proposal, _ = case
+    (tmp_path / "backups").mkdir(mode=0o700)
+    (tmp_path / "recovery").mkdir(mode=0o700)
+    archive_id = service.archive_snapshot()["archive_id"]
+    result = service.prepare_recovery_copy(archive_id)
+    assert result["history_consistent"] and result["recovery_copy_prepared"]
+    assert result["live_database_changed"] is False
+    assert (tmp_path / "recovery" / (archive_id + ".sqlite")).read_bytes() == (
+        tmp_path / "backups" / (archive_id + ".sqlite")).read_bytes()
+    assert ledger.get(proposal["id"]) == proposal
+    with pytest.raises(FileExistsError):
+        service.prepare_recovery_copy(archive_id)
+
+
+def test_recovery_rejects_tampered_archive(case, tmp_path):
+    service, _, _, _, _ = case
+    (tmp_path / "backups").mkdir(mode=0o700)
+    (tmp_path / "recovery").mkdir(mode=0o700)
+    archive_id = service.archive_snapshot()["archive_id"]
+    (tmp_path / "backups" / (archive_id + ".sqlite")).write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="digest"):
+        service.prepare_recovery_copy(archive_id)
+    assert not list((tmp_path / "recovery").iterdir())
+
+
+def test_recovery_stopped(case, tmp_path):
+    service, guardian, _, _, _ = case
+    (tmp_path / "backups").mkdir(mode=0o700)
+    (tmp_path / "recovery").mkdir(mode=0o700)
+    archive_id = service.archive_snapshot()["archive_id"]
+    guardian.set_stopped(True)
+    with pytest.raises(PermissionError):
+        service.prepare_recovery_copy(archive_id)
+    assert not list((tmp_path / "recovery").iterdir())
