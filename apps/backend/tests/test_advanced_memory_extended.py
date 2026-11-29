@@ -153,3 +153,50 @@ def test_local_vector_rebuild_and_invalidation(setup,monkeypatch,mode):
     assert count(store,"memory_vectors")==1
     store.classify(g,b["id"],"archived",False,None,0,True)
     assert count(store,"memory_vectors")==0
+
+
+def test_usage_defers_retention_without_deleting(setup):
+    memory,store,g=setup
+    row=store.get(g,memory.add("Useful memory")["id"])
+    store.classify(g,row["id"],"operational",False,"2000-01-01",0,True)
+    assert len(store.review_candidates(g))==1
+    with pytest.raises(PermissionError):
+        store.mark_used(g,row["id"],False)
+    assert store.mark_used(g,row["id"],True)["uses"]==1
+    assert store.review_candidates(g)==[]
+    assert store.mark_used(g,row["id"],True)["uses"]==2
+    with sqlite3.connect(store.path) as db:
+        db.execute("UPDATE memory_usage SET last_used='2000-01-01T00:00:00+00:00'")
+    assert len(store.review_candidates(g))==1
+    assert memory.delete(row["id"])
+    assert count(store,"memory_usage")==0
+
+
+def test_agent_context_is_bounded_and_filters_archive(setup):
+    from nexus.agent_tools import dispatch
+    memory,store,_=setup
+    g=RuntimeGuardian(store.path,Policy(allowed=frozenset({"agents.run","memory.read","memory.write"})))
+    a=memory.add("Alpha "+"x"*800)
+    b=memory.add("Related context")
+    c=memory.add("Archived context")
+    store.link(g,a["id"],b["id"],"relates","Reviewed",True)
+    store.link(g,a["id"],c["id"],"relates","Reviewed",True)
+    store.classify(g,c["id"],"archived",False,None,0,True)
+    result=dispatch("memory_search",{"query":"Alpha"},memory,g,advanced=store)
+    assert [row["id"] for row in result]==[a["id"],b["id"]]
+    assert len(result[0]["content"])==500 and result[0]["truncated"]
+    assert result[1]["related"] and not result[1]["verified"]
+
+
+def test_additive_upgrade_preserves_existing_rows(tmp_path):
+    path=tmp_path/"old.db"
+    memory=MemoryStore(path)
+    memory.initialize()
+    original=memory.add("Legacy content")
+    g=RuntimeGuardian(path,Policy(allowed=frozenset({"memory.read","memory.write"})))
+    store=AdvancedMemory(path)
+    assert store.get(g,original["id"])["content"]=="Legacy content"
+    assert memory.export()==[original]
+    store.classify(g,original["id"],"semantic",False,None,0,True)
+    assert AdvancedMemory(path).get(g,original["id"])["revision"]==1
+    assert memory.export()==[original]
