@@ -204,3 +204,24 @@ def test_research_scope_rejects_partial_paths():
     for scope in ("OtherExample/Project", "Example/Project-other", "Example/Project/sub"):
         assert not planning.research_scope_matches(scope + " " + "a"*40 + " README.md", args)
     assert not planning.research_scope_matches("Example/Project " + "a"*40 + " docs/README.md", args)
+
+
+@pytest.mark.parametrize("mode", ["model", "incomplete", "oversized"])
+def test_agent_rejects_invalid_provider_envelope(tmp_path, monkeypatch, mode):
+    path = tmp_path / "tasks.db"
+    path.touch()
+    store = AgentTasks(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run", "models.read", "chat.generate"})))
+    item = store.submit("planner", "Review notes")
+    def handler(request):
+        value = {"model":"different" if mode == "model" else "local",
+                 "done": mode != "incomplete",
+                 "message":{"content":"x"*1048577 if mode == "oversized" else "plan"}}
+        return httpx.Response(200, json=value)
+    monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)))
+    with pytest.raises(ValueError):
+        asyncio.run(planning.execute(store, object(), guardian, item["id"], "local"))
+    assert store.get(item["id"])["state"] == "failed"
+    assert store.get(item["id"])["result"] is None
