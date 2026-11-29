@@ -38,3 +38,19 @@ def test_restore_does_not_restore_approval(tmp_path):
         restored.approved_review(key)
     with pytest.raises(ValueError):
         restored.restore(original.export())
+
+
+def test_sandbox_rejects_unapproved_or_outside_workspace(tmp_path):
+    from nexus.developer_sandbox import run_task
+    from nexus.guardian import Policy
+    root = tmp_path / "workspaces"
+    root.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    guardian = Policy(allowed=frozenset({"developer.execute"}))
+    with pytest.raises(PermissionError):
+        run_task(outside, root, "git-status", guardian, False)
+    with pytest.raises(ValueError):
+        run_task(outside, root, "git-status", guardian, True)
+    with pytest.raises(ValueError):
+        run_task(outside, root, "unknown", guardian, True)
