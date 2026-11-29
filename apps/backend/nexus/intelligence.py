@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 router = APIRouter(prefix="/api/v1")
 OLLAMA = "http://127.0.0.1:11434"
 generation = asyncio.Semaphore(1)
+STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
 
 def client():
     return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
@@ -40,7 +41,10 @@ async def list_models(request: Request):
 
 @router.post("/chat")
 async def chat(body: ChatInput, request: Request):
-    authorize(request, "chat.generate")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "chat.generate")
+        epoch = guardian.epoch
     from nexus.resources import admit
     try:
         admit(request.app.state.db.parent)
@@ -54,9 +58,6 @@ async def chat(body: ChatInput, request: Request):
         raise HTTPException(400, "Model not installed locally")
     if generation.locked():
         raise HTTPException(429, "Generation already running")
-
-    guardian = request.app.state.core.guardian
-    epoch = getattr(guardian, 'epoch', 0)
 
     async def stream():
         async with generation:
@@ -72,7 +73,7 @@ async def chat(body: ChatInput, request: Request):
                             lines = response.aiter_lines()
                             while True:
                                 if guardian.status()["stopped"] or guardian.epoch != epoch:
-                                    yield json.dumps({"error": "Generation stopped", "done": True}) + "\n"
+                                    yield STOPPED_CHUNK
                                     return
                                 if await request.is_disconnected():
                                     return
@@ -81,7 +82,9 @@ async def chat(body: ChatInput, request: Request):
                                     while not pending.done():
                                         await asyncio.wait({pending}, timeout=0.1)
                                         if guardian.status()["stopped"] or guardian.epoch != epoch:
-                                            yield json.dumps({"error": "Generation stopped", "done": True}) + "\\n"
+                                            pending.cancel()
+                                            await asyncio.gather(pending, return_exceptions=True)
+                                            yield STOPPED_CHUNK
                                             return
                                     try:
                                         line = pending.result()
