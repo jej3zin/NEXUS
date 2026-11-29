@@ -43,6 +43,32 @@ class AdvancedMemory:
                 left_id TEXT NOT NULL, right_id TEXT NOT NULL, relation TEXT NOT NULL,
                 provenance TEXT NOT NULL, created_at TEXT NOT NULL,
                 PRIMARY KEY(left_id,right_id,relation))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS memory_history (
+                memory_id TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL,
+                digest TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL,
+                PRIMARY KEY(memory_id,revision))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS memory_vectors (
+                memory_id TEXT PRIMARY KEY, digest TEXT NOT NULL, model TEXT NOT NULL,
+                vector TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS memory_entities (
+                memory_id TEXT NOT NULL, name TEXT NOT NULL, provenance TEXT NOT NULL,
+                PRIMARY KEY(memory_id,name))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS memory_exports (
+                memory_id TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(memory_id,digest))""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_protected_delete BEFORE DELETE ON memories
+                WHEN OLD.source LIKE 'learning:%' OR EXISTS(SELECT 1 FROM memory_metadata WHERE memory_id=OLD.id AND pinned=1)
+                OR EXISTS(SELECT 1 FROM memory_exports WHERE memory_id=OLD.id)
+                BEGIN SELECT RAISE(ABORT,'protected memory'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_protected_update BEFORE UPDATE OF content ON memories
+                WHEN OLD.source LIKE 'learning:%' OR EXISTS(SELECT 1 FROM memory_metadata WHERE memory_id=OLD.id AND pinned=1)
+                BEGIN SELECT RAISE(ABORT,'protected memory'); END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_invalidate AFTER UPDATE OF content ON memories
+                BEGIN DELETE FROM memory_vectors WHERE memory_id=OLD.id; END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_extended_cleanup AFTER DELETE ON memories BEGIN
+                DELETE FROM memory_history WHERE memory_id=OLD.id;
+                DELETE FROM memory_vectors WHERE memory_id=OLD.id;
+                DELETE FROM memory_entities WHERE memory_id=OLD.id;
+                END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS advanced_memory_cleanup
                 AFTER DELETE ON memories BEGIN
                 DELETE FROM memory_metadata WHERE memory_id=OLD.id;
@@ -89,7 +115,7 @@ class AdvancedMemory:
             row=self.row(db,memory_id)
             if row["revision"]!=expected_revision:
                 raise ValueError("Stale revision")
-            if layer=="archived" and (row["pinned"] or pinned or row["source"].startswith("learning:")):
+            if layer=="archived" and (row["pinned"] or pinned or row["source"].lower().startswith("learning:")):
                 raise PermissionError("Protected memory")
             if row["revision"]==0 and db.execute("SELECT count(*) FROM memory_metadata").fetchone()[0]>=MAX_MANAGED:
                 raise ValueError("Metadata capacity")
@@ -125,7 +151,8 @@ class AdvancedMemory:
             row=self.row(db,memory_id)
             edges=[dict(x) for x in db.execute("""SELECT * FROM memory_links
                 WHERE left_id=? OR right_id=? ORDER BY left_id,right_id,relation LIMIT 100""",(row["id"],row["id"]))]
-            return {"memory_id":row["id"],"edges":edges,"verified":False,"limit":100}
+            entities=[dict(x) for x in db.execute("SELECT name,provenance FROM memory_entities WHERE memory_id=? ORDER BY name LIMIT 20",(row["id"],))]
+            return {"memory_id":row["id"],"edges":edges,"entities":entities,"verified":False,"limit":100}
 
     def search(self,g,query,limit=20,include_archived=False):
         text(query,500)
@@ -145,6 +172,10 @@ class AdvancedMemory:
             seeds=sorted((i for i in candidates if candidates[i]),key=lambda i:(-candidates[i],i))[:20]
             related=set()
             for seed in seeds:
+                for match in db.execute("""SELECT DISTINCT b.memory_id FROM memory_entities a JOIN memory_entities b ON a.name=b.name
+                        WHERE a.memory_id=? AND b.memory_id!=? ORDER BY b.memory_id LIMIT 50""",(seed,seed)):
+                    if match["memory_id"] in candidates:
+                        related.add(match["memory_id"])
                 for edge in db.execute("SELECT left_id,right_id FROM memory_links WHERE left_id=? OR right_id=? ORDER BY left_id,right_id,relation LIMIT 50",(seed,seed)):
                     other=edge["right_id"] if edge["left_id"]==seed else edge["left_id"]
                     if other in candidates:
@@ -169,3 +200,96 @@ class AdvancedMemory:
             for row in db.execute("SELECT id,content FROM memories ORDER BY created_at DESC,id LIMIT 500"):
                 groups.setdefault(digest(row["content"]),[]).append(row["id"])
             return [{"digest":sha,"ids":ids} for sha,ids in groups.items() if len(ids)>1]
+
+
+    def change_content(self,g,memory_id,content,expected_digest,expected_revision,note,confirmed):
+        if confirmed is not True:
+            raise PermissionError("Explicit content revision required")
+        text(content,16000)
+        text(note,500)
+        if type(expected_revision) is not int or expected_revision<0:
+            raise ValueError("Invalid revision")
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.read")
+            g.require("memory.write")
+            db.execute("BEGIN IMMEDIATE")
+            row=self.row(db,memory_id)
+            if row["pinned"] or row["source"].lower().startswith("learning:"):
+                raise PermissionError("Protected memory")
+            if row["digest"]!=expected_digest or row["revision"]!=expected_revision:
+                raise ValueError("Stale content or revision")
+            if row["content"]==content:
+                raise ValueError("No content change")
+            if db.execute("SELECT count(*) FROM memory_history WHERE memory_id=?",(row["id"],)).fetchone()[0]>=20:
+                raise ValueError("History capacity; create a new memory instead")
+            if row["revision"]==0 and db.execute("SELECT count(*) FROM memory_metadata").fetchone()[0]>=MAX_MANAGED:
+                raise ValueError("Metadata capacity")
+            db.execute("INSERT INTO memory_history VALUES (?,?,?,?,?,?)",
+                       (row["id"],row["revision"],row["content"],row["digest"],note,now()))
+            db.execute("UPDATE memories SET content=? WHERE id=?",(content,row["id"]))
+            db.execute("""INSERT INTO memory_metadata VALUES (?,?,?,?,?,?)
+                ON CONFLICT(memory_id) DO UPDATE SET revision=excluded.revision,updated_at=excluded.updated_at""",
+                (row["id"],row["layer"],row["revision"]+1,int(row["pinned"]),row["review_after"],now()))
+            return self.row(db,row["id"])
+
+    def history(self,g,memory_id):
+        with g.lock,closing(self.connect()) as db:
+            g.require("memory.read")
+            row=self.row(db,memory_id)
+            return [dict(x) for x in db.execute("SELECT * FROM memory_history WHERE memory_id=? ORDER BY revision DESC",(row["id"],))]
+
+    def consolidate(self,g,keep,duplicate,expected_digest,expected_revision,note,confirmed):
+        if confirmed is not True:
+            raise PermissionError("Explicit consolidation required")
+        text(note,500)
+        keep,duplicate=ident(keep),ident(duplicate)
+        if keep==duplicate or type(expected_revision) is not int:
+            raise ValueError("Invalid consolidation")
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.read")
+            g.require("memory.write")
+            db.execute("BEGIN IMMEDIATE")
+            a,b=self.row(db,keep),self.row(db,duplicate)
+            if a["layer"]=="archived" or b["layer"]=="archived" or a["digest"]!=expected_digest or b["digest"]!=expected_digest or b["revision"]!=expected_revision:
+                raise ValueError("Duplicate changed or archived")
+            if b["pinned"] or b["source"].lower().startswith("learning:"):
+                raise PermissionError("Protected duplicate")
+            if b["revision"]==0 and db.execute("SELECT count(*) FROM memory_metadata").fetchone()[0]>=MAX_MANAGED:
+                raise ValueError("Metadata capacity")
+            if db.execute("SELECT count(*) FROM memory_links").fetchone()[0]>=MAX_LINKS:
+                raise ValueError("Graph capacity")
+            db.execute("INSERT OR IGNORE INTO memory_links VALUES (?,?,?,?,?)",(duplicate,keep,"duplicates",note,now()))
+            db.execute("""INSERT INTO memory_metadata VALUES (?,'archived',?,0,NULL,?)
+                ON CONFLICT(memory_id) DO UPDATE SET layer='archived',revision=excluded.revision,updated_at=excluded.updated_at""",
+                (duplicate,b["revision"]+1,now()))
+            return {"retained":keep,"archived":duplicate,"deleted":False}
+
+    def unlink(self,g,left,right,relation,confirmed):
+        if confirmed is not True:
+            raise PermissionError("Explicit unlink required")
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.write")
+            if not db.execute("DELETE FROM memory_links WHERE left_id=? AND right_id=? AND relation=?",
+                              (ident(left),ident(right),relation)).rowcount:
+                raise KeyError("Unknown link")
+            return {"removed":True}
+
+    def entity(self,g,memory_id,name,provenance,confirmed,remove=False):
+        if confirmed is not True:
+            raise PermissionError("Explicit entity action required")
+        name=text(name,100).strip().casefold()
+        text(provenance,500)
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.read")
+            g.require("memory.write")
+            db.execute("BEGIN IMMEDIATE")
+            row=self.row(db,memory_id)
+            if remove:
+                if not db.execute("DELETE FROM memory_entities WHERE memory_id=? AND name=?",(row["id"],name)).rowcount:
+                    raise KeyError("Unknown entity")
+            else:
+                if db.execute("SELECT count(*) FROM memory_entities").fetchone()[0]>=4000 or db.execute("SELECT count(*) FROM memory_entities WHERE memory_id=?",(row["id"],)).fetchone()[0]>=20:
+                    raise ValueError("Entity capacity")
+                db.execute("INSERT INTO memory_entities VALUES (?,?,?) ON CONFLICT(memory_id,name) DO UPDATE SET provenance=excluded.provenance",
+                           (row["id"],name,provenance))
+            return {"memory_id":row["id"],"name":name,"removed":remove,"verified":False}
