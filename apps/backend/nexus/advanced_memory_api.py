@@ -1,0 +1,227 @@
+"""Advanced memory endpoints preserve the original MemoryStore contract."""
+from typing import Literal
+import httpx
+from nexus import memory_vault, memory_vectors
+from uuid import UUID
+from fastapi import APIRouter, HTTPException, Request, Query
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+
+router=APIRouter(prefix="/api/v1/advanced-memory")
+
+
+class Body(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+
+
+class Classification(Body):
+    layer: Literal["episodic","semantic","personal","operational","procedural","archived"]
+    pinned: StrictBool
+    review_after: str | None=None
+    expected_revision: int=Field(ge=0,strict=True)
+    confirmed: StrictBool
+
+
+class Link(Body):
+    left: UUID
+    right: UUID
+    relation: Literal["supports","contradicts","relates","duplicates"]
+    provenance: str=Field(min_length=1,max_length=500)
+    confirmed: StrictBool
+
+
+def call(request,method,*args):
+    try:
+        return getattr(request.app.state.advanced_memory,method)(request.app.state.core.guardian,*args)
+    except PermissionError:
+        raise HTTPException(403,"Memory action denied")
+    except KeyError:
+        raise HTTPException(404,"Memory not found")
+    except (ValueError,TypeError):
+        raise HTTPException(422,"Invalid memory input or stale revision")
+
+
+@router.get("/search")
+def search(request: Request,q: str=Query(min_length=1,max_length=500),limit: int=Query(20,ge=1,le=50),include_archived: bool=False):
+    return call(request,"search",q,limit,include_archived)
+
+
+@router.get("/review")
+def review(request: Request):
+    return call(request,"review_candidates")
+
+
+@router.get("/duplicates")
+def duplicates(request: Request):
+    return call(request,"duplicates")
+
+
+@router.get("/records/{memory_id}")
+def get(memory_id: UUID,request: Request):
+    return call(request,"get",str(memory_id))
+
+
+@router.post("/records/{memory_id}/classify")
+def classify(memory_id: UUID,body: Classification,request: Request):
+    return call(request,"classify",str(memory_id),body.layer,body.pinned,body.review_after,body.expected_revision,body.confirmed)
+
+
+@router.post("/links",status_code=201)
+def link(body: Link,request: Request):
+    return call(request,"link",str(body.left),str(body.right),body.relation,body.provenance,body.confirmed)
+
+
+@router.get("/graph/{memory_id}")
+def graph(memory_id: UUID,request: Request):
+    return call(request,"graph",str(memory_id))
+
+
+class Confirm(Body):
+    confirmed: StrictBool
+
+
+class Expected(Confirm):
+    expected_digest: str=Field(pattern=r"^[0-9a-f]{64}$")
+    expected_revision: int=Field(ge=0,strict=True)
+
+
+class Revision(Expected):
+    content: str=Field(min_length=1,max_length=16000)
+    note: str=Field(min_length=1,max_length=500)
+
+
+class Consolidate(Expected):
+    keep: UUID
+    duplicate: UUID
+    note: str=Field(min_length=1,max_length=500)
+
+
+class Unlink(Confirm):
+    left: UUID
+    right: UUID
+    relation: Literal["supports","contradicts","relates","duplicates"]
+
+
+class Entity(Confirm):
+    name: str=Field(min_length=1,max_length=100)
+    provenance: str=Field(min_length=1,max_length=500)
+    remove: StrictBool=False
+
+
+class Model(Confirm):
+    model: str=Field(min_length=1,max_length=200)
+
+
+class Hybrid(Model):
+    query: str=Field(min_length=1,max_length=500)
+    limit: int=Field(default=20,ge=1,le=50,strict=True)
+
+
+class VaultVersion(Confirm):
+    base_digest: str=Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class VaultImport(VaultVersion):
+    expected_note: str=Field(pattern=r"^[0-9a-f]{64}$")
+    revision: int=Field(ge=0,strict=True)
+    note: str=Field(min_length=1,max_length=500)
+
+
+@router.post("/records/{memory_id}/revise")
+def revise(memory_id: UUID,body: Revision,request: Request):
+    return call(request,"change_content",str(memory_id),body.content,body.expected_digest,body.expected_revision,body.note,body.confirmed)
+
+
+@router.get("/records/{memory_id}/history")
+def history(memory_id: UUID,request: Request):
+    return call(request,"history",str(memory_id))
+
+
+@router.post("/records/{memory_id}/delete")
+def delete(memory_id: UUID,body: Expected,request: Request):
+    return call(request,"delete",str(memory_id),body.expected_digest,body.expected_revision,body.confirmed)
+
+
+@router.post("/consolidate")
+def consolidate(body: Consolidate,request: Request):
+    return call(request,"consolidate",str(body.keep),str(body.duplicate),body.expected_digest,body.expected_revision,body.note,body.confirmed)
+
+
+@router.post("/unlink")
+def unlink(body: Unlink,request: Request):
+    return call(request,"unlink",str(body.left),str(body.right),body.relation,body.confirmed)
+
+
+@router.post("/records/{memory_id}/entity")
+def entity(memory_id: UUID,body: Entity,request: Request):
+    return call(request,"entity",str(memory_id),body.name,body.provenance,body.confirmed,body.remove)
+
+
+@router.post("/index/clear")
+def clear(body: Confirm,request: Request):
+    return call(request,"clear_index",body.confirmed)
+
+
+async def vector_call(request,function,*args):
+    try:
+        return await function(request.app.state.core.guardian,request.app.state.advanced_memory,*args)
+    except PermissionError:
+        raise HTTPException(403,"Embedding denied or revoked")
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        raise HTTPException(422,"Invalid embedding or stale index")
+    except (httpx.HTTPError,OSError,RuntimeError,TimeoutError):
+        raise HTTPException(503,"Local embeddings unavailable")
+
+
+@router.post("/index/rebuild")
+async def rebuild(body: Model,request: Request):
+    return await vector_call(request,memory_vectors.rebuild,body.model,body.confirmed)
+
+
+@router.post("/hybrid")
+async def hybrid(body: Hybrid,request: Request):
+    return await vector_call(request,memory_vectors.hybrid,body.query,body.model,body.limit,body.confirmed)
+
+
+def vault_call(request,function,*args):
+    try:
+        return function(request.app.state.core.guardian,request.app.state.advanced_memory,*args)
+    except PermissionError:
+        raise HTTPException(403,"Vault action denied")
+    except (KeyError,FileNotFoundError):
+        raise HTTPException(404,"Note or memory missing")
+    except (ValueError,TypeError):
+        raise HTTPException(422,"Invalid note or conflict")
+    except OSError:
+        raise HTTPException(503,"Unsafe or unavailable vault")
+
+
+@router.get("/records/{memory_id}/exports")
+def exports(memory_id: UUID,request: Request):
+    return vault_call(request,memory_vault.exports,str(memory_id))
+
+
+@router.post("/records/{memory_id}/vault/export")
+def export(memory_id: UUID,body: VaultVersion,request: Request):
+    return vault_call(request,memory_vault.export_note,str(memory_id),body.base_digest,body.confirmed)
+
+
+@router.post("/records/{memory_id}/vault/preview")
+def preview(memory_id: UUID,body: VaultVersion,request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403,"Explicit note read required")
+    return vault_call(request,memory_vault.preview,str(memory_id),body.base_digest)
+
+
+@router.post("/records/{memory_id}/vault/import")
+def import_note(memory_id: UUID,body: VaultImport,request: Request):
+    return vault_call(request,memory_vault.import_note,str(memory_id),body.base_digest,body.expected_note,body.revision,body.note,body.confirmed)
+
+
+@router.post("/records/{memory_id}/vault/acknowledge")
+def acknowledge(memory_id: UUID,body: VaultVersion,request: Request):
+    return vault_call(request,memory_vault.acknowledge_removed,str(memory_id),body.base_digest,body.confirmed)
+
+
+@router.post("/records/{memory_id}/used")
+def mark_used(memory_id: UUID,body: Confirm,request: Request):
+    return call(request,"mark_used",str(memory_id),body.confirmed)

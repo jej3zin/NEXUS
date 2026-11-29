@@ -15,7 +15,10 @@ def audit(request: Request, limit: int = Query(100, ge=1, le=100)):
 
 @router.post("/stop")
 def stop(request: Request):
-    request.app.state.core.guardian.set_stopped(True)
+    g = request.app.state.core.guardian
+    with g.lock:
+        g.set_stopped(True)
+        request.app.state.metacognition.clear()
     return {"stopped": True}
 
 @router.post("/resume")
