@@ -21,10 +21,19 @@ class ChatTurn(BaseModel):
     assistant: str = Field(min_length=1, max_length=1000)
 
 
+class RouteSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    digest: str = Field(min_length=64, max_length=71)
+    context_tokens: int = Field(ge=1, le=1048576, strict=True)
+    task: str
+    preference: str
+
+
 class ChatInput(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=16000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=3)
+    routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
 
 async def models():
@@ -66,6 +75,17 @@ async def chat(body: ChatInput, request: Request):
         raise HTTPException(503, "Local model provider unavailable")
     if body.model not in available:
         raise HTTPException(400, "Model not installed locally")
+    if body.routing is not None:
+        from nexus.model_router_api import preview, Preview
+        from nexus.model_router import identity
+        try:
+            choice = body.routing
+            result = await preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request)
+            selected = result["selected"]
+            if not selected or selected["identity"] != identity(body.model, choice.digest):
+                raise HTTPException(409, "Recommendation no longer available; review routing again")
+        except ValueError:
+            raise HTTPException(422, "Invalid routing selection")
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
@@ -104,7 +124,7 @@ async def chat(body: ChatInput, request: Request):
                     async with client() as c:
                         async with c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
-                            "stream": True, "options": {"num_predict": 1024, "num_ctx": 2048},
+                            "stream": True, "options": {"num_predict": 1024, "num_ctx": body.routing.context_tokens if body.routing else 2048},
                             "keep_alive": 0
                         }) as response:
                             response.raise_for_status()
