@@ -25,3 +25,39 @@ def test_intelligence(tmp_path, monkeypatch):
         assert response.status_code == 200
         assert [json.loads(line) for line in response.text.splitlines()] == [
             {"content":"hello","done":False}, {"content":"","done":True}]
+
+
+def test_routed_chat_contract(tmp_path, monkeypatch):
+    from nexus import model_router_api
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    digest = "a" * 64
+    calls = []
+    effective = [4096]
+    async def preview(body, request):
+        assert body.context_tokens == 4096
+        return {"selected": {"identity": "local:latest@" + digest}}
+    monkeypatch.setattr(model_router_api, "preview", preview)
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, text=json.dumps({"done": True, "context_length": effective[0]}) + "\n")
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url=intelligence.OLLAMA, transport=httpx.MockTransport(handler)))
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        c.headers["Authorization"] = "Bearer " + (tmp_path / "nexus/foundation/api-token").read_text()
+        body = {"model": "local:latest", "message": "hello", "routing": {
+            "digest": digest, "context_tokens": 4096, "task": "chat", "preference": "balanced"}}
+        response = c.post("/api/v1/chat", json=body)
+        assert response.status_code == 200
+        assert calls[-1]["options"]["num_ctx"] == 4096
+        assert json.loads(response.text)["effective_context"] == 4096
+        effective[0] = 2048
+        response = c.post("/api/v1/chat", json=body)
+        assert json.loads(response.text)["reason"] == "context_mismatch"
+        body["routing"]["digest"] = "b" * 64
+        assert c.post("/api/v1/chat", json=body).status_code == 409
+        assert len(calls) == 2
+        body.pop("routing")
+        assert c.post("/api/v1/chat", json=body).status_code == 200
+        assert calls[-1]["options"]["num_ctx"] == 2048
