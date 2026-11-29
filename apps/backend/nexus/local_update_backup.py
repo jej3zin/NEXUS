@@ -34,3 +34,14 @@ def snapshot_database(source: Path, destination: Path) -> str:
         return digest
     finally:
         temporary.unlink(missing_ok=True)
+
+
+def recover_database(snapshot: Path, destination: Path, expected_sha256: str) -> str:
+    """Recover into a NEW path; never overwrite an active database."""
+    import hmac
+    snapshot = snapshot.resolve(strict=True)
+    with snapshot.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if not hmac.compare_digest(actual, expected_sha256):
+        raise ValueError("Snapshot digest mismatch")
+    return snapshot_database(snapshot, destination)
