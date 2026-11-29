@@ -43,6 +43,15 @@ class AgentTasks:
         with closing(self.connect()) as db, db:
             return db.execute("UPDATE agent_tasks SET state='cancelled' WHERE id=? AND state IN ('queued','running')",(task,)).rowcount==1
 
+    @staticmethod
+    def advisory(agent, goal):
+        plans = {"planner":"Define requirements; identify dependencies; propose milestones.",
+                 "archivist":"Identify relevant records; propose classification; request review.",
+                 "reviewer":"Identify assumptions; check evidence; flag risks for review."}
+        if agent not in plans or not isinstance(goal,str) or not goal.strip() or len(goal)>4000:
+            raise ValueError("Invalid advisory request")
+        return {"agent":agent,"result":"Objetivo: " + goal + "\n" + plans[agent]}
+
     def run(self, task, guardian):
         guardian.require("agents.run")
         if not self.transition(task,"queued","running"):
@@ -50,10 +59,7 @@ class AgentTasks:
         try:
             item = self.get(task)
             # Deterministic advisory plans only; no shell, filesystem or network tools.
-            plans = {"planner":"Define requirements; identify dependencies; propose milestones.",
-                     "archivist":"Identify relevant records; propose classification; request review.",
-                     "reviewer":"Identify assumptions; check evidence; flag risks for review."}
-            result = "Objetivo: " + item["goal"] + "\n" + plans[item["agent"]]
+            result = self.advisory(item["agent"],item["goal"])["result"]
             guardian.require("agents.run")
             self.transition(task,"running","completed",result)
         except Exception:

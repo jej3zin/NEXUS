@@ -1,0 +1,127 @@
+"""Local authenticated project management routes."""
+from typing import Literal
+import httpx
+from nexus.project_planning import preview
+from uuid import UUID
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from nexus.resources import admit
+
+router=APIRouter(prefix="/api/v1/projects")
+
+
+class Body(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+
+
+class Task(Body):
+    key: str=Field(min_length=1,max_length=40)
+    title: str=Field(min_length=1,max_length=200)
+    acceptance: str=Field(min_length=1,max_length=500)
+    depends_on: list[str]=Field(max_length=30)
+    kind: Literal["manual","skill","agent"]
+    arguments: dict
+
+
+class Create(Body):
+    objective: str=Field(min_length=1,max_length=2000)
+    tasks: list[Task]=Field(min_length=1,max_length=30)
+    plan: dict | None = None
+
+
+class Confirm(Body):
+    confirmed: StrictBool
+
+
+class Accept(Confirm):
+    note: str=Field(min_length=1,max_length=1000)
+
+
+def call(request,method,*args):
+    try:
+        return getattr(request.app.state.projects,method)(request.app.state.core.guardian,*args)
+    except PermissionError:
+        raise HTTPException(403,"Project action denied")
+    except KeyError:
+        raise HTTPException(404,"Unknown project or task")
+    except ValueError:
+        raise HTTPException(409,"Invalid graph, state or execution budget")
+    except (RuntimeError,OSError):
+        raise HTTPException(503,"Local execution unavailable")
+
+
+@router.get("")
+def listing(request: Request):
+    return call(request,"list")
+
+
+@router.post("",status_code=201)
+def create(body: Create,request: Request):
+    return call(request,"create",body.objective,[t.model_dump() for t in body.tasks],body.plan,request.app.state.learning)
+
+
+@router.get("/{project}")
+def get(project: UUID,request: Request):
+    return call(request,"get",str(project))
+
+
+@router.get("/{project}/audit")
+def audit(project: UUID,request: Request):
+    return call(request,"audit",str(project))
+
+
+@router.post("/{project}/control/{action}")
+def control(project: UUID,action: Literal["approve","pause","resume","cancel"],body: Confirm,request: Request):
+    return call(request,"transition",str(project),action,body.confirmed,request.app.state.skills)
+
+
+@router.post("/{project}/tasks/{key}/run")
+def run(project: UUID,key: str,body: Confirm,request: Request):
+    return call(request,"run",request.app.state.skills,str(project),key,body.confirmed,admit,request.app.state.agents)
+
+
+@router.post("/{project}/tasks/{key}/accept")
+def accept(project: UUID,key: str,body: Accept,request: Request):
+    return call(request,"finish",str(project),key,body.note,body.confirmed)
+
+
+@router.post("/{project}/tasks/{key}/retry")
+def retry(project: UUID,key: str,body: Confirm,request: Request):
+    return call(request,"reconcile",str(project),key,body.confirmed)
+
+
+class Batch(Confirm):
+    keys: list[str]=Field(min_length=1,max_length=3)
+
+
+@router.post("/{project}/batch")
+def batch(project: UUID,body: Batch,request: Request):
+    return call(request,"batch",request.app.state.skills,request.app.state.agents,str(project),body.keys,body.confirmed,admit)
+
+
+class Preview(Confirm):
+    objective: str=Field(min_length=1,max_length=2000)
+    model: str=Field(min_length=1,max_length=200)
+    feedback_id: UUID | None=None
+
+
+@router.post("/preview")
+async def propose_preview(body: Preview,request: Request):
+    try:
+        if body.confirmed is not True:
+            raise PermissionError("Explicit model request required")
+        g=request.app.state.core.guardian
+        feedback=""
+        if body.feedback_id:
+            g.require("learning.read")
+            source=request.app.state.learning.get(str(body.feedback_id))
+            if not source or source["state"]!="approved":
+                raise ValueError("Approved feedback required")
+            feedback=source["content"][:2000]
+        return await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback)
+    except PermissionError:
+        raise HTTPException(403,"Planning denied")
+    except (ValueError,KeyError,TypeError,AttributeError):
+        raise HTTPException(422,"Invalid preview")
+    except (httpx.HTTPError,OSError,RuntimeError,TimeoutError):
+        raise HTTPException(503,"Local planning unavailable")
