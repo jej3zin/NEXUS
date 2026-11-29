@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import resource
+import re
 import datetime
 import hashlib
 
@@ -24,7 +25,12 @@ def limits():
     resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
 
 
-def validate(repo, base, head):
+def validate(repo, base, head, service_unit):
+    if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
+        raise PermissionError("Managed validation unit required")
+    groups = Path("/proc/self/cgroup").read_text().splitlines()
+    if not any(service_unit in line.split("/") for line in groups):
+        raise PermissionError("Executor must run inside its managed unit")
     plan = planner.plan(repo, base, head)
     if os.getuid() == 0 or not shutil.which("bwrap"):
         raise RuntimeError("Rootless bubblewrap required")
@@ -61,14 +67,9 @@ def validate(repo, base, head):
                 "--chdir", cwd, "--", *check["argv"],
             ]
             try:
-                # Require a cgroup-managed transient service; never fall back to unbounded execution.
-                bounded = ["systemd-run", "--user", "--wait", "--pipe", "--collect",
-                           "--property=MemoryMax=4G", "--property=CPUQuota=200%",
-                           "--property=TasksMax=128", "--property=RuntimeMaxSec=900",
-                           "--property=KillMode=control-group", "--", *cmd]
-                result = subprocess.run(bounded, timeout=960, stdin=subprocess.DEVNULL,
-                                        preexec_fn=limits, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.DEVNULL)
+                # The parent transient service bounds the complete executor and all descendants.
+                result = subprocess.run(cmd, timeout=900, stdin=subprocess.DEVNULL,
+                                        preexec_fn=limits)
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 124
@@ -87,15 +88,16 @@ if __name__ == "__main__":
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--report-dir", required=True, type=Path)
+    parser.add_argument("--service-unit", required=True)
     args = parser.parse_args()
-    result = validate(args.repo.resolve(strict=True), args.base, args.head)
+    result = validate(args.repo.resolve(strict=True), args.base, args.head, args.service_unit)
     result["checked_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["executor_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     args.report_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(mode="w", dir=args.report_dir, prefix="report-",
                                      suffix=".json", delete=False) as report:
         json.dump(result, report, indent=2)
-        report.write("\\n")
+        report.write("\n")
         report.flush()
         os.fsync(report.fileno())
     print(json.dumps(result, indent=2))
