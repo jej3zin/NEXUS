@@ -36,18 +36,24 @@ pub(crate) async fn backend_chat(
 }
 
 #[tauri::command]
-pub(crate) async fn backend_model_router(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+pub(crate) async fn backend_model_router(action: String, mut payload: serde_json::Value) -> Result<serde_json::Value, String> {
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/model-router";
+ let provider = payload.get("provider").and_then(|v|v.as_str()).unwrap_or("ollama").to_owned();
+ if !matches!(provider.as_str(), "ollama" | "llamacpp" | "localai") { return Err("Invalid local provider".into()); }
+ if let Some(object) = payload.as_object_mut() { object.remove("provider"); }
  let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
  let req = match action.as_str() {
   "catalog" => client.get(format!("{base}/catalog")),
   "save" if confirmed => client.post(format!("{base}/profiles")).json(&payload),
   "remove" if confirmed => client.post(format!("{base}/profiles/remove")).json(&payload),
   "preview" => client.post(format!("{base}/preview")).json(&payload),
+  "generate" if confirmed => client.post(format!("{base}/generate")).json(&payload),
+  "embed" if confirmed => client.post(format!("{base}/embed")).json(&payload),
   _ => return Err("Invalid model routing action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Model router unavailable")?;
+ let timeout = if matches!(action.as_str(), "generate" | "embed") { 190 } else { 20 };
+ let mut response = req.query(&[("provider", provider.as_str())]).bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Model router unavailable")?;
  if !response.status().is_success() { return Err("Model router denied or invalid".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Model catalog response interrupted")? {
