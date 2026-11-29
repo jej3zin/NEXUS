@@ -21,6 +21,8 @@ def submit(body: TaskInput, request: Request):
     authorize(request,"agents.write")
     try:
         return request.app.state.agents.submit(body.agent,body.goal)
+    except PermissionError:
+        raise HTTPException(409,"Agent or area disabled")
     except ValueError:
         raise HTTPException(422,"Invalid task or queue full")
 
