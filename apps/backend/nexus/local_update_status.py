@@ -47,7 +47,7 @@ def monitor_status(root: Path, remote: bool = False) -> dict:
         age = datetime.now(timezone.utc) - checked
         stale = age < timedelta(0) or age > timedelta(minutes=45 if remote else 20)
         result = {'state': report['state'], 'checked_at': checked.isoformat(), 'stale': stale}
-        if report['state'] == 'blocked':
+        if report['state'] in {'blocked', 'disabled', 'manual_required', 'network_denied'}:
             return result
         if (report['state'] not in {'up_to_date', 'review_required'}
                 or not _sha(report['base_sha']) or not _sha(report['head_sha'])
