@@ -1,6 +1,8 @@
 from contextlib import closing
 import sqlite3
 import stat
+import subprocess
+import sys
 
 import pytest
 
@@ -44,6 +46,62 @@ def test_failed_snapshot_does_not_publish_a_file(tmp_path, contents):
     source.write_bytes(contents)
     destination = tmp_path / "failed.db"
     with pytest.raises(sqlite3.DatabaseError):
+        copy_database(source, destination)
+    assert set(tmp_path.iterdir()) == {source}
+
+
+def test_recover_committed_wal_after_writer_terminates_abruptly(tmp_path):
+    source = tmp_path / "nexus.db"
+    snapshot = tmp_path / "backup.db"
+    writer = subprocess.run(
+        [sys.executable, "-c", """
+import os
+import sqlite3
+import sys
+
+connection = sqlite3.connect(sys.argv[1])
+connection.execute("PRAGMA journal_mode=WAL")
+connection.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+connection.execute("INSERT INTO schema_version VALUES (1)")
+connection.execute("CREATE TABLE records (name TEXT)")
+connection.execute("INSERT INTO records VALUES ('committed')")
+connection.commit()
+connection.execute("INSERT INTO records VALUES ('pending')")
+os._exit(73)
+""", str(source)],
+        timeout=5,
+        check=False,
+    )
+    assert writer.returncode == 73
+    assert source.with_name("nexus.db-wal").stat().st_size > 0
+
+    copy_database(source, snapshot)
+    with closing(sqlite3.connect(snapshot)) as database:
+        assert database.execute("SELECT name FROM records").fetchall() == [("committed",)]
+        assert database.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+def test_snapshot_rejects_newer_schema_and_cleans_up(tmp_path):
+    source = tmp_path / "nexus.db"
+    destination = tmp_path / "backup.db"
+    with closing(sqlite3.connect(source)) as database, database:
+        database.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO schema_version VALUES (2)")
+    with pytest.raises(ValueError, match="Unsupported Foundation schema"):
+        copy_database(source, destination)
+    assert set(tmp_path.iterdir()) == {source}
+
+
+def test_snapshot_timeout_cleans_up(tmp_path, monkeypatch):
+    source = tmp_path / "nexus.db"
+    destination = tmp_path / "backup.db"
+    with closing(sqlite3.connect(source)) as database, database:
+        database.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+        database.execute("INSERT INTO schema_version VALUES (1)")
+
+    times = iter([0, 31])
+    monkeypatch.setattr("nexus.database_backup.monotonic", lambda: next(times))
+    with pytest.raises(TimeoutError, match="exceeded its time limit"):
         copy_database(source, destination)
     assert set(tmp_path.iterdir()) == {source}
 
