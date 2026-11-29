@@ -20,6 +20,8 @@ class Provider(Protocol):
 
 
 class OllamaProvider(OllamaCatalog):
+    provider_id = "ollama"
+
     async def _post(self, endpoint, payload):
         async with client() as c:
             async with c.stream("POST", endpoint, json=payload) as response:
@@ -144,7 +146,7 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
             attempts.append({"identity": ident, "outcome": "completed", "elapsed_ms": elapsed})
             check(g, epoch, action)
             return {**result, "identity": ident, "attempts": attempts,
-                    "elapsed_ms": elapsed, "provider": "ollama", "estimates_only": True}
+                    "elapsed_ms": elapsed, "provider": getattr(provider, "provider_id", "ollama"), "estimates_only": True}
         raise RuntimeError("No admitted inference candidate completed")
 
 
@@ -169,5 +171,6 @@ async def embed_local(g, catalog, root, name, digest, text, context,
             raise ValueError("Embedding dimensions changed")
         check(g, epoch, action)
         return {"embedding": vector, "identity": ident, "dimensions": dimensions,
-                "space": "ollama:embed:v1:" + ident + ":" + str(dimensions),
+                "provider": getattr(provider, "provider_id", "ollama"),
+                "space": getattr(provider, "provider_id", "ollama") + ":embed:v1:" + ident + ":" + str(dimensions),
                 "elapsed_ms": round((monotonic() - start) * 1000, 2)}
