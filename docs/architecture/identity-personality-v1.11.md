@@ -76,3 +76,12 @@ instruções e referências recuperadas da memória.
 A preferência altera instruções de apresentação. O texto gerado depende
 do modelo local. Identidade visual, avatar, voz e perfis continuam
 pendentes neste recorte.
+
+## Avatar local
+
+O painel Avatar do NEXUS oferece a forma Espectral padrão, as variantes
+visuais Ana e Arthur, um apelido local e restauração do padrão. As formas
+são abstratas e roxas, sem olhos anatômicos. O nome oficial permanece NEXUS.
+O armazenamento local aceita apenas a variante e o apelido. Cor e nome
+oficial não são lidos do armazenamento. Voz, importação de avatares e
+integração com perfis e Armário permanecem em aberto.

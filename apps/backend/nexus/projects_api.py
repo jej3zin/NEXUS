@@ -1,4 +1,5 @@
 """Local authenticated project management routes."""
+import sqlite3
 from typing import Literal
 import httpx
 from nexus.project_planning import preview
@@ -7,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from nexus.resources import admit
-from nexus.autonomy_preview import AutonomyPreview, review_proposal
+from nexus.autonomy_preview import Approval, AutonomyPreview, Restore, append_revision, read_revision, review_proposal
 from nexus.intelligence import authorize
 
 router=APIRouter(prefix="/api/v1/projects")
@@ -64,6 +65,31 @@ def autonomy_preview(body: AutonomyPreview, request: Request):
     with guardian.lock:
         authorize(request, "projects.read")
         return review_proposal(body)
+
+
+@router.get("/autonomy-review")
+def current_autonomy_review(request: Request):
+    with request.app.state.core.guardian.lock:
+        authorize(request, "projects.read")
+        try:
+            return read_revision(request.app.state.db)
+        except sqlite3.Error as error:
+            raise HTTPException(503, "Review history unavailable") from error
+
+
+@router.post("/autonomy-review")
+def record_autonomy_review(body: Approval | Restore, request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "projects.propose")
+        try:
+            return append_revision(request.app.state.db, body)
+        except PermissionError as error:
+            raise HTTPException(403, "Review requires confirmation") from error
+        except ValueError as error:
+            raise HTTPException(409, "Review budget or revision rejected") from error
+        except sqlite3.Error as error:
+            raise HTTPException(503, "Review history unavailable") from error
 
 
 @router.post("",status_code=201)

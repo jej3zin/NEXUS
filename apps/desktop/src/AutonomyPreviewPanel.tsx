@@ -11,6 +11,8 @@ type Preview = {
   status: "needs_review" | "over_budget";
   steps: { kind: StepKind; minutes: number; review_question: string }[];
 };
+type Proposal = { objective: string; budget_minutes: number; steps: { kind: StepKind; minutes: number }[] };
+type Revision = { revision: number; proposal: Proposal };
 
 export function AutonomyPreviewPanel() {
   const [objective, setObjective] = useState("");
@@ -19,6 +21,7 @@ export function AutonomyPreviewPanel() {
   const [result, setResult] = useState<Preview | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState<Revision | null>();
 
   const kinds = Object.keys(labels) as StepKind[];
   const steps = kinds.filter(kind => minutes[kind] !== "").map(kind => ({ kind, minutes: Number(minutes[kind]) }));
@@ -44,6 +47,29 @@ export function AutonomyPreviewPanel() {
     }
   }
 
+  async function revisionAction(restore = false, proposal?: Proposal) {
+    const writing = restore || proposal !== undefined;
+    if (writing && !window.confirm(restore ? "Restaurar a revisão anterior como nova versão?" : "Registrar a proposta revisada?")) return;
+    setBusy(true);
+    setError("");
+    try {
+      const expected_revision = revision?.revision ?? 0;
+      const payload = restore
+        ? { expected_revision, revision: expected_revision - 1, confirmed: true }
+        : { expected_revision, proposal, confirmed: true };
+      setRevision(await invoke<Revision | null>("backend_projects", {
+        action: writing ? "autonomy-save" : "autonomy-review",
+        project: "",
+        key: "",
+        payload: writing ? payload : {},
+      }));
+    } catch {
+      setError("Não foi possível consultar ou salvar a revisão. Atualize a revisão e confira o Guardian.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <section>
       <h2>Revisão de proposta</h2>
@@ -62,6 +88,20 @@ export function AutonomyPreviewPanel() {
           <h3>{result.objective}</h3>
           <p role="status">{result.estimated_minutes} de {result.budget_minutes} min. {result.status === "over_budget" ? "Orçamento excedido." : "Aguardando revisão humana."}</p>
           <ul>{result.steps.map(step => <li key={step.kind}>{labels[step.kind]} ({step.minutes} min): {step.review_question}</li>)}</ul>
+          <button disabled={busy || revision === undefined || result.status === "over_budget"} onClick={() => void revisionAction(false, {
+            objective: result.objective,
+            budget_minutes: result.budget_minutes,
+            steps: result.steps.map(({ kind, minutes }) => ({ kind, minutes })),
+          })}>Registrar proposta revisada</button>
+        </>
+      )}
+      <h3>Revisão registrada</h3>
+      <button disabled={busy} onClick={() => void revisionAction()}>Consultar revisão atual</button>
+      {revision === null && <p>Nenhuma revisão registrada.</p>}
+      {revision && (
+        <>
+          <p>Revisão {revision.revision}: {revision.proposal.objective}</p>
+          <button disabled={busy || revision.revision < 2} onClick={() => void revisionAction(true)}>Restaurar revisão anterior</button>
         </>
       )}
     </section>
