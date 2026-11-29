@@ -68,3 +68,23 @@ async def plan(task: UUID, body: PlanInput, request: Request):
         raise HTTPException(409,"Task or model unavailable")
     except (httpx.HTTPError, TimeoutError, KeyError, TypeError):
         raise HTTPException(503,"Local planning failed")
+
+
+class AvailabilityInput(BaseModel):
+    kind: str
+    name: str
+    enabled: bool = Field(strict=True)
+
+@router.get("/availability")
+def availability(request: Request):
+    store = request.app.state.agents
+    return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] == "running"]}
+
+@router.put("/availability")
+def change_availability(body: AvailabilityInput, request: Request):
+    store = request.app.state.agents
+    try:
+        store.controls.set(body.kind, body.name, body.enabled)
+    except ValueError:
+        raise HTTPException(422, "Invalid availability preference")
+    return availability(request)
