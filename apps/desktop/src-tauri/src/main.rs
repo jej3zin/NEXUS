@@ -234,6 +234,28 @@ async fn backend_cognition(action: String, item: String, payload: serde_json::Va
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid cognition response".into())
 }
+#[tauri::command]
+async fn backend_metacognition(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/metacognition/sessions";
+ let valid_id = item.len() == 36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+ let req = match action.as_str() {
+  "start" => client.post(base).json(&payload),
+  "get" if valid_id => client.get(format!("{base}/{item}")),
+  "revise" if valid_id => client.post(format!("{base}/{item}/revise")).json(&payload),
+  "discard" if valid_id => client.delete(format!("{base}/{item}")),
+  "correction" if valid_id && payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true) => client.post(format!("{base}/{item}/correction")).json(&payload),
+  _ => return Err("Invalid metacognition action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_| "Review unavailable")?;
+ if !response.status().is_success() { return Err("Review denied, expired or invalid".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Review response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 131072 { return Err("Review response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid review response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition, backend_metacognition]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

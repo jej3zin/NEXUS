@@ -22,6 +22,10 @@ class Start(Context):
     risk: Literal["low","medium","high"]
 
 
+class Revise(Context):
+    expected_round: int=Field(ge=1,le=3,strict=True)
+
+
 class Correction(Body):
     note: str=Field(min_length=1,max_length=1000)
     confirmed: StrictBool
@@ -35,7 +39,10 @@ def run(request,method,*args,body=None):
             g.require("metacognition.review")
             if body is not None:
                 case=app.cognition.get(g,app.learning,app.research.store,str(body.case_id)) if body.case_id else None
-                return getattr(app.metacognition,method)(g,*args,case=case)
+                options={"case":case}
+                if method=="revise":
+                    options["expected_round"]=body.expected_round
+                return getattr(app.metacognition,method)(g,*args,**options)
             return getattr(app.metacognition,method)(g,*args)
     except PermissionError:
         raise HTTPException(403,"Review denied or revoked")
@@ -56,7 +63,7 @@ def get(ident: UUID,request: Request):
 
 
 @router.post("/sessions/{ident}/revise")
-def revise(ident: UUID,body: Context,request: Request):
+def revise(ident: UUID,body: Revise,request: Request):
     return run(request,"revise",str(ident),body.entries,body=body)
 
 

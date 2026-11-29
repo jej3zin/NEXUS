@@ -13,7 +13,7 @@ TTL=600
 
 
 def attention(entries,priority,complexity):
-    if priority not in BUDGETS or complexity not in COMPLEXITY:
+    if not isinstance(priority,str) or not isinstance(complexity,str) or priority not in BUDGETS or complexity not in COMPLEXITY:
         raise ValueError("Invalid attention settings")
     if not isinstance(entries,list) or len(entries)>30:
         raise ValueError("Context limit")
@@ -26,7 +26,7 @@ def attention(entries,priority,complexity):
         if not isinstance(row,dict) or set(row)!={"id","text","priority","required","claim","value","source"}:
             raise ValueError("Invalid context entry")
         ident=key(row["id"])
-        if ident in seen or row["priority"] not in BUDGETS or type(row["required"]) is not bool:
+        if ident in seen or not isinstance(row["priority"],str) or row["priority"] not in BUDGETS or type(row["required"]) is not bool:
             raise ValueError("Invalid or duplicate entry")
         seen.add(ident)
         label(row["text"],1000)
@@ -108,7 +108,7 @@ class ReviewSessions:
                 "correction_id":row["correction_id"],"verified":False}
 
     def start(self,g,entries,priority,complexity,risk,case=None):
-        if risk not in ROUNDS:
+        if not isinstance(risk,str) or risk not in ROUNDS:
             raise ValueError("Invalid risk")
         with g.lock:
             self._require(g,"metacognition.review")
@@ -127,10 +127,12 @@ class ReviewSessions:
             self.sessions[ident]=row
             return self.view(ident,row)
 
-    def revise(self,g,ident,entries,case=None):
+    def revise(self,g,ident,entries,case=None,expected_round=None):
         with g.lock:
             self._require(g,"metacognition.review")
             row=self._get(ident)
+            if type(expected_round) is not int or expected_round!=row["round"]:
+                raise ValueError("Stale review round")
             if row["round"]>=ROUNDS[row["risk"]] or row["correction_id"]:
                 raise ValueError("Review budget exhausted or correction submitted")
             if row["review"].get("case_id")!=(case["id"] if case else None):
@@ -138,6 +140,9 @@ class ReviewSessions:
             selected,report=attention(entries,row["priority"],row["complexity"])
             review=review_case(case)
             row.update(context=selected,attention=report,review=review,round=row["round"]+1)
+            # Risk may increase but the absolute cap never exceeds three total rounds.
+            if review["issues"] or report["status"]=="abstain":
+                row["risk"]="high"
             return self.view(ident,row)
 
     def get(self,g,ident):
