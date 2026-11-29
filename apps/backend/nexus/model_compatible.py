@@ -70,10 +70,17 @@ class CompatibleProvider:
         if (method, endpoint) not in allowed:
             raise ValueError("Unsupported provider endpoint")
         self._check_config()
+        # Structured project previews can take longer on CPU-only providers.
+        # Match the Ollama planner read budget; the planner still enforces its
+        # 180-second overall deadline and polls Guardian while awaiting output.
+        structured = (method == "POST" and endpoint == "/v1/chat/completions"
+                      and isinstance(payload, dict)
+                      and payload.get("response_format") == {"type": "json_object"})
+        read_timeout = 150 if structured else 60
         async with httpx.AsyncClient(
             base_url="http://127.0.0.1:" + str(self.config[0]),
             trust_env=False, follow_redirects=False,
-            timeout=httpx.Timeout(60, connect=3),
+            timeout=httpx.Timeout(60, connect=3, read=read_timeout),
         ) as c:
             async with c.stream(method, endpoint, **({"json": payload} if payload is not None else {})) as response:
                 response.raise_for_status()
