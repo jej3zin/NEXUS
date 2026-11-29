@@ -72,7 +72,11 @@ def security_generation(security):
 
 
 def healthy(state, sha):
-    token = private(state / 'api-token').read_text().strip()
+    try:
+        with private(state / 'api-token').open('r', encoding='ascii') as stream:
+            token = stream.read(66).strip()
+    except FileNotFoundError:
+        return False
     if not re.fullmatch(r'[0-9a-f]{64}', token):
         raise ValueError('Invalid API token')
     connection = http.client.HTTPConnection('127.0.0.1', 8765, timeout=2)
@@ -101,7 +105,7 @@ def start(root, security, *, desktop=True, timeout=30):
         def check():
             if security_generation(security) != generation or selected_state(root)[0] != sha:
                 raise PermissionError('Startup authorization revoked')
-        # Do not replace a running unmanaged instance; the user must stop it first.
+        # Never restart already active managed units implicitly.
         if systemctl('is-active', BACKEND).returncode == 0 or systemctl('is-active', DESKTOP).returncode == 0:
             raise RuntimeError('Managed services already active; stop them first')
         try:
@@ -123,6 +127,8 @@ def start(root, security, *, desktop=True, timeout=30):
                 if systemctl('is-active', DESKTOP).returncode != 0:
                     raise RuntimeError('Managed desktop exited')
             check()
+            if systemctl('is-active', BACKEND).returncode != 0:
+                raise RuntimeError('Managed backend exited')
         except BaseException:
             stop()
             raise
