@@ -56,3 +56,10 @@ Permitir ao usuário escolher uma voz feminina, masculina ou outra voz disponív
 
 ## Vozes das predefinições oficiais
 Ana terá voz feminina como predefinição editável; Arthur terá voz masculina como predefinição editável. O avatar padrão NEXUS é um círculo espectral não humano; sua voz inicial ainda não foi definida. A escolha de voz não altera a identidade central.
+
+## Prévia implementada
+
+A prévia sintetiza até 500 caracteres após clicar em Ouvir. A interface
+só lista vozes que o WebView identifica como locais e permite interromper
+a reprodução. Em sistemas sem voz local, o chat textual segue disponível.
+Captura, STT e integração de áudio com o chat ainda estão pendentes.
