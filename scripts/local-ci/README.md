@@ -71,3 +71,29 @@ approval directories must remain outside candidate write access, and the
 trusted provisioning process must coordinate with a lifecycle lock. This check
 does not protect against arbitrary same-user writers after verification.
 Unattended installation remains disabled.
+
+
+## Managed service lifecycle
+
+The trusted managed_services.py controller coordinates the two new user units:
+nexus-managed-backend.service and nexus-managed-desktop.service. It uses the
+same install.lock as the transaction controller, checks the persistent Guardian
+generation, starts the backend first, checks its authenticated loopback health
+and expected release SHA, then starts the desktop if requested. Startup errors
+stop both managed units. The stop command is available even during installation.
+
+Neither unit has an Install section: do not enable these as independent startup
+services. They require reviewed and provisioned releases, a shared stable
+security root, and, for the desktop, a graphical user session. Install all
+trusted launcher dependencies together and use the same XDG_DATA_HOME in the
+controller and user systemd environment. Stop any existing unmanaged Foundation
+instance before testing. The controller does not stop processes outside its
+two known units.
+
+Use the controller only for already published releases. During a pending
+installation the launcher still refuses to start; a separate isolated candidate
+health check and publication/recovery adapter are required before wiring the
+transaction controller. Direct systemctl starts are not a supported substitute
+for the lifecycle controller. The health identity is a deployment sanity check,
+not signed provenance. Systemd and the graphical session must be tested on
+the target Linux before enabling installation.
