@@ -51,6 +51,8 @@ Tauri and confirm authenticated health and plug-in listing through the
 native window. This mode requires Rust/Cargo, the Tauri Linux build
 libraries, `tauri-driver`, `WebKitWebDriver`, `xvfb-run`, `xauth` and a free
 loopback port 8765. The smoke test uses a temporary data directory.
+On Arch Linux, install Xvfb and xauth with
+`sudo pacman -S --needed xorg-server-xvfb xorg-xauth`.
 
 Save the command output and commit SHA with the validation evidence. The
 workflow does not exercise a real Ollama model, measure performance on the
