@@ -10,7 +10,7 @@ import {ProjectsPanel} from "./ProjectsPanel";
 import {CognitionPanel} from "./CognitionPanel";
 import {MetacognitionPanel} from "./MetacognitionPanel";
 import "./style.css";
-type Chunk = {content?: string; done?: boolean; error?: string};
+type Chunk = {content?: string; done?: boolean; error?: string; reason?: string};
 type Memory = {id:string;content:string;source:string};
 function MemoryPanel(){
  const [items,setItems]=useState<Memory[]>([]);
@@ -142,7 +142,8 @@ function App(){
   setGenerating(true);setAnswer("");setError("");
   const channel=new Channel<Chunk>();
   channel.onmessage=chunk=>{
-   if(chunk.error)setError("Falha na geração local.");
+   if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
+   else if(chunk.error)setError("Falha na geração local.");
    if(typeof chunk.content==="string")setAnswer(old=>old+chunk.content);
   };
   try {await invoke("backend_chat",{model,message,onChunk:channel});}
