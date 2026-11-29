@@ -85,3 +85,24 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid project response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_developer(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/developer";
+ let req = match action.as_str() {
+  "list" => client.get(format!("{base}/records")),
+  "create" => client.post(format!("{base}/records")).json(&payload),
+  "export" => client.get(format!("{base}/export")),
+  "execute" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(format!("{base}/execute")).json(&payload),
+  _ => return Err("Invalid developer action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(70)).send().await.map_err(|_| "Developer unavailable")?;
+ if !response.status().is_success() { return Err("Developer operation denied or unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 8388608 { return Err("Response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid response".into())
+}
