@@ -39,3 +39,23 @@ Execute `bash scripts/release/build_linux.sh --help` para consultar os requisito
 
 ## Compatibilidade de dados
 A versão da aplicação candidata é 1.0.0; o schema SQLite permanece 1. O backend recusa bancos sem schema ou de versão incompatível antes de inicializar os stores. Não realiza migrações automáticas. Use snapshot compatível em diretório separado; uma migração futura exige script específico, backup e validação.
+
+
+## Estado de segurança independente (PR #63)
+
+A partir da revisão que introduz guardian_storage, o Guardian utiliza
+`${XDG_DATA_HOME:-$HOME/.local/share}/nexus/security/guardian.db`. Esse diretório
+não pertence ao conjunto de dados restauráveis do Foundation. Encerre a revisão
+anterior antes da primeira inicialização da nova revisão: a migração copia a
+parada de emergência e o histórico de auditoria do banco anterior, sem alterar
+as tabelas originais. O marcador migration.lock impede reinicialização silenciosa
+quando o banco de segurança desaparece.
+
+Não use uma revisão anterior que ignore esse armazenamento para operar a
+instalação migrada. Não substitua nem restaure o diretório security durante
+rollback de aplicação ou de dados. Um XDG_DATA_HOME separado serve para testes
+isolados, não para retornar à operação real sem preservar o estado de segurança
+atual. A instalação gerenciada com um caminho de segurança estável entre versões
+ainda precisa de integração e validação; a atualização automática continua
+bloqueada. Se o Guardian não puder ser aberto, interrompa a inicialização e
+investigue a causa; não apague arquivos para contornar a falha.
