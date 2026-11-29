@@ -8,6 +8,7 @@ from uuid import UUID
 from nexus.cognition_logic import abstract
 from nexus.cognition import evidence_report, simulate, estimate
 from nexus.predictive_backtest import Backtest, evaluate_backtest
+from nexus.creative_ideation import Ideation, worksheet
 
 router=APIRouter(prefix="/api/v1/cognition")
 
@@ -70,6 +71,11 @@ def estimation(body: Estimate,request: Request):
 @router.post("/backtest")
 def backtest(body: Backtest, request: Request):
     return compute(request, evaluate_backtest, body=body)
+
+
+@router.post("/ideation")
+def ideation(body: Ideation, request: Request):
+    return compute(request, worksheet, body=body)
 
 
 class Abstract(Body):
