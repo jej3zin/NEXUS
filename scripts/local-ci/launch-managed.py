@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Launch an explicitly provisioned, reviewed local release; never install one."""
+import argparse
+import os
+from pathlib import Path
+import re
+import stat
+
+
+def private_dir(path):
+    meta = path.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise PermissionError(f"Unsafe managed directory: {path.name}")
+    return path
+
+
+def private_file(path):
+    meta = path.lstat()
+    if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise PermissionError(f"Unsafe managed file: {path.name}")
+    return path
+
+
+def launch_plan(root, security, component):
+    root = private_dir(root.absolute())
+    security = private_dir(security.absolute())
+    if security.is_relative_to(root):
+        raise ValueError("Security state must be outside the managed release root")
+    private_file(security / "guardian.db")
+    if private_file(security / "migration.lock").read_bytes() != b"1":
+        raise ValueError("Guardian migration incomplete")
+    if os.path.lexists(root / "pending-install.json"):
+        raise RuntimeError("Installation recovery required")
+    releases = private_dir(root / "releases")
+    pointer = root / "current"
+    if not pointer.is_symlink():
+        raise ValueError("No managed release selected")
+    link = os.readlink(pointer)
+    match = re.fullmatch(r"releases/([0-9a-f]{40})", link)
+    if not match:
+        raise ValueError("Invalid release pointer")
+    sha = match.group(1)
+    release = private_dir(releases / sha)
+    # This marker is provisioned by a trusted installer, never candidate code.
+    if private_file(release / "approved-release").read_text() != sha + "\n":
+        raise PermissionError("Release approval missing or mismatched")
+    state = private_dir(private_dir(root / "state") / sha)
+    private_dir(private_dir(state / "nexus") / "foundation")
+    if component == "backend":
+        cwd = release / "apps/backend"
+        executable = cwd / ".venv/bin/python"
+        argv = [str(executable), "-I", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(cwd), "--host", "127.0.0.1", "--port", "8765"]
+    elif component == "desktop":
+        cwd = release / "apps/desktop"
+        executable = cwd / "src-tauri/target/release/nexus-desktop"
+        argv = [str(executable)]
+    else:
+        raise ValueError("Invalid managed component")
+    if not cwd.is_dir() or not executable.is_file() or not os.access(executable, os.X_OK):
+        raise FileNotFoundError("Provisioned component unavailable")
+    env = dict(os.environ)
+    for name in ("PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH"):
+        env.pop(name, None)
+    env.update(XDG_DATA_HOME=str(state), NEXUS_GUARDIAN_ROOT=str(security))
+    return cwd, argv, env
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("component", choices=("backend", "desktop"))
+    args = parser.parse_args()
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nexus"
+    cwd, argv, env = launch_plan(data / "managed", data / "security", args.component)
+    os.chdir(cwd)
+    os.execve(argv[0], argv, env)
+
+
+if __name__ == "__main__":
+    main()
