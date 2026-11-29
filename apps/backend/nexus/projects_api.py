@@ -139,6 +139,7 @@ def batch(project: UUID,body: Batch,request: Request):
 class Preview(Confirm):
     objective: str=Field(min_length=1,max_length=2000)
     model: str | None = Field(...,min_length=1,max_length=200)
+    provider: Literal["ollama","llamacpp","localai"] = "ollama"
     feedback_id: UUID | None=None
     cognition_case_id: UUID | None=None
 
@@ -160,7 +161,14 @@ async def propose_preview(body: Preview,request: Request):
         if body.cognition_case_id:
             case=request.app.state.cognition.get(g,request.app.state.learning,request.app.state.research.store,str(body.cognition_case_id))
             context=planner_context(case)
-        options = {"model_catalog": request.app.state.model_catalog} if body.model is None else {}
+        if body.provider != "ollama" and body.model is not None:
+            raise ValueError("Alternate provider requires reviewed auto selection")
+        options = {}
+        if body.model is None:
+            from nexus.model_router_api import model_catalog, local_provider
+            options = {"model_catalog": model_catalog(request, body.provider)}
+            if body.provider != "ollama":
+                options["provider"] = local_provider(request, body.provider, True)
         result=await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback,context,**options)
         if context:
             risk="Cognição condicional não verificada; revisar caso "+context["case_id"]
