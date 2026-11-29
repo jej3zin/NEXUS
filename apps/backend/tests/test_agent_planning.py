@@ -61,3 +61,60 @@ def test_agent_research_plan_cannot_fetch(tmp_path, monkeypatch):
     assert result["state"] == "completed"
     assert len(calls) == 2
     assert all(item["action"] != "network.external" for item in guardian.audit())
+
+
+@pytest.mark.parametrize("mode", ["batch", "repeat", "excess", "late", "unknown"])
+def test_bounded_ollama_tool_requests(tmp_path, monkeypatch, mode):
+    import json
+    path = tmp_path / "tasks.db"
+    sqlite3.connect(path).close()
+    store = AgentTasks(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({
+        "agents.run", "models.read", "chat.generate", "memory.read"})))
+    task = store.submit("planner", "objective")["id"]
+    requests = []
+    searches = []
+
+    class Memory:
+        def search(self, query, limit):
+            searches.append(query)
+            return []
+
+    def call(query, name="memory_search"):
+        return {"function": {"name": name, "arguments": {"query": query}}}
+
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            calls = {
+                "batch": [call("one"), call("two"), call("three")],
+                "repeat": [call("one")],
+                "excess": [call(str(i)) for i in range(4)],
+                "late": [call("one"), call("two"), call("three")],
+                "unknown": [call("one"), call("two", "system.execute")],
+            }[mode]
+            return httpx.Response(200, json={"message": {"tool_calls": calls}})
+        if mode == "repeat" and len(requests) == 2:
+            return httpx.Response(200, json={"message": {"tool_calls": [call("one")]}})
+        assert body["tools"] == []
+        assert "Tool use is finished" in body["messages"][-1]["content"]
+        if mode == "late":
+            return httpx.Response(200, json={"message": {"tool_calls": [call("four")]}})
+        return httpx.Response(200, json={"message": {"content": "Short plan"}})
+
+    monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)))
+    if mode in ("excess", "late", "unknown"):
+        with pytest.raises(ValueError):
+            asyncio.run(planning.execute(store, Memory(), guardian, task, "local"))
+        assert store.get(task)["state"] == "failed"
+    else:
+        result = asyncio.run(planning.execute(store, Memory(), guardian, task, "local"))
+        assert result["state"] == "completed"
+    assert searches == {
+        "batch": ["one", "two", "three"], "repeat": ["one"],
+        "excess": [], "late": ["one", "two", "three"], "unknown": [],
+    }[mode]
+    assert len(requests) == {"batch": 2, "repeat": 3, "excess": 1, "late": 2, "unknown": 1}[mode]
