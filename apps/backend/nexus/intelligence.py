@@ -221,11 +221,13 @@ async def chat(body: ChatInput, request: Request):
                                 guardian.require("memory.read")
                         if await request.is_disconnected():
                             return
+                        check_stream()
                         if excerpts:
                             yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
                         if guardian.epoch != epoch or guardian.status()["stopped"]:
                             yield STOPPED_CHUNK
                             return
+                        check_stream()
                         yield json.dumps({"content": result["content"], "done": True}) + "\n"
                         return
                     check_stream()
@@ -236,7 +238,8 @@ async def chat(body: ChatInput, request: Request):
                             "keep_alive": 0
                         }) as response:
                             response.raise_for_status()
-                            if excerpts and not guardian.status()["stopped"] and guardian.epoch == epoch:
+                            check_stream()
+                            if excerpts:
                                 yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
                             lines = bounded_lines(response)
                             while True:
