@@ -3,7 +3,7 @@ import {invoke, Channel} from "@tauri-apps/api/core";
 import type {ChatRoute} from "./ModelRouterPanel";
 type ChatTurn = {user: string; assistant: string};
 type MemoryExcerpt = {id: string; text: string};
-type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; memory_excerpts?: MemoryExcerpt[]};
+type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
 export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [models,setModels]=useState<string[]>([]);
  const [message,setMessage]=useState("");
@@ -15,6 +15,7 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [loading,setLoading]=useState(false);
+ const [contextStatus,setContextStatus]=useState("");
  async function refresh(){
   setLoading(true);setError("");
   try {
@@ -29,12 +30,16 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
   const user=message;
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   const selectedRoute=routing;
+  if(selectedRoute)clearRouting();
+  setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
   setMessage("");setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   const channel=new Channel<Chunk>();
   channel.onmessage=chunk=>{
+   if(chunk.effective_context)setContextStatus(`Modelo ${model}; contexto efetivo ${chunk.effective_context} tokens.`);
    if(chunk.memory_excerpts)setExcerpts(chunk.memory_excerpts);
    if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
+   else if(chunk.reason==="context_mismatch")setError("O provedor informou contexto diferente do solicitado.");
    else if(chunk.error)setError("Falha na geração local.");
    if(chunk.error)setMessage(user);
    if(typeof chunk.content==="string"){
@@ -59,5 +64,5 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  function clearChat(){
   setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
  }
- return <section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(routing?[routing.model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<button disabled={generating} onClick={clearChat}>Nova conversa</button>{history.map((turn,index)=><article key={index}><p><strong>Você:</strong> {turn.user}</p><p><strong>NEXUS:</strong> {turn.assistant}</p></article>)}<p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}{excerpts.length>0&&<details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}<label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim())} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section>;
+ return <section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<button disabled={generating} onClick={clearChat}>Nova conversa</button>{history.map((turn,index)=><article key={index}><p><strong>Você:</strong> {turn.user}</p><p><strong>NEXUS:</strong> {turn.assistant}</p></article>)}<p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}{excerpts.length>0&&<details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}<label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim())} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="status">{contextStatus}</p><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section>;
 }
