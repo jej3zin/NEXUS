@@ -1,0 +1,181 @@
+import asyncio
+import json
+import sqlite3
+from threading import RLock
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from nexus import model_router_runtime as runtime
+from nexus.model_compatible import CompatibleProvider, read_manifest
+from nexus.model_router import ModelCatalog
+
+
+class Guardian:
+    def __init__(self):
+        self.lock = RLock()
+        self.epoch = 0
+        self.denied = set()
+
+    def require(self, action):
+        if action in self.denied:
+            raise PermissionError(action)
+
+    def status(self):
+        return {"stopped": False}
+
+
+def profile(name, digest, quality):
+    return dict(name=name, digest=digest, tasks=["chat", "embedding"],
+                context_tokens=4096, quantization="Q4", device="cpu",
+                ram_mib=512, vram_mib=0, quality=quality, latency=4)
+
+
+class FakeProvider:
+    provider_id = "localai"
+    def __init__(self, g, profiles):
+        self.guardian = g
+        self.rows = [{"name": p["name"], "digest": p["digest"]} for p in profiles]
+        self.calls = []
+        self.failure = "retry"
+
+    async def installed(self):
+        return self.rows
+
+    async def generate(self, name, prompt, context, output):
+        self.calls.append(name)
+        if name == "best":
+            if self.failure == "revoke":
+                self.guardian.epoch += 1
+                raise httpx.ConnectError("revoked")
+            if self.failure == "invalid":
+                raise ValueError("malformed output")
+            raise httpx.ConnectError("unavailable")
+        return {"text": "ok", "effective_context": context}
+
+    async def embed(self, name, text, context):
+        self.calls.append(name)
+        return [0.5, -0.25]
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    g = Guardian()
+    profiles = [profile("best", "a"*64, 5), profile("small", "b"*64, 2)]
+    catalog = SimpleNamespace(list=lambda guardian: [{"profile": p} for p in profiles])
+    provider = FakeProvider(g, profiles)
+    monkeypatch.setattr(runtime, "snapshot", lambda root: {"ram": {"available": 4096*1024**2}})
+    monkeypatch.setattr(runtime, "gpu_snapshot", lambda: [])
+    monkeypatch.setattr(runtime, "generation", asyncio.Semaphore(1))
+    return g, catalog, tmp_path, provider
+
+
+def generate(env, attempts=2):
+    g, catalog, root, provider = env
+    return asyncio.run(runtime.generate_local(
+        g, catalog, root, "prompt", "chat", 2048, 128, "balanced", attempts, provider))
+
+
+def test_fallback_and_metrics(env):
+    result = generate(env)
+    assert result["identity"] == "small@" + "b"*64
+    assert result["provider"] == "localai"
+    assert [a["outcome"] for a in result["attempts"]] == ["provider_unavailable", "completed"]
+    assert result["elapsed_ms"] >= 0
+    assert env[3].calls == ["best", "small"]
+
+
+def test_fallback_disabled(env):
+    with pytest.raises(RuntimeError):
+        generate(env, 1)
+    assert env[3].calls == ["best"]
+
+
+@pytest.mark.parametrize("failure,error", [("revoke", PermissionError), ("invalid", ValueError)])
+def test_no_fallback_after_revocation_or_invalid_output(env, failure, error):
+    env[3].failure = failure
+    with pytest.raises(error):
+        generate(env)
+    assert env[3].calls == ["best"]
+
+
+def test_embedding_identity_and_space(env):
+    g, catalog, root, provider = env
+    def embed(digest, dimensions):
+        return asyncio.run(runtime.embed_local(
+            g, catalog, root, "small", digest, "text", 2048, dimensions, provider))
+    result = embed("b"*64, 2)
+    assert result["space"] == "localai:embed:v1:small@" + "b"*64 + ":2"
+    assert result["embedding"] == [0.5, -0.25]
+    with pytest.raises(ValueError):
+        embed("a"*64, 2)
+    with pytest.raises(ValueError):
+        embed("b"*64, 3)
+    assert provider.calls == ["small", "small"]
+    g.denied.add("models.embed")
+    with pytest.raises(PermissionError):
+        embed("b"*64, 2)
+
+
+def test_catalog_namespaces(tmp_path):
+    db = tmp_path / "nexus.db"
+    sqlite3.connect(db).close()
+    g = Guardian()
+    p = profile("same", "a"*64, 3)
+    installed = [{"name": "same", "digest": "a"*64}]
+    ollama = ModelCatalog(db)
+    llama = ModelCatalog(db, "llamacpp")
+    localai = ModelCatalog(db, "localai")
+    assert llama.save(g, p, installed, 0, True)["revision"] == 1
+    assert not ollama.list(g) and not localai.list(g)
+    ollama.save(g, p, installed, 0, True)
+    llama.remove(g, p["name"], p["digest"], 1, True)
+    assert len(ollama.list(g)) == 1
+    assert not llama.list(g)
+    assert llama.revisions(g)["same@" + "a"*64] == 2
+
+
+def manifest(tmp_path, provider):
+    path = tmp_path / ("model-" + provider + "-identities.json")
+    path.write_text(json.dumps({"port": 8080, "models": {"local": "a"*64}}))
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.parametrize("provider", ["llamacpp", "localai"])
+def test_compatible_contract(tmp_path, monkeypatch, provider):
+    manifest(tmp_path, provider)
+    adapter = CompatibleProvider(tmp_path, provider)
+    async def request(method, endpoint, payload=None):
+        if endpoint == "/v1/models":
+            assert method == "GET"
+            return {"data": [{"id": "local"}, {"id": "unreviewed"}]}
+        assert method == "POST" and payload["model"] == "local"
+        if endpoint == "/v1/chat/completions":
+            assert payload["max_tokens"] == 64
+            return {"model": "local", "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}
+        assert endpoint == "/v1/embeddings"
+        return {"model": "local", "data": [{"index": 0, "embedding": [0.1, 0.2]}]}
+    monkeypatch.setattr(adapter, "_request", request)
+    assert asyncio.run(adapter.installed())[0]["digest"] == "a"*64
+    assert len(asyncio.run(adapter.installed())) == 1
+    assert asyncio.run(adapter.generate("local", "test", 2048, 64))["effective_context"] is None
+    assert asyncio.run(adapter.embed("local", "test", 2048)) == [0.1, 0.2]
+    with pytest.raises(ValueError):
+        asyncio.run(adapter.generate("unreviewed", "test", 2048, 64))
+
+
+def test_manifest_security(tmp_path):
+    path = manifest(tmp_path, "llamacpp")
+    adapter = CompatibleProvider(tmp_path, "llamacpp")
+    path.write_text(json.dumps({"port": 8081, "models": {"local": "a"*64}}))
+    with pytest.raises(ValueError):
+        adapter._check_config()
+    path.chmod(0o644)
+    with pytest.raises(PermissionError):
+        read_manifest(tmp_path, "llamacpp")
+    path.unlink()
+    path.symlink_to("/dev/null")
+    with pytest.raises(OSError):
+        read_manifest(tmp_path, "llamacpp")
