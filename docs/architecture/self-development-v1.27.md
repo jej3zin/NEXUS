@@ -75,3 +75,9 @@ O agente não detém chaves de aprovação, merge ou implantação. O código de
 - Os testes cobrem rejeição por escopo, revogação, integridade, concorrência, evidências ausentes ou adulteradas, declaração de falha e parada do Guardian.
 
 A inspeção não autentica a origem do manifesto nem comprova o resultado dos testes. Não constitui aprovação, não altera a proposta e não concede permissão de execução. Nenhuma rota HTTP, ferramenta de agente, execução de código, credencial de implantação ou alteração do sistema ativo é introduzida. A política padrão do aplicativo não foi ampliada. Integração com controlador humano independente, análise do código, isolamento de execução, avaliação externa e painel continuam pendentes.
+
+## Etapa 3 — inventário estático supervisionado
+
+`nexus/selfdev_inventory.py` recebe exclusivamente snapshots Python fornecidos pelo mantenedor e uma lista explícita de caminhos autorizados. Registra tamanho, linhas, SHA-256, classes e funções de nível superior e erros de sintaxe/codificação. Limites: 32 arquivos, 64 KiB por arquivo, 512 KiB no total. A ação `selfdev.inventory.inspect` deve ser autorizada explicitamente no Guardian; permanece negada pela política padrão. Não abre arquivos, não importa ou executa código, não chama modelos, não gera patches e não altera o sistema ativo. Não é inventário integral do repositório nem análise de segurança abrangente.
+
+Validação isolada: Python 3.13.5, pytest 9.0.2, 55 testes aprovados (15 novos); hashes dos sete arquivos Python conferidos com o commit `225f7f0fee95e5c316d143b08854e1ac2aba8c26`. CI integral, controlador humano e integração com aplicativo pendentes.
