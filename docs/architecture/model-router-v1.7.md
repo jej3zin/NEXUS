@@ -1,49 +1,10 @@
-# NEXUS Model Router — proposta v1.7.0
+# NEXUS Model Router — v1.7.0
 
-## Objetivo
-Selecionar e carregar modelos locais conforme tarefa, recursos e qualidade.
+## Initial implementation
+Local Ollama catalog adapter with fixed loopback client, bounded response and exact installed model name/digest. SQLite profiles explicitly reviewed by user, immutable identity per digest, optimistic revision, removal of profile only. Six task capability labels, quantization, context limit, CPU/GPU placement estimates, RAM/VRAM estimates and ordinal quality/speed ratings supplied by reviewer, not measured benchmarks. Deterministic route preview: reject unavailable/stale digest, unsupported task, context limit or insufficient/unknown resources; reserve 512 MiB RAM and 256 MiB per GPU, use maximum single-GPU free memory (not aggregate). Rank by quality/speed preference and return explanations and up to three alternatives. No automatic generation, loading, installation or fallback in this initial phase. Admission is an estimate, not allocation or OOM guarantee. Only NVIDIA GPU telemetry currently supported. Guardian models.read/models.configure/resources.read, explicit profile confirmation and epoch recheck after provider response. API and provider protocol for catalog discovery. No network beyond local Ollama, no dependencies added. Existing manual model selection remains unchanged. Remaining scope: generation/embedding provider contracts, alternate local providers, controlled execution/fallback, benchmarks, integration tests. No merge or release.
 
-## Escopo e checklist
-### Implementação registrada
-- [x] Proposta de arquitetura e critérios documentados.
+## Interface and contracts
+GET /api/v1/model-router/catalog lists installed models (provider metadata only), reviewed profiles and monotonic revision records. POST /profiles accepts profile, expected_revision and confirmed=true; exact installed name/digest required. POST /profiles/remove removes only the reviewed profile, advances a revision tombstone (up to 500 identities) and does not uninstall models or delete memories. POST /preview accepts task, context_tokens and preference; result contains selected candidate or null, up to three alternatives, rejection reasons and the resource budget. Catalog maximum 100 installed models and 100 active profiles. Provider response maximum 1 MiB and timeout 10 s, epoch checked before returning or saving. The desktop panel uses fixed Tauri IPC, explicit review of JSON profiles, no default capability claims, no automatic model application to chat. Existing manual selection is unchanged. Quality and latency fields are user ratings 0–5 (higher is better), not seconds or measured quality. Device is a reviewed estimate, not enforced CPU/GPU placement. GPU admission is based on available single NVIDIA device telemetry; unknown GPU data rejects GPU profiles. No guarantee against OOM, since actual inference consumption and concurrent external processes vary.
 
-### Implementação prevista
-- [ ] Contratos de provedores LLM e embeddings substituíveis
-- [ ] Catálogo de modelos e capacidades, quantização e contexto
-- [ ] Roteamento por precisão, latência, RAM/VRAM e política de privacidade
-- [ ] Carregamento sob demanda, concorrência e fallback seguro
-- [ ] Benchmark no hardware alvo e troca de modelo sem perda de dados
-- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
-
-### Pendências / limites conhecidos
-- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
-- Não confundir proposta com capacidade disponível.
-
-## Requisitos técnicos e dependências
-- PR #18 e dependências anteriores concluídas e mescladas; atualizar base após merge.
-- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
-
-## Arquivos principais
-- `docs/architecture/model-router-v1.7.md` — arquivo de arquitetura desta PR.
-- Módulos, APIs, SDK, interface e testes a definir durante implementação.
-
-## Segurança
-- [ ] Provedor remoto somente mediante autorização explícita; não baixar ou instalar modelos sem controle; evitar OOM.
-- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
-
-## Testes e evidências
-- [ ] Mocks de provedores, indisponibilidade, troca de modelo, admissão VRAM e benchmark Linux.
-- [ ] Testes unitários, integração, segurança e regressão.
-- [ ] Smoke test controlado no Linux alvo, quando aplicável.
-- [ ] CI verde no HEAD final, com SHA e links dos resultados.
-
-Nenhum teste funcional executado nesta proposta.
-
-## Critérios de aceitação e merge
-- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
-- [ ] Casos negativos e limites de segurança validados.
-- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
-- [ ] Aprovação para merge.
-
-## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+## Initial verification
+From apps/backend: `uv run --locked pytest -v tests/test_model_router.py tests/test_model_router_api.py`. Twenty component cases passed in a local isolated Python 3.13.5 environment (pytest 9.0.2), with real SQLite, Guardian and FastAPI routes; Ollama catalog mocked, hardware inputs synthetic. The isolated harness substitutes a fail-closed intelligence client and does not exercise the complete Foundation middleware/lifespan. Full integration test, native compilation, real Ollama and hardware benchmarks remain pending.

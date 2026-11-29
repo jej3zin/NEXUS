@@ -1,9 +1,9 @@
 name: NEXUS Foundation
 on:
   push:
-    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/agents-v0.5.0', 'feature/learning-v0.6.0', 'feature/resources-v0.7.0', 'feature/integration-v0.8.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/agents-v0.5.0', 'feature/learning-v0.6.0', 'feature/resources-v0.7.0', 'feature/integration-v0.8.0', 'feature/beta-v0.9.0', 'feature/mvp-v1.0.0', 'feature/research-learning-v1.1.0', 'feature/skills-evolution-v1.2.0', 'feature/strategic-planning-v1.3.0', 'feature/cognition-v1.4.0', 'feature/metacognition-v1.5.0', 'feature/advanced-memory-v1.6.0', 'feature/model-router-v1.7.0']
   pull_request:
-    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0']
+    branches: [master, 'feature/foundation-v0.1.0', 'feature/intelligence-v0.2.0', 'feature/memory-v0.3.0', 'feature/guardian-v0.4.0', 'feature/beta-v0.9.0', 'feature/mvp-v1.0.0', 'feature/research-learning-v1.1.0', 'feature/skills-evolution-v1.2.0', 'feature/strategic-planning-v1.3.0', 'feature/cognition-v1.4.0', 'feature/metacognition-v1.5.0', 'feature/advanced-memory-v1.6.0']
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,10 +18,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: python -m pip install 'fastapi>=0.115,<1' 'uvicorn>=0.34,<1' 'pytest>=8,<10' 'httpx>=0.28,<1'
-      - run: python -m pytest -v
       - run: python -m pip install uv
-      - run: uv lock
+      - name: Install and test backend
+        run: |
+          if [ -f uv.lock ]; then
+            uv sync --locked
+            uv run --locked pytest -v
+          else
+            uv pip install --system -r pyproject.toml --group dev
+            python -m pytest -v
+            uv lock
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-python-lock
@@ -37,11 +44,11 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm install
+      - run: if [ -f package-lock.json ]; then npm ci; else npm install; fi
       - run: npm test
       - run: npm run build
-      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
-      - run: cargo check --manifest-path src-tauri/Cargo.toml
+      - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev webkit2gtk-driver xvfb xauth
+      - run: if [ -f src-tauri/Cargo.lock ]; then cargo check --locked --manifest-path src-tauri/Cargo.toml; else cargo check --manifest-path src-tauri/Cargo.toml; fi
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-desktop-locks
@@ -50,3 +57,23 @@ jobs:
             apps/desktop/src-tauri/Cargo.lock
           if-no-files-found: error
       - run: npm run tauri -- build --no-bundle
+      - name: Verify tracked dependency locks remain unchanged
+        run: git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare native smoke test dependencies
+        run: |
+          if [ -f ../backend/uv.lock ]; then
+            python -m pip install uv
+            (cd ../backend && uv export --locked --no-dev --no-emit-project --format requirements-txt > /tmp/nexus-backend-requirements.txt)
+            python -m pip install --require-hashes -r /tmp/nexus-backend-requirements.txt
+            python -m pip install --no-deps -e ../backend
+            python -m pip install 'selenium>=4.30,<5'
+          else
+            python -m pip install -e ../backend 'selenium>=4.30,<5'
+          fi
+      - run: cargo install tauri-driver --locked
+      - name: Exercise native health and plugin listing
+        timeout-minutes: 3
+        run: xvfb-run -a python smoke_native.py src-tauri/target/release/nexus-desktop
