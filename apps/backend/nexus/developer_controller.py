@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import re
 import sys
+import hashlib
+import tempfile
 from contextlib import contextmanager
 
 from nexus.developer import DeveloperStore
@@ -27,11 +29,11 @@ def confirm(message):
     if not sys.stdin.isatty() or input(message + " [type YES]: ") != "YES":
         raise PermissionError("Human terminal confirmation required")
 
-def git(workspace, root, guardian, *args, write=False):
+def git(workspace, root, guardian, *args, write=False, output_dir=None):
     argv = ["/usr/bin/git", "--no-pager", "-c", "core.hooksPath=/dev/null",
             "-c", "protocol.allow=never", "-c", "commit.gpgSign=false",
             "-c", "user.name=NEXUS local", "-c", "user.email=nexus@localhost", *args]
-    result = run_isolated(workspace, root, argv, guardian, True, write=write)
+    result = run_isolated(workspace, root, argv, guardian, True, write=write, output_dir=output_dir)
     if result["exit_code"]:
         raise RuntimeError("Git failed: " + result["log"])
     return result["log"].strip()
@@ -45,7 +47,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "branch", "commit", "review", "merge"])
+    parser.add_argument("action", choices=["init", "branch", "commit", "review", "merge", "release", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     args = parser.parse_args()
     if not NAME.fullmatch(args.workspace):
@@ -70,6 +72,14 @@ def main():
         guardian.require(action, scope=scope, approval=token)
     with workspace_lock(root):
         guardian.require("developer.execute")
+        if args.action == "backup":
+            print(store.export())
+            return
+        if args.action == "restore":
+            approved("developer.git.write", "Restore records into empty profile")
+            with open(args.value, encoding="utf-8") as handle:
+                print("Restored records:", store.restore(handle.read(8388609)))
+            return
         if args.action == "init":
             approved("developer.git.write", "Initialize " + args.workspace)
             workspace.mkdir(mode=0o700, exist_ok=False)
@@ -102,6 +112,31 @@ def main():
             approved("developer.review.approve", "Approve review " + key + " " + base + " -> " + head)
             store.change(key, "approve", "Human terminal approval", True)
             print("Approved review:", key)
+        elif args.action == "release":
+            if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){1,3}", args.value):
+                raise ValueError("Version tag required, e.g. v1.0.0")
+            head = revision(workspace, root, guardian, "HEAD")
+            approved("developer.git.write", "Package and tag " + head + " as " + args.value)
+            exports = data / "developer-exports"
+            exports.mkdir(mode=0o700, exist_ok=True)
+            if exports.is_symlink() or exports.stat().st_uid != os.getuid() or exports.stat().st_mode & 0o077:
+                raise PermissionError("Unsafe export directory")
+            with tempfile.TemporaryDirectory(prefix=".release-", dir=exports) as staging:
+                out = Path(staging)
+                git(workspace, root, guardian, "archive", "--format=tar", "--output=/out/package.tar", head, output_dir=out)
+                package = out / "package.tar"
+                digest = hashlib.sha256(package.read_bytes()).hexdigest()
+                target = exports / (args.workspace + "-" + args.value)
+                target.mkdir(mode=0o700, exist_ok=False)
+                try:
+                    git(workspace, root, guardian, "tag", args.value, head, write=True)
+                    package.rename(target / "package.tar")
+                    (target / "SHA256SUMS").write_text(digest + "  package.tar\n", encoding="utf-8")
+                    key = store.create("release", args.value, "Commit " + head + "\nSHA256 " + digest)
+                    print("Release:", key, target)
+                except BaseException:
+                    print("Release interrupted; inspect local tag and artifacts before retry", file=sys.stderr)
+                    raise
         elif args.action == "merge":
             review = store.approved_review(args.value)
             if review["workspace"] != args.workspace or revision(workspace, root, guardian, "HEAD") != review["base_sha"]:
