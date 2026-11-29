@@ -7,6 +7,8 @@ from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from nexus.resources import admit
+from nexus.autonomy_preview import AutonomyPreview, review_proposal
+from nexus.intelligence import authorize
 
 router=APIRouter(prefix="/api/v1/projects")
 
@@ -54,6 +56,14 @@ def call(request,method,*args):
 @router.get("")
 def listing(request: Request):
     return call(request,"list")
+
+
+@router.post("/autonomy-preview")
+def autonomy_preview(body: AutonomyPreview, request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "projects.read")
+        return review_proposal(body)
 
 
 @router.post("",status_code=201)
