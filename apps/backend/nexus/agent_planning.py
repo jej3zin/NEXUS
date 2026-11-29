@@ -15,6 +15,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise ValueError("Task not queued")
 
     def check():
+        store.require_enabled(task)
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.get(task)["state"] != "running":
             raise PermissionError("Task stopped")
 
@@ -52,6 +53,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         "options": {"num_predict": 512, "num_ctx": 4096},
                         "messages": messages, "tools": tools if step < 3 else []
                     })
+                    check()
                     response.raise_for_status()
                     message = response.json()["message"]
                     calls = message.get("tool_calls", [])
