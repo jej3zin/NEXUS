@@ -239,7 +239,12 @@ async fn backend_metacognition(action: String, item: String, payload: serde_json
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/metacognition/sessions";
  let valid_id = item.len() == 36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+ let root = "http://127.0.0.1:8765/api/v1/metacognition";
  let req = match action.as_str() {
+  "compare" => client.post(format!("{root}/compare")).json(&payload),
+  "critique" if payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true) => client.post(format!("{root}/critique")).json(&payload),
+  "agent" | "project" if valid_id => client.get(format!("{root}/targets/{action}/{item}")),
+  "correction-status" if valid_id => client.get(format!("{root}/corrections/{item}")),
   "start" => client.post(base).json(&payload),
   "get" if valid_id => client.get(format!("{base}/{item}")),
   "revise" if valid_id => client.post(format!("{base}/{item}/revise")).json(&payload),
@@ -247,7 +252,7 @@ async fn backend_metacognition(action: String, item: String, payload: serde_json
   "correction" if valid_id && payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true) => client.post(format!("{base}/{item}/correction")).json(&payload),
   _ => return Err("Invalid metacognition action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_| "Review unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(50)).send().await.map_err(|_| "Review unavailable")?;
  if !response.status().is_success() { return Err("Review denied, expired or invalid".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Review response interrupted")? {

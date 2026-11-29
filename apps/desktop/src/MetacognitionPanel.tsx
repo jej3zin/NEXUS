@@ -13,6 +13,24 @@ export function MetacognitionPanel(){
  const [note,setNote]=useState("");
  const [status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
+ const [baseline,setBaseline]=useState("");
+ const [candidate,setCandidate]=useState("");
+ const [criteria,setCriteria]=useState('[{"id":"requirement","literal":"resultado","required":true}]');
+ const [objective,setObjective]=useState("");
+ const [model,setModel]=useState("");
+ const [target,setTarget]=useState("");
+ const [result,setResult]=useState("");
+ async function inspect(action:string){
+  if(busy)return;
+  if(action==="critique"&&!window.confirm("Enviar objetivo e resposta ao Ollama local para crítica? Não altera a resposta nem executa ações."))return;
+  setBusy(true);setResult("");setStatus("");
+  try{
+   const payload=action==="compare"?{baseline,candidate,criteria:JSON.parse(criteria)}:action==="critique"?{objective,candidate,model,confirmed:true}:{};
+   const value=await invoke<unknown>("backend_metacognition",{action,item:target,payload});
+   setResult(JSON.stringify(value,null,2));setStatus("Diagnóstico concluído; não é verificação factual.");
+  }catch{setStatus("Diagnóstico inválido, negado ou indisponível.");}
+  finally{setBusy(false);}
+ }
  async function act(action:string){
   if(busy)return;
   if(action==="correction"&&!window.confirm("Enviar esta nota como proposta de correção pendente de revisão?"))return;
@@ -48,6 +66,22 @@ export function MetacognitionPanel(){
  <button disabled={busy} onClick={()=>act("discard")}>Descartar no backend</button>
  <button disabled={busy} onClick={()=>{setSession(null);setEntries("[]");setNote("");setCaseId("");setStatus("Cópia da interface limpa. Sessão backend não confirmada como descartada; expira por TTL.");}}>Limpar interface</button>
  </article>}
+ <h3>Revisão comparativa de resultados</h3>
+ <p>Compare respostas selecionadas manualmente por presença literal de critérios. Não mede verdade ou qualidade semântica.</p>
+ <label>Resposta anterior <textarea maxLength={8000} disabled={busy} value={baseline} onChange={e=>setBaseline(e.target.value)}/></label>
+ <label>Resposta candidata <textarea maxLength={8000} disabled={busy} value={candidate} onChange={e=>setCandidate(e.target.value)}/></label>
+ <label>Critérios (JSON: id, literal, required) <textarea maxLength={4000} disabled={busy} value={criteria} onChange={e=>setCriteria(e.target.value)}/></label>
+ <button disabled={busy||!baseline.trim()||!candidate.trim()} onClick={()=>inspect("compare")}>Comparar respostas</button>
+ <label>Objetivo da crítica <textarea maxLength={1000} disabled={busy} value={objective} onChange={e=>setObjective(e.target.value)}/></label>
+ <label>Modelo Ollama local <input maxLength={200} disabled={busy} value={model} onChange={e=>setModel(e.target.value)}/></label>
+ <button disabled={busy||!objective.trim()||!candidate.trim()||candidate.length>4000||!model.trim()} onClick={()=>inspect("critique")}>Solicitar crítica local não verificada</button>
+ <h3>Resultados e correções registrados</h3>
+ <label>UUID de agente, projeto ou correção <input maxLength={36} disabled={busy} value={target} onChange={e=>setTarget(e.target.value)}/></label>
+ <button disabled={busy||target.length!==36} onClick={()=>inspect("agent")}>Avaliar estado do agente</button>
+ <button disabled={busy||target.length!==36} onClick={()=>inspect("project")}>Avaliar estado do projeto</button>
+ <button disabled={busy||target.length!==36} onClick={()=>inspect("correction-status")}>Consultar revisão da correção</button>
+ <button disabled={busy} onClick={()=>{setBaseline("");setCandidate("");setCriteria("[]");setObjective("");setModel("");setTarget("");setResult("");}}>Limpar dados de comparação</button>
+ {result&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result}</pre>}
  <p role="status">{status}</p>
  </section>;
 }
