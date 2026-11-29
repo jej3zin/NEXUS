@@ -12,6 +12,7 @@ from nexus.selfdev_boundary import check_maintenance_boundary
 from nexus.selfdev_evidence import REVIEW_ACTION, inspect_evidence
 from nexus.selfdev_inventory import ACTION as INVENTORY_ACTION, inspect_sources
 from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
+from nexus.selfdev_recovery import inspect_history
 from nexus.selfdev_retention import ACTION as CATALOG_ACTION, retention_report
 
 READ_ACTION = "selfdev.proposal.read"
@@ -81,7 +82,7 @@ class MaintenanceController:
         """Persist a fresh, validated ledger snapshot under a fixed private directory."""
         self.require(ARCHIVE_ACTION)
         backup = self.snapshot()
-        self.inspect_snapshot(backup["data"], backup["sha256"])
+        inspect_history(self, backup["data"], backup["sha256"])
         # Only this controller instance is serialized with its Guardian.
         with self.lock:
             self.require(ARCHIVE_ACTION)
@@ -92,10 +93,20 @@ class MaintenanceController:
         """Rehearse recovery in memory; no live restore or deletion."""
         self.require(BACKUP_ACTION)
         data = read_snapshot(self, self._storage / "backups", archive_id)
-        result = self.inspect_snapshot(data, archive_id)
+        result = inspect_history(self, data, archive_id)
         self.require(ARCHIVE_ACTION)
         return result
 
     def backup_retention_report(self, *, keep_latest=5):
         """Inspect archive metadata in the fixed maintenance directory."""
         return retention_report(self, self._storage / "backups", keep_latest=keep_latest)
+
+    def prepare_recovery_copy(self, archive_id):
+        """Export a verified copy to a private recovery directory, not the live DB."""
+        self.require(ARCHIVE_ACTION)
+        data = read_snapshot(self, self._storage / "backups", archive_id)
+        result = inspect_history(self, data, archive_id)
+        with self.lock:
+            self.require(ARCHIVE_ACTION)
+            stored = store_snapshot(self, self._storage / "recovery", data, archive_id)
+        return {**result, **stored, "recovery_copy_prepared": True}
