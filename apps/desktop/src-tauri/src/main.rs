@@ -190,13 +190,15 @@ async fn backend_projects(action: String, project: String, key: String, payload:
  let req = match action.as_str() {
    "list" => client.get(base),
    "create" => client.post(base).json(&payload),
+   "preview" if confirmed => client.post(format!("{base}/preview")).json(&payload),
+   "batch" if valid_project && confirmed => client.post(format!("{base}/{project}/batch")).json(&payload),
    "get" if valid_project => client.get(format!("{base}/{project}")),
    "audit" if valid_project => client.get(format!("{base}/{project}/audit")),
    "approve" | "pause" | "resume" | "cancel" if valid_project && confirmed => client.post(format!("{base}/{project}/control/{action}")).json(&payload),
    "run" | "accept" | "retry" if valid_project && valid_key && confirmed => client.post(format!("{base}/{project}/tasks/{key}/{action}")).json(&payload),
    _ => return Err("Invalid project action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Projects unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(100)).send().await.map_err(|_| "Projects unavailable")?;
  if !response.status().is_success() { return Err("Project operation denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Project response interrupted")? {

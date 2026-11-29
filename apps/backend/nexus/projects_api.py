@@ -1,5 +1,7 @@
 """Local authenticated project management routes."""
 from typing import Literal
+import httpx
+from nexus.project_planning import preview
 from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -95,3 +97,31 @@ class Batch(Confirm):
 @router.post("/{project}/batch")
 def batch(project: UUID,body: Batch,request: Request):
     return call(request,"batch",request.app.state.skills,request.app.state.agents,str(project),body.keys,body.confirmed,admit)
+
+
+class Preview(Confirm):
+    objective: str=Field(min_length=1,max_length=2000)
+    model: str=Field(min_length=1,max_length=200)
+    feedback_id: UUID | None=None
+
+
+@router.post("/preview")
+async def propose_preview(body: Preview,request: Request):
+    try:
+        if body.confirmed is not True:
+            raise PermissionError("Explicit model request required")
+        g=request.app.state.core.guardian
+        feedback=""
+        if body.feedback_id:
+            g.require("learning.read")
+            source=request.app.state.learning.get(str(body.feedback_id))
+            if not source or source["state"]!="approved":
+                raise ValueError("Approved feedback required")
+            feedback=source["content"][:2000]
+        return await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback)
+    except PermissionError:
+        raise HTTPException(403,"Planning denied")
+    except (ValueError,KeyError,TypeError,AttributeError):
+        raise HTTPException(422,"Invalid preview")
+    except (httpx.HTTPError,OSError,RuntimeError,TimeoutError):
+        raise HTTPException(503,"Local planning unavailable")

@@ -86,6 +86,7 @@ class ProjectStore:
             db.execute("""CREATE TABLE IF NOT EXISTS strategic_events (
                 id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, task_key TEXT,
                 action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS strategic_control (project_id TEXT PRIMARY KEY, revision INTEGER NOT NULL)""")
             db.execute("""CREATE TABLE IF NOT EXISTS strategic_metadata (
                 project_id TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
             # A restart never resumes or retries an interrupted claim automatically.
@@ -218,6 +219,7 @@ class ProjectStore:
             if action=="cancel":
                 db.execute("UPDATE strategic_tasks SET state='cancelled',claim=NULL WHERE project_id=? AND state!='completed'",(project,))
             db.execute("UPDATE strategic_projects SET state=?,updated_at=? WHERE id=?",(target,now(),project))
+            db.execute("INSERT INTO strategic_control VALUES (?,1) ON CONFLICT(project_id) DO UPDATE SET revision=revision+1",(project,))
             self.event(db,project,None,action)
             return self.detail(db,project)
 
@@ -271,7 +273,7 @@ class ProjectStore:
         finally:
             self.execution.release()
 
-    def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None):
+    def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None,expected_revision=None):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
         claim=str(uuid4())
@@ -279,6 +281,8 @@ class ProjectStore:
             g.require("projects.run")
             admit(self.path.parent)
             epoch=g.epoch
+            if expected_revision is not None and self.control_revision(db,project)!=expected_revision:
+                raise PermissionError("Batch control changed")
             if expected_epoch is not None and epoch!=expected_epoch:
                 raise PermissionError("Batch revoked")
             if self.project(db,project)["state"]!="active":
@@ -343,6 +347,11 @@ class ProjectStore:
             raise
 
     @staticmethod
+    def control_revision(db,project):
+        row=db.execute("SELECT revision FROM strategic_control WHERE project_id=?",(project,)).fetchone()
+        return row[0] if row else 0
+
+    @staticmethod
     def metadata(db,project):
         row=db.execute("SELECT plan FROM strategic_metadata WHERE project_id=?",(project,)).fetchone()
         return json.loads(row["plan"]) if row else validate_plan(None, [])
@@ -377,12 +386,13 @@ class ProjectStore:
             with g.lock,closing(self.connect()) as db:
                 g.require("projects.run")
                 epoch=g.epoch
+                revision=self.control_revision(db,project)
                 value=self.detail(db,project)
                 ready={t["key"] for t in value["tasks"] if t["ready"] and t["definition"]["kind"] in {"skill","agent"}}
                 if not set(keys)<=ready or value["attempts_used"]+len(keys)>value["plan"]["max_attempts"]:
                     raise ValueError("Batch not ready or exceeds budget")
             for key in keys:
-                self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch)
+                self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision)
             return self.get(g,project)
         finally:
             self.execution.release()
