@@ -84,3 +84,60 @@ async def preview(body: Preview,request: Request):
         profiles=[x["profile"] for x in request.app.state.model_catalog.list(g)]
         return route(profiles,installed,budget,body.task,body.context_tokens,body.preference)
     return await checked(request,select)
+
+
+class Generate(Body):
+    prompt: str = Field(min_length=1, max_length=16000)
+    task: Literal["chat","planning","coding","reasoning"] = "chat"
+    context_tokens: int = Field(ge=256, le=1048576, strict=True)
+    output_tokens: int = Field(ge=1, le=1024, strict=True)
+    preference: Literal["balanced","quality","speed"] = "balanced"
+    max_attempts: int = Field(default=1, ge=1, le=3, strict=True)
+    confirmed: StrictBool
+
+
+class Embed(Body):
+    name: str = Field(min_length=1,max_length=200)
+    digest: str = Field(min_length=64,max_length=71)
+    text: str = Field(min_length=1,max_length=16000)
+    context_tokens: int = Field(ge=256,le=1048576,strict=True)
+    expected_dimensions: int | None = Field(default=None,ge=1,le=16384,strict=True)
+    confirmed: StrictBool
+
+
+@router.post("/generate")
+async def generate(body: Generate, request: Request):
+    from nexus.model_router_runtime import generate_local
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit inference confirmation required")
+    if body.output_tokens >= body.context_tokens:
+        raise HTTPException(422, "Output must fit within context")
+    try:
+        return await generate_local(
+            request.app.state.core.guardian, request.app.state.model_catalog,
+            request.app.state.db.parent, body.prompt, body.task, body.context_tokens,
+            body.output_tokens, body.preference, body.max_attempts)
+    except PermissionError:
+        raise HTTPException(403, "Inference denied or revoked")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(422, "Invalid inference or provider response")
+    except (httpx.HTTPError, TimeoutError, RuntimeError, OSError):
+        raise HTTPException(503, "Local inference unavailable")
+
+
+@router.post("/embed")
+async def embed(body: Embed, request: Request):
+    from nexus.model_router_runtime import embed_local
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit embedding confirmation required")
+    try:
+        return await embed_local(
+            request.app.state.core.guardian, request.app.state.model_catalog,
+            request.app.state.db.parent, body.name, body.digest, body.text,
+            body.context_tokens, body.expected_dimensions)
+    except PermissionError:
+        raise HTTPException(403, "Embedding denied or revoked")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(422, "Invalid embedding or model identity")
+    except (httpx.HTTPError, TimeoutError, RuntimeError, OSError):
+        raise HTTPException(503, "Local embedding unavailable")
