@@ -4,7 +4,7 @@ from nexus.model_router import hardware_budget, identity, route
 from nexus.resources import snapshot, gpu_snapshot
 
 
-async def planning_selection(guardian, catalog, root, epoch, action, pinned=None):
+async def planning_selection(guardian, catalog, root, epoch, action, pinned=None, provider=None):
     """Choose the best reviewed planning profile or revalidate an existing identity.
 
     Caller holds the shared generation semaphore. A pinned identity must still
@@ -18,7 +18,7 @@ async def planning_selection(guardian, catalog, root, epoch, action, pinned=None
 
     with guardian.lock:
         authorize()
-    installed = await OllamaCatalog().installed()
+    installed = await (provider if provider is not None else OllamaCatalog()).installed()
     with guardian.lock:
         authorize()
         profiles = [row["profile"] for row in catalog.list(guardian)]
