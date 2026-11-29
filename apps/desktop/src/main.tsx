@@ -1,3 +1,4 @@
+import {DeveloperPanel} from "./DeveloperPanel";
 import {CreativeIdeationPanel} from "./CreativeIdeationPanel";
 import {LinuxDiagnosticsPanel} from "./LinuxDiagnosticsPanel";
 import {MemoryPanel} from "./MemoryPanel";
@@ -30,6 +31,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><ChatPanel model={model} setModel={setModel} routing={routing} clearRouting={()=>setRouting(null)}/><ModelRouterPanel onApply={r=>{setModel(r.model);setRouting(r);}}/><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/><ResearchPanel/><SkillsPanel/><ProjectsPanel/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/><ResourcesPanel/><LinuxDiagnosticsPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><ChatPanel model={model} setModel={setModel} routing={routing} clearRouting={()=>setRouting(null)}/><ModelRouterPanel onApply={r=>{setModel(r.model);setRouting(r);}}/><AgentPanel model={model}/><DeveloperPanel/><GuardianPanel/><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/><ResearchPanel/><SkillsPanel/><ProjectsPanel/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/><ResourcesPanel/><LinuxDiagnosticsPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);
