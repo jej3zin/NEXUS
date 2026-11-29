@@ -79,7 +79,7 @@ async def lifespan(app: FastAPI):
     app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
-        allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "memory.read",
+        allowed=frozenset({"health.read", "models.read", "models.configure", "models.embed", "chat.generate", "memory.read",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
