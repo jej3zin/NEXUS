@@ -2,6 +2,7 @@
 from typing import Literal
 import httpx
 from nexus.project_planning import preview
+from nexus.cognition_store import planner_context
 from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -103,6 +104,7 @@ class Preview(Confirm):
     objective: str=Field(min_length=1,max_length=2000)
     model: str=Field(min_length=1,max_length=200)
     feedback_id: UUID | None=None
+    cognition_case_id: UUID | None=None
 
 
 @router.post("/preview")
@@ -118,7 +120,17 @@ async def propose_preview(body: Preview,request: Request):
             if not source or source["state"]!="approved":
                 raise ValueError("Approved feedback required")
             feedback=source["content"][:2000]
-        return await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback)
+        context=None
+        if body.cognition_case_id:
+            case=request.app.state.cognition.get(g,request.app.state.learning,request.app.state.research.store,str(body.cognition_case_id))
+            context=planner_context(case)
+        result=await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback,context)
+        if context:
+            risk="Cognição condicional não verificada; revisar caso "+context["case_id"]
+            if context.get("conflicting_claims") or context.get("abstained"):
+                risk+=" — conflito ou abstenção exige revisão."
+            result["plan"]["risks"]=[risk]+result["plan"]["risks"][:4]
+        return result
     except PermissionError:
         raise HTTPException(403,"Planning denied")
     except (ValueError,KeyError,TypeError,AttributeError):
