@@ -7,6 +7,7 @@ import pytest
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus.self_development import CHECKS, ReviewLedger
 from nexus import selfdev_controller as controller
+from nexus.selfdev_archive import ACTION as ARCHIVE
 from nexus.selfdev_backup import ACTION as BACKUP
 from nexus.selfdev_evidence import REVIEW_ACTION
 from nexus.selfdev_inventory import ACTION as INVENTORY
@@ -19,7 +20,7 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(controller, "check_maintenance_boundary",
                         lambda **kwargs: checks.append(kwargs))
     guardian = RuntimeGuardian(tmp_path / "guardian.db", Policy(allowed=frozenset({
-        controller.READ_ACTION, REVIEW_ACTION, INVENTORY, BACKUP, REVIEW, "guardian.stop",
+        controller.READ_ACTION, REVIEW_ACTION, INVENTORY, BACKUP, REVIEW, ARCHIVE, "guardian.stop",
     })))
     ledger = ReviewLedger(tmp_path / "review.db", allowed_paths=frozenset({"example.py"}))
     proposal = ledger.submit(objective="Example", rationale="Manual review", risk="low",
@@ -90,3 +91,58 @@ def test_manual_review_through_controller(case, monkeypatch):
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
     assert service.review(proposal["id"], reviewer="maintainer")["state"] == "rejected"
     assert ledger.get(proposal["id"])["state"] == "rejected"
+
+
+def test_archive_roundtrip(case, tmp_path):
+    service, _, ledger, proposal, _ = case
+    (tmp_path / "backups").mkdir(mode=0o700)
+    archive = service.archive_snapshot()
+    assert archive["live_database_changed"] is False
+    result = service.inspect_archive(archive["archive_id"])
+    assert result["counts"] == {"selfdev_proposals": 1, "selfdev_events": 1}
+    assert result["live_database_changed"] is False
+    assert ledger.get(proposal["id"]) == proposal
+
+
+def test_archive_missing_directory(case):
+    with pytest.raises(FileNotFoundError):
+        case[0].archive_snapshot()
+
+
+def test_archive_directory_symlink(case, tmp_path):
+    target = tmp_path / "other"
+    target.mkdir(mode=0o700)
+    (tmp_path / "backups").symlink_to(target, target_is_directory=True)
+    with pytest.raises(OSError):
+        case[0].archive_snapshot()
+    assert not list(target.iterdir())
+
+
+def test_archive_tampering(case, tmp_path):
+    (tmp_path / "backups").mkdir(mode=0o700)
+    archive_id = case[0].archive_snapshot()["archive_id"]
+    (tmp_path / "backups" / (archive_id + ".sqlite")).write_bytes(b"modified")
+    with pytest.raises(ValueError, match="digest"):
+        case[0].inspect_archive(archive_id)
+
+
+def test_archive_stop(case, tmp_path):
+    service, guardian, _, _, _ = case
+    (tmp_path / "backups").mkdir(mode=0o700)
+    archive_id = service.archive_snapshot()["archive_id"]
+    guardian.set_stopped(True)
+    with pytest.raises(PermissionError):
+        service.archive_snapshot()
+    with pytest.raises(PermissionError):
+        service.inspect_archive(archive_id)
+
+
+def test_archive_requires_explicit_policy(case, tmp_path):
+    _, _, ledger, _, _ = case
+    guardian = RuntimeGuardian(tmp_path / "guardian.db", Policy(allowed=frozenset({BACKUP})))
+    service = controller.MaintenanceController(guardian, ledger, maintenance_uid=1200,
+                                              agent_uid=1300, storage=tmp_path)
+    (tmp_path / "backups").mkdir(mode=0o700)
+    with pytest.raises(PermissionError):
+        service.archive_snapshot()
+    assert not list((tmp_path / "backups").iterdir())
