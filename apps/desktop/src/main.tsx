@@ -5,7 +5,7 @@ import {AgentPanel} from "./AgentPanel";
 import {LearningPanel} from "./LearningPanel";
 import {ResourcesPanel} from "./ResourcesPanel";
 import {IntegrationPanel} from "./IntegrationPanel";
-import {ModelRouterPanel} from "./ModelRouterPanel";
+import {ModelRouterPanel, type ChatRoute} from "./ModelRouterPanel";
 import {AdvancedMemoryPanel} from "./AdvancedMemoryPanel";
 import React, {useState} from "react";
 import {createRoot} from "react-dom/client";
@@ -20,6 +20,7 @@ import "./style.css";
 import {ChatPanel} from "./ChatPanel";
 function App(){
  const [model,setModel]=useState("");
+ const [routing,setRouting]=useState<ChatRoute|null>(null);
  const [status,setStatus]=useState("Não verificado");
  const [busy,setBusy]=useState(false);
  async function check(){
@@ -28,6 +29,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><ChatPanel model={model} setModel={setModel}/><ModelRouterPanel/><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/><ResearchPanel/><SkillsPanel/><ProjectsPanel/><CognitionPanel/><MetacognitionPanel/><ResourcesPanel/><LinuxDiagnosticsPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><ChatPanel model={model} setModel={setModel} routing={routing} clearRouting={()=>setRouting(null)}/><ModelRouterPanel onApply={r=>{setModel(r.model);setRouting(r);}}/><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/><ResearchPanel/><SkillsPanel/><ProjectsPanel/><CognitionPanel/><MetacognitionPanel/><ResourcesPanel/><LinuxDiagnosticsPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

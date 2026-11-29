@@ -4,7 +4,9 @@ type Installed={name:string;digest:string;size_bytes:number;quantization_reporte
 type Profile={name:string;digest:string;tasks:string[];context_tokens:number;quantization:string;device:string;ram_mib:number;vram_mib:number;quality:number;latency:number};
 type Catalog={installed:Installed[];profiles:{identity:string;profile:Profile;revision:number}[];revisions:Record<string,number>};
 const tasks=["chat","planning","coding","reasoning","embedding","vision"];
-export function ModelRouterPanel(){
+export type ChatRoute={model:string;digest:string;context_tokens:number;task:string;preference:string};
+export function ModelRouterPanel({onApply}:{onApply:(route:ChatRoute)=>void}){
+ const [recommendation,setRecommendation]=useState<ChatRoute|null>(null);
  const [catalog,setCatalog]=useState<Catalog|null>(null);
  const [selected,setSelected]=useState("");
  const [draft,setDraft]=useState("");
@@ -34,7 +36,7 @@ export function ModelRouterPanel(){
  async function act(action:string){
   if(busy)return;
   if(["save","remove"].includes(action)&&!window.confirm(action==="save"?"Confirmar capacidades e estimativas revisadas? Elas não são medições nem garantias contra falta de memória.":"Remover somente o perfil? O modelo e os dados locais permanecem."))return;
-  setBusy(true);setStatus("");setOutput("");
+  setBusy(true);setStatus("");setOutput("");setRecommendation(null);
   try{
    if(action==="catalog")await refresh();
    else if(action==="save"){
@@ -46,8 +48,9 @@ export function ModelRouterPanel(){
     if(!saved)throw Error();
     await call("remove",{name:saved.profile.name,digest:saved.profile.digest,expected_revision:revision,confirmed:true});await refresh();
    }else{
-    const result=await call("preview",{task,context_tokens:Number(context),preference});
+    const result=await call<{selected:{profile:Profile}|null;context_tokens:number;task:string;preference:string}>("preview",{task,context_tokens:Number(context),preference});
     setOutput(JSON.stringify(result,null,2));
+    if(result.selected)setRecommendation({model:result.selected.profile.name,digest:result.selected.profile.digest,context_tokens:result.context_tokens,task:result.task,preference:result.preference});
    }
    setStatus("Operação concluída.");
   }catch{setStatus("Catálogo indisponível, perfil inválido, permissão negada ou versão desatualizada. Atualize e revise os dados.");}
@@ -66,6 +69,7 @@ export function ModelRouterPanel(){
  <label>Contexto necessário (tokens estimados) <input type="number" min="1" max="1048576" disabled={busy} value={context} onChange={e=>setContext(e.target.value)}/></label>
  <label>Preferência <select disabled={busy} value={preference} onChange={e=>setPreference(e.target.value)}><option value="balanced">Equilíbrio</option><option value="quality">Qualidade</option><option value="speed">Velocidade</option></select></label>
  <button disabled={busy||!Number.isInteger(Number(context))||Number(context)<1||Number(context)>1048576} onClick={()=>act("preview")}>Avaliar seleção</button>
+ {recommendation&&["chat","planning","coding","reasoning"].includes(recommendation.task)&&<button disabled={busy} onClick={()=>{if(window.confirm(`Aplicar ${recommendation.model}, ${recommendation.context_tokens} tokens ao próximo chat?`))onApply(recommendation);}}>Aplicar recomendação ao chat</button>}
  <p role="status">{status}</p>{output&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{output}</pre>}
  </section>;
 }
