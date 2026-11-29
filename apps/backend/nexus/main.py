@@ -10,6 +10,8 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.model_router import ModelCatalog
+from nexus.model_router_api import router as model_router
 from nexus.advanced_memory import AdvancedMemory
 from nexus.advanced_memory_api import router as advanced_memory_router
 from nexus.metacognition import ReviewSessions
@@ -67,6 +69,7 @@ async def lifespan(app: FastAPI):
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)
+    app.state.model_catalog = ModelCatalog(app.state.db)
     app.state.learning = LearningStore(app.state.db)
     app.state.skills = SkillStore(app.state.db)
     app.state.projects = ProjectStore(app.state.db)
@@ -76,7 +79,7 @@ async def lifespan(app: FastAPI):
     app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
-        allowed=frozenset({"health.read", "models.read", "chat.generate", "memory.read",
+        allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "memory.read",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
@@ -145,3 +148,5 @@ app.include_router(cognition_router)
 app.include_router(metacognition_router)
 
 app.include_router(advanced_memory_router)
+
+app.include_router(model_router)
