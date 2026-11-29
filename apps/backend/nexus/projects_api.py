@@ -17,13 +17,14 @@ class Task(Body):
     title: str=Field(min_length=1,max_length=200)
     acceptance: str=Field(min_length=1,max_length=500)
     depends_on: list[str]=Field(max_length=30)
-    kind: Literal["manual","skill"]
+    kind: Literal["manual","skill","agent"]
     arguments: dict
 
 
 class Create(Body):
     objective: str=Field(min_length=1,max_length=2000)
     tasks: list[Task]=Field(min_length=1,max_length=30)
+    plan: dict | None = None
 
 
 class Confirm(Body):
@@ -54,7 +55,7 @@ def listing(request: Request):
 
 @router.post("",status_code=201)
 def create(body: Create,request: Request):
-    return call(request,"create",body.objective,[t.model_dump() for t in body.tasks])
+    return call(request,"create",body.objective,[t.model_dump() for t in body.tasks],body.plan,request.app.state.learning)
 
 
 @router.get("/{project}")
@@ -69,12 +70,12 @@ def audit(project: UUID,request: Request):
 
 @router.post("/{project}/control/{action}")
 def control(project: UUID,action: Literal["approve","pause","resume","cancel"],body: Confirm,request: Request):
-    return call(request,"transition",str(project),action,body.confirmed)
+    return call(request,"transition",str(project),action,body.confirmed,request.app.state.skills)
 
 
 @router.post("/{project}/tasks/{key}/run")
 def run(project: UUID,key: str,body: Confirm,request: Request):
-    return call(request,"run",request.app.state.skills,str(project),key,body.confirmed,admit)
+    return call(request,"run",request.app.state.skills,str(project),key,body.confirmed,admit,request.app.state.agents)
 
 
 @router.post("/{project}/tasks/{key}/accept")
@@ -85,3 +86,12 @@ def accept(project: UUID,key: str,body: Accept,request: Request):
 @router.post("/{project}/tasks/{key}/retry")
 def retry(project: UUID,key: str,body: Confirm,request: Request):
     return call(request,"reconcile",str(project),key,body.confirmed)
+
+
+class Batch(Confirm):
+    keys: list[str]=Field(min_length=1,max_length=3)
+
+
+@router.post("/{project}/batch")
+def batch(project: UUID,body: Batch,request: Request):
+    return call(request,"batch",request.app.state.skills,request.app.state.agents,str(project),body.keys,body.confirmed,admit)

@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import json
+import hashlib
 import re
 import sqlite3
 from time import monotonic
@@ -50,6 +51,10 @@ def validate_graph(tasks):
             if not isinstance(args["slug"],str) or not SLUG.fullmatch(args["slug"]) or type(args["version"]) is not int or not 1<=args["version"]<=100:
                 raise ValueError("Invalid skill reference")
             validate_input(args["text"])
+        elif task["kind"] == "agent":
+            if not isinstance(args,dict) or set(args)!={"role","goal"} or args["role"] not in ("planner","archivist","reviewer"):
+                raise ValueError("Invalid agent arguments")
+            bounded(args["goal"],2000)
         else:
             raise ValueError("Unsupported task kind")
         graph[key]=deps
@@ -81,6 +86,8 @@ class ProjectStore:
             db.execute("""CREATE TABLE IF NOT EXISTS strategic_events (
                 id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, task_key TEXT,
                 action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
+            db.execute("""CREATE TABLE IF NOT EXISTS strategic_metadata (
+                project_id TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
             # A restart never resumes or retries an interrupted claim automatically.
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall():
@@ -126,6 +133,9 @@ class ProjectStore:
         states={t["key"]:t["state"] for t in tasks}
         for task in tasks:
             task["ready"]=value["state"]=="active" and self.ready(task,states)
+        value["plan"]=self.metadata(db,project)
+        value["attempts_used"]=sum(t["attempts"] for t in tasks)
+        value["milestones"]=[{"key":key,"completed":states.get(key)=="completed"} for key in value["plan"]["milestones"]]
         value["tasks"]=tasks
         value["completed"]=sum(t["state"]=="completed" for t in tasks)
         value["total"]=len(tasks)
@@ -148,12 +158,26 @@ class ProjectStore:
             self.project(db,project)
             return [dict(r) for r in db.execute("SELECT * FROM strategic_events WHERE project_id=? ORDER BY id DESC LIMIT 100",(project,))]
 
-    def create(self,g,objective,tasks):
+    def create(self,g,objective,tasks,plan=None,learning=None):
         bounded(objective,2000)
         validate_graph(tasks)
+        plan=validate_plan(plan,tasks)
         with g.lock,closing(self.connect()) as db,db:
             g.require("projects.propose")
+            if plan["feedback_id"] is not None:
+                g.require("learning.read")
+                source=learning.get(plan["feedback_id"]) if learning else None
+                if not source or source["state"]!="approved":
+                    raise ValueError("Approved feedback required")
+                plan["feedback_digest"]=hashlib.sha256(source["content"].encode()).hexdigest()
             db.execute("BEGIN IMMEDIATE")
+            if plan["parent"] is not None:
+                parent=self.detail(db,plan["parent"])
+                if parent["state"]!="paused" or any(t["state"]=="running" for t in parent["tasks"]):
+                    raise ValueError("Pause predecessor before revision")
+                plan["checkpoint"]=checkpoint(parent)
+            else:
+                plan["checkpoint"]=None
             if db.execute("SELECT count(*) FROM strategic_projects").fetchone()[0]>=MAX_PROJECTS:
                 raise ValueError("Project capacity reached")
             project=str(uuid4())
@@ -161,10 +185,11 @@ class ProjectStore:
             db.execute("INSERT INTO strategic_projects VALUES (?,?,'draft',?,?)",(project,objective,created,created))
             db.executemany("INSERT INTO strategic_tasks(project_id,key,definition,state) VALUES (?,?,?,'pending')",
                            [(project,t["key"],json.dumps(t,ensure_ascii=False)) for t in tasks])
+            db.execute("INSERT INTO strategic_metadata VALUES (?,?)",(project,json.dumps(plan,ensure_ascii=False)))
             self.event(db,project,None,"proposed")
             return self.detail(db,project)
 
-    def transition(self,g,project,action,confirmed):
+    def transition(self,g,project,action,confirmed,skills=None):
         if confirmed is not True:
             raise PermissionError("Explicit confirmation required")
         rules={"approve":({"draft"},"active"),"pause":({"active"},"paused"),
@@ -173,11 +198,21 @@ class ProjectStore:
             raise ValueError("Invalid project action")
         with g.lock,closing(self.connect()) as db,db:
             g.require("projects.review" if action=="approve" else "projects.control")
-            db.execute("BEGIN IMMEDIATE")
             item=self.project(db,project)
+            if action in {"approve","resume"}:
+                self.check_contracts(g,db,project,skills)
+            db.execute("BEGIN IMMEDIATE")
             allowed,target=rules[action]
             if item["state"] not in allowed:
                 raise ValueError("Invalid project state")
+            if action=="approve":
+                plan=self.metadata(db,project)
+                if plan["parent"]:
+                    parent=self.detail(db,plan["parent"])
+                    if parent["state"]!="paused" or checkpoint(parent)!=plan["checkpoint"]:
+                        raise ValueError("Predecessor changed; create a new revision")
+                    db.execute("UPDATE strategic_projects SET state='superseded',updated_at=? WHERE id=?",(now(),plan["parent"]))
+                    self.event(db,plan["parent"],None,"superseded")
             if action=="pause":
                 db.execute("UPDATE strategic_tasks SET state='interrupted',claim=NULL WHERE project_id=? AND state='running'",(project,))
             if action=="cancel":
@@ -228,24 +263,24 @@ class ProjectStore:
                 self.event(db,project,None,"completed")
             return self.detail(db,project)
 
-    def run(self,g,skills,project,key,confirmed,admit):
+    def run(self,g,skills,project,key,confirmed,admit,agents=None):
         if not self.execution.acquire(blocking=False):
             raise ValueError("Project execution busy")
         try:
-            return self._run(g,skills,project,key,confirmed,admit)
+            return self._run(g,skills,project,key,confirmed,admit,agents)
         finally:
             self.execution.release()
 
-    def _run(self,g,skills,project,key,confirmed,admit):
+    def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
         claim=str(uuid4())
         with g.lock,closing(self.connect()) as db,db:
             g.require("projects.run")
-            g.require("skills.run")
             admit(self.path.parent)
             epoch=g.epoch
-            db.execute("BEGIN IMMEDIATE")
+            if expected_epoch is not None and epoch!=expected_epoch:
+                raise PermissionError("Batch revoked")
             if self.project(db,project)["state"]!="active":
                 raise ValueError("Project not active")
             if db.execute("SELECT 1 FROM strategic_tasks WHERE state='running' LIMIT 1").fetchone():
@@ -255,9 +290,18 @@ class ProjectStore:
             task=next((t for t in tasks if t["key"]==key),None)
             if task is None:
                 raise KeyError("Unknown task")
-            if task["definition"]["kind"]!="skill" or not self.ready(task,states) or task["attempts"]>=2:
+            kind=task["definition"]["kind"]
+            if kind not in {"skill","agent"} or not self.ready(task,states) or task["attempts"]>=2:
                 raise ValueError("Task not executable")
             args=task["definition"]["arguments"]
+            g.require("skills.run" if kind=="skill" else "agents.run")
+            if kind=="agent":
+                g.require("agents.write")
+                if agents is None:
+                    raise ValueError("Agent store unavailable")
+            if sum(t["attempts"] for t in tasks)>=self.metadata(db,project)["max_attempts"]:
+                raise ValueError("Project attempt budget exhausted")
+            db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE strategic_tasks SET state='running',claim=?,attempts=attempts+1 WHERE project_id=? AND key=?",(claim,project,key))
             self.event(db,project,key,"claimed")
         try:
@@ -270,7 +314,19 @@ class ProjectStore:
                     if not row or row["claim"]!=claim:
                         raise PermissionError("Claim revoked")
             deadline=monotonic()+5
-            result=skills.run(g,**args)
+            if kind=="skill":
+                result=skills.run(g,**args)
+            else:
+                # Deterministic advisory roles only. Claim is included in goal for reconciliation.
+                with g.lock:
+                    g.require("agents.write")
+                    g.require("agents.run")
+                    if g.epoch!=epoch:
+                        raise PermissionError("Revoked")
+                    agent=agents.submit(args["role"],args["goal"]+"\\nProject claim: "+claim)
+                result=agents.run(agent["id"],g)
+                if result["state"]!="completed":
+                    raise ValueError("Agent did not complete")
             with g.lock,closing(self.connect()) as db,db:
                 g.require("projects.run")
                 if g.epoch!=epoch or monotonic()>=deadline:
@@ -285,3 +341,86 @@ class ProjectStore:
                 if db.execute("UPDATE strategic_tasks SET state='failed',claim=NULL WHERE project_id=? AND key=? AND state='running' AND claim=?",(project,key,claim)).rowcount:
                     self.event(db,project,key,"failed")
             raise
+
+    @staticmethod
+    def metadata(db,project):
+        row=db.execute("SELECT plan FROM strategic_metadata WHERE project_id=?",(project,)).fetchone()
+        return json.loads(row["plan"]) if row else validate_plan(None, [])
+
+    def check_contracts(self,g,db,project,skills):
+        tasks=self.tasks(db,project)
+        runnable=None
+        for task in tasks:
+            if task["state"]=="completed":
+                continue
+            definition=task["definition"]
+            if definition["kind"]=="skill":
+                if skills is None:
+                    raise ValueError("Skill catalog required")
+                if runnable is None:
+                    runnable={(x["slug"],x["version"]) for x in skills.discover(g)}
+                args=definition["arguments"]
+                if (args["slug"],args["version"]) not in runnable:
+                    raise PermissionError("Skill reference unavailable")
+            elif definition["kind"]=="agent":
+                g.require("agents.write")
+                g.require("agents.run")
+
+    def batch(self,g,skills,agents,project,keys,confirmed,admit):
+        if confirmed is not True:
+            raise PermissionError("Explicit batch approval required")
+        if not isinstance(keys,list) or not 1<=len(keys)<=3 or not all(isinstance(k,str) and KEY.fullmatch(k) for k in keys) or len(set(keys))!=len(keys):
+            raise ValueError("Invalid batch")
+        if not self.execution.acquire(blocking=False):
+            raise ValueError("Project execution busy")
+        try:
+            with g.lock,closing(self.connect()) as db:
+                g.require("projects.run")
+                epoch=g.epoch
+                value=self.detail(db,project)
+                ready={t["key"] for t in value["tasks"] if t["ready"] and t["definition"]["kind"] in {"skill","agent"}}
+                if not set(keys)<=ready or value["attempts_used"]+len(keys)>value["plan"]["max_attempts"]:
+                    raise ValueError("Batch not ready or exceeds budget")
+            for key in keys:
+                self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch)
+            return self.get(g,project)
+        finally:
+            self.execution.release()
+
+
+def checkpoint(value):
+    # Bind revision to exact predecessor state and accepted evidence, excluding timestamps.
+    payload={k:value[k] for k in ("id","objective","state","tasks","plan")}
+    return hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
+
+
+def validate_plan(plan,tasks):
+    default={"alternatives":[],"risks":[],"assumptions":[],"milestones":[],
+             "max_attempts":60,"parent":None,"feedback_id":None,"reason":""}
+    if plan is None:
+        return default
+    if not isinstance(plan,dict) or not set(plan)<=set(default):
+        raise ValueError("Invalid plan metadata")
+    value=dict(default,**plan)
+    for key in ("alternatives","risks","assumptions"):
+        items=value[key]
+        if not isinstance(items,list) or len(items)>5:
+            raise ValueError("Invalid strategy details")
+        for item in items:
+            bounded(item,500)
+    milestones=value["milestones"]
+    if not isinstance(milestones,list) or len(milestones)>10 or not all(isinstance(k,str) and k in {t["key"] for t in tasks} for k in milestones) or len(set(milestones))!=len(milestones):
+        raise ValueError("Invalid milestones")
+    if type(value["max_attempts"]) is not int or not 1<=value["max_attempts"]<=60:
+        raise ValueError("Invalid execution budget")
+    from uuid import UUID
+    for key in ("parent","feedback_id"):
+        if value[key] is not None:
+            if not isinstance(value[key],str):
+                raise ValueError("Invalid reference")
+            value[key]=str(UUID(value[key]))
+    if value["parent"] is not None:
+        bounded(value["reason"],1000)
+    elif value["reason"]!="":
+        raise ValueError("Revision reason requires predecessor")
+    return value
