@@ -1,4 +1,5 @@
 from contextlib import closing
+from nexus.memory import active_clause
 from datetime import datetime, timezone
 import sqlite3
 from uuid import uuid4
@@ -38,7 +39,7 @@ class LearningStore:
             return []
         conditions = ' OR '.join('instr(lower(content),?)>0' for _ in words)
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute('SELECT id,content,source FROM memories WHERE '+conditions+' ORDER BY created_at DESC,id LIMIT 5',words)]
+            return [dict(row) for row in db.execute('SELECT id,content,source FROM memories WHERE ('+conditions+') AND '+active_clause(db)+' ORDER BY created_at DESC,id LIMIT 5',words)]
 
     def list(self):
         with closing(self.connect()) as db:
