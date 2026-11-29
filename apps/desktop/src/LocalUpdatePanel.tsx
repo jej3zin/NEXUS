@@ -14,6 +14,7 @@ type Entry = {id: number; timestamp: string; actor: "user"|"nexus"; event: strin
 type Timeline = {days: number; events: Entry[]};
 const names: Record<string,string> = {
  unavailable:"Sem relatório",invalid:"Relatório inválido",blocked:"Bloqueado",
+ disabled:"Desativado",manual_required:"Aguardando consulta manual",network_denied:"Rede não autorizada",
  up_to_date:"Sem atualização detectada",review_required:"Revisão necessária",
  discovered:"Atualização detectada",approved:"Aprovada",validation_started:"Validação iniciada",
  validation_failed:"Validação falhou",validation_passed:"Validação aprovada",
