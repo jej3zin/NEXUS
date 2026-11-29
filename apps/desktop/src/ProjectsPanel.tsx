@@ -13,6 +13,7 @@ export function ProjectsPanel(){
  const [plan,setPlan]=useState("{}");
  const [model,setModel]=useState("");
  const [autoModel,setAutoModel]=useState(false);
+ const [autoProvider,setAutoProvider]=useState("ollama");
  const [feedback,setFeedback]=useState("");
  const [cognitionCase,setCognitionCase]=useState("");
  const [batchKeys,setBatchKeys]=useState<string[]>([]);
@@ -38,7 +39,7 @@ export function ProjectsPanel(){
     const created=await call<Project>("create","","",{objective,tasks:JSON.parse(definition),plan:JSON.parse(plan)});
     setSelected(created);setEvents(await call<Event[]>("audit",created.id));
    }else if(action==="preview"){
-    const result=await call<{tasks:unknown;plan:Record<string,unknown>}>("preview","","",{objective,model:autoModel?null:model,feedback_id:feedback||null,cognition_case_id:cognitionCase||null,confirmed:true});
+    const result=await call<{tasks:unknown;plan:Record<string,unknown>}>("preview","","",{objective,model:autoModel?null:model,provider:autoModel?autoProvider:"ollama",feedback_id:feedback||null,cognition_case_id:cognitionCase||null,confirmed:true});
     const existing=JSON.parse(plan);setDefinition(JSON.stringify(result.tasks,null,2));setPlan(JSON.stringify({...result.plan,parent:existing.parent??null,reason:existing.reason??"",feedback_id:feedback||null},null,2));
    }else if(action==="get"){await load(id);}
    else if(action!=="list"){
@@ -55,7 +56,7 @@ export function ProjectsPanel(){
  return <section><h2>Projetos e planejamento estratégico</h2><p>Projetos locais com dependências, aprovação explícita e execução supervisionada. Nenhuma tarefa é executada em segundo plano.</p>
  <label>Objetivo <textarea maxLength={2000} value={objective} disabled={busy} onChange={e=>setObjective(e.target.value)}/></label>
  <label>Grafo de tarefas (JSON, até 30) <textarea maxLength={50000} value={definition} disabled={busy} onChange={e=>setDefinition(e.target.value)}/></label>
- <label><input type="checkbox" checked={autoModel} disabled={busy} onChange={e=>setAutoModel(e.target.checked)}/>Selecionar modelo revisado automaticamente</label><label>Modelo Ollama local <input maxLength={200} disabled={busy||autoModel} value={model} onChange={e=>setModel(e.target.value)}/></label>
+ <label><input type="checkbox" checked={autoModel} disabled={busy} onChange={e=>setAutoModel(e.target.checked)}/>Selecionar modelo revisado automaticamente</label>{autoModel&&<label>Provedor local <select disabled={busy} value={autoProvider} onChange={e=>setAutoProvider(e.target.value)}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>}<label>Modelo Ollama local <input maxLength={200} disabled={busy||autoModel} value={model} onChange={e=>setModel(e.target.value)}/></label>
  <label>UUID de aprendizado aprovado (opcional) <input disabled={busy} value={feedback} onChange={e=>setFeedback(e.target.value)}/></label>
  <label>UUID de caso cognitivo revisado (opcional) <input maxLength={36} disabled={busy} value={cognitionCase} onChange={e=>setCognitionCase(e.target.value)}/></label>
  <button disabled={busy||!objective.trim()||(!autoModel&&!model.trim())} onClick={()=>run("preview")}>Gerar proposta estratégica local</button>
