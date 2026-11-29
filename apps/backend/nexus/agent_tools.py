@@ -1,5 +1,13 @@
 def dispatch(name, arguments, memory, guardian):
     guardian.require("agents.run")
+    if name == "research_plan":
+        if not isinstance(arguments, dict) or set(arguments) != {"owner", "repo", "commit", "files"}:
+            raise ValueError("Invalid research plan arguments")
+        if not all(isinstance(arguments[k], str) for k in ("owner", "repo", "commit")) or not isinstance(arguments["files"], list) or not all(isinstance(p, str) for p in arguments["files"]):
+            raise ValueError("Invalid research plan types")
+        guardian.require("research.read")
+        from nexus.research import plan_files
+        return plan_files(**arguments)
     if name != "memory_search" or not isinstance(arguments, dict) or set(arguments) != {"query"}:
         raise ValueError("Unsupported tool or arguments")
     query = arguments["query"]

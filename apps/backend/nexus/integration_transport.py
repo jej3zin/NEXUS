@@ -21,11 +21,13 @@ class ExternalTransport:
         self.endpoint = endpoint
         self.token = token
 
-    async def request(self, guardian, approval, payload=None, *, mcp_version=None):
+    async def request(self, guardian, approval, payload=None, *, mcp_version=None, text_response=False):
         with guardian.lock:
             guardian.require("network.external", scope=self.endpoint, approval=approval)
             epoch = guardian.epoch
-        headers = {"Accept": "application/json", "Accept-Encoding": "identity"}
+        if text_response and (payload is not None or mcp_version is not None or self.token):
+            raise ValueError("Text transport requires anonymous GET")
+        headers = {"Accept": "text/plain, text/html" if text_response else "application/json", "Accept-Encoding": "identity"}
         is_mcp = mcp_version is not None
         notification = is_mcp and "id" not in payload
         if is_mcp:
@@ -45,6 +47,8 @@ class ExternalTransport:
                             content_type = response.headers.get("content-type", "").partition(";")[0]
                             if content_type.strip().lower() != "application/json":
                                 raise ValueError("MCP requires a JSON response")
+                        if text_response and response.headers.get("content-type", "").partition(";")[0].strip().lower() not in {"text/plain", "text/html"}:
+                            raise ValueError("Unsupported documentation content type")
                         if response.headers.get("content-encoding", "identity").lower() != "identity":
                             raise ValueError("Compressed response unsupported")
                         data = bytearray()
@@ -60,7 +64,7 @@ class ExternalTransport:
                             if response.status_code != 202 or data:
                                 raise ValueError("Invalid MCP notification response")
                             return None
-                        return json.loads(data)
+                        return bytes(data) if text_response else json.loads(data)
 
         task = asyncio.create_task(exchange())
         try:

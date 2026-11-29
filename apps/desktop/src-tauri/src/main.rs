@@ -127,6 +127,33 @@ async fn backend_integrations(action: String, enabled: bool, query: String) -> R
  if !response.status().is_success(){return Err("Integration denied".into());}
  response.json().await.map_err(|_|"Invalid response".into())
 }
+#[tauri::command]
+async fn backend_research(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/research/evidence";
+ let valid_id = item.len() == 36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+ let req = match action.as_str() {
+  "list" => client.get(base),
+  "capture" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(base).json(&payload),
+  "get" if valid_id => client.get(format!("{base}/{item}")),
+  "analysis" if valid_id => client.get(format!("{base}/{item}/analysis")),
+  "documents" => client.get("http://127.0.0.1:8765/api/v1/research/documents"),
+  "document" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/documents").json(&payload),
+  "plan" => client.post("http://127.0.0.1:8765/api/v1/research/plans").json(&payload),
+  "run-plan" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/plans/run").json(&payload),
+  "delete" if valid_id => client.delete(format!("{base}/{item}")),
+  "propose" if valid_id => client.post(format!("{base}/{item}/propose")).json(&payload),
+  _ => return Err("Invalid research action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(125)).send().await.map_err(|_| "Research unavailable")?;
+ if !response.status().is_success() { return Err("Research denied or unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Research response interrupted")? {
+   if bytes.len().saturating_add(chunk.len()) > 262144 { return Err("Research response too large".into()); }
+   bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid research response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
