@@ -78,7 +78,7 @@ class AvailabilityInput(BaseModel):
 @router.get("/availability")
 def availability(request: Request):
     store = request.app.state.agents
-    return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] == "running"]}
+    return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] in {"running", "stopping"}]}
 
 @router.put("/availability")
 def change_availability(body: AvailabilityInput, request: Request):
