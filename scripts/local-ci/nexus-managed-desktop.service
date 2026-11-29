@@ -1,0 +1,14 @@
+[Unit]
+Description=NEXUS managed desktop (approved release only)
+Requisite=nexus-managed-backend.service
+After=nexus-managed-backend.service
+PartOf=nexus-managed-backend.service
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 %h/.local/lib/nexus-local-ci/launch-managed.py desktop
+UMask=0077
+NoNewPrivileges=yes
+KillMode=control-group
+TimeoutStopSec=15s
+Restart=no
