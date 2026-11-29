@@ -2,7 +2,7 @@ import math
 from nexus.intelligence import client
 
 async def semantic_search(store, query, model, limit):
-    items = store.export(100)
+    items = store.export(100,active_only=True)
     if not items:
         return []
     async with client() as c:
