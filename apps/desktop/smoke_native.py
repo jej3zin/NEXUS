@@ -107,6 +107,12 @@ def main():
         ), "Presente"))
         print("Native Tauri health, plugin listing and Linux diagnostics passed")
 
+        backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
+        wait.until(conditions.element_to_be_clickable(backtest_button)).click()
+        backtest_output = (By.XPATH, "//section[h2='Cognição e evidências']/pre")
+        wait.until(conditions.text_to_be_present_in_element(backtest_output, "abstain"))
+        print("Native Tauri predictive backtest passed")
+
 
 if __name__ == "__main__":
     main()
