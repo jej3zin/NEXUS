@@ -20,7 +20,9 @@ def git(repo, *args):
 
 def inspect(repo, allow_network=False):
     if allow_network:
-        git(repo, "fetch", "--no-tags", "--no-recurse-submodules", "origin",
+        git(repo, "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
+            "fetch", "--no-tags", "--no-recurse-submodules",
+            "https://github.com/jej3zin/NEXUS.git",
             "+refs/heads/master:refs/remotes/origin/master")
     base = git(repo, "rev-parse", "--verify", "HEAD^{commit}")
     head = git(repo, "rev-parse", "--verify", "refs/remotes/origin/master^{commit}")
