@@ -134,6 +134,20 @@ async def chat(body: ChatInput, request: Request):
                     if guardian.status()["stopped"] or guardian.epoch != epoch:
                         yield STOPPED_CHUNK
                         return
+                    if body.routing is not None:
+                        try:
+                            current = await preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request)
+                            if not current["selected"] or current["selected"]["identity"] != identity(body.model, choice.digest):
+                                raise HTTPException(409, "Recommendation changed")
+                            with guardian.lock:
+                                if guardian.epoch != epoch:
+                                    raise PermissionError("Routing revoked")
+                                guardian.require("chat.generate")
+                                if body.memory_query is not None:
+                                    guardian.require("memory.read")
+                        except (HTTPException, PermissionError, ValueError):
+                            yield json.dumps({"error": "Routing revoked or recommendation changed", "reason": "route_revalidation", "done": True}) + "\n"
+                            return
                     async with client() as c:
                         async with c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
