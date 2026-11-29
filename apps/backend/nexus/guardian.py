@@ -44,13 +44,14 @@ class RuntimeGuardian:
 
     def require(self, action: str, *, scope: str = "", approval: str | None = None) -> None:
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
             stopped = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0]
             decision = self.policy.evaluate(action)
             if stopped and action not in {"health.read", "guardian.read", "guardian.stop", "guardian.resume"}:
                 decision = Decision.DENY
             if decision == Decision.APPROVAL_REQUIRED and approval:
                 grant = self.approvals.pop(approval, None)
-                if grant and grant[:2] == (action, scope) and grant[2] > monotonic():
+                if grant and grant[:2] == (action, scope) and grant[2] > monotonic() and grant[3] == self._stop_generation(db):
                     decision = Decision.ALLOW
             self._audit(db, action, decision.value)
         if decision != Decision.ALLOW:
@@ -71,6 +72,15 @@ class RuntimeGuardian:
                 self.approvals.clear()
                 self.epoch += 1
 
+    @staticmethod
+    def _stop_generation(db):
+        return db.execute("SELECT COALESCE(MAX(id), 0) FROM guardian_audit WHERE action = ? AND decision = ?",
+                          ("guardian.stop", "allow")).fetchone()[0]
+
+    def stop_generation(self):
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
+            return self._stop_generation(db)
+
     def status(self):
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
             return {"stopped": bool(db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0])}
@@ -83,7 +93,8 @@ class RuntimeGuardian:
     def approve(self, action: str, scope: str) -> str:
         # Trusted controller only; not exposed to models or HTTP clients.
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
-            if self.status()["stopped"] or self.policy.evaluate(action) != Decision.APPROVAL_REQUIRED:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0] or self.policy.evaluate(action) != Decision.APPROVAL_REQUIRED:
                 raise PermissionError(action)
             if not scope or len(scope) > 2048:
                 raise ValueError("Invalid scope")
@@ -92,5 +103,5 @@ class RuntimeGuardian:
                 raise PermissionError("Approval capacity")
             token = token_urlsafe(32)
             self._audit(db, action, "approved")
-            self.approvals[token] = (action, scope, monotonic()+60)
+            self.approvals[token] = (action, scope, monotonic()+60, self._stop_generation(db))
             return token
