@@ -145,6 +145,11 @@ class ReviewSessions:
                 row["risk"]="high"
             return self.view(ident,row)
 
+    def case_id(self,g,ident):
+        with g.lock:
+            self._require(g,"metacognition.review")
+            return self._get(ident)["review"].get("case_id")
+
     def get(self,g,ident):
         with g.lock:
             self._require(g,"metacognition.review")
