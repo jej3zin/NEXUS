@@ -4,7 +4,7 @@ import httpx
 from nexus.intelligence import client, models, generation
 from nexus.agent_tools import dispatch
 
-async def execute(store, memory, guardian, task, model, skills=None, advanced=None):
+async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None):
     guardian.require("agents.run")
     guardian.require("models.read")
     guardian.require("chat.generate")
@@ -21,7 +21,14 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     async def workflow():
         async with generation:
             check()
-            if model not in await models():
+            selected_model = model
+            pinned = None
+            if model is None:
+                from nexus.model_router_execution import planning_selection
+                selected = await planning_selection(guardian, catalog, root, epoch, "agents.run")
+                selected_model = selected["profile"]["name"]
+                pinned = selected["identity"]
+            elif model not in await models():
                 raise ValueError("Model not installed")
             item = store.get(task)
             messages = [
@@ -46,9 +53,12 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             async with client() as c:
                 for step in range(4):
                     check()
+                    if pinned is not None:
+                        await planning_selection(guardian, catalog, root, epoch, "agents.run", pinned)
+                        check()
                     guardian.require("chat.generate")
                     response = await c.post("/api/chat", json={
-                        "model": model, "stream": False, "keep_alive": 0,
+                        "model": selected_model, "stream": False, "keep_alive": 0,
                         "options": {"num_predict": 512, "num_ctx": 4096},
                         "messages": messages, "tools": tools if step < 3 else []
                     })
