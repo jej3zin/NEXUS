@@ -4,7 +4,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-TASKS = {"python-tests": ["/usr/bin/python", "-m", "unittest", "discover"],
+TASKS = {"git-branches": ["/usr/bin/git", "--no-pager", "branch", "--list"],
+         "git-log": ["/usr/bin/git", "--no-pager", "log", "-n", "30", "--oneline"],
+         "git-diff": ["/usr/bin/git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv"],"python-tests": ["/usr/bin/python", "-m", "unittest", "discover"],
          "git-status": ["/usr/bin/git", "--no-optional-locks", "status", "--porcelain"]}
 
 def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
@@ -17,7 +19,7 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
         raise ValueError("Workspace outside authorized root")
     command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
                "--cap-drop", "ALL", "--clearenv", "--setenv", "PATH", "/usr/bin",
-               "--setenv", "HOME", "/tmp", "--ro-bind", "/usr", "/usr",
+               "--setenv", "HOME", "/tmp", "--setenv", "GIT_CONFIG_NOSYSTEM", "1", "--setenv", "GIT_CONFIG_GLOBAL", "/dev/null", "--ro-bind", "/usr", "/usr",
                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
                "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
                "--tmpfs", "/tmp", "--ro-bind", str(workspace), "/workspace",
