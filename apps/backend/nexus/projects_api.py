@@ -138,7 +138,7 @@ def batch(project: UUID,body: Batch,request: Request):
 
 class Preview(Confirm):
     objective: str=Field(min_length=1,max_length=2000)
-    model: str=Field(min_length=1,max_length=200)
+    model: str | None=Field(default=None,min_length=1,max_length=200)
     feedback_id: UUID | None=None
     cognition_case_id: UUID | None=None
 
@@ -160,7 +160,8 @@ async def propose_preview(body: Preview,request: Request):
         if body.cognition_case_id:
             case=request.app.state.cognition.get(g,request.app.state.learning,request.app.state.research.store,str(body.cognition_case_id))
             context=planner_context(case)
-        result=await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback,context)
+        options = {"model_catalog": request.app.state.model_catalog} if body.model is None else {}
+        result=await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback,context,**options)
         if context:
             risk="Cognição condicional não verificada; revisar caso "+context["case_id"]
             if context.get("conflicting_claims") or context.get("abstained"):
