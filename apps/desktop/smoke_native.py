@@ -113,6 +113,15 @@ def main():
         wait.until(conditions.text_to_be_present_in_element(backtest_output, "abstain"))
         print("Native Tauri predictive backtest passed")
 
+        ideation_goal = (By.XPATH, "//section[h2='Roteiro de ideias']//input")
+        wait.until(conditions.element_to_be_clickable(ideation_goal)).send_keys("Organizar notas")
+        ideation_button = (By.XPATH, "//button[normalize-space()='Preparar roteiro']")
+        wait.until(conditions.element_to_be_clickable(ideation_button)).click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[h2='Roteiro de ideias']//h4[.='Recombinar']",
+        )))
+        print("Native Tauri ideation worksheet passed")
+
 
 if __name__ == "__main__":
     main()

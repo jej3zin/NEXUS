@@ -36,7 +36,7 @@ pub(crate) async fn backend_cognition(action: String, item: String, payload: ser
  let valid_cohort = !item.is_empty() && item.len() <= 40 && item.as_bytes()[0].is_ascii_lowercase() && item.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
  let confirmed = payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true);
  let req = match action.as_str() {
-  "evidence" | "simulate" | "estimate" | "abstract" | "backtest" => client.post(format!("{base}/{action}")).json(&payload),
+  "evidence" | "simulate" | "estimate" | "abstract" | "backtest" | "ideation" => client.post(format!("{base}/{action}")).json(&payload),
   "propose" if confirmed => client.post(format!("{base}/propose")).json(&payload),
   "records" => client.get(format!("{base}/records")),
   "cases" | "forecasts" if confirmed => client.post(format!("{base}/{action}")).json(&payload),
