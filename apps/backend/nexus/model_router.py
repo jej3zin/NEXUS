@@ -13,7 +13,7 @@ NAME=re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}\Z")
 
 
 def identity(name,digest):
-    if not isinstance(name,str) or not NAME.fullmatch(name) or ".." in name or not isinstance(digest,str) or not DIGEST.fullmatch(digest):
+    if not isinstance(name,str) or not NAME.fullmatch(name) or ".." in name or "://" in name or not isinstance(digest,str) or not DIGEST.fullmatch(digest):
         raise ValueError("Invalid model identity")
     return name+"@"+digest.removeprefix("sha256:")
 
@@ -32,7 +32,7 @@ def validate_profile(profile):
     tasks=profile["tasks"]
     if not isinstance(tasks,list) or not 1<=len(tasks)<=len(TASKS) or any(not isinstance(t,str) or t not in TASKS for t in tasks) or len(set(tasks))!=len(tasks):
         raise ValueError("Invalid capabilities")
-    if not isinstance(profile["quantization"],str) or not 1<=len(profile["quantization"].strip())<=40:
+    if not isinstance(profile["quantization"],str) or not profile["quantization"].strip() or len(profile["quantization"])>40:
         raise ValueError("Quantization label required")
     if profile["device"] not in ("cpu","gpu"):
         raise ValueError("Invalid device")
@@ -154,10 +154,13 @@ class ModelCatalog:
     def remove(self,g,name,digest,expected_revision,confirmed):
         if confirmed is not True:
             raise PermissionError("Explicit profile removal required")
-        integer(expected_revision,1,2147483647)
+        integer(expected_revision,1,2147483646)
         with g.lock,closing(self.connect()) as db,db:
             g.require("models.configure")
+            db.execute("BEGIN IMMEDIATE")
+            ident=identity(name,digest)
             if not db.execute("DELETE FROM model_profiles WHERE identity=? AND revision=?",
-                              (identity(name,digest),expected_revision)).rowcount:
+                              (ident,expected_revision)).rowcount:
                 raise ValueError("Missing or stale profile")
-            return {"removed":True,"model_uninstalled":False,"last_revision":expected_revision}
+            db.execute("INSERT INTO model_profile_revisions VALUES (?,?) ON CONFLICT(identity) DO UPDATE SET revision=excluded.revision",(ident,expected_revision+1))
+            return {"removed":True,"model_uninstalled":False,"last_revision":expected_revision+1}
