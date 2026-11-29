@@ -35,3 +35,14 @@ pub(crate) async fn backend_integrations(action: String, enabled: bool, query: S
  if !response.status().is_success(){return Err("Integration denied".into());}
  response.json().await.map_err(|_|"Invalid response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, String> {
+ let response = intelligence_client()?
+  .get("http://127.0.0.1:8765/api/v1/resources/linux-diagnostics")
+  .timeout(std::time::Duration::from_secs(5))
+  .bearer_auth(local_token()?)
+  .send().await.map_err(|_| "Linux diagnostics unavailable")?;
+ if !response.status().is_success() { return Err("Linux diagnostics unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
