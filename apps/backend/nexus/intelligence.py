@@ -4,6 +4,7 @@ import sqlite3
 import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
+from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 router = APIRouter(prefix="/api/v1")
@@ -25,8 +26,8 @@ class RouteSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     digest: str = Field(min_length=64, max_length=71)
     context_tokens: int = Field(ge=1, le=1048576, strict=True)
-    task: str
-    preference: str
+    task: Literal["chat", "planning", "coding", "reasoning"]
+    preference: Literal["balanced", "quality", "speed"]
 
 
 class ChatInput(BaseModel):
@@ -163,7 +164,15 @@ async def chat(body: ChatInput, request: Request):
                                 if not isinstance(content, str):
                                     raise ValueError("Invalid content")
                                 done = item.get("done") is True
-                                yield json.dumps({"content": content, "done": done}) + "\n"
+                                chunk = {"content": content, "done": done}
+                                if body.routing is not None:
+                                    effective = item.get("context_length")
+                                    if type(effective) is int and effective > 0:
+                                        if effective != body.routing.context_tokens:
+                                            yield json.dumps({"error": "Context differs from request", "reason": "context_mismatch", "done": True}) + "\n"
+                                            return
+                                        chunk["effective_context"] = effective
+                                yield json.dumps(chunk) + "\n"
                                 if done:
                                     return
                             raise ValueError("Incomplete stream")
