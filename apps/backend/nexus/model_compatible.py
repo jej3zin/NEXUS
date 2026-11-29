@@ -104,29 +104,60 @@ class CompatibleProvider:
                           "identity_source": "operator_manifest"})
         return found
 
-    async def generate(self, name, prompt, context, output):
+    async def complete_messages(self, name, messages, output, tools=None, json_mode=False):
         if name not in self.config[1]:
             raise ValueError("Unknown reviewed model")
-        value = await self._request("POST", "/v1/chat/completions", {
-            "model": name, "messages": [{"role": "user", "content": prompt}],
-            "stream": False, "max_tokens": output,
-        })
+        if not isinstance(messages, list) or not 1 <= len(messages) <= 32:
+            raise ValueError("Invalid conversation")
+        payload = {"model": name, "messages": messages, "stream": False, "max_tokens": output}
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
+        if json_mode:
+            payload["response_format"] = {"type": "json_object"}
+        value = await self._request("POST", "/v1/chat/completions", payload)
         if value.get("model") != name:
             raise ValueError("Provider returned a different model")
         choices = value.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
             raise ValueError("Invalid completion")
         choice = choices[0]
-        if choice.get("finish_reason") not in ("stop", "length"):
-            raise ValueError("Incomplete completion")
         message = choice.get("message")
-        if not isinstance(message, dict) or message.get("tool_calls"):
-            raise ValueError("Unexpected tool request")
+        if not isinstance(message, dict):
+            raise ValueError("Invalid completion message")
+        calls = message.get("tool_calls") or []
+        if calls:
+            if not tools or choice.get("finish_reason") != "tool_calls" or not isinstance(calls, list) or len(calls) != 1:
+                raise ValueError("Unexpected tool request")
+            call = calls[0]
+            if not isinstance(call, dict) or call.get("type") != "function":
+                raise ValueError("Invalid tool call")
+            call_id = call.get("id")
+            function = call.get("function")
+            if not isinstance(call_id, str) or not 1 <= len(call_id) <= 200 or not isinstance(function, dict):
+                raise ValueError("Invalid tool identity")
+            tool_name = function.get("name")
+            if tool_name not in {tool["function"]["name"] for tool in tools}:
+                raise ValueError("Tool not offered")
+            arguments = function.get("arguments")
+            if not isinstance(arguments, str) or len(arguments) > 8000:
+                raise ValueError("Invalid tool arguments")
+            decoded = json.loads(arguments)
+            if not isinstance(decoded, dict):
+                raise ValueError("Invalid tool argument object")
+            return {"content": "", "tool_calls": [{"id": call_id, "type": "function",
+                     "function": {"name": tool_name, "arguments": decoded}}]}
+        if choice.get("finish_reason") not in ("stop", "length") or (json_mode and choice.get("finish_reason") != "stop"):
+            raise ValueError("Incomplete completion")
         text = message.get("content")
         if not isinstance(text, str) or not text.strip() or len(text) > 65536:
             raise ValueError("Invalid completion text")
-        # OpenAI-compatible servers own their context allocation; do not claim an effective context.
-        return {"text": text, "effective_context": None}
+        return {"content": text}
+
+    async def generate(self, name, prompt, context, output):
+        message = await self.complete_messages(name, [{"role": "user", "content": prompt}], output)
+        # OpenAI-compatible servers own context allocation; never invent an effective context.
+        return {"text": message["content"], "effective_context": None}
 
     async def embed(self, name, text, context):
         if name not in self.config[1]:
