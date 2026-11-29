@@ -5,6 +5,7 @@ import json
 import re
 import sqlite3
 from time import monotonic
+from threading import Lock
 from uuid import uuid4
 
 from nexus.skills import SLUG, validate_input
@@ -68,6 +69,7 @@ def validate_graph(tasks):
 class ProjectStore:
     def __init__(self,path):
         self.path=path
+        self.execution=Lock()
         with closing(self.connect()) as db,db:
             db.execute("""CREATE TABLE IF NOT EXISTS strategic_projects (
                 id TEXT PRIMARY KEY, objective TEXT NOT NULL, state TEXT NOT NULL,
@@ -219,6 +221,7 @@ class ProjectStore:
                 raise ValueError("Skill result not ready")
             result={"acceptance_note":note,"execution":task["result"]}
             db.execute("UPDATE strategic_tasks SET state='completed',result=? WHERE project_id=? AND key=?",(json.dumps(result),project,key))
+            db.execute("UPDATE strategic_projects SET updated_at=? WHERE id=?",(now(),project))
             self.event(db,project,key,"accepted")
             if not db.execute("SELECT 1 FROM strategic_tasks WHERE project_id=? AND state!='completed'",(project,)).fetchone():
                 db.execute("UPDATE strategic_projects SET state='completed',updated_at=? WHERE id=?",(now(),project))
@@ -226,6 +229,14 @@ class ProjectStore:
             return self.detail(db,project)
 
     def run(self,g,skills,project,key,confirmed,admit):
+        if not self.execution.acquire(blocking=False):
+            raise ValueError("Project execution busy")
+        try:
+            return self._run(g,skills,project,key,confirmed,admit)
+        finally:
+            self.execution.release()
+
+    def _run(self,g,skills,project,key,confirmed,admit):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
         claim=str(uuid4())
