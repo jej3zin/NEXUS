@@ -91,3 +91,41 @@ class DeveloperStore:
             if row is None:
                 raise PermissionError("No approved review")
             return dict(row)
+
+    def restore(self, backup):
+        """Restore into an empty Developer store only; never restore approval authority."""
+        if not isinstance(backup, str) or len(backup.encode("utf-8")) > 8_388_608:
+            raise ValueError("Backup too large")
+        data = json.loads(backup)
+        if not isinstance(data, dict) or data.get("version") != 1:
+            raise ValueError("Unsupported backup")
+        records, events, refs = (data.get(k, []) for k in ("records","events","review_refs"))
+        if not all(isinstance(v,list) for v in (records,events,refs)) or len(records)>10000 or len(events)>50000 or len(refs)>10000:
+            raise ValueError("Invalid backup")
+        import re
+        def ident(value):
+            return isinstance(value,str) and str(__import__("uuid").UUID(value)) == value
+        def bounded(value, size):
+            return isinstance(value,str) and len(value)<=size
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM developer_records LIMIT 1").fetchone():
+                raise ValueError("Restore requires an empty Developer profile")
+            for row in records:
+                if not ident(row["id"]) or row["kind"] not in {"issue","review","release"} or row["state"] not in {"draft","open","changes_requested","approved","closed"} or not bounded(row["title"],200) or not bounded(row["body"],16000) or not bounded(row["created_at"],64):
+                    raise ValueError("Invalid record")
+                state = "open" if row["state"] == "approved" else row["state"]
+                db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)",(row["id"],row["kind"],row["title"],row["body"],state,row["created_at"]))
+            for row in events:
+                if not ident(row["id"]) or not ident(row["record_id"]) or not bounded(row["event"],20000) or not bounded(row["created_at"],64):
+                    raise ValueError("Invalid event")
+                db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",(row["id"],row["record_id"],row["event"],row["created_at"]))
+            for row in refs:
+                if not ident(row["record_id"]) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", row["workspace"]) or not all(re.fullmatch(r"[0-9a-f]{40}", row[k]) for k in ("base_sha","head_sha")):
+                    raise ValueError("Invalid review reference")
+                if not db.execute("SELECT 1 FROM developer_records WHERE id=? AND kind='review'", (row["record_id"],)).fetchone():
+                    raise ValueError("Invalid review record")
+                db.execute("INSERT INTO developer_review_refs VALUES (?,?,?,?)",(row["record_id"],row["workspace"],row["base_sha"],row["head_sha"]))
+            for row in records:
+                db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",(str(uuid4()),row["id"],"restored; approvals require renewed confirmation",self.now()))
+        return len(records)
