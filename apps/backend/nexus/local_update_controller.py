@@ -3,7 +3,7 @@ from pathlib import Path
 import sys
 
 from nexus.local_update_policy import Candidate
-from nexus.local_update_supervisor import supervise
+from nexus.local_update_supervisor import supervise_unit
 from nexus.local_update_journal import UpdateJournal
 
 
@@ -22,7 +22,7 @@ class UpdateController:
                 "--report-dir", str(self.reports))
         self.journal.record(candidate, "validation_started", "nexus")
         try:
-            code = supervise(self.guardian, candidate, approval, argv)
+            code = supervise_unit(self.guardian, candidate, approval, argv)
         except PermissionError:
             self.journal.record(candidate, "blocked", "nexus")
             raise
