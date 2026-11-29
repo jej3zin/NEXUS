@@ -73,6 +73,9 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,*,mod
             else:
                 message=await provider.complete_messages(selected_model,messages,1800,json_mode=True)
             check()
+            if model is None:
+                await planning_selection(g, model_catalog, path.parent, epoch, "projects.propose", selected["identity"], provider=provider)
+                check()
             if message.get("tool_calls") or not isinstance(message.get("content"),str):
                 raise ValueError("Invalid model response")
             with g.lock:
