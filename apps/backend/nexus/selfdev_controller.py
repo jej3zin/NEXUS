@@ -1,0 +1,76 @@
+"""Composition for a separately provisioned, trusted maintenance process.
+
+No agent registration, HTTP route, policy expansion, candidate execution or deploy.
+"""
+from contextlib import closing
+from pathlib import Path
+import sqlite3
+
+from nexus.selfdev_backup import ACTION as BACKUP_ACTION, inspect_snapshot, snapshot_ledger
+from nexus.selfdev_boundary import check_maintenance_boundary
+from nexus.selfdev_evidence import REVIEW_ACTION, inspect_evidence
+from nexus.selfdev_inventory import ACTION as INVENTORY_ACTION, inspect_sources
+from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
+
+READ_ACTION = "selfdev.proposal.read"
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION})
+
+
+class MaintenanceController:
+    """Trusted caller supplies existing Guardian and ledger, not agent inputs.
+
+    Boundary checks are point-in-time, not a sandbox or human authentication.
+    """
+
+    def __init__(self, guardian, ledger, *, maintenance_uid, agent_uid, storage):
+        self._guardian = guardian
+        self._ledger = ledger
+        self._storage = Path(storage)
+        self._maintenance_uid = maintenance_uid
+        self._agent_uid = agent_uid
+        self._check_boundary()
+
+    def _check_boundary(self):
+        check_maintenance_boundary(maintenance_uid=self._maintenance_uid,
+                                   agent_uid=self._agent_uid, storage=self._storage)
+        if (Path(self._guardian.path) != self._storage / "guardian.db"
+                or Path(self._ledger.database) != self._storage / "review.db"):
+            raise PermissionError("Maintenance database paths do not match policy")
+
+    @property
+    def lock(self):
+        return self._guardian.lock
+
+    def require(self, action):
+        # Called by the existing supervised modules on each Guardian check.
+        if action not in ACTIONS:
+            raise PermissionError("Not a maintenance inspection or review action")
+        self._check_boundary()
+        self._guardian.require(action)
+
+    def read_proposal(self, proposal_id):
+        self.require(READ_ACTION)
+        proposal = self._ledger.get(proposal_id)
+        self.require(READ_ACTION)
+        return proposal
+
+    def inventory(self, snapshots):
+        return inspect_sources(self, allowed_paths=self._ledger.allowed_paths,
+                               snapshots=snapshots)
+
+    def inspect_evidence(self, proposal_id, manifest, artifacts):
+        self.require(REVIEW_ACTION)
+        return inspect_evidence(self, self.read_proposal(proposal_id), manifest, artifacts)
+
+    def review(self, proposal_id, *, reviewer, manifest=None, artifacts=None):
+        return review_interactively(self, self._ledger, proposal_id, reviewer=reviewer,
+                                    manifest=manifest, artifacts=artifacts)
+
+    def snapshot(self):
+        self.require(BACKUP_ACTION)
+        uri = (self._storage / "review.db").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=5)) as source:
+            return snapshot_ledger(self, source)
+
+    def inspect_snapshot(self, data, expected_digest):
+        return inspect_snapshot(self, data, expected_digest)
