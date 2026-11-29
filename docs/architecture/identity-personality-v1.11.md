@@ -63,3 +63,16 @@ O nome oficial NEXUS, a cor identitária roxa e os olhos roxos permanecem proteg
 
 ## Avatar oficial e predefinições — decisão aprovada
 O avatar padrão de fábrica chama-se NEXUS: forma não humana, círculo espectral roxo semelhante à assinatura circular do nome e da logo. Não possui corpo humano nem olhos anatômicos. Restaurar o padrão retorna a essa apresentação. Ana (feminina) e Arthur (masculina) são predefinições opcionais disponíveis no Armário, com olhos roxos e atributos modificáveis. Nenhuma predefinição altera a identidade central NEXUS. A arte final, a tonalidade e a voz do avatar espectral ainda não foram definidas.
+
+## Preferência de comunicação implementada
+
+O chat oferece Padrão, Resumido e Passo a passo. O desktop guarda somente
+o identificador da opção no armazenamento local do WebView. Selecionar
+Padrão remove a preferência persistida. A API aceita apenas esses modos
+predefinidos. Os modos personalizados acrescentam uma diretriz fixa ao
+Ollama local, preservando a identificação NEXUS e a separação entre
+instruções e referências recuperadas da memória.
+
+A preferência altera instruções de apresentação. O texto gerado depende
+do modelo local. Identidade visual, avatar, voz e perfis continuam
+pendentes neste recorte.
