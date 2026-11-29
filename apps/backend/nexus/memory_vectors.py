@@ -14,7 +14,7 @@ PREFIX=4000
 
 
 def normalized(vector):
-    if not isinstance(vector,list) or not 1<=len(vector)<=DIMENSIONS or any(type(v) not in (int,float) or not math.isfinite(v) or abs(v)>1e100 for v in vector):
+    if not isinstance(vector,list) or not 1<=len(vector)<=DIMENSIONS or any(type(v) not in (int,float) or abs(v)>1e100 or not math.isfinite(v) for v in vector):
         raise ValueError("Invalid embedding")
     norm=math.hypot(*vector)
     if norm==0:

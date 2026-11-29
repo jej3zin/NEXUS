@@ -64,6 +64,10 @@ class AdvancedMemory:
                 BEGIN SELECT RAISE(ABORT,'protected memory'); END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_invalidate AFTER UPDATE OF content ON memories
                 BEGIN DELETE FROM memory_vectors WHERE memory_id=OLD.id; END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_archive_insert AFTER INSERT ON memory_metadata
+                WHEN NEW.layer='archived' BEGIN DELETE FROM memory_vectors WHERE memory_id=NEW.memory_id; END""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_archive_update AFTER UPDATE OF layer ON memory_metadata
+                WHEN NEW.layer='archived' BEGIN DELETE FROM memory_vectors WHERE memory_id=NEW.memory_id; END""")
             db.execute("""CREATE TRIGGER IF NOT EXISTS memory_extended_cleanup AFTER DELETE ON memories BEGIN
                 DELETE FROM memory_history WHERE memory_id=OLD.id;
                 DELETE FROM memory_vectors WHERE memory_id=OLD.id;
@@ -293,3 +297,34 @@ class AdvancedMemory:
                 db.execute("INSERT INTO memory_entities VALUES (?,?,?) ON CONFLICT(memory_id,name) DO UPDATE SET provenance=excluded.provenance",
                            (row["id"],name,provenance))
             return {"memory_id":row["id"],"name":name,"removed":remove,"verified":False}
+
+
+    def clear_index(self,g,confirmed):
+        if confirmed is not True:
+            raise PermissionError("Explicit cache removal required")
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.write")
+            count=db.execute("DELETE FROM memory_vectors").rowcount
+            return {"removed":count}
+
+    def delete(self,g,memory_id,expected_digest,expected_revision,confirmed):
+        import os
+        if confirmed is not True:
+            raise PermissionError("Explicit deletion required")
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.read")
+            g.require("memory.delete")
+            db.execute("BEGIN IMMEDIATE")
+            row=self.row(db,memory_id)
+            if row["digest"]!=expected_digest or type(expected_revision) is not int or row["revision"]!=expected_revision:
+                raise ValueError("Stale memory")
+            legacy=self.path.parent/"Vault"/(row["id"]+".md")
+            if os.path.lexists(legacy):
+                raise ValueError("Remove or relocate legacy Markdown note first")
+            try:
+                db.execute("DELETE FROM memories WHERE id=?",(row["id"],))
+            except sqlite3.IntegrityError as error:
+                if str(error)=="protected memory":
+                    raise PermissionError("Protected memory or tracked export") from error
+                raise
+            return {"deleted":True,"physical_erasure_verified":False}

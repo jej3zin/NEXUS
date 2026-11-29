@@ -14,6 +14,12 @@ def filename(memory_id,base):
     return ident(memory_id)+"-"+base+".md"
 
 
+def check_directory(fd):
+    info=os.fstat(fd)
+    if info.st_uid!=os.getuid() or info.st_mode & 0o022:
+        raise ValueError("Unsafe vault directory")
+
+
 @contextmanager
 def directory(store,create=False):
     # Open each fixed directory without following symlinks. No arbitrary user paths.
@@ -21,6 +27,7 @@ def directory(store,create=False):
     root=os.open(store.path.parent,flags)
     vault=managed=None
     try:
+        check_directory(root)
         for fd,name in ((root,"Vault"),):
             if create:
                 try:
@@ -28,16 +35,14 @@ def directory(store,create=False):
                 except FileExistsError:
                     pass
             vault=os.open(name,flags,dir_fd=fd)
+        check_directory(vault)
         if create:
             try:
                 os.mkdir("NEXUS-managed",0o700,dir_fd=vault)
             except FileExistsError:
                 pass
         managed=os.open("NEXUS-managed",flags,dir_fd=vault)
-        for fd in (root,vault,managed):
-            info=os.fstat(fd)
-            if info.st_uid!=os.getuid() or info.st_mode & 0o022:
-                raise ValueError("Unsafe vault directory")
+        check_directory(managed)
         yield managed
     finally:
         for fd in (managed,vault,root):

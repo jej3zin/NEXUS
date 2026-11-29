@@ -43,7 +43,6 @@ def markdown(request: Request, limit: int = Query(100, ge=1, le=100),
 
 @router.delete("/{memory_id}")
 def delete(memory_id: UUID, request: Request):
-    authorize(request, "memory.delete")
     import os
     g=request.app.state.core.guardian
     with g.lock:
@@ -75,9 +74,12 @@ async def semantic(request: Request, q: str = Query(min_length=1,max_length=500)
 
 @router.post("/vault/export")
 def vault_export(request: Request):
-    authorize(request, "memory.write")
+    g=request.app.state.core.guardian
     store = request.app.state.memory
     try:
-        return {"created": store.sync_markdown(store.path.parent / "Vault")}
+        with g.lock:
+            authorize(request,"memory.write")
+            authorize(request,"memory.read")
+            return {"created": store.sync_markdown(store.path.parent / "Vault")}
     except (OSError, ValueError):
         raise HTTPException(503, "Vault unavailable")
