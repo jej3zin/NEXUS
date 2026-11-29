@@ -108,6 +108,7 @@ class AdvancedMemory:
         text(provenance,500)
         with g.lock,closing(self.connect()) as db,db:
             g.require("memory.write")
+            g.require("memory.read")
             db.execute("BEGIN IMMEDIATE")
             self.row(db,left)
             self.row(db,right)
