@@ -8,7 +8,7 @@ from nexus.projects import ProjectStore, validate_graph
 
 ACTIONS={"projects.read","projects.propose","projects.review","projects.control","projects.run",
          "skills.propose","skills.evaluate","skills.review","skills.activate","skills.run","learning.read",
-         "guardian.stop","guardian.resume"}
+         "guardian.stop","guardian.resume","skills.read","agents.run"}
 
 
 def task(key, deps=(), kind="manual", arguments=None):
@@ -66,7 +66,7 @@ def test_lifecycle_dependencies_and_acceptance(setup):
         store.finish(g,p,"prepare","checked",True)
     with pytest.raises(PermissionError):
         store.transition(g,p,"approve",False)
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     with pytest.raises(ValueError):
         store.run(g,skills,p,"execute",True,lambda _:None)
     assert store.finish(g,p,"prepare","checked",True)["completed"]==1
@@ -87,7 +87,7 @@ def test_lifecycle_dependencies_and_acceptance(setup):
 def test_resource_denial_no_claim(setup):
     store,g,skills=setup
     p=project(setup,[skill_task()])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     def reject(_):
         raise RuntimeError("No RAM")
     with pytest.raises(RuntimeError):
@@ -98,7 +98,7 @@ def test_resource_denial_no_claim(setup):
 def test_explicit_retry_budget(setup):
     store,g,skills=setup
     p=project(setup,[skill_task()])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     skills.deactivate(g,"normalize",1,True)
     for attempt in (1,2):
         with pytest.raises(PermissionError):
@@ -115,7 +115,7 @@ def test_explicit_retry_budget(setup):
 def test_recovery_requires_resume_and_retry(setup):
     store,g,skills=setup
     p=project(setup,[skill_task()])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     with sqlite3.connect(store.path) as db:
         db.execute("UPDATE strategic_tasks SET state='running',attempts=1,claim='lost' WHERE project_id=?",(p,))
     reopened=ProjectStore(store.path)
@@ -123,7 +123,7 @@ def test_recovery_requires_resume_and_retry(setup):
     assert state["state"]=="paused" and state["tasks"][0]["state"]=="interrupted"
     with pytest.raises(ValueError):
         reopened.run(g,skills,p,"execute",True,lambda _:None)
-    reopened.transition(g,p,"resume",True)
+    reopened.transition(g,p,"resume",True,skills)
     with pytest.raises(ValueError):
         reopened.run(g,skills,p,"execute",True,lambda _:None)
     reopened.reconcile(g,p,"execute",True)
@@ -133,12 +133,12 @@ def test_recovery_requires_resume_and_retry(setup):
 def test_pause_during_execution_discards_result(setup,monkeypatch):
     store,g,skills=setup
     p=project(setup,[skill_task()])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     real=skills.run
     def interrupted(*args,**kwargs):
         result=real(*args,**kwargs)
         store.transition(g,p,"pause",True)
-        store.transition(g,p,"resume",True)
+        store.transition(g,p,"resume",True,skills)
         store.reconcile(g,p,"execute",True)
         with pytest.raises(ValueError,match="busy"):
             store.run(g,skills,p,"execute",True,lambda _:None)
@@ -153,7 +153,7 @@ def test_pause_during_execution_discards_result(setup,monkeypatch):
 def test_guardian_revocation_discards_result(setup,monkeypatch):
     store,g,skills=setup
     p=project(setup,[skill_task()])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     real=skills.run
     def revoked(*args,**kwargs):
         result=real(*args,**kwargs)
@@ -167,23 +167,99 @@ def test_guardian_revocation_discards_result(setup,monkeypatch):
 
 
 def test_cancel_preserves_completed_tasks(setup):
-    store,g,_=setup
+    store,g,skills=setup
     p=project(setup,[task("first"),task("second",["first"])])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     store.finish(g,p,"first","checked",True)
     state=store.transition(g,p,"cancel",True)
     assert state["state"]=="cancelled"
     assert [t["state"] for t in state["tasks"]]==["completed","cancelled"]
     with pytest.raises(ValueError):
-        store.transition(g,p,"resume",True)
+        store.transition(g,p,"resume",True,skills)
 
 
 def test_guardian_denial(setup):
     store,g,skills=setup
     p=project(setup,[skill_task()])
-    store.transition(g,p,"approve",True)
+    store.transition(g,p,"approve",True,skills)
     g.set_stopped(True)
     with pytest.raises(PermissionError):
         store.run(g,skills,p,"execute",True,lambda _:None)
     g.set_stopped(False)
     assert store.get(g,p)["tasks"][0]["attempts"]==0
+
+
+def test_approval_requires_active_skill(setup):
+    store,g,skills=setup
+    p=project(setup,[skill_task()])
+    skills.deactivate(g,"normalize",1,True)
+    with pytest.raises(PermissionError):
+        store.transition(g,p,"approve",True,skills)
+    assert store.get(g,p)["state"]=="draft"
+
+
+def test_batch_budget_and_advisory_role(setup):
+    from nexus.agents import AgentTasks
+    store,g,skills=setup
+    agents=AgentTasks(store.path)
+    p=store.create(g,"Project",[
+        skill_task("first"),
+        task("second",kind="agent",arguments={"role":"reviewer","goal":"Review risks"}),
+        skill_task("third")],
+        {"max_attempts":2,"milestones":["second"],"risks":["Unverified input"]})["id"]
+    store.transition(g,p,"approve",True,skills)
+    with pytest.raises(ValueError):
+        store.batch(g,skills,agents,p,["first","second","third"],True,lambda _:None)
+    result=store.batch(g,skills,agents,p,["first","second"],True,lambda _:None)
+    assert result["attempts_used"]==2
+    assert result["tasks"][1]["result"]["agent"]=="reviewer"
+    assert agents.list()==[]
+    with pytest.raises(ValueError):
+        store.run(g,skills,p,"third",True,lambda _:None,agents)
+    result=store.finish(g,p,"second","Checked",True)
+    assert result["milestones"]==[{"key":"second","completed":True}]
+
+
+def test_revision_checkpoint_and_supersession(setup):
+    store,g,skills=setup
+    parent=project(setup,[task("first"),task("second",["first"])])
+    store.transition(g,parent,"approve",True,skills)
+    store.finish(g,parent,"first","Original evidence",True)
+    store.transition(g,parent,"pause",True,skills)
+    learning=LearningStore(store.path)
+    source=learning.propose("feedback","Adapt plan","user",0.5)
+    learning.review(source["id"],"approved","Checked")
+    meta={"parent":parent,"reason":"Revise scope","feedback_id":source["id"]}
+    # Feedback must be approved; creating draft never supersedes predecessor.
+    child=store.create(g,"Revised",[task("next")],meta,learning)
+    assert child["plan"]["feedback_digest"]
+    assert store.get(g,parent)["state"]=="paused"
+    store.transition(g,parent,"resume",True,skills)
+    store.transition(g,parent,"pause",True,skills)
+    with pytest.raises(ValueError):
+        store.transition(g,child["id"],"approve",True,skills)
+    child=store.create(g,"Revised",[task("next")],meta,learning)
+    store.transition(g,child["id"],"approve",True,skills)
+    previous=store.get(g,parent)
+    assert previous["state"]=="superseded" and previous["completed"]==1
+    assert store.get(g,child["id"])["completed"]==0
+    with pytest.raises(ValueError):
+        store.transition(g,parent,"resume",True,skills)
+
+
+def test_batch_revocation_between_tasks(setup,monkeypatch):
+    store,g,skills=setup
+    p=project(setup,[skill_task("first"),skill_task("second")])
+    store.transition(g,p,"approve",True,skills)
+    original=store._run
+    def interrupted(*args,**kwargs):
+        result=original(*args,**kwargs)
+        store.transition(g,p,"pause",True,skills)
+        store.transition(g,p,"resume",True,skills)
+        return result
+    monkeypatch.setattr(store,"_run",interrupted)
+    with pytest.raises(PermissionError):
+        store.batch(g,skills,None,p,["first","second"],True,lambda _:None)
+    result=store.get(g,p)
+    assert result["tasks"][0]["state"]=="awaiting_review"
+    assert result["tasks"][1]["attempts"]==0

@@ -134,6 +134,7 @@ class ProjectStore:
         states={t["key"]:t["state"] for t in tasks}
         for task in tasks:
             task["ready"]=value["state"]=="active" and self.ready(task,states)
+        value["control_revision"]=self.control_revision(db,project)
         value["plan"]=self.metadata(db,project)
         value["attempts_used"]=sum(t["attempts"] for t in tasks)
         value["milestones"]=[{"key":key,"completed":states.get(key)=="completed"} for key in value["plan"]["milestones"]]
@@ -255,7 +256,7 @@ class ProjectStore:
                 if not self.ready(task,states):
                     raise ValueError("Manual task not ready")
             elif task["state"]!="awaiting_review":
-                raise ValueError("Skill result not ready")
+                raise ValueError("Execution result not ready")
             result={"acceptance_note":note,"execution":task["result"]}
             db.execute("UPDATE strategic_tasks SET state='completed',result=? WHERE project_id=? AND key=?",(json.dumps(result),project,key))
             db.execute("UPDATE strategic_projects SET updated_at=? WHERE id=?",(now(),project))
@@ -300,7 +301,6 @@ class ProjectStore:
             args=task["definition"]["arguments"]
             g.require("skills.run" if kind=="skill" else "agents.run")
             if kind=="agent":
-                g.require("agents.write")
                 if agents is None:
                     raise ValueError("Agent store unavailable")
             if sum(t["attempts"] for t in tasks)>=self.metadata(db,project)["max_attempts"]:
@@ -321,16 +321,9 @@ class ProjectStore:
             if kind=="skill":
                 result=skills.run(g,**args)
             else:
-                # Deterministic advisory roles only. Claim is included in goal for reconciliation.
-                with g.lock:
-                    g.require("agents.write")
-                    g.require("agents.run")
-                    if g.epoch!=epoch:
-                        raise PermissionError("Revoked")
-                    agent=agents.submit(args["role"],args["goal"]+"\\nProject claim: "+claim)
-                result=agents.run(agent["id"],g)
-                if result["state"]!="completed":
-                    raise ValueError("Agent did not complete")
+                # Pure advisory role execution, no orphan queued tasks or effects.
+                g.require("agents.run")
+                result=agents.advisory(args["role"],args["goal"])
             with g.lock,closing(self.connect()) as db,db:
                 g.require("projects.run")
                 if g.epoch!=epoch or monotonic()>=deadline:
@@ -360,7 +353,7 @@ class ProjectStore:
         tasks=self.tasks(db,project)
         runnable=None
         for task in tasks:
-            if task["state"]=="completed":
+            if task["state"] in {"completed","awaiting_review"}:
                 continue
             definition=task["definition"]
             if definition["kind"]=="skill":
@@ -372,7 +365,6 @@ class ProjectStore:
                 if (args["slug"],args["version"]) not in runnable:
                     raise PermissionError("Skill reference unavailable")
             elif definition["kind"]=="agent":
-                g.require("agents.write")
                 g.require("agents.run")
 
     def batch(self,g,skills,agents,project,keys,confirmed,admit):
@@ -399,8 +391,8 @@ class ProjectStore:
 
 
 def checkpoint(value):
-    # Bind revision to exact predecessor state and accepted evidence, excluding timestamps.
-    payload={k:value[k] for k in ("id","objective","state","tasks","plan")}
+    # Bind revision to exact predecessor state, controls and accepted evidence.
+    payload={k:value[k] for k in ("id","objective","state","tasks","plan","control_revision")}
     return hashlib.sha256(json.dumps(payload,sort_keys=True,ensure_ascii=False).encode()).hexdigest()
 
 
