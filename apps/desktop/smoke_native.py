@@ -1,5 +1,6 @@
 """Exercise the packaged Foundation desktop through its native WebDriver."""
 
+from base64 import b64decode
 import json
 import os
 from contextlib import ExitStack, contextmanager
@@ -199,6 +200,21 @@ def main():
                 By.XPATH, f"//section/h2[.='{heading}']",
             )))
 
+        voice = "//section[h2='Prévia de voz local']"
+        play = browser.find_element(By.XPATH, voice + "//button[.='Ouvir prévia']")
+        assert not play.is_enabled(), "Voice preview accepted empty text without a voice"
+
+        image = "//section[h2='Metadados de imagem']"
+        fixture = Path(data) / "smoke-image.png"
+        fixture.write_bytes(b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aF4cAAAAASUVORK5CYII="
+        ))
+        picker = browser.find_element(By.XPATH, image + "//input[@type='file']")
+        picker.send_keys(str(fixture))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, image + "//*[@role='status']",
+        ), "1 × 1 px"))
+
         wiki = "//section[h2='Notas do workspace']"
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, wiki + "//label[starts-with(., 'Título')]/input",
@@ -206,10 +222,27 @@ def main():
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, wiki + "//button[.='Salvar nota']",
         ))).click()
+
+        agenda = "//section[h2='Agenda local']"
+        browser.find_element(By.XPATH, agenda + "//input[not(@type)]").send_keys("Evento do smoke")
+        date_input = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
+        browser.execute_script("""
+            const input = arguments[0];
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")
+                .set.call(input, "2030-05-16");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        """, date_input)
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, agenda + "//button[.='Adicionar evento']",
+        ))).click()
         browser.refresh()
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, wiki + "//button[.='Nota do smoke']",
         )))
+        remove_event = (By.XPATH, agenda + "//button[@aria-label='Remover evento Evento do smoke']")
+        wait.until(conditions.element_to_be_clickable(remove_event)).click()
+        wait.until(conditions.invisibility_of_element_located(remove_event))
 
         check_section = "//section[h2='Integridade do banco local']"
         wait.until(conditions.element_to_be_clickable((
@@ -229,7 +262,7 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
         )))
-        print("Native Tauri local panels, notes, SQLite check and audit filter passed")
+        print("Native Tauri voice controls, PNG metadata, notes, agenda, SQLite and audit passed")
 
 
 if __name__ == "__main__":
