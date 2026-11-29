@@ -157,6 +157,12 @@ def main():
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
         print("Native Tauri avatar persistence and reset passed")
 
+        agent_settings = "//section[h2='Configurações — Agentes e áreas']"
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
+        )))
+        print("Native Tauri agent availability loaded")
+
 
 if __name__ == "__main__":
     main()

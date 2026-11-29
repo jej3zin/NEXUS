@@ -15,6 +15,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise ValueError("Task not queued")
 
     def check():
+        store.require_enabled(task)
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.get(task)["state"] != "running":
             raise PermissionError("Task stopped")
 
@@ -52,6 +53,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         "options": {"num_predict": 512, "num_ctx": 4096},
                         "messages": messages, "tools": tools if step < 3 else []
                     })
+                    check()
                     response.raise_for_status()
                     message = response.json()["message"]
                     calls = message.get("tool_calls", [])
@@ -63,8 +65,9 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                     if step == 3 or not isinstance(calls, list) or len(calls) != 1:
                         raise ValueError("Tool budget exceeded")
                     call = calls[0]["function"]
-                    check()
-                    records = dispatch(call["name"], call["arguments"], memory, guardian, skills, advanced) if advanced is not None else dispatch(call["name"], call["arguments"], memory, guardian, skills)
+                    with guardian.lock:
+                        check()
+                        records = dispatch(call["name"], call["arguments"], memory, guardian, skills, advanced) if advanced is not None else dispatch(call["name"], call["arguments"], memory, guardian, skills)
                     messages.append({"role": "assistant", "content": "", "tool_calls": calls})
                     messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(records, ensure_ascii=False)[:4000]})
                 else:
@@ -88,4 +91,5 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         if not pending.done():
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
+        store.transition(task, "stopping", "interrupted")
     return store.get(task)
