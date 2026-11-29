@@ -19,4 +19,16 @@ describe("read-only maintenance reports", () => {
  it("rejects destructive recommendation",()=>expect(()=>report({...catalog,archives:[{...catalog.archives[0],recommendation:"delete"}]})).toThrow());
  it("rejects misleading control characters",()=>expect(()=>report({...proposal,payload:{...proposal.payload,objective:"bad\u202e"}})).toThrow());
  it("rejects unknown types",()=>expect(()=>report({action:"execute"})).toThrow());
+ it("enforces UTF-8 byte limit",()=>expect(()=>parse("á".repeat(600000))).toThrow(/UTF-8/));
+ it("rejects ambiguous reports",()=>expect(()=>report({...proposal,...evidence})).toThrow());
+ it("accepts multiline rationale",()=>expect(report({...proposal,payload:{...proposal.payload,rationale:"Line 1\nLine 2"}}).kind).toBe("Proposta"));
+ it("rejects path traversal",()=>expect(()=>report({...proposal,payload:{...proposal.payload,paths:["../a.py"]}})).toThrow());
+ it("rejects duplicate paths",()=>expect(()=>report({...proposal,payload:{...proposal.payload,paths:["a.py","a.py"]}})).toThrow());
+ it("rejects identical commits",()=>expect(()=>report({...proposal,payload:{...proposal.payload,candidate_sha:proposal.payload.base_sha}})).toThrow());
+ it("rejects mixed commit hash lengths",()=>expect(()=>report({...proposal,payload:{...proposal.payload,candidate_sha:"a".repeat(64)}})).toThrow());
+ it("rejects inconsistent byte total",()=>expect(()=>report({...catalog,total_bytes:2})).toThrow());
+ it("rejects duplicate archive IDs",()=>expect(()=>report({...catalog,total_bytes:2,archives:[catalog.archives[0],catalog.archives[0]]})).toThrow());
+ it("rejects zero retention",()=>expect(()=>report({...catalog,keep_latest:0})).toThrow());
+ it("rejects zero-byte archive",()=>expect(()=>report({...catalog,total_bytes:0,archives:[{...catalog.archives[0],bytes:0}]})).toThrow());
+ it("rejects oversized archive",()=>expect(()=>report({...catalog,total_bytes:16777217,archives:[{...catalog.archives[0],bytes:16777217}]})).toThrow());
 });
