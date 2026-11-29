@@ -4,7 +4,7 @@ type Installed={name:string;digest:string;size_bytes:number;quantization_reporte
 type Profile={name:string;digest:string;tasks:string[];context_tokens:number;quantization:string;device:string;ram_mib:number;vram_mib:number;quality:number;latency:number};
 type Catalog={installed:Installed[];profiles:{identity:string;profile:Profile;revision:number}[];revisions:Record<string,number>};
 const tasks=["chat","planning","coding","reasoning","embedding","vision"];
-export type ChatRoute={model:string;digest:string;context_tokens:number;task:string;preference:string};
+export type ChatRoute={provider?:string;model:string;digest:string;context_tokens:number;task:string;preference:string};
 export function ModelRouterPanel({onApply}:{onApply:(route:ChatRoute)=>void}){
  const [recommendation,setRecommendation]=useState<ChatRoute|null>(null);
  const [catalog,setCatalog]=useState<Catalog|null>(null);
@@ -60,7 +60,7 @@ export function ModelRouterPanel({onApply}:{onApply:(route:ChatRoute)=>void}){
    }else{
     const result=await call<{selected:{profile:Profile}|null;context_tokens:number;task:string;preference:string}>("preview",{task,context_tokens:Number(context),preference});
     setOutput(JSON.stringify(result,null,2));
-    if(result.selected&&provider==="ollama")setRecommendation({model:result.selected.profile.name,digest:result.selected.profile.digest,context_tokens:result.context_tokens,task:result.task,preference:result.preference});
+    if(result.selected)setRecommendation({provider,model:result.selected.profile.name,digest:result.selected.profile.digest,context_tokens:result.context_tokens,task:result.task,preference:result.preference});
    }
    setStatus("Operação concluída.");
   }catch{setStatus("Catálogo indisponível, perfil inválido, permissão negada ou versão desatualizada. Atualize e revise os dados.");}
@@ -69,7 +69,7 @@ export function ModelRouterPanel({onApply}:{onApply:(route:ChatRoute)=>void}){
  return <section><h2>Roteador de modelos locais</h2>
  <p>Seleção baseada em perfis revisados e recursos disponíveis. Inferência somente mediante confirmação. Modelos nunca são instalados pelo painel. Qualidade e velocidade são estimativas ordinais fornecidas pelo usuário.</p>
  <label>Provedor local <select disabled={busy} value={provider} onChange={e=>{setProvider(e.target.value);setCatalog(null);setSelected("");setDraft("");setRevision(0);setOutput("");setRecommendation(null);setStatus("");}}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>
- {provider!=="ollama"&&<p>Requer servidor local e manifesto privado de identidades. Contexto efetivo depende do servidor; use a execução local abaixo.</p>}
+ {provider!=="ollama"&&<p>Requer servidor local e manifesto privado de identidades. Contexto efetivo depende do servidor. Chat alternativo entrega a resposta ao concluir.</p>}
  <button disabled={busy} onClick={()=>act("catalog")}>Atualizar catálogo</button>
  <label>Modelo instalado ou perfil anterior <select disabled={busy} value={selected} onChange={e=>choose(e.target.value)}><option value="">Selecione</option>{Array.from(new Set([...(catalog?.installed.map(x=>x.name+"@"+x.digest)??[]),...(catalog?.profiles.map(x=>x.identity)??[])])).map(x=><option key={x} value={x}>{x}</option>)}</select></label>
  {selected&&<article><p>Revisão: {revision}</p><p>Preencha capacidades, contexto, quantização e estimativas de RAM/VRAM em MiB. Qualidade e velocidade: 0 a 5; 5 é melhor. CPU exige VRAM 0. Estimativas iniciais vazias/inválidas precisam ser preenchidas.</p>
@@ -81,7 +81,7 @@ export function ModelRouterPanel({onApply}:{onApply:(route:ChatRoute)=>void}){
  <label>Contexto necessário (tokens estimados) <input type="number" min="1" max="1048576" disabled={busy} value={context} onChange={e=>setContext(e.target.value)}/></label>
  <label>Preferência <select disabled={busy} value={preference} onChange={e=>setPreference(e.target.value)}><option value="balanced">Equilíbrio</option><option value="quality">Qualidade</option><option value="speed">Velocidade</option></select></label>
  <button disabled={busy||!Number.isInteger(Number(context))||Number(context)<1||Number(context)>1048576} onClick={()=>act("preview")}>Avaliar seleção</button>
- {recommendation&&["chat","planning","coding","reasoning"].includes(recommendation.task)&&<button disabled={busy} onClick={()=>{if(window.confirm(`Aplicar ${recommendation.model}, ${recommendation.context_tokens} tokens ao próximo chat?`))onApply(recommendation);}}>Aplicar recomendação ao chat</button>}
+ {recommendation&&["chat","planning","coding","reasoning"].includes(recommendation.task)&&<button disabled={busy} onClick={()=>{if(window.confirm(`Aplicar ${recommendation.provider??"ollama"} / ${recommendation.model}, ${recommendation.context_tokens} tokens ao próximo chat?`))onApply(recommendation);}}>Aplicar recomendação ao chat</button>}
  <h3>Executar e medir inferência local</h3>
  <label>Texto <textarea maxLength={16000} value={prompt} disabled={busy} onChange={e=>setPrompt(e.target.value)}/></label>
  <label>Tentativas máximas <select disabled={busy} value={attempts} onChange={e=>setAttempts(e.target.value)}><option value="1">1 — sem fallback</option><option value="2">2</option><option value="3">3</option></select></label>
