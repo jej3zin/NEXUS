@@ -1,14 +1,19 @@
 # NEXUS Cognition Engine — v1.4.0
 
-## Initial implementation
-Stateless symbolic engine, authenticated local API, Guardian checks before and after computation. Evidence records carry identifier, claim, stance, source and statement; conflicting assertions are reported, never automatically resolved or promoted. Sources are supplied by the caller, not independently verified.
-Binary structural causal model: up to 24 nodes, explicit root assumptions and fixed AND/OR/NOT equations, maximum four parents, acyclic graph. Interventions replace an equation with a specified Boolean value; baseline and alternate scenario evaluated under the same fixed assumptions. Contradictory observations cause abstention. This is a conditional simulation, not discovery or verification of causal effects, and not general counterfactual inference with latent variables.
-Single-event Bayesian update accepts a prior and two conditional likelihoods supplied by caller; zero-probability evidence causes abstention. Estimates are explicitly uncalibrated. No automatic confidence from model text.
-POST /api/v1/cognition/evidence, /simulate, /estimate. No external calls, actions, writes, memory promotion, or arbitrary equations. Computation bounded by input limits. Inherited same-user native authentication, Guardian audit and revocation.
-## Remaining scope
-Abstract reasoning, calibrated forecasting against observed outcomes, persistent reviewed evidence links, local neural proposal, integration with project planning. Full Foundation API tests, CI and native smoke remain acceptance gates. No merge or release yet.
-## Verification
-From apps/backend: uv run --locked pytest -v tests/test_cognition.py
+## Implementação delimitada
+- Raciocínio simbólico: evidências com fontes declaradas, posições favoráveis/contrárias, conflitos explícitos. Sem verificação independente.
+- Modelo causal binário (24 nós, 4 pais), AND/OR/NOT, raízes hipotéticas; intervenção substitui equação, observa baseline e alternativa. Abstenção por observação incompatível. Não descobre relações causais.
+- Atualização bayesiana de evento único, prior e likelihoods fornecidos; probabilidade de evidência zero causa abstenção.
+- Abstração taxonômica: 40 conceitos, até 80 relações is-a e 80 propriedades booleanas. Fecho transitivo, herança explícita, ciclos rejeitados, conflito ou ausência de propriedade causa abstenção. Não presume verdade nem resolve exceções automaticamente.
+- Proposta neural: Ollama local sem ferramentas; JSON estrito de método/payload validado pelo motor simbólico. Limite de 2.000 caracteres de pergunta, 32 KiB de resposta, 60 s, admissão de recursos, sem persistência ou ações. Revisão humana obrigatória.
+- Casos locais revisados (100), cálculo no servidor, até cinco referências por caso incluindo ao menos um aprendizado aprovado, SHA-256 de conteúdo, nota e confirmação. Pesquisa é opcional, não equivale a evidência verificada; vínculo significa associação declarada pelo revisor, não prova de suporte semântico. Consulta revalida permissões e hashes; referências removidas/incompatíveis impedem uso. Exclusão explícita do caso; não remove a fonte.
+- Previsões prospectivas registradas separadamente (500), por coorte definida pelo usuário. Resultado booleano declarado em operação posterior, imutável após resolução. Brier e erro esperado de calibração (ECE) em cinco bins fixos, mínimo 20 resolvidas/coorte; pendentes informadas. Resultados são autodeclarados, podem ter viés de seleção e não comprovam previsão anterior ao evento. Não há ajuste automático ou garantia de calibração futura; campo calibrated permanece falso. 
+- Planner: prévia pode selecionar caso revisado; envia apenas diagnóstico fixo de método, conflito/abstenção, ID e flags, não conteúdo bruto ou fontes. Risco obrigatório acrescentado ao resultado; sem mudança de objetivo, execução ou aprovação automática.
+- Painel Linux: entradas JSON, propostas locais, casos, previsões, resolução e métricas; Planner aceita UUID de caso. IPC fixo local. 
 
-## Desktop and validation
-The Cognition panel calls only three fixed local Tauri routes, with examples of evidence conflict, hypothetical causal simulation and a conditional probability update. Editable JSON, plain-text output; no execution or automatic memory writes. Native compilation and full app authentication/revocation regression remain pending. The symbolic core's 23 pytest cases passed locally with exact Git blob hashes verified: cognition.py b5a4387 and test_cognition.py 1009590 (Python 3.13.5, pytest 9.0.2). API lifecycle test is versioned but not yet run against full Foundation.
+## Contratos
+POST /api/v1/cognition/{evidence,simulate,estimate,abstract,propose}; GET /records; POST /cases; GET /cases/{UUID}; POST /cases/{UUID}/delete; POST /forecasts; POST /forecasts/{UUID}/resolve; GET /scores/{cohort}. Mutações e modelo requerem confirmed=true; autenticação e Guardian herdados. Operações e limites fixos. Nenhuma rede externa ou execução de código; não promove memória nem resultados a fatos. A persistência é explicitamente solicitada, não automática. 
+
+## Verificação
+apps/backend: uv run --locked pytest -v tests/test_cognition.py tests/test_cognition_extended.py tests/test_cognition_neural.py tests/test_cognition_api.py.
+Validação completa Foundation, CI, Ollama real, Tauri e smoke Linux ainda requerem execução comprovada. Limites escolhidos para este incremento; não se trata de inteligência causal geral ou de calibração comprovada em produção. #10–#15 devem cumprir gates antes de integração; sem merge/tag/publicação nesta etapa.
