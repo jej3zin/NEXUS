@@ -1,4 +1,5 @@
 from uuid import UUID
+from typing import Literal
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field
 from nexus.intelligence import authorize
@@ -52,18 +53,26 @@ import httpx
 
 class PlanInput(BaseModel):
     model: str | None = Field(...,min_length=1,max_length=200)
+    provider: Literal["ollama","llamacpp","localai"] = "ollama"
 
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
     check_resources(request)
     try:
-        options = {"catalog": request.app.state.model_catalog, "root": request.app.state.db.parent} if body.model is None else {}
+        if body.provider != "ollama" and body.model is not None:
+            raise ValueError("Alternate provider requires reviewed auto selection")
+        options = {}
+        if body.model is None:
+            from nexus.model_router_api import model_catalog, local_provider
+            options = {"catalog": model_catalog(request, body.provider), "root": request.app.state.db.parent}
+            if body.provider != "ollama":
+                options["provider"] = local_provider(request, body.provider, True)
         return await execute(request.app.state.agents, request.app.state.memory,
                              request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory, **options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
         raise HTTPException(409,"Task or model unavailable")
-    except (httpx.HTTPError, TimeoutError, KeyError, TypeError):
+    except (httpx.HTTPError, TimeoutError, KeyError, TypeError, AttributeError, OSError, RuntimeError):
         raise HTTPException(503,"Local planning failed")
