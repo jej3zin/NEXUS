@@ -4,7 +4,7 @@ import httpx
 from typing import Literal
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from nexus.model_router import hardware_budget, route
+from nexus.model_router import hardware_budget, identity, route
 from nexus.model_providers import OllamaCatalog
 from nexus.resources import snapshot, gpu_snapshot
 
@@ -108,6 +108,8 @@ class Generate(Body):
     output_tokens: int = Field(ge=1, le=1024, strict=True)
     preference: Literal["balanced","quality","speed"] = "balanced"
     max_attempts: int = Field(default=1, ge=1, le=3, strict=True)
+    name: str | None = Field(default=None,min_length=1,max_length=200)
+    digest: str | None = Field(default=None,min_length=64,max_length=71)
     confirmed: StrictBool
 
 
@@ -128,11 +130,14 @@ async def generate(body: Generate, request: Request, provider: ProviderName = "o
     if body.output_tokens >= body.context_tokens:
         raise HTTPException(422, "Output must fit within context")
     try:
+        if (body.name is None) != (body.digest is None):
+            raise ValueError("Exact name and digest must be supplied together")
+        pinned = identity(body.name,body.digest) if body.name is not None else None
         request.app.state.core.guardian.require("models.read")
         return await generate_local(
             request.app.state.core.guardian, model_catalog(request,provider),
             request.app.state.db.parent, body.prompt, body.task, body.context_tokens,
-            body.output_tokens, body.preference, body.max_attempts, local_provider(request,provider,True))
+            body.output_tokens, body.preference, body.max_attempts, local_provider(request,provider,True), pinned)
     except PermissionError:
         raise HTTPException(403, "Inference denied or revoked")
     except (ValueError, KeyError, TypeError, AttributeError):
