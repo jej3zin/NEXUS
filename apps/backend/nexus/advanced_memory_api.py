@@ -109,6 +109,9 @@ class Entity(Confirm):
 
 class Model(Confirm):
     model: str=Field(min_length=1,max_length=200)
+    provider: Literal["ollama","llamacpp","localai"]="ollama"
+    digest: str | None=Field(default=None,min_length=64,max_length=71)
+    context_tokens: int=Field(default=4096,ge=256,le=1048576,strict=True)
 
 
 class Hybrid(Model):
@@ -172,13 +175,40 @@ async def vector_call(request,function,*args):
         raise HTTPException(503,"Local embeddings unavailable")
 
 
+async def routed_vector_call(request,body,function,*args):
+    from nexus.model_router_api import local_provider, model_catalog
+    try:
+        if not body.confirmed:
+            raise PermissionError("Explicit local request required")
+        g=request.app.state.core.guardian
+        g.require("memory.read")
+        g.require("models.read")
+        g.require("models.embed")
+        if body.digest is None:
+            raise ValueError("Exact reviewed model digest required")
+        return await function(g,request.app.state.advanced_memory,model_catalog(request,body.provider),
+                              local_provider(request,body.provider,True),body.model,body.digest,body.context_tokens,*args,body.confirmed)
+    except PermissionError:
+        raise HTTPException(403,"Embedding denied or revoked")
+    except (ValueError,TypeError,KeyError,AttributeError,OverflowError):
+        raise HTTPException(422,"Invalid embedding or stale index")
+    except (httpx.HTTPError,OSError,RuntimeError,TimeoutError):
+        raise HTTPException(503,"Local embeddings unavailable")
+
+
 @router.post("/index/rebuild")
 async def rebuild(body: Model,request: Request):
+    if body.digest is not None or body.provider!="ollama":
+        from nexus.routed_memory_vectors import rebuild
+        return await routed_vector_call(request,body,rebuild)
     return await vector_call(request,memory_vectors.rebuild,body.model,body.confirmed)
 
 
 @router.post("/hybrid")
 async def hybrid(body: Hybrid,request: Request):
+    if body.digest is not None or body.provider!="ollama":
+        from nexus.routed_memory_vectors import hybrid
+        return await routed_vector_call(request,body,hybrid,body.query,body.limit)
     return await vector_call(request,memory_vectors.hybrid,body.query,body.model,body.limit,body.confirmed)
 
 
