@@ -100,7 +100,12 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//section[h2='Integrações']//p[contains(., 'memory-search') and contains(., 'Desativado')]",
         )))
-        print("Native Tauri health and plugin listing passed")
+        diagnostics_button = (By.XPATH, "//button[normalize-space()='Consultar diagnóstico Linux']")
+        wait.until(conditions.element_to_be_clickable(diagnostics_button)).click()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, "//section[h2='Diagnóstico Linux']//dt[.='Banco SQLite']/following-sibling::dd[1]",
+        ), "Presente"))
+        print("Native Tauri health, plugin listing and Linux diagnostics passed")
 
 
 if __name__ == "__main__":

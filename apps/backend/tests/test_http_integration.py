@@ -29,6 +29,16 @@ def test_live_http(tmp_path):
                 raise AssertionError("Backend not ready")
             assert response.json() == {"status": "ok", "version": "1.0.0", "database": "ok"}
             assert client.get(url, headers={"Origin": "https://example.org"}).status_code == 403
+
+            diagnostics_url = f"http://127.0.0.1:{port}/api/v1/resources/linux-diagnostics"
+            assert client.get(diagnostics_url, headers={"Authorization": ""}).status_code == 401
+            diagnostics = client.get(diagnostics_url)
+            assert diagnostics.status_code == 200
+            assert diagnostics.json()["backend_pid"] == process.pid
+            assert diagnostics.json()["data"] == {"database": True, "vault": False}
+            assert str(tmp_path) not in diagnostics.text
+            assert client.post(f"http://127.0.0.1:{port}/api/v1/guardian/stop").status_code == 200
+            assert client.get(diagnostics_url).status_code == 403
     finally:
         process.terminate()
         try:
