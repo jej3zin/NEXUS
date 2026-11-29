@@ -95,6 +95,11 @@ function App() {
     }
   }, [scale]);
 
+  function navigate(next: Page) {
+    setPage(next);
+    window.scrollTo(0, 0);
+  }
+
   async function toggleFullscreen() {
     setWindowError("");
     try {
@@ -126,13 +131,13 @@ function App() {
     <header className="topbar">
       <button className={page === "settings" ? "settings-trigger selected" : "settings-trigger"}
         aria-label="Configurações" data-tooltip="Configurações"
-        aria-current={page === "settings" ? "page" : undefined} onClick={() => setPage("settings")}>
+        aria-current={page === "settings" ? "page" : undefined} onClick={() => navigate("settings")}>
         <Settings2 size={19} aria-hidden="true"/>
       </button>
       <nav className="main-nav" aria-label="Navegação principal">
         {pages.map(({id, label, icon: Icon}) => <button key={id}
           className={page === id ? "selected" : undefined} aria-label={label} data-tooltip={label}
-          aria-current={page === id ? "page" : undefined} onClick={() => setPage(id)}>
+          aria-current={page === id ? "page" : undefined} onClick={() => navigate(id)}>
           <Icon size={19} aria-hidden="true"/>
         </button>)}
       </nav>
