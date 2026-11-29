@@ -8,7 +8,6 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 from selenium import webdriver
@@ -36,25 +35,32 @@ def service(command, cwd, environment):
 def wait_for_service(url, process):
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 20
+    last_error = None
     while time.monotonic() < deadline:
         if process.poll() is not None:
-            raise RuntimeError(f"Service exited with status {process.returncode}")
+            raise RuntimeError(
+                f"WebDriver exited with status {process.returncode} before responding at {url}"
+            ) from last_error
         try:
             with opener.open(url, timeout=1) as response:
                 if response.status == 200:
                     return
-        except URLError:
-            time.sleep(0.1)
-    raise RuntimeError(f"Service did not become ready at {url}")
+        except OSError as error:
+            # The proxy can accept connections before WebKitWebDriver is ready.
+            last_error = error
+        time.sleep(0.1)
+    raise RuntimeError(f"WebDriver did not become ready at {url} within 20 seconds") from last_error
 
 
 def main():
     desktop = Path(__file__).resolve().parent
     backend = desktop.parent / "backend"
     application = Path(sys.argv[1]).resolve(strict=True)
-    with socket.socket() as listener:
-        listener.bind(("127.0.0.1", 0))
-        driver_port = listener.getsockname()[1]
+    with socket.socket() as proxy_socket, socket.socket() as native_socket:
+        proxy_socket.bind(("127.0.0.1", 0))
+        native_socket.bind(("127.0.0.1", 0))
+        driver_port = proxy_socket.getsockname()[1]
+        native_port = native_socket.getsockname()[1]
     driver_url = f"http://127.0.0.1:{driver_port}"
 
     with TemporaryDirectory() as data, ExitStack() as stack:
@@ -72,7 +78,9 @@ def main():
             time.sleep(0.1)
 
         driver = stack.enter_context(service(
-            ["tauri-driver", "--port", str(driver_port)], desktop, environment,
+            ["tauri-driver", "--port", str(driver_port), "--native-port", str(native_port)],
+            desktop,
+            environment,
         ))
         wait_for_service(driver_url + "/status", driver)
         options = ArgOptions()
