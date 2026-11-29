@@ -179,3 +179,33 @@ def test_manifest_security(tmp_path):
     path.symlink_to("/dev/null")
     with pytest.raises(OSError):
         read_manifest(tmp_path, "llamacpp")
+
+
+def test_manifest_rejects_duplicate_identity(tmp_path):
+    path = manifest(tmp_path, "llamacpp")
+    path.write_text('{"port":8080,"models":{"local":"' + "a"*64 + '","local":"' + "b"*64 + '"}}')
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        read_manifest(tmp_path, "llamacpp")
+
+
+@pytest.mark.parametrize("endpoint", ["http://127.0.0.1:8765/health", "/v1/models?extra=1", "/v1/other"])
+def test_compatible_rejects_unlisted_endpoint(tmp_path, monkeypatch, endpoint):
+    manifest(tmp_path, "localai")
+    adapter = CompatibleProvider(tmp_path, "localai")
+    def denied(*args, **kwargs):
+        pytest.fail("HTTP client must not be constructed for rejected endpoint")
+    monkeypatch.setattr(httpx, "AsyncClient", denied)
+    with pytest.raises(ValueError, match="Unsupported provider endpoint"):
+        asyncio.run(adapter._request("GET", endpoint))
+
+
+def test_compatible_rejects_duplicate_tool_arguments(tmp_path, monkeypatch):
+    manifest(tmp_path, "localai")
+    adapter = CompatibleProvider(tmp_path, "localai")
+    async def request(method, endpoint, payload=None):
+        return {"model":"local", "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
+            {"type":"function","id":"call_1","function":{"name":"memory_search","arguments":'{"query":"one","query":"two"}'}}]}}]}
+    monkeypatch.setattr(adapter, "_request", request)
+    tools = [{"type":"function","function":{"name":"memory_search"}}]
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        asyncio.run(adapter.complete_messages("local", [{"role":"user","content":"hello"}], 64, tools))
