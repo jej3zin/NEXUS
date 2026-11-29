@@ -207,6 +207,24 @@ async fn backend_projects(action: String, project: String, key: String, payload:
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid project response".into())
 }
+#[tauri::command]
+async fn backend_cognition(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let endpoint = match action.as_str() {
+  "evidence" => "http://127.0.0.1:8765/api/v1/cognition/evidence",
+  "simulate" => "http://127.0.0.1:8765/api/v1/cognition/simulate",
+  "estimate" => "http://127.0.0.1:8765/api/v1/cognition/estimate",
+  _ => return Err("Invalid cognition action".into())
+ };
+ let client = intelligence_client()?;
+ let mut response = client.post(endpoint).bearer_auth(local_token()?).json(&payload).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_| "Cognition unavailable")?;
+ if !response.status().is_success() { return Err("Cognition denied or invalid input".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Cognition response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 131072 { return Err("Cognition response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid cognition response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations, backend_research, backend_skills, backend_projects, backend_cognition]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }
