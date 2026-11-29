@@ -51,15 +51,16 @@ from nexus.agent_planning import execute
 import httpx
 
 class PlanInput(BaseModel):
-    model: str = Field(min_length=1,max_length=200)
+    model: str | None = Field(default=None,min_length=1,max_length=200)
 
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
     check_resources(request)
     try:
+        options = {"catalog": request.app.state.model_catalog, "root": request.app.state.db.parent} if body.model is None else {}
         return await execute(request.app.state.agents, request.app.state.memory,
-                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory)
+                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory, **options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
