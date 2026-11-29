@@ -1,0 +1,63 @@
+from fastapi.testclient import TestClient
+
+from nexus.main import app
+
+
+def test_memory_graph_filters_and_selects_without_writes(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    graph_path = "/api/v1/advanced-memory/graph"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get(graph_path).status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        assert client.get(graph_path).json()["nodes"] == []
+
+        store = app.state.memory
+        advanced = app.state.advanced_memory
+        guardian = app.state.core.guardian
+        first = store.add("Primeira nota " + "x" * 200)
+        second = store.add("Segunda nota")
+        isolated = store.add("Nota isolada")
+        archived = store.add("Segredo arquivado")
+        for item in (first, second, archived):
+            advanced.entity(guardian, item["id"], "Projeto", "Usuário", True)
+        advanced.link(guardian, first["id"], second["id"], "supports", "Usuário", True)
+        advanced.classify(guardian, archived["id"], "archived", False, None, 0, True)
+
+        snapshot = client.get(graph_path).json()
+        assert {node["id"] for node in snapshot["nodes"]} == {first["id"], second["id"], isolated["id"]}
+        assert {edge["kind"] for edge in snapshot["edges"]} == {"registered", "topic"}
+        assert all({edge["left"], edge["right"]} == {first["id"], second["id"]} for edge in snapshot["edges"])
+        assert max(len(node["excerpt"]) for node in snapshot["nodes"]) == 100
+        assert len(client.get(graph_path, params={"q": "projeto"}).json()["nodes"]) == 2
+        assert client.get(graph_path, params={"q": "isolada"}).json()["nodes"] == [
+            {"id": isolated["id"], "excerpt": isolated["content"]},
+        ]
+
+        detail = client.get(f"{graph_path}/{first['id']}/detail").json()
+        assert detail["content"] == first["content"]
+        assert detail["source"] == first["source"]
+        assert detail["topics"] == ["projeto"]
+        assert client.get(f"{graph_path}/{archived['id']}/detail").status_code == 404
+        assert len(advanced.graph(guardian, first["id"])["edges"]) == 1
+        assert len(store.export()) == 4
+
+        guardian.set_stopped(True)
+        assert client.get(graph_path).status_code == 403
+        assert client.get(f"{graph_path}/{first['id']}/detail").status_code == 403
+
+
+def test_memory_graph_pages_large_collections(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        for number in range(65):
+            app.state.memory.add(f"Nota {number}")
+        path = "/api/v1/advanced-memory/graph"
+        first = client.get(path, params={"limit": 60}).json()
+        assert len(first["nodes"]) == 60
+        assert first["next_offset"] == 60
+        last = client.get(path, params={"limit": 60, "offset": 60}).json()
+        assert len(last["nodes"]) == 5
+        assert last["next_offset"] is None
+        assert not ({n["id"] for n in first["nodes"]} & {n["id"] for n in last["nodes"]})
+        assert client.get(path, params={"limit": 61}).status_code == 422
