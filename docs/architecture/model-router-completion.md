@@ -41,3 +41,13 @@ No painel de memória avançada selecione o provedor e carregue os perfis revisa
 - Fallback automático continua limitado à geração independente, antes de retornar saída, dentro do provedor selecionado; chat e agentes não trocam silenciosamente o modelo confirmado ou fixado.
 - Recursos são estimativas, não reserva de hardware exclusiva. Benchmark observa RAM/VRAM antes/depois, não pico.
 - Regressão integral, build Vite/Tauri, smoke Linux e benchmarks com Ollama, llama.cpp e LocalAI reais são requisitos de validação final. Não declarar pronto nem fazer merge com base somente no harness isolado.
+
+
+## Revalidação em worktree com commit fixo
+
+A execução real de aceitação usa `python -m nexus.model_router_live_check` em `apps/backend`. Requer `--expected-commit` (SHA completo, worktree sem alterações rastreadas), `--model`, `--digest`, `--ram-mib`, `--quantization`, `--confirm`. Para revalidar somente seleção, agente e Planner, adicione `--planning-only`. Para a rodada completa forneça também `--embed-model`, `--embed-digest`, `--embed-context`, `--dimensions` e estimativas de RAM/quantização. Para provedores alternativos, informe `--provider` e `--manifest-dir` com manifesto privado revisado, servidor já ativo em loopback e identidades disponíveis. O runner não instala nem inicia servidores, não autoriza rede externa, não usa o banco principal, registra as ferramentas efetivamente despachadas e confirma que a prévia do Planner não persiste um projeto. Perfis CPU são estimativas de admissão, não seleção física do dispositivo. Resultados e traceback são dados sintéticos de teste. Benchmark usa três casos exatos, não mede inteligência geral nem pico de recursos. O runner não substitui testes de segurança, CI/sandbox nem smoke nativo.
+
+### Histórico confirmado
+- HEAD e1ea4ad: mantenedor reportou 342 backend + 4 frontend, Vite, Cargo, Tauri release, lockfiles e smoke geral aprovados. Ollama real: 7/9 verificações aprovadas; agente excedeu orçamento de ferramentas e Planner atingiu timeout de leitura. Benchmark 3/3 exact match, mediana 4909,28 ms; embedding 768 dimensões e recuperação de uma memória aprovados.
+- HEAD 4b061f9: após correções, 20 testes direcionados e 347 backend aprovados (8,26 s, dois avisos). Repetição real em 044dbda não pertence à PR #64 e não valida as correções.
+- Merge de atualização 08acc64: incorpora master bad8f43 (controles de agentes, grafo de memória, reações de chat), preserva o limite de três chamadas e as verificações de revogação. Nenhuma mudança em master. A regressão e inferência real devem ser executadas novamente no HEAD final, incluindo build e smoke nativo; não reutilizar evidência como aprovação de código modificado.
