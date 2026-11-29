@@ -69,7 +69,7 @@ export function ModelRouterPanel({onApply}:{onApply:(route:ChatRoute)=>void}){
  <label>Contexto necessário (tokens estimados) <input type="number" min="1" max="1048576" disabled={busy} value={context} onChange={e=>setContext(e.target.value)}/></label>
  <label>Preferência <select disabled={busy} value={preference} onChange={e=>setPreference(e.target.value)}><option value="balanced">Equilíbrio</option><option value="quality">Qualidade</option><option value="speed">Velocidade</option></select></label>
  <button disabled={busy||!Number.isInteger(Number(context))||Number(context)<1||Number(context)>1048576} onClick={()=>act("preview")}>Avaliar seleção</button>
- {recommendation&&<button disabled={busy} onClick={()=>{if(window.confirm(`Aplicar ${recommendation.model}, ${recommendation.context_tokens} tokens ao próximo chat?`))onApply(recommendation);}}>Aplicar recomendação ao chat</button>}
+ {recommendation&&["chat","planning","coding","reasoning"].includes(recommendation.task)&&<button disabled={busy} onClick={()=>{if(window.confirm(`Aplicar ${recommendation.model}, ${recommendation.context_tokens} tokens ao próximo chat?`))onApply(recommendation);}}>Aplicar recomendação ao chat</button>}
  <p role="status">{status}</p>{output&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{output}</pre>}
  </section>;
 }
