@@ -46,3 +46,17 @@ pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, Str
  if !response.status().is_success() { return Err("Linux diagnostics unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_local_update(view: String) -> Result<serde_json::Value, String> {
+ let url = match view.as_str() {
+  "status" => "http://127.0.0.1:8765/api/v1/local-update/status",
+  "timeline" => "http://127.0.0.1:8765/api/v1/local-update/timeline",
+  _ => return Err("Invalid local update view".into()),
+ };
+ let response = intelligence_client()?.get(url)
+  .timeout(std::time::Duration::from_secs(5))
+  .bearer_auth(local_token()?).send().await.map_err(|_| "Local update unavailable")?;
+ if !response.status().is_success() { return Err("Local update denied or unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
