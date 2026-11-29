@@ -30,3 +30,10 @@ integrity and the Foundation schema version before publishing a private
 file. The snapshot contains database records and needs private storage. The
 API token, integration token files and Vault exports are separate from SQLite
 and are outside this backup.
+
+After an abrupt stop, preserve the database and any adjacent WAL/SHM files
+together. Run the recovery command against that database and publish the copy
+to a fresh directory. SQLite recovers committed transactions from the WAL.
+The regression suite verifies that uncommitted changes are discarded and
+that corrupt, incompatible, or timed-out copies produce no destination file.
+Foundation schema changes require an explicit migration procedure.
