@@ -7,6 +7,10 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import sqlite3
+import stat
+import re
+from contextlib import closing
 
 
 def git(repo, *args):
@@ -50,6 +54,35 @@ def publish(path, result):
             temporary.unlink(missing_ok=True)
 
 
+def record_discovery(root, result):
+    """Both timers share one private journal; deduplicate each candidate pair."""
+    if result.get("state") != "review_required":
+        return
+    base, head = result["base_sha"], result["head_sha"]
+    if base == head or not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head)):
+        raise ValueError("Invalid discovery candidate")
+    meta = root.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise PermissionError("Unsafe local CI directory")
+    path = root / "events.db"
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            raise PermissionError("Unsafe local CI journal")
+    finally:
+        os.close(fd)
+    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=rw', uri=True, timeout=5)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""CREATE TABLE IF NOT EXISTS local_update_events (
+            id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, actor TEXT NOT NULL,
+            event TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL)""")
+        db.execute("""INSERT INTO local_update_events(timestamp,actor,event,base_sha,head_sha)
+            SELECT ?, 'nexus', 'discovered', ?, ? WHERE NOT EXISTS (
+            SELECT 1 FROM local_update_events WHERE event='discovered' AND base_sha=? AND head_sha=?)""",
+            (datetime.datetime.now(datetime.timezone.utc).isoformat(), base, head, base, head))
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, required=True)
@@ -58,7 +91,9 @@ def main():
     args = parser.parse_args()
     try:
         result = inspect(args.repo.resolve(strict=True), args.allow_network)
-    except (OSError, subprocess.SubprocessError) as exc:
+        args.state.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        record_discovery(args.state.parent, result)
+    except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError) as exc:
         publish(args.state, {"state": "blocked", "error": type(exc).__name__})
         return 1
     publish(args.state, result)
