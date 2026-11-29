@@ -37,3 +37,22 @@ to a fresh directory. SQLite recovers committed transactions from the WAL.
 The regression suite verifies that uncommitted changes are discarded and
 that corrupt, incompatible, or timed-out copies produce no destination file.
 Foundation schema changes require an explicit migration procedure.
+
+## Local validation workflow
+
+From the repository root, run `bash scripts/validate-foundation.sh` with
+Python 3.12, uv, Node.js 22, npm and OpenSSL available. The workflow runs
+the entire Foundation backend suite, including crash recovery, and runs
+the desktop frontend tests and build. It uses committed lockfiles where
+present. Dependency installation can require network access.
+
+On Linux, run `bash scripts/validate-foundation.sh --native` to also build
+Tauri and confirm authenticated health and plug-in listing through the
+native window. This mode requires Rust/Cargo, the Tauri Linux build
+libraries, `tauri-driver`, `WebKitWebDriver`, `xvfb-run`, `xauth` and a free
+loopback port 8765. The smoke test uses a temporary data directory.
+
+Save the command output and commit SHA with the validation evidence. The
+workflow does not exercise a real Ollama model, measure performance on the
+target hardware, or validate NVIDIA. Its exit status applies to the selected
+local checks and does not update GitHub Actions checks.
