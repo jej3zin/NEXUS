@@ -12,7 +12,9 @@ import time
 from urllib.request import ProxyHandler, Request, build_opener
 
 from selenium import webdriver
-from selenium.common.exceptions import ElementNotInteractableException, StaleElementReferenceException
+from selenium.common.exceptions import (
+    ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException,
+)
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
@@ -118,7 +120,7 @@ def main():
                         return False
                     element.click()
                     return True
-                except (ElementNotInteractableException, StaleElementReferenceException):
+                except (ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException):
                     return False
 
             wait.until(interact, message=f"Native click unavailable: {locator!r}")
