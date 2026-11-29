@@ -51,7 +51,7 @@ from nexus.agent_planning import execute
 import httpx
 
 class PlanInput(BaseModel):
-    model: str | None = Field(default=None,min_length=1,max_length=200)
+    model: str | None = Field(...,min_length=1,max_length=200)
 
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
