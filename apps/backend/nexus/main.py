@@ -3,6 +3,7 @@ import logging
 import sqlite3
 from pathlib import Path
 import os
+import re
 import secrets
 import stat
 
@@ -46,6 +47,10 @@ VERSION = "1.0.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    release_sha = os.environ.get("NEXUS_MANAGED_RELEASE")
+    if release_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", release_sha):
+        raise RuntimeError("Invalid managed release identity")
+    app.state.release_sha = release_sha
     root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nexus" / "foundation"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not root.is_absolute() or root.is_symlink() or root.stat().st_uid != os.getuid():
@@ -125,7 +130,10 @@ def health():
         check_schema(app.state.db)
     except (OSError, ValueError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Database unavailable")
-    return {"status": "ok", "version": VERSION, "database": "ok"}
+    result = {"status": "ok", "version": VERSION, "database": "ok"}
+    if getattr(app.state, "release_sha", None) is not None:
+        result["release_sha"] = app.state.release_sha
+    return result
 
 app.include_router(intelligence_router)
 
