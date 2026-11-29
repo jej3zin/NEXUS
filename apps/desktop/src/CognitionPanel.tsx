@@ -12,7 +12,7 @@ const backtestExample = {
  cohort: "projetos",
  revoked_sources: [],
  cases: [{
-  cutoff: "2026-01-01T00:00:00Z", horizon: "2026-01-07T00:00:00Z", probability: 0.7,
+  case_id: "projeto-exemplo", cutoff: "2026-01-01T00:00:00Z", horizon: "2026-01-07T00:00:00Z", probability: 0.7,
   observations: [{source: "registro local", observed_at: "2025-12-31T12:00:00Z", available_at: "2025-12-31T13:00:00Z", value: true}],
   outcome: {value: true, observed_at: "2026-01-07T12:00:00Z"}
  }]

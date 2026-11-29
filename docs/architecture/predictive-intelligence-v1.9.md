@@ -71,7 +71,9 @@ Uma previsão não altera o estado de um projeto, inicia ações ou envia alerta
 O painel Cognição oferece avaliação retrospectiva sob demanda pela rota local
 autenticada `POST /api/v1/cognition/backtest` e exige `cognition.analyze` do
 Guardian. O lote contém uma coorte e até 100 previsões informadas pelo usuário,
-com até 10 observações por previsão. As datas incluem fuso horário. A hora em
+com até 10 observações por previsão. Cada previsão exige um `case_id` único
+no lote para impedir que a repetição do mesmo identificador infle a amostra.
+As datas incluem fuso horário. A hora em
 que cada observação se tornou disponível deve estar entre a hora da observação
 e o corte da previsão. O resultado precisa ter sido observado do horizonte até
 a data da avaliação. Casos com fontes declaradas revogadas são excluídos.

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
 
 from nexus.cognition_logic import diagnostics
 
@@ -26,6 +26,7 @@ class Outcome(BacktestInput):
 
 
 class ForecastCase(BacktestInput):
+    case_id: Source
     cutoff: AwareDatetime
     horizon: AwareDatetime
     probability: float = Field(ge=0, le=1, strict=True, allow_inf_nan=False)
@@ -38,6 +39,12 @@ class Backtest(BacktestInput):
     cohort: Source
     cases: list[ForecastCase] = Field(min_length=1, max_length=100)
     revoked_sources: set[Source] = Field(default_factory=set, max_length=100)
+
+    @model_validator(mode="after")
+    def unique_cases(self):
+        if len({case.case_id for case in self.cases}) != len(self.cases):
+            raise ValueError("Duplicate forecast case identifier")
+        return self
 
 
 def exclusion_reason(case, as_of, revoked_sources):
@@ -59,10 +66,10 @@ def exclusion_reason(case, as_of, revoked_sources):
 def evaluate_backtest(body: Backtest) -> dict:
     eligible = []
     excluded = []
-    for index, case in enumerate(body.cases):
+    for case in body.cases:
         reason = exclusion_reason(case, body.as_of, body.revoked_sources)
         if reason:
-            excluded.append({"index": index, "reason": reason})
+            excluded.append({"case_id": case.case_id, "reason": reason})
         else:
             eligible.append({"probability": case.probability, "outcome": case.outcome.value})
 
