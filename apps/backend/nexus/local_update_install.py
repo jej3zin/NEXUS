@@ -1,0 +1,149 @@
+"""Transactional activation of pre-staged releases, via a trusted runtime adapter.
+
+The adapter must keep user traffic closed until commit, quiesce all writers,
+use release-specific state, and keep Guardian/audit state outside release data.
+No HTTP/model entry point is provided here.
+"""
+from contextlib import contextmanager
+import fcntl
+import json
+import os
+from pathlib import Path
+import tempfile
+from typing import Protocol
+
+from nexus.local_update_guardian import require_running, scope
+from nexus.local_update_policy import Candidate, Evidence, UpdateMode, integration_eligible
+from nexus.local_update_release import release_path, selected, switch_release
+
+ACTION = 'local_update.install'
+
+
+class Runtime(Protocol):
+    def prepare(self, candidate: Candidate) -> None: ...
+    def stop(self, sha: str) -> None: ...
+    def start(self, sha: str) -> None: ...
+    def healthy(self, sha: str) -> bool: ...
+    def publish(self, sha: str) -> None: ...
+
+
+class Installer:
+    def __init__(self, root: Path, guardian, runtime: Runtime, journal):
+        self.root = root.resolve(strict=True)
+        self.guardian = guardian
+        self.runtime = runtime
+        self.journal = journal
+        self.pending = self.root / 'pending-install.json'
+
+    @contextmanager
+    def _lock(self):
+        fd = os.open(self.root / 'install.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            yield
+        finally:
+            os.close(fd)
+
+    def _sync(self):
+        fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+
+    def _mark(self, candidate, generation):
+        fd, name = tempfile.mkstemp(dir=self.root, prefix='.install-')
+        temporary = Path(name)
+        try:
+            with os.fdopen(fd, 'w') as stream:
+                json.dump({'base': candidate.base_sha, 'head': candidate.head_sha, 'generation': generation}, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(temporary, self.pending)
+            self._sync()
+        finally:
+            temporary.unlink(missing_ok=True)
+
+    def _clear(self):
+        self.pending.unlink()
+        self._sync()
+
+    def _check(self, generation):
+        require_running(self.guardian)
+        if self.guardian.stop_generation() != generation:
+            raise PermissionError('Installation authorization revoked')
+
+    def _rollback(self, candidate, generation):
+        current = selected(self.root)
+        if current not in (candidate.base_sha, candidate.head_sha):
+            raise RuntimeError('Unexpected active release; manual recovery required')
+        self.runtime.stop(candidate.head_sha)
+        self.runtime.stop(candidate.base_sha)
+        if current == candidate.head_sha:
+            switch_release(self.root, current, candidate.base_sha)
+        # Never restart an application after an emergency stop.
+        if not self.guardian.status()['stopped'] and self.guardian.stop_generation() == generation:
+            self.runtime.start(candidate.base_sha)
+            if not self.runtime.healthy(candidate.base_sha):
+                self.runtime.stop(candidate.base_sha)
+                raise RuntimeError('Previous release failed health check')
+            try:
+                self._check(generation)
+            except PermissionError:
+                self.runtime.stop(candidate.base_sha)
+                raise
+            self.runtime.publish(candidate.base_sha)
+        self.journal.record(candidate, 'rolled_back', 'nexus')
+        self._clear()
+
+    def install(self, candidate: Candidate, evidence: Evidence, approval: str, *,
+                mode: UpdateMode = UpdateMode.SUPERVISED) -> None:
+        # Evidence must come from a trusted verifier, not an API/model payload.
+        with self._lock():
+            if self.pending.exists() or self.pending.is_symlink():
+                raise RuntimeError('Unresolved installation transaction')
+            if not approval or not integration_eligible(candidate, evidence,
+                    current_base=selected(self.root), mode=mode,
+                    guardian_allowed=True, approved=candidate):
+                raise PermissionError('Installation prerequisites not met')
+            release_path(self.root, candidate.head_sha)
+            generation = self.guardian.stop_generation()
+            self.guardian.require(ACTION, scope=scope(candidate), approval=approval)
+            self._check(generation)
+            self._mark(candidate, generation)
+            try:
+                self.runtime.stop(candidate.base_sha)
+                self._check(generation)
+                self.runtime.prepare(candidate)
+                self.journal.record(candidate, 'backup_created', 'nexus')
+                self._check(generation)
+                switch_release(self.root, candidate.base_sha, candidate.head_sha)
+                self._check(generation)
+                self.runtime.start(candidate.head_sha)
+                if not self.runtime.healthy(candidate.head_sha):
+                    raise RuntimeError('Candidate failed health check')
+                self._check(generation)
+                self.journal.record(candidate, 'deployed', 'nexus')
+                self._clear()
+            except Exception:
+                if self.pending.exists():
+                    self._rollback(candidate, generation)
+                raise
+            # Publication is after durable commit. Adapter must retry publication
+            # on startup if interrupted; it must not start serving before commit.
+            try:
+                self._check(generation)
+                self.runtime.publish(candidate.head_sha)
+            except Exception:
+                self.runtime.stop(candidate.head_sha)
+                raise
+
+    def recover_interrupted(self) -> bool:
+        with self._lock():
+            if not self.pending.exists():
+                return False
+            fd = os.open(self.pending, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd) as stream:
+                doc = json.loads(stream.read(4096))
+            self._rollback(Candidate(doc['base'], doc['head']), doc['generation'])
+            return True
