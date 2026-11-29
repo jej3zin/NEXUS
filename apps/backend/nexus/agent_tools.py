@@ -1,4 +1,4 @@
-def dispatch(name, arguments, memory, guardian, skills=None):
+def dispatch(name, arguments, memory, guardian, skills=None, advanced=None):
     guardian.require("agents.run")
     if name == "skill_list":
         if skills is None or arguments != {}:
@@ -24,4 +24,10 @@ def dispatch(name, arguments, memory, guardian, skills=None):
     if not isinstance(query, str) or not query.strip() or len(query) > 200:
         raise ValueError("Invalid query")
     guardian.require("memory.read")
+    if advanced is not None:
+        result=advanced.search(guardian,query,limit=5)
+        # Bounded context excerpts; claims and source labels are untrusted data.
+        return [{"id":row["id"],"content":row["content"][:500],"source":row["source"][:120],
+                 "layer":row["layer"],"related":row["related"],"truncated":len(row["content"])>500,
+                 "verified":False} for row in result["items"]]
     return memory.search(query, limit=5)

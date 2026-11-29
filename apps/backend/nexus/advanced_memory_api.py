@@ -220,3 +220,8 @@ def import_note(memory_id: UUID,body: VaultImport,request: Request):
 @router.post("/records/{memory_id}/vault/acknowledge")
 def acknowledge(memory_id: UUID,body: VaultVersion,request: Request):
     return vault_call(request,memory_vault.acknowledge_removed,str(memory_id),body.base_digest,body.confirmed)
+
+
+@router.post("/records/{memory_id}/used")
+def mark_used(memory_id: UUID,body: Confirm,request: Request):
+    return call(request,"mark_used",str(memory_id),body.confirmed)

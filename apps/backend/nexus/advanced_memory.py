@@ -43,6 +43,10 @@ class AdvancedMemory:
                 left_id TEXT NOT NULL, right_id TEXT NOT NULL, relation TEXT NOT NULL,
                 provenance TEXT NOT NULL, created_at TEXT NOT NULL,
                 PRIMARY KEY(left_id,right_id,relation))""")
+            db.execute("""CREATE TABLE IF NOT EXISTS memory_usage (
+                memory_id TEXT PRIMARY KEY, last_used TEXT NOT NULL, uses INTEGER NOT NULL)""")
+            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_usage_cleanup AFTER DELETE ON memories
+                BEGIN DELETE FROM memory_usage WHERE memory_id=OLD.id; END""")
             db.execute("""CREATE TABLE IF NOT EXISTS memory_history (
                 memory_id TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL,
                 digest TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL,
@@ -192,9 +196,11 @@ class AdvancedMemory:
         with g.lock,closing(self.connect()) as db:
             g.require("memory.read")
             rows=db.execute("""SELECT m.id FROM memories m JOIN memory_metadata a ON a.memory_id=m.id
+                LEFT JOIN memory_usage u ON u.memory_id=m.id
                 WHERE a.review_after<=? AND a.pinned=0 AND a.layer!='archived'
-                AND m.source NOT LIKE 'learning:%' ORDER BY a.review_after,m.id LIMIT 100""",
-                (datetime.now(timezone.utc).date().isoformat(),)).fetchall()
+                AND (u.last_used IS NULL OR date(u.last_used)<=date(?,'-30 days'))
+                AND m.source NOT LIKE 'learning:%' ORDER BY a.review_after,coalesce(u.uses,0),m.id LIMIT 100""",
+                (datetime.now(timezone.utc).date().isoformat(),datetime.now(timezone.utc).date().isoformat())).fetchall()
             return [self.row(db,r["id"]) for r in rows]
 
     def duplicates(self,g):
@@ -328,3 +334,20 @@ class AdvancedMemory:
                     raise PermissionError("Protected memory or tracked export") from error
                 raise
             return {"deleted":True,"physical_erasure_verified":False}
+
+
+    def mark_used(self,g,memory_id,confirmed):
+        if confirmed is not True:
+            raise PermissionError("Explicit usage signal required")
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("memory.read")
+            g.require("memory.write")
+            db.execute("BEGIN IMMEDIATE")
+            row=self.row(db,memory_id)
+            if row["layer"]=="archived":
+                raise ValueError("Restore memory before marking it used")
+            if not db.execute("SELECT 1 FROM memory_usage WHERE memory_id=?",(row["id"],)).fetchone() and db.execute("SELECT count(*) FROM memory_usage").fetchone()[0]>=MAX_MANAGED:
+                raise ValueError("Usage capacity")
+            db.execute("""INSERT INTO memory_usage VALUES (?,?,1) ON CONFLICT(memory_id)
+                DO UPDATE SET last_used=excluded.last_used,uses=min(memory_usage.uses+1,1000000)""",(row["id"],now()))
+            return dict(db.execute("SELECT last_used,uses FROM memory_usage WHERE memory_id=?",(row["id"],)).fetchone())

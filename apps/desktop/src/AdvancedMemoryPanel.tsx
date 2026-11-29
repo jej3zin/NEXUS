@@ -62,7 +62,8 @@ export function AdvancedMemoryPanel(){
    }else if(selected){
     const expected={expected_digest:selected.digest,expected_revision:selected.revision,confirmed:true};
     let payload:unknown={};
-    if(action==="revise")payload={...expected,content,note};
+    if(action==="used")payload={confirmed:true};
+    else if(action==="revise")payload={...expected,content,note};
     else if(action==="delete")payload=expected;
     else if(action==="consolidate")payload={...expected,keep:right,duplicate:selected.id,note};
     else if(action==="unlink")payload={left:selected.id,right,relation,confirmed:true};
@@ -100,6 +101,7 @@ export function AdvancedMemoryPanel(){
  <label>Revisar a partir de <input type="date" value={date} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
  <button disabled={busy} onClick={()=>run("classify")}>Salvar classificação</button>
  <button disabled={busy} onClick={()=>run("graph",selected.id)}>Consultar relações</button>
+ <button disabled={busy||selected.layer==="archived"} onClick={()=>extended("used")}>Registrar uso relevante (adiar revisão)</button>
  <label>UUID da memória relacionada <input maxLength={36} value={right} disabled={busy} onChange={e=>setRight(e.target.value)}/></label>
  <label>Relação <select value={relation} disabled={busy} onChange={e=>setRelation(e.target.value)}>{["supports","contradicts","relates","duplicates"].map(x=><option key={x}>{x}</option>)}</select></label>
  <label>Proveniência da relação <textarea maxLength={500} value={provenance} disabled={busy} onChange={e=>setProvenance(e.target.value)}/></label>
