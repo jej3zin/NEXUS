@@ -47,3 +47,11 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Verificação rápida do SQLite
+
+O painel de integridade consulta o banco Foundation em modo somente
+leitura. A API local autenticada exige `resources.read`, impõe um limite à
+consulta e descarta resultados revogados pelo Guardian. O resultado é um
+diagnóstico do quick_check. Agendamento, reparos e atualizações não fazem
+parte deste recorte.
