@@ -10,6 +10,7 @@ from nexus.selfdev_archive import ACTION as ARCHIVE_ACTION, read_snapshot, store
 from nexus.selfdev_backup import ACTION as BACKUP_ACTION, inspect_snapshot, snapshot_ledger
 from nexus.selfdev_boundary import check_maintenance_boundary
 from nexus.selfdev_evidence import REVIEW_ACTION, inspect_evidence
+from nexus.selfdev_identity import maintenance_account
 from nexus.selfdev_inventory import ACTION as INVENTORY_ACTION, inspect_sources
 from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
 from nexus.selfdev_recovery import inspect_history
@@ -49,6 +50,8 @@ class MaintenanceController:
         if action not in ACTIONS:
             raise PermissionError("Not a maintenance inspection or review action")
         self._check_boundary()
+        if action == MANUAL_ACTION:
+            maintenance_account(self._maintenance_uid)
         self._guardian.require(action)
 
     def read_proposal(self, proposal_id):
@@ -66,7 +69,10 @@ class MaintenanceController:
         return inspect_evidence(self, self.read_proposal(proposal_id), manifest, artifacts)
 
     def review(self, proposal_id, *, reviewer, manifest=None, artifacts=None):
-        return review_interactively(self, self._ledger, proposal_id, reviewer=reviewer,
+        account = maintenance_account(self._maintenance_uid)
+        if reviewer != account:
+            raise PermissionError("Reviewer does not match maintenance account")
+        return review_interactively(self, self._ledger, proposal_id, reviewer=account,
                                     manifest=manifest, artifacts=artifacts)
 
     def snapshot(self):
