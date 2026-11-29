@@ -138,14 +138,14 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  {excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
  {contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
- <LocalDictation disabled={generating} recording={dictating} setRecording={setDictating}
-   onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
  <details className="chat-settings"><summary>Prévia de voz</summary>
    <VoicePreviewPanel reply={history.at(-1)?.assistant}/>
  </details>
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
      value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}/>
+ <LocalDictation disabled={generating} recording={dictating} setRecording={setDictating}
+   onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    <button type="submit" className="send-button" aria-label="Enviar mensagem"
      disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
      <ArrowUp size={17} aria-hidden="true"/>

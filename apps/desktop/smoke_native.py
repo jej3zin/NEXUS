@@ -223,11 +223,14 @@ def main():
         )))
         speak = browser.find_element(By.XPATH, "//button[.='Ouvir prévia']")
         assert not speak.is_enabled(), "Voice playback should require a voice and text"
+        wait.until(conditions.element_to_be_clickable((
+            By.CSS_SELECTOR, ".chat-input-wrap button[aria-label='Microfone']",
+        ))).click()
         wait.until(conditions.visibility_of_element_located((
             By.XPATH,
             "//button[.='Ativar microfone'] | //p[contains(., 'Ditado local indisponível')]",
         )))
-        print("Native Tauri local voice controls or dictation fallback available")
+        print("Native Tauri microphone button and local dictation panel available")
 
 
 if __name__ == "__main__":

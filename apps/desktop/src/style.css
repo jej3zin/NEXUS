@@ -263,3 +263,28 @@ button:disabled { cursor: default; opacity: .45; }
 
 .scale-setting input[type="range"] { accent-color: var(--purple); }
 .scale-setting output { margin-inline: .6rem; }
+
+.chat-input-wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+.chat-input-wrap > .send-button { grid-area: 1 / 3; }
+.chat-microphone {
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #17121e;
+  color: #c5a5ff;
+  cursor: pointer;
+}
+.chat-microphone[aria-expanded="true"] { border-color: var(--purple-bright); }
+.chat-dictation {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  margin: 0;
+  padding: .5rem 0;
+  border: 0;
+  font-size: .85rem;
+}
+.chat-dictation button { margin: .25rem; }
+.chat-dictation p { margin: .4rem 0; }

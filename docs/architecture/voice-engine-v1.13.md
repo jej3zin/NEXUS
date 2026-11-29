@@ -65,8 +65,8 @@ a reprodução. Em sistemas sem voz local, o chat textual segue disponível.
 
 ## Ditado e resposta falada no chat
 
-Em um WebView com reconhecimento local, selecione o idioma, clique em
-**Ativar microfone** e fale. **Concluir ditado** finaliza a captura, e
+Abra o ícone **Microfone** ao lado de **Enviar**. Se o WebView oferecer
+reconhecimento local, selecione o idioma, clique em **Ativar microfone** e fale. **Concluir ditado** finaliza a captura, e
 **Cancelar ditado** descarta o resultado. A captura tem limite de 15 segundos
 e a transcrição entra como rascunho editável de até 4.000 caracteres.
 A ação **Enviar** continua explícita e usa o fluxo normal do chat.

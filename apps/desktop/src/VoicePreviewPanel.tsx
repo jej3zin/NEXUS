@@ -48,8 +48,8 @@ export function VoicePreviewPanel({ reply }: { reply?: string }) {
 
   return <section>
     <h2>Prévia de voz local</h2>
-    {voices.length === 0 && <p>Nenhuma voz local disponível neste sistema.</p>}
-    <label>Voz instalada <select value={voiceId} onChange={event => setVoiceId(event.target.value)}>
+    {voices.length === 0 && <p>Nenhuma voz local detectada pelo WebView. A reprodução depende de uma voz do sistema reconhecida pelo NEXUS.</p>}
+    <label>Voz instalada <select disabled={voices.length === 0} value={voiceId} onChange={event => setVoiceId(event.target.value)}>
       <option value="">Selecione uma voz</option>
       {voices.map(voice => <option key={voice.voiceURI} value={voice.voiceURI}>{voice.name} ({voice.lang})</option>)}
     </select></label>
@@ -63,7 +63,7 @@ export function VoicePreviewPanel({ reply }: { reply?: string }) {
     </button>
     <label>Texto da prévia <textarea maxLength={500} value={text} onChange={event => setText(event.target.value)}/></label>
     <button disabled={!voices.some(voice => voice.voiceURI === voiceId) || !text.trim()} onClick={speak}>Ouvir prévia</button>
-    <button disabled={!speech} onClick={() => { current.current = null; speech?.cancel(); setStatus("Reprodução interrompida."); }}>Parar áudio</button>
+    <button disabled={!speech || voices.length === 0} onClick={() => { current.current = null; speech?.cancel(); setStatus("Reprodução interrompida."); }}>Parar áudio</button>
     {status && <p role="status">{status}</p>}
   </section>;
 }

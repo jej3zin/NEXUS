@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { Mic } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 
 type Recognition = EventTarget & {
   processLocally: boolean;
@@ -42,6 +43,8 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
   setRecording: (recording: boolean) => void;
   onTranscript: (text: string) => void;
 }) {
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
   const [language, setLanguage] = useState("pt-BR");
   const [status, setStatus] = useState("");
   const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
@@ -112,18 +115,23 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
     }
   }
 
-  if (!supported) return <p>Ditado local indisponível neste WebView. Use o campo Mensagem.</p>;
+  return <>
+    <button type="button" className="chat-microphone" aria-label="Microfone"
+      title={recording ? "Microfone em uso" : "Ditado local"}
+      aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(previous => recording || !previous)}>
+      <Mic size={17} aria-hidden="true"/>
+    </button>
+    <fieldset id={panelId} className="chat-dictation" hidden={!open}>
+    {!supported ? <p role="status">Ditado local indisponível neste WebView. Você pode digitar sua mensagem.</p> : <>
 
-  return <fieldset>
-    <legend>Ditado local</legend>
     <label>Idioma do ditado <select value={language} disabled={recording || disabled}
       onChange={event => setLanguage(event.target.value)}>
       <option value="pt-BR">Português (Brasil)</option>
       <option value="en-US">Inglês (Estados Unidos)</option>
       <option value="es-ES">Espanhol (Espanha)</option>
     </select></label>
-    <button disabled={disabled || recording} onClick={start}>Ativar microfone</button>
-    <button disabled={!recording} onClick={() => {
+    <button type="button" disabled={disabled || recording} onClick={start}>Ativar microfone</button>
+    <button type="button" disabled={!recording} onClick={() => {
       setStatus("Finalizando ditado…");
       try {
         active.current?.recognition.stop();
@@ -133,11 +141,13 @@ export function LocalDictation({ disabled, recording, setRecording, onTranscript
         setStatus("Não foi possível concluir o ditado.");
       }
     }}>Concluir ditado</button>
-    <button disabled={!recording} onClick={() => {
+    <button type="button" disabled={!recording} onClick={() => {
       discard();
       setRecording(false);
       setStatus("Ditado descartado.");
     }}>Cancelar ditado</button>
     <p role="status">{status}</p>
-  </fieldset>;
+    </>}
+    </fieldset>
+  </>;
 }
