@@ -116,3 +116,8 @@ def test_health_identity(layout, monkeypatch):
     monkeypatch.setattr(m.http.client, 'HTTPConnection', Connection)
     assert m.healthy(state, SHA)
     assert not m.healthy(state, 'b'*40)
+
+
+def test_missing_token_waits_for_backend(layout):
+    _, _, state = layout
+    assert not m.healthy(state, SHA)
