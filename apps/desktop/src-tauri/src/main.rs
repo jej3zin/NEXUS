@@ -278,9 +278,14 @@ async fn backend_advanced_memory(action: String, item: String, payload: serde_js
   "review" | "duplicates" => client.get(format!("{base}/{action}")),
   "classify" if valid && confirmed => client.post(format!("{base}/records/{item}/classify")).json(&payload),
   "link" if confirmed => client.post(format!("{base}/links")).json(&payload),
+  "history" | "exports" if valid => client.get(format!("{base}/records/{item}/{action}")),
+  "revise" | "delete" | "entity" if valid && confirmed => client.post(format!("{base}/records/{item}/{action}")).json(&payload),
+  "consolidate" | "unlink" | "hybrid" if confirmed => client.post(format!("{base}/{action}")).json(&payload),
+  "rebuild" | "clear" if confirmed => client.post(format!("{base}/index/{action}")).json(&payload),
+  "export" | "preview" | "import" | "acknowledge" if valid && confirmed => client.post(format!("{base}/records/{item}/vault/{action}")).json(&payload),
   _ => return Err("Invalid advanced memory action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(15)).send().await.map_err(|_| "Memory unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(100)).send().await.map_err(|_| "Memory unavailable")?;
  if !response.status().is_success() { return Err("Memory action denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Memory response interrupted")? {
