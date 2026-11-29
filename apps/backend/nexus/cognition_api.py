@@ -2,6 +2,8 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from typing import Literal
+import httpx
+from nexus.cognition_neural import propose
 from uuid import UUID
 from nexus.cognition_logic import abstract
 from nexus.cognition import evidence_report, simulate, estimate
@@ -145,3 +147,22 @@ def resolve(ident: UUID,body: Outcome,request: Request):
 @router.get("/scores/{cohort}")
 def scores(cohort: str,request: Request):
     return stored(request,"scores",cohort)
+
+
+class Neural(Confirm):
+    question: str=Field(min_length=1,max_length=2000)
+    model: str=Field(min_length=1,max_length=200)
+
+
+@router.post("/propose")
+async def neural(body: Neural,request: Request):
+    try:
+        if body.confirmed is not True:
+            raise PermissionError("Explicit local model request required")
+        return await propose(request.app.state.core.guardian,request.app.state.db,body.question,body.model)
+    except PermissionError:
+        raise HTTPException(403,"Cognition denied")
+    except (ValueError,KeyError,TypeError,AttributeError):
+        raise HTTPException(422,"Invalid model proposal")
+    except (httpx.HTTPError,OSError,RuntimeError,TimeoutError):
+        raise HTTPException(503,"Local model unavailable")

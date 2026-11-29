@@ -75,9 +75,10 @@ class CognitionStore:
         label(note,1000)
         if not isinstance(links,list) or not 1<=len(links)<=5:
             raise ValueError("Source links required")
-        report=compute(method,payload)
         with g.lock:
             g.require("cognition.write")
+            g.require("cognition.analyze")
+            report=compute(method,payload)
             checked=[]
             for link in links:
                 if not isinstance(link,dict) or set(link)!={"kind","id"} or link["kind"] not in ("learning","research"):
@@ -167,3 +168,14 @@ class CognitionStore:
             g.require("cognition.read")
             return {"cases":[dict(r) for r in db.execute("SELECT id,method,created_at FROM cognition_cases ORDER BY created_at DESC,id")],
                     "forecasts":[dict(r) for r in db.execute("SELECT id,cohort,event,probability,outcome,created_at,resolved_at FROM cognition_forecasts ORDER BY created_at DESC,id")]}
+
+
+def planner_context(case):
+    # Fixed diagnostics only, no free text from a case or external source enters the model.
+    report=case["report"]
+    if case["method"]=="evidence":
+        conflict=sum(x["status"]=="conflicting" for x in report)
+        return {"case_id":case["id"],"method":"evidence","conflicting_claims":conflict,
+                "verified":False,"requires_review":True}
+    return {"case_id":case["id"],"method":case["method"],
+            "abstained":report["status"]=="abstain","verified":False,"requires_review":True}
