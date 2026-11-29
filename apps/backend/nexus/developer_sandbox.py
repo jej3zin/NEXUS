@@ -10,9 +10,17 @@ TASKS = {"git-branches": ["/usr/bin/git", "--no-pager", "branch", "--list"],
          "git-status": ["/usr/bin/git", "--no-optional-locks", "status", "--porcelain"]}
 
 def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
-    if confirmed is not True or task not in TASKS:
+    if task not in TASKS:
+        raise ValueError("Unknown task")
+    return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
+
+
+def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False):
+    if confirmed is not True:
         raise PermissionError("Explicit approval and registered task required")
     guardian.require("developer.execute")
+    if root.is_symlink() or workspace.is_symlink():
+        raise ValueError("Symlink workspace not allowed")
     root = root.resolve(strict=True)
     workspace = workspace.resolve(strict=True)
     if workspace == root or not workspace.is_relative_to(root) or not workspace.is_dir():
@@ -22,9 +30,9 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
                "--setenv", "HOME", "/tmp", "--setenv", "GIT_CONFIG_NOSYSTEM", "1", "--setenv", "GIT_CONFIG_GLOBAL", "/dev/null", "--ro-bind", "/usr", "/usr",
                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
                "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
-               "--tmpfs", "/tmp", "--ro-bind", str(workspace), "/workspace",
+               "--tmpfs", "/tmp", "--bind" if write else "--ro-bind", str(workspace), "/workspace",
                "--chdir", "/workspace", "/usr/bin/prlimit", "--as=1073741824",
-               "--cpu=30", "--fsize=1048576", "--nofile=128", "--", *TASKS[task]]
+               "--cpu=30", "--fsize=16777216", "--nofile=128", "--", *argv]
     epoch = guardian.epoch
     with tempfile.TemporaryFile() as output:
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
@@ -45,5 +53,10 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
                     import signal
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
+            guardian.require("developer.execute")
+            if guardian.epoch != epoch:
+                raise RuntimeError("Execution interrupted")
+            if os.fstat(output.fileno()).st_size > 1048576:
+                raise RuntimeError("Output limit exceeded")
             output.seek(0)
             return {"exit_code": process.returncode, "log": output.read(1048576).decode("utf-8", errors="replace")}
