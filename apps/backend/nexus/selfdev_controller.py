@@ -12,9 +12,10 @@ from nexus.selfdev_boundary import check_maintenance_boundary
 from nexus.selfdev_evidence import REVIEW_ACTION, inspect_evidence
 from nexus.selfdev_inventory import ACTION as INVENTORY_ACTION, inspect_sources
 from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
+from nexus.selfdev_retention import ACTION as CATALOG_ACTION, retention_report
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION})
 
 
 class MaintenanceController:
@@ -94,3 +95,7 @@ class MaintenanceController:
         result = self.inspect_snapshot(data, archive_id)
         self.require(ARCHIVE_ACTION)
         return result
+
+    def backup_retention_report(self, *, keep_latest=5):
+        """Inspect archive metadata in the fixed maintenance directory."""
+        return retention_report(self, self._storage / "backups", keep_latest=keep_latest)
