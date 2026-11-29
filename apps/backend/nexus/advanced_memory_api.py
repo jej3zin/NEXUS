@@ -70,6 +70,17 @@ def link(body: Link,request: Request):
     return call(request,"link",str(body.left),str(body.right),body.relation,body.provenance,body.confirmed)
 
 
+@router.get("/graph")
+def graph_overview(request: Request, q: str = Query("", max_length=500),
+                   offset: int = Query(0, ge=0, le=1000000), limit: int = Query(30, ge=1, le=60)):
+    return call(request, "graph_overview", q, offset, limit)
+
+
+@router.get("/graph/{memory_id}/detail")
+def graph_detail(memory_id: UUID, request: Request):
+    return call(request, "graph_detail", str(memory_id))
+
+
 @router.get("/graph/{memory_id}")
 def graph(memory_id: UUID,request: Request):
     return call(request,"graph",str(memory_id))

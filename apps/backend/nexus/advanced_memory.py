@@ -5,6 +5,7 @@ import hashlib
 import sqlite3
 import re
 from uuid import UUID
+from nexus import memory_graph
 
 LAYERS=("episodic","semantic","personal","operational","procedural","archived")
 RELATIONS=("supports","contradicts","relates","duplicates")
@@ -154,6 +155,18 @@ class AdvancedMemory:
                 raise ValueError("Duplicate link")
             db.execute("INSERT INTO memory_links VALUES (?,?,?,?,?)",(left,right,relation,provenance,now()))
             return {"left_id":left,"right_id":right,"relation":relation,"verified":False}
+
+    def graph_overview(self, guardian, query, offset, limit):
+        with guardian.lock, closing(self.connect()) as db, db:
+            guardian.require("memory.read")
+            db.execute("BEGIN")
+            return memory_graph.overview(db, query, offset, limit)
+
+    def graph_detail(self, guardian, memory_id):
+        with guardian.lock, closing(self.connect()) as db, db:
+            guardian.require("memory.read")
+            db.execute("BEGIN")
+            return memory_graph.detail(db, ident(memory_id))
 
     def graph(self,g,memory_id):
         with g.lock,closing(self.connect()) as db:

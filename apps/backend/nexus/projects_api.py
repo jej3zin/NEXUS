@@ -150,6 +150,13 @@ async def propose_preview(body: Preview,request: Request):
         if body.confirmed is not True:
             raise PermissionError("Explicit model request required")
         g=request.app.state.core.guardian
+        controls = request.app.state.agents.controls
+        ticket = controls.ticket("planner")
+
+        def check_availability():
+            if controls.ticket("planner") != ticket:
+                raise PermissionError("Planner availability changed")
+
         feedback=""
         if body.feedback_id:
             g.require("learning.read")
@@ -169,7 +176,8 @@ async def propose_preview(body: Preview,request: Request):
             options = {"model_catalog": model_catalog(request, body.provider)}
             if body.provider != "ollama":
                 options["provider"] = local_provider(request, body.provider, True)
-        result=await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback,context,**options)
+        result=await preview(g,request.app.state.skills,request.app.state.db,body.objective,body.model,feedback,context,availability=check_availability,**options)
+        check_availability()
         if context:
             risk="Cognição condicional não verificada; revisar caso "+context["case_id"]
             if context.get("conflicting_claims") or context.get("abstained"):

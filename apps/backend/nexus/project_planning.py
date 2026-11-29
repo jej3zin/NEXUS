@@ -23,7 +23,7 @@ def parse_preview(value, allowed):
     return {"tasks":value["tasks"],"plan":plan}
 
 
-async def preview(g,skills,path,objective,model,feedback="",cognition=None,*,model_catalog=None,provider=None):
+async def preview(g,skills,path,objective,model,feedback="",cognition=None,availability=None,*,model_catalog=None,provider=None):
     bounded(objective,2000)
     if not isinstance(feedback,str) or len(feedback)>2000:
         raise ValueError("Invalid feedback")
@@ -37,6 +37,8 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,*,mod
         raise ValueError("Generation busy")
 
     def check():
+        if availability:
+            availability()
         if g.epoch!=epoch or g.status()["stopped"]:
             raise PermissionError("Planning revoked")
 

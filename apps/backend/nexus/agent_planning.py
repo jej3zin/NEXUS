@@ -15,6 +15,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise ValueError("Task not queued")
 
     def check():
+        store.require_enabled(task)
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.get(task)["state"] != "running":
             raise PermissionError("Task stopped")
 
@@ -73,6 +74,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             "options": {"num_predict": 512, "num_ctx": 4096},
                             "messages": messages, "tools": offered
                         })
+                        check()
                         response.raise_for_status()
                         message = response.json()["message"]
                     else:
@@ -119,7 +121,9 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             finalize = True
                         else:
                             used_requests.add(key)
-                            records = dispatch(name, args, memory, guardian, skills, advanced) if advanced is not None else dispatch(name, args, memory, guardian, skills)
+                            with guardian.lock:
+                                check()
+                                records = dispatch(name, args, memory, guardian, skills, advanced) if advanced is not None else dispatch(name, args, memory, guardian, skills)
                         check()
                         if provider is None:
                             messages.append({"role": "tool", "tool_name": name, "content": json.dumps(records, ensure_ascii=False)[:4000]})
@@ -130,9 +134,11 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                                              "content": json.dumps(records, ensure_ascii=False)[:4000]})
                 else:
                     raise ValueError("No final plan")
-            check()
-            guardian.require("agents.run")
-            store.transition(task, "running", "completed", result)
+            with guardian.lock:
+                check()
+                guardian.require("agents.run")
+                if not store.transition(task, "running", "completed", result):
+                    raise PermissionError("Task stopped before completion")
 
     pending = asyncio.create_task(workflow())
     try:
@@ -149,4 +155,5 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         if not pending.done():
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
+        store.transition(task, "stopping", "interrupted")
     return store.get(task)

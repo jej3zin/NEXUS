@@ -1,5 +1,6 @@
 """Exercise the packaged Foundation desktop through its native WebDriver."""
 
+import json
 import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -8,7 +9,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.request import ProxyHandler, build_opener
+from urllib.request import ProxyHandler, Request, build_opener
 
 from selenium import webdriver
 from selenium.webdriver.common.by import By
@@ -156,6 +157,42 @@ def main():
         ))).click()
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
         print("Native Tauri avatar persistence and reset passed")
+
+        agent_settings = "//section[h2='Configurações — Agentes e áreas']"
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
+        )))
+        print("Native Tauri agent availability loaded")
+
+        local = build_opener(ProxyHandler({}))
+        headers = {"Authorization": "Bearer " + token_file.read_text().strip(), "Content-Type": "application/json"}
+
+        def seed(path, payload):
+            request = Request("http://127.0.0.1:8765/api/v1/" + path,
+                              data=json.dumps(payload).encode(), headers=headers, method="POST")
+            with local.open(request, timeout=5) as response:
+                return json.load(response)
+
+        for note in ("Nota de teste A", "Nota de teste B"):
+            memory_id = seed("memories", {"content": note})["id"]
+            seed(f"advanced-memory/records/{memory_id}/entity",
+                 {"name": "teste", "provenance": "smoke", "confirmed": True})
+        seed("memories", {"content": "Nota isolada"})
+
+        wait.until(conditions.element_to_be_clickable((By.XPATH, "//button[.='Buscar memórias']"))).click()
+        wait.until(conditions.element_to_be_clickable((
+            By.CSS_SELECTOR, ".memory-node[aria-label='Nota de teste A']",
+        ))).click()
+        memory_detail = (By.CSS_SELECTOR, ".memory-graph-content")
+        wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste A"))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.CSS_SELECTOR, ".memory-graph-detail",
+        ), "Tema compartilhado: teste"))
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, "//aside[@aria-label='Detalhes da memória']//button[.='Nota de teste B']",
+        ))).click()
+        wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste B"))
+        print("Native Tauri memory graph navigation passed")
 
 
 if __name__ == "__main__":

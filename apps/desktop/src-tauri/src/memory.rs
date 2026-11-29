@@ -31,6 +31,12 @@ pub(crate) async fn backend_advanced_memory(action: String, item: String, payloa
    client.get(format!("{base}/search")).query(&[("q",query),("include_archived",archived),("limit","20")])
   },
   "get" if valid => client.get(format!("{base}/records/{item}")),
+  "graph-overview" => {
+   let query = payload.get("query").and_then(|value| value.as_str()).ok_or("Invalid query")?;
+   let offset = payload.get("offset").and_then(|value| value.as_u64()).ok_or("Invalid offset")?;
+   client.get(format!("{base}/graph")).query(&[("q", query.to_owned()), ("offset", offset.to_string())])
+  },
+  "graph-detail" if valid => client.get(format!("{base}/graph/{item}/detail")),
   "graph" if valid => client.get(format!("{base}/graph/{item}")),
   "review" | "duplicates" => client.get(format!("{base}/{action}")),
   "classify" if valid && confirmed => client.post(format!("{base}/records/{item}/classify")).json(&payload),
