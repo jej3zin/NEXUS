@@ -12,6 +12,7 @@ from nexus.selfdev_backup import ACTION as BACKUP
 from nexus.selfdev_evidence import REVIEW_ACTION
 from nexus.selfdev_inventory import ACTION as INVENTORY
 from nexus.selfdev_manual import ACTION as REVIEW
+from nexus.selfdev_retention import ACTION as CATALOG
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(controller, "check_maintenance_boundary",
                         lambda **kwargs: checks.append(kwargs))
     guardian = RuntimeGuardian(tmp_path / "guardian.db", Policy(allowed=frozenset({
-        controller.READ_ACTION, REVIEW_ACTION, INVENTORY, BACKUP, REVIEW, ARCHIVE, "guardian.stop",
+        controller.READ_ACTION, REVIEW_ACTION, INVENTORY, BACKUP, REVIEW, ARCHIVE, CATALOG, "guardian.stop",
     })))
     ledger = ReviewLedger(tmp_path / "review.db", allowed_paths=frozenset({"example.py"}))
     proposal = ledger.submit(objective="Example", rationale="Manual review", risk="low",
@@ -146,3 +147,16 @@ def test_archive_requires_explicit_policy(case, tmp_path):
     with pytest.raises(PermissionError):
         service.archive_snapshot()
     assert not list((tmp_path / "backups").iterdir())
+
+
+def test_retention_report_through_controller(case, tmp_path):
+    service, guardian, _, _, _ = case
+    (tmp_path / "backups").mkdir(mode=0o700)
+    archive = service.archive_snapshot()
+    result = service.backup_retention_report()
+    assert result["archives"][0]["archive_id"] == archive["archive_id"]
+    assert result["archives"][0]["recommendation"] == "keep"
+    assert result["deletion_authorized"] is False
+    guardian.set_stopped(True)
+    with pytest.raises(PermissionError):
+        service.backup_retention_report()
