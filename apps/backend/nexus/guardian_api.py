@@ -1,3 +1,4 @@
+from typing import Literal
 from fastapi import APIRouter, Request, Query
 from nexus.intelligence import authorize
 
@@ -9,9 +10,11 @@ def status(request: Request):
     return request.app.state.core.guardian.status()
 
 @router.get("/audit")
-def audit(request: Request, limit: int = Query(100, ge=1, le=100)):
+def audit(request: Request, limit: int = Query(100, ge=1, le=100),
+          decision: Literal["allow", "deny", "approval_required", "approved"] | None = None,
+          action: str | None = Query(None, min_length=1, max_length=80)):
     authorize(request, "guardian.read")
-    return request.app.state.core.guardian.audit(limit)
+    return request.app.state.core.guardian.audit(limit, decision=decision, action=action)
 
 @router.post("/stop")
 def stop(request: Request):

@@ -47,3 +47,11 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Auditoria com filtros
+
+O painel Guardian filtra eventos por decisão e ação exata. A API de auditoria
+local continua exigindo autenticação e `guardian.read`. Os filtros são
+aplicados antes do limite, para localizar decisões antigas mesmo entre
+eventos recentes de outros tipos. As políticas e permissões não mudam.
+Criptografia, rotação de chaves e políticas granulares seguem pendentes.

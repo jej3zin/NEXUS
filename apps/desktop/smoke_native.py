@@ -194,6 +194,43 @@ def main():
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste B"))
         print("Native Tauri memory graph navigation passed")
 
+        for heading in ("Prévia de voz local", "Metadados de imagem", "Notas do workspace", "Agenda local"):
+            wait.until(conditions.visibility_of_element_located((
+                By.XPATH, f"//section/h2[.='{heading}']",
+            )))
+
+        wiki = "//section[h2='Notas do workspace']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, wiki + "//label[starts-with(., 'Título')]/input",
+        ))).send_keys("Nota do smoke")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, wiki + "//button[.='Salvar nota']",
+        ))).click()
+        browser.refresh()
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, wiki + "//button[.='Nota do smoke']",
+        )))
+
+        check_section = "//section[h2='Integridade do banco local']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, check_section + "//button[.='Verificar SQLite']",
+        ))).click()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, check_section + "//*[@role='status']",
+        ), "verificação rápida do SQLite passou"))
+
+        security = "//section[h2='Guardian — Segurança']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//label[starts-with(., 'Ação exata')]/input",
+        ))).send_keys("guardian.read")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//button[.='Aplicar filtros']",
+        ))).click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
+        )))
+        print("Native Tauri local panels, notes, SQLite check and audit filter passed")
+
 
 if __name__ == "__main__":
     main()
