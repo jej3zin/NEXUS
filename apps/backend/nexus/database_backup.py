@@ -26,12 +26,19 @@ def copy_database(source: Path, destination: Path) -> None:
         with closing(sqlite3.connect(source_uri, uri=True)) as original:
             with closing(sqlite3.connect(snapshot)) as copied:
                 original.backup(copied, pages=128, progress=check_deadline, sleep=0.05)
-                copied.execute("PRAGMA journal_mode=DELETE")
-                if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
-                    raise ValueError("SQLite integrity check failed")
-                if copied.execute("SELECT version FROM schema_version").fetchall() != [(1,)]:
-                    raise ValueError("Unsupported Foundation schema")
+                copied.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
+                try:
+                    copied.execute("PRAGMA journal_mode=DELETE")
+                    if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+                        raise ValueError("SQLite integrity check failed")
+                    if copied.execute("SELECT version FROM schema_version").fetchall() != [(1,)]:
+                        raise ValueError("Unsupported Foundation schema")
+                except sqlite3.OperationalError as error:
+                    if error.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT:
+                        raise TimeoutError("SQLite snapshot verification exceeded its time limit") from error
+                    raise
 
+        check_deadline()
         snapshot.chmod(0o600)
         with snapshot.open("rb") as handle:
             os.fsync(handle.fileno())
