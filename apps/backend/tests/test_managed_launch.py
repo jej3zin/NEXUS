@@ -12,7 +12,9 @@ SHA = 'a' * 40
 
 
 @pytest.fixture
-def layout(tmp_path):
+def layout(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / 'scripts/local-ci'))
+    from release_integrity import tree_digest
     root = tmp_path / 'managed'
     security = tmp_path / 'security'
     release = root / 'releases' / SHA
@@ -29,6 +31,11 @@ def layout(tmp_path):
         executable.parent.mkdir(parents=True, exist_ok=True)
         executable.write_text('#!/bin/sh\nexit 0\n')
         executable.chmod(0o700)
+    approvals = root / 'approvals'
+    approvals.mkdir(mode=0o700)
+    digest = approvals / (SHA + '.sha256')
+    digest.write_text(tree_digest(release) + '\n')
+    digest.chmod(0o600)
     (root / 'current').symlink_to('releases/' + SHA)
     return root, security, release, state
 
@@ -90,3 +97,17 @@ def test_standard_layout(layout, monkeypatch):
     _, _, _, state = layout
     monkeypatch.delenv('NEXUS_GUARDIAN_ROOT', raising=False)
     assert guardian_root(state / 'nexus/foundation') == state / 'nexus/security'
+
+
+def test_modified_artifact_blocks_launch(layout):
+    root, security, release, _ = layout
+    (release / 'apps/desktop/src-tauri/target/release/nexus-desktop').write_text('changed')
+    with pytest.raises(PermissionError, match='integrity mismatch'):
+        launcher.launch_plan(root, security, 'desktop')
+
+
+def test_missing_external_digest_blocks_launch(layout):
+    root, security, _, _ = layout
+    (root / 'approvals' / (SHA + '.sha256')).unlink()
+    with pytest.raises(FileNotFoundError):
+        launcher.launch_plan(root, security, 'backend')
