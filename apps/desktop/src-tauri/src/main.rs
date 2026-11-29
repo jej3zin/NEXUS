@@ -164,12 +164,14 @@ async fn backend_skills(action: String, slug: String, version: u32, payload: ser
    "list" => client.get(base),
    "audit" => client.get(format!("{base}/audit")),
    "propose" => client.post(base).json(&payload),
+   "suggest" => client.post(format!("{base}/suggest")).json(&payload),
+   "compare" if valid => client.post(format!("{base}/{slug}/{version}/compare")).json(&payload),
    "evaluate" if valid => client.post(format!("{base}/{slug}/{version}/evaluate")),
    "review" | "activate" | "deactivate" if valid && confirmed => client.post(format!("{base}/{slug}/{version}/{action}")).json(&payload),
    "run" if valid => client.post(format!("{base}/{slug}/{version}/run")).json(&payload),
    _ => return Err("Invalid skill action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_| "Skills unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(50)).send().await.map_err(|_| "Skills unavailable")?;
  if !response.status().is_success() { return Err("Skill operation denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Skill response interrupted")? {

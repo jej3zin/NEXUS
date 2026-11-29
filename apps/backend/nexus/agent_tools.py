@@ -1,5 +1,9 @@
 def dispatch(name, arguments, memory, guardian, skills=None):
     guardian.require("agents.run")
+    if name == "skill_list":
+        if skills is None or arguments != {}:
+            raise ValueError("Invalid skill discovery")
+        return skills.discover(guardian)
     if name == "skill_run":
         if skills is None or not isinstance(arguments, dict) or set(arguments) != {"slug", "version", "text"}:
             raise ValueError("Invalid skill invocation")

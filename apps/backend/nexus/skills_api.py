@@ -1,5 +1,7 @@
 """Authenticated same-user skill management. No agent-facing lifecycle mutation."""
 from typing import Literal
+import httpx
+from nexus.skill_suggestions import suggest
 from uuid import UUID
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
@@ -95,3 +97,21 @@ def active(request: Request):
 @router.post("/{slug}/{version}/compare")
 def compare(slug: str, version: int, body: Compare, request: Request):
     return call(request, "compare", slug, version, body.baseline)
+
+
+class Suggest(StrictBody):
+    learning_id: UUID
+    model: str = Field(min_length=1,max_length=200)
+
+
+@router.post("/suggest")
+async def suggestion(body: Suggest, request: Request):
+    try:
+        return await suggest(request.app.state.core.guardian, request.app.state.learning,
+                             request.app.state.db, str(body.learning_id), body.model)
+    except PermissionError:
+        raise HTTPException(403,"Suggestion denied")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(422,"Invalid learning or suggestion")
+    except (httpx.HTTPError, OSError, RuntimeError, TimeoutError):
+        raise HTTPException(503,"Local model unavailable")
