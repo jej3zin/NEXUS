@@ -194,6 +194,17 @@ def main():
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste B"))
         print("Native Tauri memory graph navigation passed")
 
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[h2='Chat local']//h2[.='Prévia de voz local']",
+        )))
+        speak = browser.find_element(By.XPATH, "//button[.='Ouvir prévia']")
+        assert not speak.is_enabled(), "Voice playback should require a voice and text"
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH,
+            "//button[.='Ativar microfone'] | //p[contains(., 'Ditado local indisponível')]",
+        )))
+        print("Native Tauri local voice controls or dictation fallback available")
+
 
 if __name__ == "__main__":
     main()

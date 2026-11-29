@@ -62,4 +62,21 @@ Ana terá voz feminina como predefinição editável; Arthur terá voz masculina
 A prévia sintetiza até 500 caracteres após clicar em Ouvir. A interface
 só lista vozes que o WebView identifica como locais e permite interromper
 a reprodução. Em sistemas sem voz local, o chat textual segue disponível.
-Captura, STT e integração de áudio com o chat ainda estão pendentes.
+
+## Ditado e resposta falada no chat
+
+Em um WebView com reconhecimento local, selecione o idioma, clique em
+**Ativar microfone** e fale. **Concluir ditado** finaliza a captura, e
+**Cancelar ditado** descarta o resultado. A captura tem limite de 15 segundos
+e a transcrição entra como rascunho editável de até 4.000 caracteres.
+A ação **Enviar** continua explícita e usa o fluxo normal do chat.
+
+O ditado requer um mecanismo Web Speech que exponha e aceite
+`processLocally`, além do pacote local do idioma. WebViews Linux podem
+não oferecer essa API. O aplicativo mantém o campo de texto disponível
+nessa situação e não inicia um provedor remoto. O aplicativo não salva áudio.
+
+**Usar resposta do chat na prévia** copia até 500 caracteres da última
+resposta concluída. Escolha uma voz instalada e a velocidade, depois use
+**Ouvir prévia** ou **Parar áudio**. Automações de voz de avatar e
+notificações dependem das integrações documentadas acima.
