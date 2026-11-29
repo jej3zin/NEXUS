@@ -20,3 +20,21 @@ def test_advanced_memory_workflow(tmp_path,monkeypatch):
         assert client.get(base+"/graph/"+a["id"]).json()["edges"]==[]
         app.state.core.guardian.set_stopped(True)
         assert client.get(path).status_code==403
+
+
+def test_revision_and_vault_api(tmp_path,monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    with TestClient(app,base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"]="Bearer "+app.state.token
+        base="/api/v1/advanced-memory"
+        created=client.post("/api/v1/memories",json={"content":"Original"}).json()
+        path=base+"/records/"+created["id"]
+        row=client.get(path).json()
+        expected={"expected_digest":row["digest"],"expected_revision":0,"confirmed":True}
+        assert client.post(path+"/vault/export",json={"base_digest":row["digest"],"confirmed":True}).status_code==200
+        assert client.post(path+"/delete",json=expected).status_code==403
+        changed=client.post(path+"/revise",json=dict(expected,content="Changed",note="Review"))
+        assert changed.status_code==200,changed.text
+        assert client.get(path+"/history").json()[0]["content"]=="Original"
+        assert client.post(path+"/revise",json=dict(expected,content="Stale",note="Review")).status_code==422
+        assert client.post(base+"/index/clear",json={"confirmed":False}).status_code==403
