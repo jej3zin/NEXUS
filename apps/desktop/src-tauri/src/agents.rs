@@ -1,13 +1,15 @@
 use super::{intelligence_client, local_token};
 
 #[tauri::command]
-pub(crate) async fn backend_agents(action: String, agent: String, goal: String, task: String) -> Result<serde_json::Value, String> {
+pub(crate) async fn backend_agents(action: String, agent: String, goal: String, task: String, provider: Option<String>) -> Result<serde_json::Value, String> {
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/agents/tasks";
+ let provider = provider.as_deref().unwrap_or("ollama");
+ if !matches!(provider, "ollama" | "llamacpp" | "localai") { return Err("Invalid local provider".into()); }
  let req = match action.as_str() {
   "list" => client.get(base),
   "submit" => client.post(base).json(&serde_json::json!({"agent":agent,"goal":goal})),
-  "plan" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/plan")).timeout(std::time::Duration::from_secs(125)).json(&serde_json::json!({"model":if goal.is_empty() { None } else { Some(goal) }})),
+  "plan" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/plan")).timeout(std::time::Duration::from_secs(125)).json(&serde_json::json!({"model":if goal.is_empty() { None } else { Some(goal) }, "provider":provider})),
   "run" | "cancel" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/{action}")),
   _ => return Err("Invalid agent action".into())
  };
