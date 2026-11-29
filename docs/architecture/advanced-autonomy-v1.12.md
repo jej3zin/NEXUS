@@ -47,3 +47,16 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Revisão de proposta implementada
+
+O painel Revisão de proposta consulta a rota autenticada
+`POST /api/v1/projects/autonomy-preview` com a permissão `projects.read`.
+A entrada consiste em um objetivo, um orçamento de até 120 minutos e até
+três etapas distintas de revisão, documentação ou verificação. A prévia
+compara o total estimado com o orçamento informado e apresenta uma pergunta
+por etapa para revisão humana.
+
+A API rejeita categorias e campos desconhecidos. O cálculo usa apenas o
+conteúdo fornecido, sem criar projetos, iniciar tarefas ou gravar a proposta.
+Orçamentos de execução, iniciativas, isolamento e rollback continuam pendentes.
