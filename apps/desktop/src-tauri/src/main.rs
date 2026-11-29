@@ -112,6 +112,21 @@ async fn backend_resources() -> Result<serde_json::Value, String> {
  if !response.status().is_success() { return Err("Resources unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+#[tauri::command]
+async fn backend_integrations(action: String, enabled: bool, query: String) -> Result<serde_json::Value,String> {
+ let client=intelligence_client()?;
+ let base="http://127.0.0.1:8765/api/v1/integrations";
+ let req=match action.as_str(){
+ "list"=>client.get(base),
+ "toggle"=>client.post(format!("{base}/memory-search/toggle")).json(&serde_json::json!({"enabled":enabled})),
+ "github"=>client.post(format!("{base}/github-public/read")).json(&serde_json::json!({"confirmed":enabled})),
+ "invoke"=>client.post(format!("{base}/memory-search/invoke")).json(&serde_json::json!({"query":query})),
+ _=>return Err("Invalid integration action".into())
+ };
+ let response=req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(15)).send().await.map_err(|_|"Integration unavailable")?;
+ if !response.status().is_success(){return Err("Integration denied".into());}
+ response.json().await.map_err(|_|"Invalid response".into())
+}
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

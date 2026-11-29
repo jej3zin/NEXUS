@@ -98,6 +98,21 @@ function ResourcesPanel(){
  const gib=(n:number)=>(n/1073741824).toFixed(1);
  return <section><h2>Recursos locais</h2><p role="status">{error||(!data?"Consultando…":"Atualização a cada 5 segundos")}</p>{data&&<><p>CPU: {data.cpu.logical??"?"} núcleos lógicos · carga: {data.cpu.load?.map(n=>n.toFixed(2)).join(" / ")??"indisponível"}</p><p>RAM disponível: {data.ram?gib(data.ram.available)+" / "+gib(data.ram.total)+" GiB":"indisponível"}</p><p>Disco livre: {gib(data.disk.free)} / {gib(data.disk.total)} GiB</p>{data.gpu.length===0?<p>GPU NVIDIA não detectada ou indisponível.</p>:data.gpu.map((g,i)=><p key={i}>{g.name}: {g.used_mib} / {g.total_mib} MiB VRAM · {g.utilization}% GPU</p>)}</>}</section>;
 }
+function IntegrationPanel(){
+ const [items,setItems]=useState<{id:string;version:string;protocol:string;enabled:boolean}[]>([]);
+ const [query,setQuery]=useState("");
+ const [result,setResult]=useState("");
+ const [busy,setBusy]=useState(false);
+ async function run(action:string,enabled=false){
+  setBusy(true);setResult("");
+  try{
+   if(action!=="list"){const data=await invoke("backend_integrations",{action,enabled,query});if(action==="invoke"||action==="github")setResult(JSON.stringify(data,null,2));}
+   setItems(await invoke<typeof items>("backend_integrations",{action:"list",enabled:false,query:""}));
+  }catch{setResult("Integração indisponível ou não autorizada.");}
+  finally{setBusy(false);}
+ }
+ return <section><h2>Integrações</h2><button disabled={busy} onClick={()=>run("list")}>Atualizar plugins</button>{items.map(p=><article key={p.id}><p>{p.id} · {p.version} · {p.protocol} · {p.enabled?"Ativo":"Desativado"}</p>{p.id==="memory-search"&&<button disabled={busy} onClick={()=>{if(p.enabled||window.confirm("Ativar pesquisa local de memória?"))run("toggle",!p.enabled);}}>{p.enabled?"Desativar":"Ativar"}</button>}</article>)}<label>Consulta <input value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/></label><button disabled={busy||!query.trim()||!items.some(p=>p.id==="memory-search"&&p.enabled)} onClick={()=>run("invoke")}>Pesquisar com plugin</button><button disabled={busy} onClick={()=>{if(window.confirm("Permitir uma consulta HTTPS à API pública do GitHub?"))run("github",true);}}>Consultar GitHub</button><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result}</pre></section>;
+}
 function App(){
  const [models,setModels]=useState<string[]>([]);
  const [model,setModel]=useState("");
@@ -135,6 +150,6 @@ function App(){
   catch {setStatus("Backend indisponível");}
   finally {setBusy(false);}
  }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><ResourcesPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+ return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><ResourcesPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
 }
 createRoot(document.getElementById("root")!).render(<App/>);

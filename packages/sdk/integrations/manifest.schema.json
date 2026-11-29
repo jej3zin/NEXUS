@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "version",
+    "protocol",
+    "capability"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]{0,63}$"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,6}\\.[0-9]{1,6}\\.[0-9]{1,6}$"
+    },
+    "protocol": {
+      "enum": [
+        "builtin",
+        "mcp",
+        "http"
+      ]
+    },
+    "capability": {
+      "enum": [
+        "memory.search",
+        "external.read"
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "protocol": {
+            "const": "builtin"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "capability": {
+            "const": "memory.search"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "capability": {
+            "const": "external.read"
+          }
+        }
+      }
+    }
+  ]
+}
