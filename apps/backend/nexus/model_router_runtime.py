@@ -118,14 +118,16 @@ def retryable(error):
 
 
 async def generate_local(g, catalog, root, prompt, task, context, output,
-                         preference, max_attempts, provider=None):
+                         preference, max_attempts, provider=None, pinned=None):
     provider = provider if provider is not None else OllamaProvider()
+    if type(max_attempts) is not int or not 1 <= max_attempts <= 3 or (pinned is not None and max_attempts != 1):
+        raise ValueError("Invalid fallback budget")
     if generation.locked():
         raise RuntimeError("Inference busy")
     epoch = g.epoch
     action = "chat.generate"
     async with generation, asyncio.timeout(180):
-        choices = await candidates(g, catalog, root, provider, epoch, action, task, context, preference)
+        choices = await candidates(g, catalog, root, provider, epoch, action, task, context, preference, pinned)
         attempts = []
         for candidate in choices[:max_attempts]:
             ident = candidate["identity"]
@@ -133,6 +135,8 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
             if not live:
                 attempts.append({"identity": ident, "outcome": "no_longer_admitted"})
                 continue
+            before = snapshot(root).get("ram")
+            gpu_before = gpu_snapshot()
             start = monotonic()
             try:
                 result = await guarded(g, epoch, action, lambda: provider.generate(
@@ -144,8 +148,10 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
                 continue
             elapsed = round((monotonic() - start) * 1000, 2)
             attempts.append({"identity": ident, "outcome": "completed", "elapsed_ms": elapsed})
+            after = snapshot(root).get("ram")
+            gpu_after = gpu_snapshot()
             check(g, epoch, action)
-            return {**result, "identity": ident, "attempts": attempts,
+            return {**result, "system_resources": {"ram_before": before, "ram_after": after, "gpu_before": gpu_before, "gpu_after": gpu_after, "peak_measured": False}, "identity": ident, "attempts": attempts,
                     "elapsed_ms": elapsed, "provider": getattr(provider, "provider_id", "ollama"), "estimates_only": True}
         raise RuntimeError("No admitted inference candidate completed")
 
