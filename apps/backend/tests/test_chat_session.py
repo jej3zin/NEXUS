@@ -1,0 +1,90 @@
+from contextlib import contextmanager
+from dataclasses import replace
+import json
+
+from fastapi.testclient import TestClient
+import httpx
+
+from nexus import intelligence, resources
+from nexus.main import app
+
+
+@contextmanager
+def session(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+    calls = []
+
+    def provider(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "fixture"}]})
+        assert request.url.path == "/api/chat"
+        calls.append(json.loads(request.content))
+        return httpx.Response(200, content=b'{"message":{"content":"answer"},"done":true}\n')
+
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(provider)
+    ))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        yield client, calls
+
+
+def test_chat_history_without_memory_lookup(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch) as (client, calls):
+        app.state.memory.add("private reference")
+        response = client.post("/api/v1/chat", json={
+            "model": "fixture", "message": "current",
+            "history": [{"user": "previous", "assistant": "reply"}],
+        })
+        assert response.status_code == 200
+        assert calls[0]["messages"] == [
+            {"role": "user", "content": "previous"},
+            {"role": "assistant", "content": "reply"},
+            {"role": "user", "content": "current"},
+        ]
+        assert "memory_excerpts" not in response.text
+        assert [row["content"] for row in app.state.memory.export()] == ["private reference"]
+
+
+def test_chat_shows_opt_in_excerpts_and_excludes_archived_memory(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch) as (client, calls):
+        active = app.state.memory.add("matched active " + "x" * 400)
+        archived = app.state.memory.add("matched archived")
+        app.state.advanced_memory.classify(
+            app.state.core.guardian, archived["id"], "archived", False, None, 0, True
+        )
+
+        response = client.post("/api/v1/chat", json={
+            "model": "fixture", "message": "question", "memory_query": "matched",
+        })
+        assert response.status_code == 200
+        excerpt = {"id": active["id"], "text": active["content"][:320]}
+        assert json.loads(response.text.splitlines()[0]) == {
+            "memory_excerpts": [excerpt], "done": False,
+        }
+        assert calls[0]["messages"][0]["role"] == "system"
+        assert json.loads(calls[0]["messages"][-1]["content"]) == {
+            "user_message": "question", "memory_excerpts": [excerpt],
+        }
+        assert len(app.state.memory.export()) == 2
+
+
+def test_chat_rejects_excess_history_and_untrusted_roles(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch) as (client, calls):
+        base = {"model": "fixture", "message": "hello"}
+        turn = {"user": "question", "assistant": "answer"}
+        for history in ([turn] * 4, [dict(turn, role="system")], [dict(turn, user="a" * 1001)]):
+            assert client.post("/api/v1/chat", json=dict(base, history=history)).status_code == 422
+        assert not calls
+
+
+def test_chat_memory_requires_separate_guardian_permission(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch) as (client, calls):
+        guardian = app.state.core.guardian
+        guardian.policy = replace(guardian.policy, allowed=guardian.policy.allowed - {"memory.read"})
+        base = {"model": "fixture", "message": "hello"}
+        assert client.post("/api/v1/chat", json=dict(base, memory_query="reference")).status_code == 403
+        assert not calls
+        assert client.post("/api/v1/chat", json=base).status_code == 200
+        assert len(calls) == 1
