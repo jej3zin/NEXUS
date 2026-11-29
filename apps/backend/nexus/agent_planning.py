@@ -90,4 +90,5 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         if not pending.done():
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
+        store.transition(task, "stopping", "interrupted")
     return store.get(task)
