@@ -1,16 +1,4 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-#[tauri::command]
-async fn backend_health() -> Result<serde_json::Value, String> {
- let client = reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(3)).build().map_err(|_| "Client unavailable")?;
- let root = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
-     .or_else(|| std::env::var_os("HOME").map(|v| std::path::PathBuf::from(v).join(".local/share"))).ok_or("Data directory unavailable")?;
- let token = std::fs::read_to_string(root.join("nexus/foundation/api-token")).map_err(|_| "Backend token unavailable")?;
- let token = token.trim();
- if token.len() != 64 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("Invalid token".into()); }
- let response = client.get("http://127.0.0.1:8765/health").bearer_auth(token).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Backend unhealthy".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
 fn local_token() -> Result<String, String> {
  let root = std::env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()).map(std::path::PathBuf::from)
      .or_else(|| std::env::var_os("HOME").map(|v| std::path::PathBuf::from(v).join(".local/share"))).ok_or("Data directory unavailable")?;
@@ -22,110 +10,13 @@ fn local_token() -> Result<String, String> {
 fn intelligence_client() -> Result<reqwest::Client, String> {
  reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(190)).build().map_err(|_| "Client unavailable".into())
 }
-#[tauri::command]
-async fn backend_models() -> Result<serde_json::Value, String> {
- let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/models").bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Models unavailable".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
-#[tauri::command]
-async fn backend_chat(model: String, message: String, on_chunk: tauri::ipc::Channel<serde_json::Value>) -> Result<(), String> {
- if model.is_empty() || model.len() > 800 || message.is_empty() || message.len() > 64000 { return Err("Invalid input".into()); }
- let mut response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/chat").bearer_auth(local_token()?).json(&serde_json::json!({"model":model,"message":message})).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Generation unavailable".into()); }
- let mut buffer = Vec::new();
- while let Some(chunk) = response.chunk().await.map_err(|_| "Stream interrupted")? {
-   buffer.extend_from_slice(&chunk);
-   if buffer.len() > 1048576 { return Err("Response too large".into()); }
-   while let Some(end) = buffer.iter().position(|b| *b == b'\n') {
-     let line: Vec<u8> = buffer.drain(..=end).collect();
-     let item: serde_json::Value = serde_json::from_slice(&line).map_err(|_| "Invalid stream")?;
-     let done = item.get("done").and_then(|v| v.as_bool()) == Some(true);
-     on_chunk.send(item).map_err(|_| "Client disconnected")?;
-     if done { return Ok(()); }
-   }
- }
- Err("Incomplete stream".into())
-}
-#[tauri::command]
-async fn backend_memory(action: String, query: String, model: String) -> Result<serde_json::Value, String> {
- let client = intelligence_client()?;
- let base = "http://127.0.0.1:8765/api/v1/memories";
- let req = match action.as_str() {
-  "list" => client.get(format!("{base}/export")),
-  "search" => client.get(format!("{base}/search")).query(&[("q",query.as_str()),("terms","true")]),
-  "semantic" => client.get(format!("{base}/semantic")).query(&[("q",query.as_str()),("model",model.as_str())]),
-  "add" => client.post(base).json(&serde_json::json!({"content":query})),
-  "vault" => client.post(format!("{base}/vault/export")),
-  "delete" if query.len()==36 && query.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.delete(format!("{base}/{query}")),
-  _ => return Err("Invalid memory action".into())
- };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Memory operation failed".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
-#[tauri::command]
-async fn backend_guardian(action: String) -> Result<serde_json::Value, String> {
- let client = intelligence_client()?;
- let base = "http://127.0.0.1:8765/api/v1/guardian";
- let req = match action.as_str() {
-  "status" | "audit" => client.get(format!("{base}/{action}")),
-  "stop" | "resume" => client.post(format!("{base}/{action}")),
-  _ => return Err("Invalid guardian action".into())
- };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Guardian unavailable".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
-#[tauri::command]
-async fn backend_agents(action: String, agent: String, goal: String, task: String) -> Result<serde_json::Value, String> {
- let client = intelligence_client()?;
- let base = "http://127.0.0.1:8765/api/v1/agents/tasks";
- let req = match action.as_str() {
-  "list" => client.get(base),
-  "submit" => client.post(base).json(&serde_json::json!({"agent":agent,"goal":goal})),
-  "plan" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/plan")).timeout(std::time::Duration::from_secs(125)).json(&serde_json::json!({"model":goal})),
-  "run" | "cancel" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/{action}")),
-  _ => return Err("Invalid agent action".into())
- };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Agent operation failed".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
-#[tauri::command]
-async fn backend_learning(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
- let client = intelligence_client()?;
- let base = "http://127.0.0.1:8765/api/v1/learning/proposals";
- let req = match action.as_str() {
-  "list" => client.get(base),
-  "propose" => client.post(base).json(&payload),
-  "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
-  _ => return Err("Invalid learning action".into())
- };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Learning operation failed".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
-#[tauri::command]
-async fn backend_resources() -> Result<serde_json::Value, String> {
- let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/resources/status").timeout(std::time::Duration::from_secs(5)).bearer_auth(local_token()?).send().await.map_err(|_| "Resources unavailable")?;
- if !response.status().is_success() { return Err("Resources unavailable".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
-}
-#[tauri::command]
-async fn backend_integrations(action: String, enabled: bool, query: String) -> Result<serde_json::Value,String> {
- let client=intelligence_client()?;
- let base="http://127.0.0.1:8765/api/v1/integrations";
- let req=match action.as_str(){
- "list"=>client.get(base),
- "toggle"=>client.post(format!("{base}/memory-search/toggle")).json(&serde_json::json!({"enabled":enabled})),
- "invoke"=>client.post(format!("{base}/memory-search/invoke")).json(&serde_json::json!({"query":query})),
- _=>return Err("Invalid integration action".into())
- };
- let response=req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(10)).send().await.map_err(|_|"Integration unavailable")?;
- if !response.status().is_success(){return Err("Integration denied".into());}
- response.json().await.map_err(|_|"Invalid response".into())
-}
+mod chat;
+mod guardian;
+mod agents;
+mod system;
+mod research;
+mod memory;
+
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![backend_health, backend_models, backend_chat, backend_memory, backend_guardian, backend_agents, backend_learning, backend_resources, backend_integrations]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ tauri::Builder::default().invoke_handler(tauri::generate_handler![system::backend_health, chat::backend_models, chat::backend_chat, memory::backend_memory, guardian::backend_guardian, agents::backend_agents, agents::backend_agent_controls, agents::backend_learning, system::backend_resources, system::backend_database_check, system::backend_linux_diagnostics, system::backend_integrations, research::backend_research, agents::backend_skills, agents::backend_projects, research::backend_cognition, research::backend_metacognition, memory::backend_advanced_memory, chat::backend_model_router]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

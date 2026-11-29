@@ -47,3 +47,10 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Inspeção local implementada
+
+A seleção explícita de PNG lê apenas os 24 bytes iniciais e mostra nome,
+tamanho e dimensões declaradas. Há limites de tamanho e resolução. O
+arquivo não é decodificado, salvo ou enviado a um modelo. A análise
+multimodal, outros formatos e captura continuam pendentes.

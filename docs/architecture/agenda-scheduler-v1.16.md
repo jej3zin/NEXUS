@@ -47,3 +47,13 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Feedback sonoro de tarefas e notificações
+Prever eventos estruturados de conclusão de tarefas e notificações que possam acionar feedback visual e, quando habilitado, som convencional ou voz do avatar (#25). Evitar reprodução duplicada para o mesmo evento, limitar interrupções, respeitar silêncio e preferências do usuário (#31). O áudio não é condição para concluir tarefas ou receber notificações; evitar expor conteúdo sensível em voz alta por padrão. Requisito registrado; implementação pendente.
+
+## Agenda local implementada
+
+O painel registra até 100 eventos de dia inteiro no armazenamento local
+do WebView. Exibe datas ordenadas e o fuso registrado para cada evento.
+A data civil não muda ao viajar. Não há agendamento de execução,
+recorrência ou notificações nesta entrega.
