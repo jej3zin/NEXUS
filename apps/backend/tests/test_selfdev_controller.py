@@ -1,0 +1,92 @@
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+import pytest
+
+from nexus.guardian import Policy, RuntimeGuardian
+from nexus.self_development import CHECKS, ReviewLedger
+from nexus import selfdev_controller as controller
+from nexus.selfdev_backup import ACTION as BACKUP
+from nexus.selfdev_evidence import REVIEW_ACTION
+from nexus.selfdev_inventory import ACTION as INVENTORY
+from nexus.selfdev_manual import ACTION as REVIEW
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    checks = []
+    monkeypatch.setattr(controller, "check_maintenance_boundary",
+                        lambda **kwargs: checks.append(kwargs))
+    guardian = RuntimeGuardian(tmp_path / "guardian.db", Policy(allowed=frozenset({
+        controller.READ_ACTION, REVIEW_ACTION, INVENTORY, BACKUP, REVIEW, "guardian.stop",
+    })))
+    ledger = ReviewLedger(tmp_path / "review.db", allowed_paths=frozenset({"example.py"}))
+    proposal = ledger.submit(objective="Example", rationale="Manual review", risk="low",
+                             base_sha="a" * 40, candidate_sha="b" * 40,
+                             paths=["example.py"], provenance="Synthetic test")
+    service = controller.MaintenanceController(guardian, ledger, maintenance_uid=1200,
+                                              agent_uid=1300, storage=tmp_path)
+    return service, guardian, ledger, proposal, checks
+
+
+def test_composes_read_inventory_evidence_and_backup(case):
+    service, _, _, proposal, checks = case
+    assert service.read_proposal(proposal["id"]) == proposal
+    assert service.inventory({"example.py": b"pass"})["parsed"] == 1
+    artifacts = {key: key.encode() for key in CHECKS}
+    manifest = {"proposal_digest": proposal["digest"], "candidate_sha": "b" * 40,
+                "checks": {key: {"passed": True, "sha256": sha256(data).hexdigest()}
+                           for key, data in artifacts.items()}}
+    assert service.inspect_evidence(proposal["id"], manifest, artifacts)["all_digests_match"]
+    backup = service.snapshot()
+    assert service.inspect_snapshot(backup["data"], backup["sha256"])["counts"] == {
+        "selfdev_proposals": 1, "selfdev_events": 1}
+    assert len(checks) > 5
+    assert service.read_proposal(proposal["id"])["state"] == "pending"
+
+
+def test_inventory_scope_is_controller_scope(case):
+    with pytest.raises(PermissionError):
+        case[0].inventory({"other.py": b"pass"})
+
+
+def test_stop_blocks_composed_operations(case):
+    service, guardian, _, proposal, _ = case
+    guardian.set_stopped(True)
+    for operation in (lambda: service.read_proposal(proposal["id"]),
+                      lambda: service.inventory({"example.py": b"pass"}), service.snapshot):
+        with pytest.raises(PermissionError):
+            operation()
+
+
+def test_boundary_rechecked(case, monkeypatch):
+    def denied(**kwargs):
+        raise PermissionError("Boundary revoked")
+    monkeypatch.setattr(controller, "check_maintenance_boundary", denied)
+    with pytest.raises(PermissionError, match="Boundary revoked"):
+        case[0].read_proposal(case[3]["id"])
+
+
+def test_wrong_database_path_denied(case):
+    service, guardian, ledger, _, _ = case
+    with pytest.raises(PermissionError, match="paths"):
+        controller.MaintenanceController(guardian, ledger, maintenance_uid=1200,
+                                         agent_uid=1300, storage=Path("/other"))
+
+
+def test_no_implicit_policy_expansion(case):
+    service, guardian, _, _, _ = case
+    with pytest.raises(PermissionError):
+        service.require("system.execute")
+    assert "system.execute" not in guardian.policy.allowed
+
+
+def test_manual_review_through_controller(case, monkeypatch):
+    service, _, ledger, proposal, _ = case
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    answers = iter(["rejected", "Not accepted", f"rejected {'b' * 40} {proposal['digest']}"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert service.review(proposal["id"], reviewer="maintainer")["state"] == "rejected"
+    assert ledger.get(proposal["id"])["state"] == "rejected"
