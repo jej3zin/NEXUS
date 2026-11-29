@@ -15,7 +15,7 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
     return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
 
 
-def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False):
+def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False, output_dir=None):
     if confirmed is not True:
         raise PermissionError("Explicit approval and registered task required")
     guardian.require("developer.execute")
@@ -33,6 +33,11 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
                "--tmpfs", "/tmp", "--bind" if write else "--ro-bind", str(workspace), "/workspace",
                "--chdir", "/workspace", "/usr/bin/prlimit", "--as=1073741824",
                "--cpu=30", "--fsize=16777216", "--nofile=128", "--", *argv]
+    if output_dir is not None:
+        if output_dir.is_symlink() or not output_dir.is_dir():
+            raise ValueError("Invalid artifact directory")
+        index = command.index("--chdir")
+        command[index:index] = ["--bind", str(output_dir.resolve(strict=True)), "/out"]
     epoch = guardian.epoch
     with tempfile.TemporaryFile() as output:
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
