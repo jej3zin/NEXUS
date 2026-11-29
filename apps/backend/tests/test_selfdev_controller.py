@@ -18,6 +18,7 @@ from nexus.selfdev_retention import ACTION as CATALOG
 @pytest.fixture
 def case(tmp_path, monkeypatch):
     checks = []
+    monkeypatch.setattr(controller, "maintenance_account", lambda uid: "maintainer")
     monkeypatch.setattr(controller, "check_maintenance_boundary",
                         lambda **kwargs: checks.append(kwargs))
     guardian = RuntimeGuardian(tmp_path / "guardian.db", Policy(allowed=frozenset({
@@ -197,3 +198,27 @@ def test_recovery_stopped(case, tmp_path):
     with pytest.raises(PermissionError):
         service.prepare_recovery_copy(archive_id)
     assert not list((tmp_path / "recovery").iterdir())
+
+
+def test_review_rejects_claimed_identity(case):
+    service, _, ledger, proposal, _ = case
+    with pytest.raises(PermissionError, match="Reviewer does not match"):
+        service.review(proposal["id"], reviewer="someone-else")
+    assert ledger.get(proposal["id"])["state"] == "pending"
+
+
+def test_review_rechecks_session_before_recording(case, monkeypatch):
+    service, _, ledger, proposal, _ = case
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    answers = iter(["rejected", "Manual", f"rejected {'b' * 40} {proposal['digest']}"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    calls = iter([True, True, False])
+    def account(uid):
+        if not next(calls):
+            raise PermissionError("Session revoked")
+        return "maintainer"
+    monkeypatch.setattr(controller, "maintenance_account", account)
+    with pytest.raises(PermissionError, match="Session revoked"):
+        service.review(proposal["id"], reviewer="maintainer")
+    assert ledger.get(proposal["id"])["state"] == "pending"
