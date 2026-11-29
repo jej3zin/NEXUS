@@ -42,7 +42,7 @@ def test_agent_research_plan_cannot_fetch(tmp_path, monkeypatch):
     store = AgentTasks(path)
     guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run","models.read","chat.generate","research.read"})))
     args = {"owner":"Example","repo":"Project","commit":"a"*40,"files":["README.md"]}
-    task = store.submit("planner","Prepare a research plan for Example/Project at " + args["commit"])["id"]
+    task = store.submit("planner","Prepare a research plan for Example/Project README.md at " + args["commit"])["id"]
     calls = []
     def handler(request):
         import json
@@ -147,3 +147,60 @@ def test_disabling_planner_during_provider_request_discards_result(tmp_path, mon
     assert cancelled
     assert store.get(task)["state"] == "interrupted"
     assert store.get(task)["result"] is None
+
+
+@pytest.mark.parametrize("goal,commit", [
+    ("Review local notes", "main"),
+    ("Review Example/Project README.md at " + "a"*40, "b"*40),
+    ("Review Example/Project at " + "a"*40, "a"*40),
+])
+def test_agent_rejects_unsupplied_research_scope_and_recovers(tmp_path, monkeypatch, goal, commit):
+    import json
+    path = tmp_path / "tasks.db"
+    path.touch()
+    store = AgentTasks(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({
+        "agents.run", "models.read", "chat.generate", "memory.read", "research.read"})))
+    task = store.submit("planner", goal)["id"]
+    observed = []
+    original = planning.dispatch
+
+    def dispatch(name, *args, **kwargs):
+        observed.append(name)
+        return original(name, *args, **kwargs)
+
+    class Memory:
+        def search(self, query, limit):
+            return []
+
+    requests = []
+    def handler(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            offered = {t["function"]["name"] for t in body["tools"]}
+            assert ("research_plan" in offered) == ("a"*40 in goal)
+            return httpx.Response(200, json={"message":{"tool_calls":[
+                {"function":{"name":"research_plan","arguments":{
+                    "owner":"Example","repo":"Project","commit":commit,"files":["README.md"]}}},
+                {"function":{"name":"memory_search","arguments":{"query":"notes"}}}]}})
+        assert "Research request rejected" in body["messages"][-2]["content"]
+        return httpx.Response(200, json={"message":{"content":"Local review; no research performed."}})
+
+    monkeypatch.setattr(planning, "dispatch", dispatch)
+    monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)))
+    result = asyncio.run(planning.execute(store, Memory(), guardian, task, "local"))
+    assert result["state"] == "completed"
+    assert observed == ["memory_search"]
+    assert len(requests) == 2
+    assert all(row["action"] != "network.external" for row in guardian.audit())
+
+
+def test_research_scope_rejects_partial_paths():
+    args = {"owner":"Example","repo":"Project","commit":"a"*40,"files":["README.md"]}
+    assert planning.research_scope_matches("https://github.com/Example/Project " + "a"*40 + " README.md", args)
+    for scope in ("OtherExample/Project", "Example/Project-other", "Example/Project/sub"):
+        assert not planning.research_scope_matches(scope + " " + "a"*40 + " README.md", args)
+    assert not planning.research_scope_matches("Example/Project " + "a"*40 + " docs/README.md", args)
