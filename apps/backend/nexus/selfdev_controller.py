@@ -6,6 +6,7 @@ from contextlib import closing
 from pathlib import Path
 import sqlite3
 
+from nexus.selfdev_archive import ACTION as ARCHIVE_ACTION, read_snapshot, store_snapshot
 from nexus.selfdev_backup import ACTION as BACKUP_ACTION, inspect_snapshot, snapshot_ledger
 from nexus.selfdev_boundary import check_maintenance_boundary
 from nexus.selfdev_evidence import REVIEW_ACTION, inspect_evidence
@@ -13,7 +14,7 @@ from nexus.selfdev_inventory import ACTION as INVENTORY_ACTION, inspect_sources
 from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION})
 
 
 class MaintenanceController:
@@ -74,3 +75,22 @@ class MaintenanceController:
 
     def inspect_snapshot(self, data, expected_digest):
         return inspect_snapshot(self, data, expected_digest)
+
+    def archive_snapshot(self):
+        """Persist a fresh, validated ledger snapshot under a fixed private directory."""
+        self.require(ARCHIVE_ACTION)
+        backup = self.snapshot()
+        self.inspect_snapshot(backup["data"], backup["sha256"])
+        # Only this controller instance is serialized with its Guardian.
+        with self.lock:
+            self.require(ARCHIVE_ACTION)
+            return store_snapshot(self, self._storage / "backups",
+                                  backup["data"], backup["sha256"])
+
+    def inspect_archive(self, archive_id):
+        """Rehearse recovery in memory; no live restore or deletion."""
+        self.require(BACKUP_ACTION)
+        data = read_snapshot(self, self._storage / "backups", archive_id)
+        result = self.inspect_snapshot(data, archive_id)
+        self.require(ARCHIVE_ACTION)
+        return result
