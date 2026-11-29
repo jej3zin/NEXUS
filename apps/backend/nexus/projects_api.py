@@ -138,7 +138,7 @@ def batch(project: UUID,body: Batch,request: Request):
 
 class Preview(Confirm):
     objective: str=Field(min_length=1,max_length=2000)
-    model: str | None=Field(default=None,min_length=1,max_length=200)
+    model: str | None = Field(...,min_length=1,max_length=200)
     feedback_id: UUID | None=None
     cognition_case_id: UUID | None=None
 
