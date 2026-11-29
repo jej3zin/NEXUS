@@ -1,0 +1,59 @@
+import React, {useState} from "react";
+import {invoke, Channel} from "@tauri-apps/api/core";
+type ChatTurn = {user: string; assistant: string};
+type MemoryExcerpt = {id: string; text: string};
+type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; memory_excerpts?: MemoryExcerpt[]};
+export function ChatPanel({model,setModel}:{model:string;setModel:React.Dispatch<React.SetStateAction<string>>}){
+ const [models,setModels]=useState<string[]>([]);
+ const [message,setMessage]=useState("");
+ const [answer,setAnswer]=useState("");
+ const [history,setHistory]=useState<ChatTurn[]>([]);
+ const [useMemory,setUseMemory]=useState(false);
+ const [memoryQuery,setMemoryQuery]=useState("");
+ const [excerpts,setExcerpts]=useState<MemoryExcerpt[]>([]);
+ const [error,setError]=useState("");
+ const [generating,setGenerating]=useState(false);
+ const [loading,setLoading]=useState(false);
+ async function refresh(){
+  setLoading(true);setError("");
+  try {
+   const result=await invoke<{models:string[]}>("backend_models");
+   if(!Array.isArray(result.models)||!result.models.every(m=>typeof m==="string")) throw Error();
+   setModels(result.models);setModel(old=>result.models.includes(old)?old:result.models[0]??"");
+  } catch {setError("Ollama ou backend indisponível.");setModels([]);setModel("");}
+  finally {setLoading(false);}
+ }
+ async function send(){
+  if(generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim()))return;
+  const user=message;
+  setMessage("");setGenerating(true);setAnswer("");setError("");setExcerpts([]);
+  let reply="";
+  const channel=new Channel<Chunk>();
+  channel.onmessage=chunk=>{
+   if(chunk.memory_excerpts)setExcerpts(chunk.memory_excerpts);
+   if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
+   else if(chunk.error)setError("Falha na geração local.");
+   if(chunk.error)setMessage(user);
+   if(typeof chunk.content==="string"){
+    reply+=chunk.content;
+    setAnswer(reply);
+   }
+   if(chunk.done&&!chunk.error&&reply.trim()){
+    setHistory(previous=>[...previous,{user,assistant:reply}].slice(-3));
+    setAnswer("");
+   }
+  };
+  try {
+   await invoke("backend_chat",{
+    model,message:user,onChunk:channel,
+    history:history.map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
+    memoryQuery:useMemory?memoryQuery.trim():null,
+   });
+  } catch {setMessage(user);setError("Geração interrompida ou indisponível.");}
+  finally {setGenerating(false);}
+ }
+ function clearChat(){
+  setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
+ }
+ return <section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><button disabled={generating} onClick={clearChat}>Nova conversa</button>{history.map((turn,index)=><article key={index}><p><strong>Você:</strong> {turn.user}</p><p><strong>NEXUS:</strong> {turn.assistant}</p></article>)}<p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}{excerpts.length>0&&<details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}<label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim())} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section>;
+}
