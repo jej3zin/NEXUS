@@ -17,6 +17,15 @@ from nexus.model_router import identity, integer
 PROVIDERS = ("llamacpp", "localai")
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def read_manifest(root, provider):
     if provider not in PROVIDERS:
         raise ValueError("Unknown provider")
@@ -29,7 +38,7 @@ def read_manifest(root, provider):
         raw = handle.read(65537)
     if len(raw) > 65536:
         raise ValueError("Manifest too large")
-    data = json.loads(raw)
+    data = json.loads(raw, object_pairs_hook=unique_object)
     if not isinstance(data, dict) or set(data) != {"port", "models"}:
         raise ValueError("Invalid provider manifest")
     port = integer(data["port"], 1024, 65535)
@@ -57,6 +66,9 @@ class CompatibleProvider:
             raise ValueError("Provider manifest changed")
 
     async def _request(self, method, endpoint, payload=None):
+        allowed = {("GET", "/v1/models"), ("POST", "/v1/chat/completions"), ("POST", "/v1/embeddings")}
+        if (method, endpoint) not in allowed:
+            raise ValueError("Unsupported provider endpoint")
         self._check_config()
         async with httpx.AsyncClient(
             base_url="http://127.0.0.1:" + str(self.config[0]),
@@ -71,7 +83,7 @@ class CompatibleProvider:
                     if len(raw) > 1048576:
                         raise ValueError("Provider response too large")
         self._check_config()
-        value = json.loads(raw)
+        value = json.loads(raw, object_pairs_hook=unique_object)
         if not isinstance(value, dict) or value.get("error"):
             raise ValueError("Invalid provider response")
         return value
@@ -142,7 +154,7 @@ class CompatibleProvider:
             arguments = function.get("arguments")
             if not isinstance(arguments, str) or len(arguments) > 8000:
                 raise ValueError("Invalid tool arguments")
-            decoded = json.loads(arguments)
+            decoded = json.loads(arguments, object_pairs_hook=unique_object)
             if not isinstance(decoded, dict):
                 raise ValueError("Invalid tool argument object")
             return {"content": "", "tool_calls": [{"id": call_id, "type": "function",
