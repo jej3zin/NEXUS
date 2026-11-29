@@ -5,6 +5,8 @@ from uuid import uuid4
 
 class AgentTasks:
     def __init__(self, path):
+        from nexus.agent_controls import AgentControls
+        self.controls = AgentControls(path)
         self.path = path
         with closing(self.connect()) as db, db:
             db.execute("CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)")
@@ -18,6 +20,7 @@ class AgentTasks:
     def submit(self, agent, goal):
         if agent not in {"planner","archivist","reviewer"} or not goal.strip() or len(goal)>4000:
             raise ValueError("Invalid task")
+        self.controls.require(agent)
         task = str(uuid4())
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
@@ -35,7 +38,15 @@ class AgentTasks:
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute("SELECT * FROM agent_tasks ORDER BY created_at DESC,id LIMIT 100")]
 
+    def require_enabled(self, task):
+        item = self.get(task)
+        if item is None:
+            raise ValueError("Unknown task")
+        self.controls.require(item["agent"])
+
     def transition(self, task, before, after, result=None):
+        if after in {"running", "completed"}:
+            self.require_enabled(task)
         with closing(self.connect()) as db, db:
             return db.execute("UPDATE agent_tasks SET state=?,result=? WHERE id=? AND state=?",(after,result,task,before)).rowcount==1
 
@@ -59,6 +70,7 @@ class AgentTasks:
         try:
             item = self.get(task)
             # Deterministic advisory plans only; no shell, filesystem or network tools.
+            self.require_enabled(task)
             result = self.advisory(item["agent"],item["goal"])["result"]
             guardian.require("agents.run")
             self.transition(task,"running","completed",result)
