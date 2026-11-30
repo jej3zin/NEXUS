@@ -167,10 +167,11 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
 
   return <>
     <button type="button" className="chat-microphone" aria-label="Microfone"
-      title={recording ? "Microfone em uso" : "Ditado local"}
+      title={recording ? "Concluir ditado" : "Ditado local"}
       aria-expanded={open} aria-controls={panelId} onClick={() => {
+        if(recording){if(nativeSession.current){controlNative(true);return;}setStatus("Finalizando ditado…");try{active.current?.recognition.stop();}catch{discard();setRecording(false);setStatus("Não foi possível concluir o ditado.");}return;}
         if (!open) onCheck();
-        if (!recording) setOpen(!open);
+        setOpen(!open);
       }}>
       <Mic size={17} aria-hidden="true"/>
     </button>
