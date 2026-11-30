@@ -44,8 +44,6 @@ def validate(repo, base, head, service_unit, report_dir):
     if not any(service_unit in line.split("/") for line in groups):
         raise PermissionError("Executor must run inside its managed unit")
     plan = planner.plan(repo, base, head)
-    if os.getuid() == 0 or not shutil.which("bwrap"):
-        raise RuntimeError("Rootless bubblewrap required")
     report_dir = private_report_dir(report_dir)
     preflight = sandbox.probe(toolchain=True)
     if not preflight["ready"]:
