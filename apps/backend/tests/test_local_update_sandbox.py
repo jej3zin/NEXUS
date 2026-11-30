@@ -97,3 +97,14 @@ def test_native_smoke_uses_locked_backend_python_and_offline_selenium():
         "uv", "run", "--project", "../backend", "--locked", "--offline",
         "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "python",
         "smoke_native.py", "src-tauri/target/release/nexus-desktop"))]
+
+
+def test_only_disposable_home_is_mounted(tmp_path):
+    probe = load("sandbox-check")
+    run_home = tmp_path / "private-run-home"
+    run_home.mkdir(mode=0o700)
+    command = probe.sandbox_prefix("/usr/bin/bwrap", run_home=run_home)
+    mounts = [command[i+1:i+3] for i, arg in enumerate(command) if arg == "--bind"]
+    assert mounts == [[str(run_home), "/home"]]
+    assert "--clearenv" in command and "--unshare-all" in command
+    assert str(Path.home()) not in command
