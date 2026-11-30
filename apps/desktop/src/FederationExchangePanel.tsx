@@ -1,14 +1,9 @@
 import { useRef, useState } from "react";
 import { useLocalCollection } from "./localCollection";
 
-type Exchange = {
-  version: 1;
-  id: string;
-  kind: "proposta" | "resultado";
-  title: string;
-  text: string;
-  author: string;
-};
+import { signExchange, verifySignedExchange, type Exchange } from "./federationSignature";
+
+type ReceivedExchange = Exchange & { fingerprint?: string };
 
 function isExchange(value: unknown): value is Exchange {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
@@ -21,22 +16,33 @@ function isExchange(value: unknown): value is Exchange {
     typeof text === "string" && text.trim().length > 0 && text.length <= 4000;
 }
 
+function isReceivedExchange(value: unknown): value is ReceivedExchange {
+  if (!value || typeof value !== "object") return false;
+  const { fingerprint, ...exchange } = value as ReceivedExchange;
+  return isExchange(exchange) &&
+    (fingerprint === undefined || (typeof fingerprint === "string" && /^[0-9a-f]{64}$/.test(fingerprint)));
+}
+
 const emptyDraft = { title: "", text: "", author: "", kind: "proposta" as Exchange["kind"] };
 
-function ExchangeContent({ exchange }: { exchange: Exchange }) {
+function ExchangeContent({ exchange }: { exchange: ReceivedExchange }) {
   return <>
     <strong>{exchange.title}</strong>
     <p>{exchange.kind === "proposta" ? "Proposta" : "Resultado"} · Origem declarada: {exchange.author}</p>
+    {exchange.fingerprint && <p>Assinatura conferida · impressão digital da chave: <code>{exchange.fingerprint}</code></p>}
     <pre>{exchange.text}</pre>
   </>;
 }
 
 export function FederationExchangePanel() {
   const { items, save, refresh, conflict, error, saving } =
-    useLocalCollection("nexus.federation.inbox.v1", 30, isExchange);
+    useLocalCollection("nexus.federation.inbox.v1", 30, isReceivedExchange);
   const [draft, setDraft] = useState(emptyDraft);
   const [prepared, setPrepared] = useState<Exchange>();
-  const [preview, setPreview] = useState<Exchange>();
+  const [preview, setPreview] = useState<ReceivedExchange>();
+  const [signing, setSigning] = useState(false);
+  const [signed, setSigned] = useState<Awaited<ReturnType<typeof signExchange>>>();
+  const [signError, setSignError] = useState("");
   const [status, setStatus] = useState("");
   const [reading, setReading] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -49,8 +55,10 @@ export function FederationExchangePanel() {
     try {
       if (file.size > 32_768 || !/\.json$/i.test(file.name)) throw new Error("Selecione um JSON UTF-8 de até 32 KiB.");
       const data: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer()));
-      if (!isExchange(data)) throw new Error("O arquivo não corresponde ao formato de intercâmbio NEXUS v1.");
-      setPreview(data);
+      const verified = await verifySignedExchange(data, isExchange);
+      if (verified) setPreview({ ...verified.exchange, fingerprint: verified.fingerprint });
+      else if (isExchange(data)) setPreview(data);
+      else throw new Error("O arquivo não corresponde ao formato de intercâmbio NEXUS v1.");
     } catch (failure) {
       setStatus(failure instanceof SyntaxError || failure instanceof TypeError
         ? "Arquivo JSON inválido ou fora do formato UTF-8."
@@ -60,16 +68,29 @@ export function FederationExchangePanel() {
     }
   }
 
-  function exportPrepared(exchange: Exchange) {
-    const file = new Blob([JSON.stringify(exchange, null, 2)], { type: "application/json" });
+  function exportPrepared(id: string, documentData: unknown) {
+    const file = new Blob([JSON.stringify(documentData, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(file);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `nexus-intercambio-${exchange.id}.json`;
+    link.download = `nexus-intercambio-${id}.json`;
     document.body.append(link);
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+
+  async function prepareSignature(exchange: Exchange) {
+    setSigning(true);
+    setSigned(undefined);
+    setSignError("");
+    try {
+      setSigned(await signExchange(exchange));
+    } catch {
+      setSignError("A assinatura local está indisponível neste WebView.");
+    } finally {
+      setSigning(false);
+    }
   }
 
   async function acceptPreview() {
@@ -84,14 +105,18 @@ export function FederationExchangePanel() {
     <h2>Intercâmbio de colaboração</h2>
     <details>
       <summary>Preparar pacote</summary>
-      <form onSubmit={event => {
+      <form inert={signing} onSubmit={event => {
         event.preventDefault();
         const exchange: Exchange = {
           version: 1, id: crypto.randomUUID(), kind: draft.kind,
           title: draft.title.trim(), author: draft.author.trim(), text: draft.text.trim(),
         };
-        if (isExchange(exchange)) setPrepared(exchange);
-      }} onChange={() => setPrepared(undefined)}>
+        if (isExchange(exchange)) {
+          setPrepared(exchange);
+          setSigned(undefined);
+          setSignError("");
+        }
+      }} onChange={() => { setPrepared(undefined); setSigned(undefined); setSignError(""); }}>
         <label>Tipo <select value={draft.kind} onChange={event =>
           setDraft({ ...draft, kind: event.target.value as Exchange["kind"] })}>
           <option value="proposta">Proposta</option><option value="resultado">Resultado</option>
@@ -106,7 +131,13 @@ export function FederationExchangePanel() {
       </form>
       {prepared && <div>
         <ExchangeContent exchange={prepared}/>
-        <button onClick={() => exportPrepared(prepared)}>Baixar pacote JSON</button>
+        <button disabled={signing} onClick={() => exportPrepared(prepared.id, prepared)}>Baixar pacote JSON</button>
+        <button disabled={signing} onClick={() => void prepareSignature(prepared)}>Assinar com a chave desta sessão</button>
+        {signError && <p role="alert">{signError}</p>}
+        {signed && <div>
+          <p>Impressão digital da chave desta sessão: <code>{signed.fingerprint}</code></p>
+          <button onClick={() => exportPrepared(prepared.id, signed.envelope)}>Baixar pacote assinado</button>
+        </div>}
       </div>}
     </details>
     <input ref={fileInput} type="file" hidden accept=".json,application/json" onChange={event => {
@@ -118,7 +149,9 @@ export function FederationExchangePanel() {
     {preview && <div>
       <h3>Revisar pacote recebido</h3>
       <ExchangeContent exchange={preview}/>
-      <p>A origem informada no arquivo ainda não foi verificada.</p>
+      <p>{preview.fingerprint
+        ? "Compare a impressão digital com a pessoa remetente por um canal de confiança."
+        : "Pacote sem assinatura. A origem informada ainda não foi verificada."}</p>
       {duplicate && <p role="status">Já existe um pacote com este identificador.</p>}
       <button disabled={saving || Boolean(duplicate)} onClick={() => void acceptPreview()}>Salvar na caixa local</button>
       <button disabled={saving} onClick={() => setPreview(undefined)}>Cancelar importação</button>

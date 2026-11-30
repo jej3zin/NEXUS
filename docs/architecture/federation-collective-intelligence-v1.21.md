@@ -59,5 +59,11 @@ pacotes e recusa identificadores duplicados.
 O formato carrega apenas o texto digitado, título, tipo, origem
 declarada, versão e identificador. A origem ainda não é autenticada.
 O painel não envia dados pela rede, executa propostas ou incorpora
-os textos à memória. Identidade autenticada e transporte seguem
-pendentes.
+os textos à memória. Transporte e identidade persistente seguem pendentes.
+
+A opção de assinatura usa ECDSA P-256 e SHA-256 do Web Crypto. A chave
+privada não é exportável e dura a sessão do WebView. Na importação de
+um pacote assinado, o painel verifica o conteúdo e mostra a impressão
+digital da chave pública. A confirmação da origem exige comparar essa
+impressão digital por outro canal. Pacotes antigos continuam aceitos
+com aviso de que não estão assinados.
