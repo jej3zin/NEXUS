@@ -15,7 +15,7 @@ pub(crate) async fn backend_guardian(action: String) -> Result<serde_json::Value
 }
 
 pub(crate) async fn authorize_local_input(action: &str) -> Result<serde_json::Value, String> {
- if !matches!(action, "voice.capture" | "voice.speak" | "screen.capture" | "folder.select") { return Err("Invalid input action".into()); }
+ if !matches!(action, "voice.capture" | "voice.speak" | "screen.capture" | "folder.select" | "camera.preview") { return Err("Invalid input action".into()); }
  let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/guardian/local-input")
   .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(4)).json(&serde_json::json!({"action":action}))
   .send().await.map_err(|_| "Guardian unavailable")?;
@@ -39,6 +39,18 @@ pub(crate) async fn local_input_still_authorized(action:&str, prior:&serde_json:
 pub(crate) async fn check_local_input(action:&str)->Result<(),String>{authorize_local_input(action).await.map(|_|())}
 
 #[tauri::command]
-pub(crate) async fn guardian_check_local_input(action: String) -> Result<(), String> {
- check_local_input(&action).await
+pub(crate) async fn guardian_check_local_input(action: String) -> Result<serde_json::Value, String> {
+ authorize_local_input(&action).await
+}
+
+#[tauri::command]
+pub(crate) async fn guardian_verify_local_input(action: String, prior: serde_json::Value) -> Result<bool, String> {
+ if !matches!(action.as_str(), "voice.capture" | "voice.speak" | "screen.capture" | "folder.select" | "camera.preview") {
+  return Err("Invalid input action".into());
+ }
+ if prior.get("epoch").and_then(serde_json::Value::as_u64).is_none() ||
+    !prior.get("instance").and_then(serde_json::Value::as_str).is_some_and(|s|s.len()==32&&s.bytes().all(|b|b.is_ascii_hexdigit())) {
+  return Err("Invalid Guardian observation".into());
+ }
+ Ok(local_input_still_authorized(&action,&prior).await)
 }
