@@ -56,7 +56,10 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
  const setHistory=(value:React.SetStateAction<ChatTurn[]>)=>setStore(old=>patchConversation(old,active.id,s=>{const turns=typeof value==="function"?value(s.turns):value;return {...s,turns,title:s.title==="Nova conversa"&&turns.length?turns[0].user.slice(0,70):s.title,updated:Date.now()};}));
  const [answer,setAnswer]=useState("");
- const nextTurnId=useRef(store.sessions.reduce((max,s)=>s.turns.reduce((m,t)=>Math.max(m,t.id),max),Date.now()));
+ const [initialTurnId]=useState(()=>store.sessions.reduce((max,s)=>s.turns.reduce((m,t)=>Math.max(m,t.id),max),Date.now()));
+ const nextTurnId=useRef(initialTurnId);
+ const scrollSaveTimer=useRef<number|undefined>(undefined);
+ useEffect(()=>()=>{if(scrollSaveTimer.current!==undefined)clearTimeout(scrollSaveTimer.current);},[]);
  const [historyOpen,setHistoryOpen]=useState(false);
  const [query,setQuery]=useState("");
  const [findText,setFindText]=useState("");
@@ -149,6 +152,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   if(generating||dictating||!message.trim())return;
   if(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim())){onOpenMusic();setMessage("");return;}
   if(!model||(useMemory&&!memoryQuery.trim()))return;
+  if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
   const user=message;
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
@@ -270,7 +274,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  </section>}
  <details className="chat-settings"><summary>Configurações do chat</summary>
  <div className="chat-settings-fields"><label>Largura da barra <input type="range" min={40} max={100} value={bar.width} onChange={e=>setBar(p=>({...p,width:Number(e.target.value)}))}/></label><label>Transparência <input type="range" min={0} max={90} value={bar.transparency} onChange={e=>setBar(p=>({...p,transparency:Number(e.target.value)}))}/></label><label><input type="checkbox" checked={bar.preview} onChange={e=>setBar(p=>({...p,preview:e.target.checked}))}/>Prévia dos anexos</label><button type="button" onClick={()=>setBar({...barDefaults})}>Restaurar barra</button><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={dictating || !!attachment} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
- {(history.length > 0 || (visibleJob&&(generating||answer))) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);setStore(old=>patchConversation(old,active.id,s=>s.scroll===el.scrollTop?s:{...s,scroll:el.scrollTop}));}}>
+ {(history.length > 0 || (visibleJob&&(generating||answer))) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);const offset=el.scrollTop,id=active.id;if(scrollSaveTimer.current!==undefined)clearTimeout(scrollSaveTimer.current);scrollSaveTimer.current=window.setTimeout(()=>setStore(old=>patchConversation(old,id,s=>s.scroll===offset?s:{...s,scroll:offset})),150);}}>
  {history.length>limit&&!findText&&<button type="button" onClick={()=>setLimit(x=>x+50)}>Carregar mensagens anteriores</button>}
  {(findText?history.filter(t=>(t.user+" "+t.assistant).toLocaleLowerCase().includes(findText.toLocaleLowerCase())):history.slice(-limit)).map((turn,index)=><article key={turn.id} className="chat-turn">
  {messageSides.map(side=>{
