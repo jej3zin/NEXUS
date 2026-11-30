@@ -16,7 +16,7 @@ def load(name):
     return module
 
 
-@pytest.mark.parametrize("missing", [[], ["uv", "cargo", "python:selenium"]])
+@pytest.mark.parametrize("missing", [[], ["uv", "cargo", "tauri-driver"]])
 def test_toolchain_checked_inside_same_isolation(monkeypatch, missing):
     probe = load("sandbox-check")
     monkeypatch.setattr(probe.os, "getuid", lambda: 1000)
@@ -88,3 +88,12 @@ def test_missing_tools_block_before_archive(monkeypatch, tmp_path):
     assert result["integration_allowed"] is False
     assert result["preflight"]["missing"] == ["uv"]
     assert not list(reports.iterdir())
+
+
+def test_native_smoke_uses_locked_backend_python_and_offline_selenium():
+    planner = load("validation-plan")
+    smoke = [check for check in planner.CHECKS if check[0] == "native_smoke"]
+    assert smoke == [("native_smoke", "apps/desktop", (
+        "uv", "run", "--project", "../backend", "--locked", "--offline",
+        "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "python",
+        "smoke_native.py", "src-tauri/target/release/nexus-desktop"))]
