@@ -170,7 +170,7 @@ def provision(destination, sources):
                 shutil.copy2(driver, target)
                 target.chmod(0o700)
             else:
-                shutil.copytree(Path(sources[key]), target, symlinks=True,
+                shutil.copytree(Path(sources[key]).resolve(strict=True), target, symlinks=True,
                                 ignore=uv_ignore if key == "uv_cache" else None)
         summary = inventory(home, independent=True)
         manifest = staged / "manifest.json"
