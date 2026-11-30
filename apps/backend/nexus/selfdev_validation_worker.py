@@ -7,8 +7,8 @@ API, provisioning mechanism, or evidence of successful sandbox isolation.
 from pathlib import Path
 import os
 import stat
-import subprocess
 
+from nexus.selfdev_process import ProcessReport, _supervise
 from nexus.selfdev_validation_plan import CHECKS
 
 BWRAP = "/usr/bin/bwrap"
@@ -50,23 +50,21 @@ def build_command(name, *, rootfs, workspace):
             "--chdir", "/workspace/" + check.cwd, "--", *check.argv]
 
 
-def run_check(name, *, rootfs, workspace, guardian):
-    """No fallback to unsandboxed execution. Limits are per process, not cgroups."""
+def run_check_report(name, *, rootfs, workspace, guardian, cancelled=lambda: False):
+    """Return bounded untrusted logs; never fall back to unsandboxed execution."""
     if os.getuid() == 0 or os.geteuid() != os.getuid():
         raise PermissionError("Unprivileged worker identity required")
-    guardian.require(ACTION)
+    def authorize():
+        guardian.require(ACTION)
+    authorize()
     argv = build_command(name, rootfs=rootfs, workspace=workspace)
     check = next(item for item in CHECKS if item.name == name)
     if not all(os.access(path, os.X_OK) for path in (BWRAP, PRLIMIT)):
-        return "unavailable"
-    try:
-        result = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"},
-                                cwd="/", timeout=check.timeout_seconds, check=False,
-                                start_new_session=True)
-    except subprocess.TimeoutExpired:
-        return "timeout"
-    except OSError:
-        return "unavailable"
-    guardian.require(ACTION)
-    return "passed" if result.returncode == 0 else "failed"
+        return ProcessReport("unavailable")
+    return _supervise(argv, timeout=check.timeout_seconds, authorize=authorize, cancelled=cancelled)
+
+
+def run_check(name, *, rootfs, workspace, guardian, cancelled=lambda: False):
+    """Compatibility outcome-only entry point using the same supervisor."""
+    return run_check_report(name, rootfs=rootfs, workspace=workspace, guardian=guardian,
+                            cancelled=cancelled).outcome

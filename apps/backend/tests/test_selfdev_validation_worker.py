@@ -1,9 +1,7 @@
-from pathlib import Path
-import subprocess
-
 import pytest
 
 from nexus import selfdev_validation_worker as worker
+from nexus.selfdev_process import ProcessReport
 from nexus.selfdev_validation_plan import CHECKS
 
 
@@ -20,7 +18,6 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(worker.os, "getuid", lambda: workspace.stat().st_uid or 1000)
     monkeypatch.setattr(worker.os, "geteuid", worker.os.getuid)
     if workspace.stat().st_uid == 0:
-        # Tests run as root in some CI containers; use a real non-root fixture owner.
         import os
         os.chown(workspace, 1000, 1000)
     return dict(rootfs=rootfs, workspace=workspace, guardian=Guardian())
@@ -54,34 +51,29 @@ def test_unsafe_workspace(case):
 
 def test_missing_sandbox(case, monkeypatch):
     monkeypatch.setattr(worker.os, "access", lambda *args: False)
-    monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs: pytest.fail("Executed without sandbox"))
+    monkeypatch.setattr(worker, "_supervise", lambda *args, **kwargs: pytest.fail("Executed without sandbox"))
     assert worker.run_check("python-tests", **case) == "unavailable"
 
 
-@pytest.mark.parametrize("code,expected", [(0, "passed"), (1, "failed"), (-9, "failed")])
-def test_exit_codes(case, monkeypatch, code, expected):
+@pytest.mark.parametrize("outcome", ["passed", "failed", "timeout", "cancelled", "unavailable"])
+def test_report_and_compatibility(case, monkeypatch, outcome):
     monkeypatch.setattr(worker.os, "access", lambda *args: True)
+    report = ProcessReport(outcome, output=b"untrusted log", truncated=True)
     def run(argv, **kwargs):
         assert argv[0] == worker.PRLIMIT and worker.BWRAP in argv
-        assert kwargs["timeout"] == 300 and kwargs["cwd"] == "/"
-        assert kwargs["env"] == {"PATH": "/usr/bin:/bin"}
-        return subprocess.CompletedProcess(argv, code)
-    monkeypatch.setattr(worker.subprocess, "run", run)
-    assert worker.run_check("python-tests", **case) == expected
-
-
-def test_timeout(case, monkeypatch):
-    monkeypatch.setattr(worker.os, "access", lambda *args: True)
-    def run(argv, **kwargs):
-        raise subprocess.TimeoutExpired(argv, 300)
-    monkeypatch.setattr(worker.subprocess, "run", run)
-    assert worker.run_check("python-tests", **case) == "timeout"
+        assert kwargs["timeout"] == 300
+        kwargs["authorize"]()
+        assert not kwargs["cancelled"]()
+        return report
+    monkeypatch.setattr(worker, "_supervise", run)
+    assert worker.run_check_report("python-tests", **case) == report
+    assert worker.run_check("python-tests", **case) == outcome
 
 
 def test_guardian_denial(case, monkeypatch):
     def deny(action):
         raise PermissionError(action)
     case["guardian"].require = deny
-    monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs: pytest.fail("Unauthorized execution"))
+    monkeypatch.setattr(worker, "_supervise", lambda *args, **kwargs: pytest.fail("Unauthorized execution"))
     with pytest.raises(PermissionError):
         worker.run_check("python-tests", **case)
