@@ -63,6 +63,7 @@ pub async fn voice_transcribe(
     language: String,
     input: Option<String>,
 ) -> Result<String, String> {
+    crate::guardian::check_local_input("voice.capture").await?;
     run(&state, move |control| {
         #[cfg(target_os = "linux")]
         return crate::voice_linux::dictate(&language, input.as_deref(), control);
