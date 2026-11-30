@@ -11,18 +11,39 @@ export function isComputeNode(value: unknown): value is ComputeNode {
     typeof gpuMib === "number" && Number.isInteger(gpuMib) && gpuMib >= 0 && gpuMib <= 16_777_216;
 }
 
+type Requirements = { cpu: number; ramMib: number; gpuMib: number };
+type CapacityIssue = {
+  resource: keyof Requirements;
+  required: number;
+  available: number | null;
+};
+
+function evaluate(node: ComputeNode, request: Requirements, included: boolean) {
+  const issues: CapacityIssue[] = [];
+  if (included) {
+    for (const resource of ["cpu", "ramMib", "gpuMib"] as const) {
+      const required = request[resource];
+      const available = node[resource];
+      if (required > 0 && (available === null || available < required)) {
+        issues.push({ resource, required, available });
+      }
+    }
+  }
+  return { node, included, issues };
+}
+
 export function planPlacement(
-  local: ComputeNode | null,
+  local: ComputeNode,
   candidates: readonly ComputeNode[],
-  request: { cpu: number; ramMib: number; gpuMib: number },
+  request: Requirements,
   allowOtherNodes: boolean,
 ) {
-  const matches = (node: ComputeNode) =>
-    node.cpu !== null && node.cpu >= request.cpu &&
-    node.ramMib !== null && node.ramMib >= request.ramMib &&
-    (request.gpuMib === 0 || (node.gpuMib !== null && node.gpuMib >= request.gpuMib));
-
-  if (local && matches(local)) return local;
-  if (!allowOtherNodes) return null;
-  return candidates.find(matches) ?? null;
+  const assessments = [
+    evaluate(local, request, true),
+    ...candidates.map(node => evaluate(node, request, allowOtherNodes)),
+  ];
+  return {
+    recommended: assessments.find(result => result.included && result.issues.length === 0)?.node ?? null,
+    assessments,
+  };
 }

@@ -61,3 +61,7 @@ Se mais de um perfil atender, vale a ordem do cadastro.
 Perfis são estimativas locais e não contêm endereços ou credenciais.
 A simulação só sugere um nó. Conexão, autenticação de nós, reserva de
 capacidade e execução de trabalhos são etapas pendentes.
+
+O resultado mostra o horário da simulação e explica cada exclusão. Os
+requisitos insuficientes exibem os valores exigidos e disponíveis.
+Métricas desconhecidas e perfis fora da simulação aparecem separadamente.

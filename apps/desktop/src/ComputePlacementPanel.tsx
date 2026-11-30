@@ -2,6 +2,9 @@ import { useState } from "react";
 import { isComputeNode, planPlacement, type ComputeNode } from "./computePlacement";
 import { useLocalCollection } from "./localCollection";
 
+const unknownLocal: ComputeNode = { id: "local", name: "Este dispositivo", cpu: null, ramMib: null, gpuMib: null };
+const resourceLabels = { cpu: "CPU (núcleos lógicos)", ramMib: "RAM (MiB)", gpuMib: "VRAM (MiB)" };
+
 const maxMemoryMib = 16_777_216;
 const initialCapacity = { cpu: "1", ramMib: "512", gpuMib: "0" };
 type CapacityInput = typeof initialCapacity;
@@ -31,7 +34,7 @@ export function ComputePlacementPanel({ local }: { local: ComputeNode | null }) 
   const [capacity, setCapacity] = useState(initialCapacity);
   const [request, setRequest] = useState(initialCapacity);
   const [allowOtherNodes, setAllowOtherNodes] = useState(false);
-  const [result, setResult] = useState("");
+  const [result, setResult] = useState<{ plan: ReturnType<typeof planPlacement>; time: Date }>();
 
   async function addNode() {
     const values = readCapacity(capacity);
@@ -64,8 +67,7 @@ export function ComputePlacementPanel({ local }: { local: ComputeNode | null }) 
       event.preventDefault();
       const requirements = readCapacity(request);
       if (!requirements) return;
-      const node = planPlacement(local, items, requirements, allowOtherNodes);
-      setResult(node ? `Nó sugerido: ${node.name}.` : "Nenhum nó disponível atende aos requisitos informados.");
+      setResult({ plan: planPlacement(local ?? unknownLocal, items, requirements, allowOtherNodes), time: new Date() });
     }}>
       <fieldset>
         <legend>Requisitos da simulação</legend>
@@ -75,6 +77,18 @@ export function ComputePlacementPanel({ local }: { local: ComputeNode | null }) 
       </fieldset>
       <button>Simular alocação</button>
     </form>
-    {result && <p role="status">{result}</p>}
+    {result && <div>
+      <p role="status">{result.plan.recommended
+        ? `Nó sugerido: ${result.plan.recommended.name}.`
+        : "Nenhum nó avaliado atende aos requisitos informados."}</p>
+      <p>Simulação em <time dateTime={result.time.toISOString()}>{result.time.toLocaleString("pt-BR")}</time>.</p>
+      <ul>{result.plan.assessments.map(({ node, included, issues }) => <li key={node.id}>
+        <strong>{node.name}</strong>
+        {!included ? " · Fora desta simulação" : issues.length === 0 ? " · Atende aos requisitos" :
+          <ul>{issues.map(({ resource, required, available }) => <li key={resource}>
+            {resourceLabels[resource]} · exigido: {required} · {available === null ? "capacidade desconhecida" : `disponível: ${available}`}
+          </li>)}</ul>}
+      </li>)}</ul>
+    </div>}
   </section>;
 }
