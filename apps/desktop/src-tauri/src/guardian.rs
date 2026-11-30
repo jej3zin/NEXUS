@@ -13,3 +13,19 @@ pub(crate) async fn backend_guardian(action: String) -> Result<serde_json::Value
  if !response.status().is_success() { return Err("Guardian unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+
+pub(crate) async fn check_local_input(action: &str) -> Result<(), String> {
+ if !matches!(action, "voice.capture" | "voice.speak" | "screen.capture" | "folder.select") { return Err("Invalid input action".into()); }
+ let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/guardian/local-input")
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(4)).json(&serde_json::json!({"action":action}))
+  .send().await.map_err(|_| "Guardian unavailable")?;
+ if !response.status().is_success() { return Err("Guardian denied local input".into()); }
+ let value: serde_json::Value = response.json().await.map_err(|_| "Invalid Guardian response")?;
+ if value.get("allowed").and_then(serde_json::Value::as_bool) != Some(true) { return Err("Guardian denied local input".into()); }
+ Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn guardian_check_local_input(action: String) -> Result<(), String> {
+ check_local_input(&action).await
+}
