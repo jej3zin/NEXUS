@@ -1,5 +1,7 @@
 from fastapi import APIRouter, HTTPException, Request, Query
 from nexus.intelligence import authorize
+from typing import Literal
+from pydantic import BaseModel, ConfigDict
 
 router = APIRouter(prefix="/api/v1/guardian")
 
@@ -29,3 +31,14 @@ def stop(request: Request):
 def resume(request: Request):
     request.app.state.core.guardian.set_stopped(False)
     return {"stopped": False}
+
+class LocalInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["voice.capture", "voice.speak", "screen.capture", "folder.select"]
+
+
+@router.post("/local-input")
+def local_input(body: LocalInput, request: Request):
+    # Permission check and audit only; no capability token or permission change.
+    authorize(request, body.action)
+    return {"allowed": True}
