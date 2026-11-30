@@ -16,6 +16,15 @@ const schemaLabels: Record<string, string> = {
 };
 
 type BackupEstimate = { estimated_bytes: number; volume_free_bytes: number };
+type BackupSummary = { filename: string; bytes: number; modified_at: number };
+type DatabaseReport = { status: string; schema?: string; backup?: BackupEstimate };
+
+function describeReport(report: DatabaseReport) {
+  const physicalStatus = labels[report.status] ?? labels.unavailable;
+  const schemaStatus = report.schema ? schemaLabels[report.schema] : undefined;
+  return schemaStatus ? `${physicalStatus} ${schemaStatus}` : physicalStatus;
+}
+
 const mib = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
 
 function formatMiB(bytes: number) {
@@ -26,6 +35,9 @@ export function DatabaseCheckPanel() {
   const [status, setStatus] = useState("");
   const [backup, setBackup] = useState<BackupEstimate>();
   const [backupStatus, setBackupStatus] = useState("");
+  const [snapshots, setSnapshots] = useState<BackupSummary[]>();
+  const [inspection, setInspection] = useState("");
+  const [inspecting, setInspecting] = useState(false);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   async function check() {
@@ -33,11 +45,9 @@ export function DatabaseCheckPanel() {
     setStatus("");
     setBackup(undefined);
     try {
-      const result = await invoke<{ status: string; schema?: string; backup?: BackupEstimate }>("backend_database_check");
-      const physicalStatus = labels[result.status] ?? labels.unavailable;
-      const schemaStatus = result.schema ? schemaLabels[result.schema] : undefined;
+      const result = await invoke<DatabaseReport>("backend_database_check");
       setBackup(result.backup);
-      setStatus(schemaStatus ? `${physicalStatus} ${schemaStatus}` : physicalStatus);
+      setStatus(describeReport(result));
     } catch {
       setStatus("Verificação indisponível. Confira o backend e o Guardian.");
     } finally {
@@ -51,6 +61,8 @@ export function DatabaseCheckPanel() {
     setBackupStatus("");
     try {
       const result = await invoke<{ filename: string; directory: string }>("backend_database_backup", { confirmed: true });
+      setSnapshots(undefined);
+      setInspection("");
       setBackupStatus(`Backup verificado em ${result.directory}/${result.filename}`);
     } catch (error) {
       setBackupStatus(String(error).includes("HTTP 409")
@@ -61,9 +73,30 @@ export function DatabaseCheckPanel() {
     }
   }
 
+  async function inspectBackup(filename?: string) {
+    setInspecting(true);
+    setInspection("");
+    try {
+      if (filename) {
+        const report = await invoke<DatabaseReport>("backend_database_backups", { filename });
+        setInspection(`${filename}: ${describeReport(report)}`);
+      } else {
+        setSnapshots(undefined);
+        const result = await invoke<{ items: BackupSummary[] }>("backend_database_backups");
+        setSnapshots(result.items);
+      }
+    } catch {
+      setInspection("Não foi possível consultar os backups. Confira o backend e o Guardian.");
+    } finally {
+      setInspecting(false);
+    }
+  }
+
+  const maintenanceBusy = busy || creating || inspecting;
+
   return <section>
     <h2>Integridade do banco local</h2>
-    <button disabled={busy || creating} onClick={() => void check()}>{busy ? "Verificando…" : "Verificar SQLite"}</button>
+    <button disabled={maintenanceBusy} onClick={() => void check()}>{busy ? "Verificando…" : "Verificar SQLite"}</button>
     {status && <p role="status">{status}</p>}
     {backup && <div>
       <h3>Prévia de backup</h3>
@@ -72,9 +105,17 @@ export function DatabaseCheckPanel() {
       {backup.estimated_bytes > backup.volume_free_bytes &&
         <p role="alert">O espaço livre neste volume é inferior ao tamanho estimado da cópia.</p>}
     </div>}
-    <button disabled={busy || creating} onClick={() => void createBackup()}>
+    <button disabled={maintenanceBusy} onClick={() => void createBackup()}>
       {creating ? "Criando backup…" : "Criar backup SQLite"}
     </button>
     {backupStatus && <p role="status">{backupStatus}</p>}
+    <button disabled={maintenanceBusy} onClick={() => void inspectBackup()}>Listar backups</button>
+    {snapshots?.length === 0 && <p role="status">Nenhum backup gerenciado encontrado.</p>}
+    {!!snapshots?.length && <ul>{snapshots.map(snapshot => <li key={snapshot.filename}>
+      <code>{snapshot.filename}</code> · {formatMiB(snapshot.bytes)} · {new Date(snapshot.modified_at * 1000).toLocaleString("pt-BR")}{" "}
+      <button disabled={maintenanceBusy} onClick={() => void inspectBackup(snapshot.filename)}
+        aria-label={`Verificar ${snapshot.filename}`}>Verificar backup</button>
+    </li>)}</ul>}
+    {inspection && <p role="status">{inspection}</p>}
   </section>;
 }

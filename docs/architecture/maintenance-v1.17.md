@@ -70,3 +70,8 @@ um arquivo novo com permissões privadas. O Guardian pode revogar a
 publicação durante a cópia. O painel permite uma operação por vez e até
 20 cópias gerenciadas. A restauração continua manual pelo guia de
 instalação e recuperação.
+
+**Listar backups** mostra as cópias gerenciadas no diretório privado, com
+tamanho e data de modificação. **Verificar backup** reavalia a integridade
+SQLite e a compatibilidade do esquema de uma cópia selecionada. A
+verificação é somente leitura e a restauração continua manual.

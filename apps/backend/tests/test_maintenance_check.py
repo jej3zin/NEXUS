@@ -51,8 +51,15 @@ def test_managed_backup_requires_confirmation_and_guardian(tmp_path, monkeypatch
         snapshot = Path(result["directory"]) / result["filename"]
         assert snapshot.parent == app.state.db.parent
         assert snapshot != app.state.db
+        listing = "/api/v1/resources/database-backups"
+        items = client.get(listing).json()["items"]
+        assert [item["filename"] for item in items] == [snapshot.name]
+        assert items[0]["bytes"] == snapshot.stat().st_size
+        assert client.get(f"{listing}/{snapshot.name}/check").json() == {"status": "ok", "schema": "ok"}
+        assert client.get(f"{listing}/nexus.db/check").status_code == 404
         assert snapshot.stat().st_mode & 0o777 == 0o600
         assert database_report(snapshot)["schema"] == "ok"
         assert client.post("/api/v1/guardian/stop").status_code == 200
         assert client.post(route, json={"confirmed": True}).status_code == 403
+        assert client.get(listing).status_code == 403
         assert list(snapshot.parent.glob("backup-*.db")) == [snapshot]

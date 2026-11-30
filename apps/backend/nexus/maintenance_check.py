@@ -9,13 +9,14 @@ from time import monotonic
 from nexus.schema import SCHEMA_VERSION, check_current_objects, read_schema_version
 
 
-def database_report(path: Path) -> dict[str, str | dict[str, int]]:
+def database_report(path: Path, *, snapshot: bool = False) -> dict[str, str | dict[str, int]]:
     deadline = monotonic() + 1
     status = "unavailable"
     schema = "not_checked"
     backup = None
+    uri = path.as_uri() + ("?mode=ro&immutable=1" if snapshot else "?mode=ro")
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as database:
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as database:
             database.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
             database.execute("BEGIN")
             rows = database.execute("PRAGMA quick_check(1)").fetchall()
@@ -29,14 +30,15 @@ def database_report(path: Path) -> dict[str, str | dict[str, int]]:
                     schema = "needs_review"
                 else:
                     schema = "ok"
-                    page_count = database.execute("PRAGMA page_count").fetchone()[0]
-                    page_size = database.execute("PRAGMA page_size").fetchone()[0]
-                    try:
-                        free_bytes = disk_usage(path.parent).free
-                    except OSError:
-                        pass
-                    else:
-                        backup = {"estimated_bytes": page_count * page_size, "volume_free_bytes": free_bytes}
+                    if not snapshot:
+                        page_count = database.execute("PRAGMA page_count").fetchone()[0]
+                        page_size = database.execute("PRAGMA page_size").fetchone()[0]
+                        try:
+                            free_bytes = disk_usage(path.parent).free
+                        except OSError:
+                            pass
+                        else:
+                            backup = {"estimated_bytes": page_count * page_size, "volume_free_bytes": free_bytes}
     except sqlite3.Error as error:
         code = getattr(error, "sqlite_errorcode", 0) & 0xff
         if status == "ok":
