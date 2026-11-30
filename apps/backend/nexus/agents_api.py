@@ -136,6 +136,16 @@ class ProfileInput(BaseModel):
     profile: dict
 
 
+@router.get("/evidence/{agent}")
+def evidence(agent: str, request: Request):
+    authorize(request,"agents.read")
+    try:
+        with request.app.state.core.guardian.lock:
+            return request.app.state.agents.execution_evidence(agent)
+    except ValueError:
+        raise HTTPException(404,"Unknown specialist")
+
+
 @router.get("/profiles/{agent}")
 def read_profile(agent: str, request: Request):
     authorize(request,"agents.read")
