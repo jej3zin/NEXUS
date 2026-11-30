@@ -38,6 +38,23 @@ SCHEMA_OBJECTS = {
     "agents": (
         """CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)""",
     ),
+    "agent_execution_audit": (
+        """CREATE TABLE IF NOT EXISTS agent_execution_events (
+        id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, agent TEXT NOT NULL,
+        state TEXT NOT NULL, timestamp TEXT NOT NULL)""",
+        """CREATE TRIGGER IF NOT EXISTS agent_task_created AFTER INSERT ON agent_tasks
+        BEGIN
+            INSERT INTO agent_execution_events(task_id,agent,state,timestamp)
+            VALUES(NEW.id,NEW.agent,NEW.state,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
+            DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS agent_task_transition AFTER UPDATE OF state ON agent_tasks
+        WHEN OLD.state != NEW.state BEGIN
+            INSERT INTO agent_execution_events(task_id,agent,state,timestamp)
+            VALUES(NEW.id,NEW.agent,NEW.state,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
+            DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
+        END""",
+    ),
     "integrations": (
         """CREATE TABLE IF NOT EXISTS integration_manifests (id TEXT PRIMARY KEY, manifest TEXT NOT NULL)""",
     ),
