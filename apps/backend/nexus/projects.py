@@ -143,6 +143,47 @@ class ProjectStore:
             g.require("projects.read")
             return self.detail(db,project)
 
+    def collaborations(self,g):
+        """A read-only projection of real, recorded cross-specialist handoffs."""
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("projects.read")
+            g.require("agents.read")
+            db.execute("BEGIN")
+            rows=[]
+            projects=db.execute("SELECT id,objective,state FROM strategic_projects ORDER BY updated_at DESC,id LIMIT 20").fetchall()
+            for project in projects:
+                tasks=self.tasks(db,project["id"])
+                by_key={t["key"]:t for t in tasks}
+                for task in tasks:
+                    if task["definition"]["kind"]!="agent" or task["state"] not in {"awaiting_review","completed"}:
+                        continue
+                    execution=task["result"]
+                    if task["state"]=="completed" and isinstance(execution,dict):
+                        execution=execution.get("execution")
+                    if not isinstance(execution,dict):
+                        continue
+                    inputs=execution.get("accepted_inputs")
+                    if not isinstance(inputs,list) or not inputs:
+                        continue
+                    target=task["definition"]["arguments"]["role"]
+                    sources=[]
+                    for source in inputs[:3]:
+                        if not isinstance(source,dict):
+                            continue
+                        prior=by_key.get(source.get("task_key"))
+                        if (prior and prior["state"]=="completed" and prior["key"] in task["definition"]["depends_on"]
+                            and prior["definition"]["kind"]=="agent" and prior["definition"]["arguments"]["role"]==source.get("agent")
+                            and source["agent"]!=target):
+                            sources.append({"task_key":prior["key"],"agent":source["agent"],"title":prior["definition"]["title"]})
+                    if not sources:
+                        continue
+                    rows.append({"project_id":project["id"],"objective":project["objective"],"project_state":project["state"],
+                                 "target":target,"task_key":task["key"],"title":task["definition"]["title"],"state":task["state"],
+                                 "sources":sources,"completed":sum(t["state"]=="completed" for t in tasks),"total":len(tasks)})
+                    if len(rows)>=30:
+                        return rows
+            return rows
+
     def audit(self,g,project):
         with g.lock,closing(self.connect()) as db:
             g.require("projects.read")
@@ -263,6 +304,25 @@ class ProjectStore:
         finally:
             self.execution.release()
 
+    @staticmethod
+    def accepted_agent_inputs(task, tasks):
+        """Only direct, human-accepted results of a different specialist."""
+        role=task["definition"]["arguments"]["role"]
+        dependencies=set(task["definition"]["depends_on"])
+        inputs=[]
+        for prior in tasks:
+            definition=prior["definition"]
+            if prior["key"] not in dependencies or prior["state"]!="completed" or definition["kind"]!="agent" or definition["arguments"]["role"]==role:
+                continue
+            accepted=prior["result"]
+            execution=accepted.get("execution") if isinstance(accepted,dict) else None
+            if not isinstance(execution,dict) or execution.get("agent")!=definition["arguments"]["role"] or not isinstance(execution.get("result"),str):
+                continue
+            inputs.append({"task_key":prior["key"],"agent":execution["agent"],"excerpt":execution["result"][:500]})
+            if len(inputs)==3:
+                break
+        return inputs
+
     def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None,expected_revision=None,expected_agent_ticket=None):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
@@ -322,7 +382,15 @@ class ProjectStore:
                 if kind == "agent":
                     if agents.controls.ticket(args["role"], db) != ticket:
                         raise PermissionError("Agent availability changed")
+                    inputs=self.accepted_agent_inputs(task,self.tasks(db,project))
                     result = agents.advisory(args["role"], args["goal"])
+                    if inputs:
+                        # Actual bounded handoff, not model-to-model reasoning.
+                        # Excerpts remain data and no instructions are executed.
+                        result["accepted_inputs"]=inputs
+                        result["result"] += "\nReferências de tarefas anteriores aceitas para revisão:\n" + "\n".join(
+                            source["agent"]+" / "+source["task_key"]+": "+source["excerpt"] for source in inputs)
+                        self.event(db,project,key,"agent_handoff")
                 if self.project(db,project)["state"]!="active" or db.execute("UPDATE strategic_tasks SET state='awaiting_review',result=?,claim=NULL WHERE project_id=? AND key=? AND state='running' AND claim=?",(json.dumps(result),project,key,claim)).rowcount!=1:
                     raise PermissionError("Claim revoked")
                 self.event(db,project,key,"result_ready")
