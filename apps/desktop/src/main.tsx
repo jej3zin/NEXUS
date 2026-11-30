@@ -95,7 +95,8 @@ function App() {
   const [researching,setResearching]=useState(false);
   const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
   useEffect(()=>{
-    const event=(e:Event)=>{const detail=(e as CustomEvent<{id:string;successful:boolean}>).detail;if(detail?.successful===true&&typeof detail.id==="string")setEvolutionAt(performance.now());};
+    const seen=new Set<string>();
+    const event=(e:Event)=>{const detail=(e as CustomEvent<{id:string;successful:boolean}>).detail;if(detail?.successful===true&&typeof detail.id==="string"&&!seen.has(detail.id)){seen.add(detail.id);setEvolutionAt(performance.now());notify("evolution","Atualização concluída","Uma atualização confirmada foi recebida.",{source:"update"});}};
     // This event is only dispatched by the trusted native update integration once available.
     // No fabricated events or user-facing simulation.
     window.addEventListener("nexus:confirmed-update",event);
