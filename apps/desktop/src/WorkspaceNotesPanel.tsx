@@ -40,7 +40,7 @@ function isNote(value: unknown): value is Note {
 }
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
-  const { items, save, refresh, conflict, error } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
+  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
   const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [transferStatus, setTransferStatus] = useState("");
@@ -77,7 +77,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
 
   const selected = items.find(item => item.id === draft.id);
 
-  function record(content: NoteContent) {
+  async function record(content: NoteContent) {
     const title = content.title.trim();
     if (!title) return;
     const projectId = content.projectId ?? "";
@@ -91,7 +91,9 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         ...(selected.revisions ?? [])].slice(0, revisionLimit)
       : [];
     const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, revisions };
-    if (save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) setDraft(note);
+    if (await save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) {
+      setDraft(current => current === content ? note : current);
+    }
   }
 
   async function importFile(file: File) {
@@ -137,7 +139,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     }
   }
 
-  return <section>
+  return <section inert={saving} aria-busy={saving}>
     <h2>Notas do workspace</h2>
     <input ref={fileInput} type="file" accept=".md,.markdown,.txt" hidden onChange={event => {
       const file = event.target.files?.[0];
@@ -188,7 +190,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       {decisions.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
     </select></label>
     <label>Texto Markdown <textarea maxLength={8000} value={draft.markdown} onChange={event => setDraft({ ...draft, markdown: event.target.value })}/></label>
-    <button disabled={!draft.title.trim()} onClick={() => record(draft)}>Salvar nota</button>
+    <button disabled={saving || !draft.title.trim()} onClick={() => void record(draft)}>Salvar nota</button>
     {selected?.revisions && selected.revisions.length > 0 && <details>
       <summary>Versões anteriores</summary>
       <ol>{selected.revisions.map((revision, index) => <li key={`${revision.savedAt}-${index}`}>
@@ -201,18 +203,20 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     </details>}
     <details>
       <summary>Decisões do workspace</summary>
-      <form onSubmit={event => {
+      <form onSubmit={async event => {
         event.preventDefault();
         const title = decision.title.trim();
         if (!title) return;
         const item = { id: crypto.randomUUID(), title, rationale: decision.rationale.trim() };
-        if (decisions.save([item, ...decisions.items])) setDecision({ title: "", rationale: "" });
+        if (await decisions.save([item, ...decisions.items])) {
+          setDecision(current => current === decision ? { title: "", rationale: "" } : current);
+        }
       }}>
         <label>Título da decisão <input required maxLength={100} value={decision.title}
           onChange={event => setDecision({ ...decision, title: event.target.value })}/></label>
         <label>Motivo da decisão <textarea maxLength={2000} value={decision.rationale}
           onChange={event => setDecision({ ...decision, rationale: event.target.value })}/></label>
-        <button disabled={!decision.title.trim()}>Registrar decisão</button>
+        <button disabled={decisions.saving || !decision.title.trim()}>Registrar decisão</button>
       </form>
       <ul>{decisions.items.map(item => <li key={item.id}>
         <strong>{item.title}</strong>

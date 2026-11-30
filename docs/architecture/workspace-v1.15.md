@@ -94,6 +94,8 @@ Para notas, carregue a versão atual ou mantenha o rascunho como nova nota.
 Para decisões, atualizar a lista mantém o formulário aberto. Para tabelas,
 carregar a versão atual encerra a edição do registro aberto.
 
-A verificação usa o armazenamento do WebView. Ela detecta alterações já
-gravadas, mas a comparação e a escrita não formam uma transação atômica
-entre janelas. Conflitos com arquivos externos ao app permanecem pendentes.
+Quando o WebView oferece a API Web Locks, as janelas da mesma origem
+executam a comparação e a gravação sob um bloqueio exclusivo por coleção.
+Em runtimes sem essa API, a comparação ainda detecta alterações já gravadas,
+mas duas gravações simultâneas podem concorrer. Conflitos com arquivos
+externos ao app permanecem pendentes.

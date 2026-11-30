@@ -14,7 +14,7 @@ function displayCell(value: Cell) {
 }
 
 export function WorkspaceTablesPanel() {
-  const { items, save, refresh, conflict, error } = useLocalCollection("nexus.workspace.tables.v1", tableLimits.tables, validWorkspaceTable);
+  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.tables.v1", tableLimits.tables, validWorkspaceTable);
   const [tableId, setTableId] = useState("");
   const [tableName, setTableName] = useState("");
   const [columns, setColumns] = useState<Column[]>([newColumn()]);
@@ -30,7 +30,7 @@ export function WorkspaceTablesPanel() {
     setStatus("");
   }
 
-  function createTable() {
+  async function createTable() {
     setStatus("");
     const name = tableName.trim();
     const nextColumns = columns.map(column => ({ ...column, name: column.name.trim() }));
@@ -39,7 +39,7 @@ export function WorkspaceTablesPanel() {
       return;
     }
     const next = { id: crypto.randomUUID(), name, columns: nextColumns, rows: [] };
-    if (save([...items, next])) {
+    if (await save([...items, next])) {
       selectTable(next);
       setTableName("");
       setColumns([newColumn()]);
@@ -47,13 +47,13 @@ export function WorkspaceTablesPanel() {
     }
   }
 
-  function saveRow() {
+  async function saveRow() {
     if (!table) return;
     setStatus("");
     try {
       const row = { id: rowId || crypto.randomUUID(), cells: parseCells(table.columns, input) };
       const rows = rowId ? table.rows.map(item => item.id === rowId ? row : item) : [...table.rows, row];
-      if (save(items.map(item => item.id === table.id ? { ...item, rows } : item))) {
+      if (await save(items.map(item => item.id === table.id ? { ...item, rows } : item))) {
         selectTable(table);
         setStatus("Registro salvo.");
       }
@@ -72,11 +72,11 @@ export function WorkspaceTablesPanel() {
     setColumns(previous => previous.map((column, position) => position === index ? { ...column, ...change } : column));
   }
 
-  return <section>
+  return <section aria-busy={saving}>
     <h2>Tabelas do workspace</h2>
     <details>
       <summary>Nova tabela</summary>
-      <form onSubmit={event => { event.preventDefault(); createTable(); }}>
+      <form inert={saving} onSubmit={event => { event.preventDefault(); void createTable(); }}>
         <label>Nome da tabela <input required maxLength={tableLimits.name} value={tableName}
           onChange={event => setTableName(event.target.value)}/></label>
         {columns.map((column, index) => <div key={index}>
@@ -96,7 +96,7 @@ export function WorkspaceTablesPanel() {
         <button disabled={items.length >= tableLimits.tables}>Criar tabela</button>
       </form>
     </details>
-    {items.length > 0 && <label>Tabela <select aria-label="Tabela do workspace" value={tableId}
+    {items.length > 0 && <label>Tabela <select aria-label="Tabela do workspace" disabled={saving} value={tableId}
       onChange={event => {
         const next = items.find(item => item.id === event.target.value);
         if (next) selectTable(next);
@@ -112,12 +112,12 @@ export function WorkspaceTablesPanel() {
             <th scope="col">Ações</th></tr></thead>
           <tbody>{table.rows.map((row, index) => <tr key={row.id}>
             {row.cells.map((cell, column) => <td key={column}>{displayCell(cell)}</td>)}
-            <td><button onClick={() => editRow(row)}>Editar registro {index + 1}</button></td>
+            <td><button disabled={saving} onClick={() => editRow(row)}>Editar registro {index + 1}</button></td>
           </tr>)}</tbody>
         </table>
       </div>
-      <form onSubmit={event => { event.preventDefault(); saveRow(); }}>
-        <fieldset>
+      <form onSubmit={event => { event.preventDefault(); void saveRow(); }}>
+        <fieldset disabled={saving}>
           <legend>{rowId ? "Editar registro" : "Novo registro"}</legend>
           {table.columns.map((column, index) => {
             const change = (value: string) => setInput(previous =>
@@ -136,7 +136,7 @@ export function WorkspaceTablesPanel() {
       </form>
     </>}
     {status && <p role="status">{status}</p>}
-    {conflict && <button type="button" onClick={() => {
+    {conflict && <button type="button" disabled={saving} onClick={() => {
       const current = refresh();
       if (!current) return;
       const updated = current.find(item => item.id === tableId);

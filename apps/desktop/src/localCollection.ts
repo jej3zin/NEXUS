@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 export function useLocalCollection<T>(key: string, limit: number, valid: (value: unknown) => value is T) {
   function read() {
@@ -33,13 +33,17 @@ export function useLocalCollection<T>(key: string, limit: number, valid: (value:
     }
   }
 
-  function save(next: T[]) {
+  const saveInProgress = useRef(false);
+  const [saving, setSaving] = useState(false);
+
+  async function save(next: T[]) {
+    if (saveInProgress.current) return false;
     if (!snapshot || next.length > limit || !next.every(valid)) {
       setError("Dados inválidos, ilegíveis ou limite de armazenamento atingido.");
       return false;
     }
-    try {
-      if (window.localStorage.getItem(key) !== snapshot.raw) {
+    function commit(expectedRaw: string | null) {
+      if (window.localStorage.getItem(key) !== expectedRaw) {
         setConflict(true);
         setError("Outra janela alterou os dados. Carregue a versão atual antes de salvar.");
         return false;
@@ -50,10 +54,22 @@ export function useLocalCollection<T>(key: string, limit: number, valid: (value:
       setConflict(false);
       setError("");
       return true;
+    }
+
+    saveInProgress.current = true;
+    setSaving(true);
+    try {
+      const locks = navigator.locks;
+      return locks
+        ? await locks.request(key, () => commit(snapshot.raw))
+        : commit(snapshot.raw);
     } catch {
       setError("Não foi possível salvar. Os dados anteriores foram preservados.");
       return false;
+    } finally {
+      saveInProgress.current = false;
+      setSaving(false);
     }
   }
-  return { items: snapshot?.items ?? [], save, refresh, conflict, error };
+  return { items: snapshot?.items ?? [], save, refresh, conflict, error, saving };
 }
