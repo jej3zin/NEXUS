@@ -6,6 +6,7 @@ import { Header } from "./Header";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
 import {LocalMusic} from "./LocalMusic";
+import {publishSpectrum} from "./audioSpectrum";
 import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
@@ -92,8 +93,8 @@ function App() {
   const [noticesOpen,setNoticesOpen]=useState(false);
   const [unread,setUnread]=useState(0);
   const [musicOpen,setMusicOpen]=useState(false);
-  const [music,setMusic]=useState<{playing:boolean;bands:readonly number[]}>({playing:false,bands:[]});
-  const onMusic=useCallback((playing:boolean,bands:readonly number[])=>setMusic(old=>playing===old.playing&&bands.length===old.bands.length&&bands.every((x,i)=>Math.abs(x-old.bands[i])<.015)?old:{playing,bands}),[]);
+  const [musicPlaying,setMusicPlaying]=useState(false);
+  const onMusic=useCallback((playing:boolean,bands:readonly number[])=>{publishSpectrum(playing?bands:[]);setMusicPlaying(playing);},[]);
   const [speaking,setSpeaking]=useState(false);
   const [researching,setResearching]=useState(false);
   const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
@@ -281,7 +282,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:music.playing})} audioBands={music.bands} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
+      {page === "home" && <div><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
@@ -293,7 +294,7 @@ function App() {
       </div>)}
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
-    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={music.playing} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
     <ChatPanel command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
