@@ -63,11 +63,13 @@ def test_project_handoff_is_real_and_requires_accepted_dependency(tmp_path):
     project=projects.create(guardian,"Collaboration",[task("plan","planner",[]),task("review","reviewer",["plan"])])["id"]
     projects.transition(guardian,project,"approve",True)
     assert projects.collaborations(guardian)==[]
+    assert projects.collaboration_activity(guardian)==[]
     projects.run(guardian,None,project,"plan",True,lambda _:None,agents)
     with pytest.raises(ValueError):
         projects.run(guardian,None,project,"review",True,lambda _:None,agents)
     projects.finish(guardian,project,"plan","Accepted",True)
     result=projects.run(guardian,None,project,"review",True,lambda _:None,agents)
+    assert projects.collaboration_activity(guardian)==[]
     review=next(t for t in result["tasks"] if t["key"]=="review")
     assert review["result"]["accepted_inputs"][0]["agent"]=="planner"
     assert "Goal plan" in review["result"]["result"]
@@ -119,3 +121,42 @@ def test_schema_v3_upgrades_preserving_agent_preferences(tmp_path):
     assert AgentControls(path).profile("planner")["profile"]["max_tool_calls"]==3
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone()[0]==SCHEMA_VERSION
+
+
+def test_execution_audit_records_transitions_without_content(tmp_path):
+    from nexus.agents import AgentTasks
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    store=AgentTasks(path)
+    task=store.submit("planner","private text")
+    assert store.transition(task["id"],"queued","running")
+    assert store.pause(task["id"])
+    assert store.transition(task["id"],"pausing","paused")
+    assert store.resume(task["id"])
+    store.controls.set("agent","planner",False)
+    evidence=store.execution_evidence("planner")
+    assert evidence["states"]=={"interrupted":1}
+    assert [row["state"] for row in reversed(evidence["events"])]==["queued","running","pausing","paused","queued","interrupted"]
+    assert all(row["task_id"]==task["id"] for row in evidence["events"])
+    assert "private text" not in str(evidence)
+    assert evidence["model_improvement_verified"] is False
+    assert store.execution_evidence("reviewer")["events"]==[]
+
+
+def test_schema_v4_upgrades_audit_without_fake_events(tmp_path):
+    import sqlite3
+    from nexus.agents import AgentTasks
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    store=AgentTasks(path)
+    task=store.submit("reviewer","Previously queued")
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TRIGGER agent_task_created")
+        db.execute("DROP TRIGGER agent_task_transition")
+        db.execute("DROP TABLE agent_execution_events")
+        db.execute("UPDATE schema_version SET version=4")
+    initialize_schema(path)
+    store=AgentTasks(path)
+    assert store.execution_evidence("reviewer")["events"]==[]
+    assert store.pause(task["id"])
+    assert store.execution_evidence("reviewer")["events"][0]["state"]=="paused"
