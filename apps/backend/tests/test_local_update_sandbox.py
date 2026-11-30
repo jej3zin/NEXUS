@@ -252,3 +252,59 @@ def test_uv_snapshot_still_rejects_unrelated_external_link(tmp_path):
     assert omitted == 0
     with pytest.raises(ValueError, match="Escaping"):
         bundle.inventory(root, ignore=ignore)
+
+
+def test_managed_python_absolute_alias_relocated_inside_seed(tmp_path):
+    import os
+    bundle = load("offline-bundle")
+    if os.getuid() == 0:
+        pytest.skip("Provisioning requires the normal user")
+    sources = make_seed_sources(tmp_path, bundle)
+    root = sources["uv_python"]
+    install = root / "cpython-3.12.12-linux-x86_64-gnu"
+    install.mkdir()
+    (install / "python").write_bytes(b"reviewed python")
+    alias = root / "cpython-3.12-linux-x86_64-gnu"
+    alias.symlink_to(install, target_is_directory=True)
+    destination = tmp_path / "state" / "offline-bundle"
+    summary = bundle.provision(destination, sources)
+    assert summary["relocated_python_aliases"] == 1
+    copied = destination / "home" / bundle.LAYOUT["uv_python"] / alias.name
+    assert os.readlink(copied) == install.name
+    assert copied.resolve().parent == copied.parent
+    assert (copied / "python").read_bytes() == b"reviewed python"
+    assert os.readlink(alias) == str(install)
+    run_home = tmp_path / "run-home"
+    run_home.mkdir(mode=0o700)
+    bundle.clone_seed(destination, run_home)
+    cloned = run_home / bundle.LAYOUT["uv_python"] / alias.name
+    assert cloned.resolve().parent == cloned.parent
+
+
+@pytest.mark.parametrize("target_name,external", [
+    ("cpython-3.12.12-linux-x86_64-gnu", True),
+    ("cpython-3.13.1-linux-x86_64-gnu", False),
+    ("cpython-3.12.12-linux-aarch64-gnu", False),
+])
+def test_managed_python_alias_rejects_external_or_mismatched_target(tmp_path, target_name, external):
+    bundle = load("offline-bundle")
+    root = tmp_path / "python"
+    root.mkdir()
+    target = (tmp_path if external else root) / target_name
+    target.mkdir()
+    (root / "cpython-3.12-linux-x86_64-gnu").symlink_to(target, target_is_directory=True)
+    with pytest.raises(ValueError, match="not a matching local installation"):
+        bundle.uv_python_aliases(root)
+
+
+def test_unrecognized_absolute_python_link_still_rejected(tmp_path):
+    bundle = load("offline-bundle")
+    root = tmp_path / "python"
+    root.mkdir()
+    target = root / "actual"
+    target.mkdir()
+    (root / "unexpected").symlink_to(target, target_is_directory=True)
+    ignore, aliases = bundle.uv_python_aliases(root)
+    assert not aliases
+    with pytest.raises(ValueError, match="Escaping dependency symlink"):
+        bundle.inventory(root, ignore=ignore)
