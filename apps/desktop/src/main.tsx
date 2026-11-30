@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
@@ -100,7 +100,10 @@ function App() {
     }
   }, [scale]);
 
-  useLayoutEffect(() => { window.scrollTo(0, 0); }, [page]);
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => window.scrollTo(0, 0));
+    return () => cancelAnimationFrame(frame);
+  }, [page]);
 
   function navigate(next: Page) {
     setNavigation(previous => previous.page === next ? previous : {

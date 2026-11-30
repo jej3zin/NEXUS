@@ -30,6 +30,7 @@ type Chunk = {content?: string; done?: boolean; error?: string; reason?: string;
 export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
+ const [modelStatus,setModelStatus]=useState("");
  const [message,setMessage]=useState("");
  const [answer,setAnswer]=useState("");
  const [history,setHistory]=useState<ChatTurn[]>([]);
@@ -41,10 +42,10 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
- const [nativeVoice,setNativeVoice]=useState({dictation:false,synthesis:false});
+ const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[]}>({dictation:false,synthesis:false});
  useEffect(() => {
   let active = true;
-  invoke<{dictation:boolean;synthesis:boolean}>("voice_capabilities")
+  invoke<typeof nativeVoice>("voice_capabilities")
    .then(capabilities => { if (active && capabilities) setNativeVoice(capabilities); })
    .catch(() => {});
   return () => { active = false; };
@@ -69,13 +70,14 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
    // The choice still applies in this session.
   }
  }
- async function refresh(){
-  setLoading(true);setError("");
+ async function refresh(initial = false){
+  setLoading(true);setModelStatus("");
   try {
    const result=await invoke<{models:string[]}>("backend_models");
    if(!Array.isArray(result.models)||!result.models.every(m=>typeof m==="string")) throw Error();
-   setModels(result.models);if(!routing)setModel(old=>result.models.includes(old)?old:result.models[0]??"");
-  } catch {setError("Ollama ou backend indisponível.");setModels([]);if(!routing)setModel("");}
+   setModels(result.models);if(!routing)setModel(old=>old && (initial || result.models.includes(old)) ? old : result.models[0] ?? "");
+   if(!result.models.length)setModelStatus("Nenhum modelo instalado no Ollama.");
+  } catch {setModelStatus("Ollama ou backend indisponível. Verifique os serviços e tente novamente.");setModels([]);if(!routing&&!initial)setModel("");}
   finally {setLoading(false);}
  }
  async function send(){
@@ -115,13 +117,14 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
   } catch (e) {setMessage(user);setError(String(e).includes("HTTP 409")?"Recomendação indisponível ou recursos alterados. Reavalie o roteador.":"Geração interrompida ou indisponível.");}
   finally {setGenerating(false);}
  }
+ useEffect(() => { void refresh(true); }, []);
  function clearChat(){
   setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
  }
  return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local">
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
  <details className="chat-settings"><summary>Configurações do chat</summary>
- <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
+ <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
  {(history.length > 0 || generating || answer) && <div className="chat-transcript" aria-label="Conversa">
  {history.map((turn,index)=><article key={turn.id} className="chat-turn">
  {messageSides.map(side=>{
@@ -149,10 +152,14 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  <details className="chat-settings"><summary>Prévia de voz</summary>
    <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating}/>
  </details>
+ {!model && <div className="chat-settings">
+   <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
+   {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
+ </div>}
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
      value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}/>
- <LocalDictation nativeAvailable={nativeVoice.dictation} disabled={generating} recording={dictating} setRecording={setDictating}
+ <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    <button type="submit" className="send-button" aria-label="Enviar mensagem"
      disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>

@@ -9,10 +9,14 @@ pub struct VoiceJob(Mutex<Option<Arc<AtomicU8>>>);
 #[tauri::command]
 pub fn voice_capabilities() -> serde_json::Value {
     #[cfg(target_os = "linux")]
-    return serde_json::json!({
-        "dictation": crate::voice_linux::can_dictate(),
-        "synthesis": crate::voice_linux::can_speak()
-    });
+    {
+        let missing = crate::voice_linux::dictation_missing();
+        serde_json::json!({
+            "dictation": missing.is_empty(),
+            "dictationMissing": missing,
+            "synthesis": crate::voice_linux::can_speak()
+        })
+    }
     #[cfg(not(target_os = "linux"))]
     serde_json::json!({ "dictation": false, "synthesis": false })
 }

@@ -38,8 +38,9 @@ type Session = {
   transcript: string;
 };
 
-export function LocalDictation({ nativeAvailable, disabled, recording, setRecording, onTranscript }: {
+export function LocalDictation({ nativeAvailable, missing, disabled, recording, setRecording, onTranscript }: {
   nativeAvailable: boolean;
+  missing?: string[];
   disabled: boolean;
   recording: boolean;
   setRecording: (recording: boolean) => void;
@@ -166,7 +167,7 @@ export function LocalDictation({ nativeAvailable, disabled, recording, setRecord
       <Mic size={17} aria-hidden="true"/>
     </button>
     <fieldset id={panelId} className="chat-dictation" hidden={!open}>
-    {!supported && !nativeAvailable ? <p role="status">Ditado local indisponível. No Linux, configure arecord, whisper-cli e NEXUS_WHISPER_MODEL ou digite sua mensagem.</p> : <>
+    {!supported && !nativeAvailable ? <p role="status">Ditado local indisponível. {missing?.length ? `Falta configurar: ${missing.join(", ")}.` : "Você pode digitar sua mensagem."}</p> : <>
 
     <label>Idioma do ditado <select value={language} disabled={recording || disabled}
       onChange={event => setLanguage(event.target.value)}>

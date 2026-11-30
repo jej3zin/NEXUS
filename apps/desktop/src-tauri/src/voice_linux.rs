@@ -29,8 +29,18 @@ fn model() -> Option<PathBuf> {
         .filter(|path| path.is_absolute() && path.is_file())
 }
 
-pub fn can_dictate() -> bool {
-    program("arecord").is_some() && program("whisper-cli").is_some() && model().is_some()
+pub fn dictation_missing() -> Vec<&'static str> {
+    let mut missing = Vec::new();
+    if program("arecord").is_none() {
+        missing.push("arecord (alsa-utils)");
+    }
+    if program("whisper-cli").is_none() {
+        missing.push("whisper-cli (whisper-cpp)");
+    }
+    if model().is_none() {
+        missing.push("NEXUS_WHISPER_MODEL com caminho absoluto para um arquivo existente");
+    }
+    missing
 }
 
 pub fn can_speak() -> bool {
