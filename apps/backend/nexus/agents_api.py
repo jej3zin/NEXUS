@@ -1,6 +1,7 @@
 from uuid import UUID
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field, StrictBool, ConfigDict
+from nexus.guardian import Decision
 from nexus.intelligence import authorize
 from nexus.resources import admit
 
@@ -112,6 +113,45 @@ class AvailabilityInput(BaseModel):
     kind: str
     name: str
     enabled: bool = Field(strict=True)
+
+class ProfileInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    confirmed: StrictBool
+    expected_revision: int=Field(ge=0,strict=True)
+    profile: dict
+
+
+@router.get("/profiles/{agent}")
+def read_profile(agent: str, request: Request):
+    authorize(request,"agents.read")
+    guardian=request.app.state.core.guardian
+    controls=request.app.state.agents.controls
+    try:
+        with guardian.lock:
+            result=controls.profile(agent)
+            required={"memory_search":("memory.read",),"research_plan":("research.read",),
+                      "skill_list":("skills.read",),"skill_run":("skills.run",)}
+            result["guardian_allowed"]=[tool for tool,actions in required.items()
+                if all(guardian.policy.evaluate(action)==Decision.ALLOW for action in ("agents.run",*actions))]
+            result["history"]=controls.profile_history(agent)
+            return result
+    except ValueError:
+        raise HTTPException(404,"Unknown specialist")
+
+
+@router.put("/profiles/{agent}")
+def write_profile(agent: str, body: ProfileInput, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403,"Explicit confirmation required")
+    with request.app.state.core.guardian.lock:
+        authorize(request,"agents.read")
+        authorize(request,"agents.write")
+        try:
+            request.app.state.agents.controls.configure(agent,body.profile,body.expected_revision)
+            return read_profile(agent,request)
+        except ValueError:
+            raise HTTPException(409,"Invalid or stale specialist profile")
+
 
 @router.get("/collaborations")
 def collaborations(request: Request):
