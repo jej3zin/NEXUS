@@ -122,3 +122,22 @@ present in the pack. Source history can contain secrets or hostile content:
 review it before running any code. No project code is automatically executed.
 Only the selected checkout is bounded by aggregate logical file size; aggregate
 pack expansion and disk use still require stronger resource isolation.
+
+
+## Conflict preview and reviewed resolution
+
+`conflict-preview OTHER_COMMIT_SHA` runs Git merge-tree after scoped terminal
+approval. It may write Git objects but does not switch branches, update the
+index, or apply a merge. Conflicts are returned as paths; no automatic choice
+of ours/theirs is made. Unsupported or oversized output is rejected.
+
+A human may resolve conflicts in a separate branch using local Git.
+`review-resolution '{"base":"BASE_SHA","other":"OTHER_SHA","candidate":"MERGE_SHA"}'`
+requires an existing candidate with exactly those two parents in that order.
+Both parent diffs are displayed as escaped text before confirmation, and the
+candidate checkout is checked against regular-file and size restrictions.
+The resulting review binds base and candidate; the existing merge command
+requires a clean checkout and fast-forward to that exact approved candidate.
+No automatic merge or conflict resolution is performed. Object writes and
+external Git activity remain subject to the documented resource and concurrency
+limitations.

@@ -488,3 +488,37 @@ def test_bundle_header_from_real_git(tmp_path):
     _, digest, head = read_bundle(bundle, "main")
     assert head == git("rev-parse", "HEAD")
     assert len(digest) == 64
+
+
+def test_merge_preview_parses_conflicts():
+    from nexus.developer_conflicts import parse_merge_preview
+    tree = "a"*40
+    assert parse_merge_preview(tree + "\0file.py\0\0message") == (tree, ["file.py"])
+    assert parse_merge_preview(tree + "\0") == (tree, [])
+    with pytest.raises(ValueError):
+        parse_merge_preview(tree + "\0../escape\0\0")
+    with pytest.raises(ValueError):
+        parse_merge_preview(tree + "\0file.py\0file.py\0")
+
+
+def test_conflict_resolution_requires_exact_parents():
+    from nexus.developer_conflicts import review_resolution
+    base, other, candidate = "a"*40, "b"*40, "c"*40
+    def git(*args):
+        return " ".join((candidate, base, other)) if args[0] == "rev-list" else args[-1].split("^")[0]
+    assert review_resolution(git, base, other, candidate)["candidate_sha"] == candidate
+    with pytest.raises(ValueError, match="both exact parents"):
+        review_resolution(git, other, base, candidate)
+    with pytest.raises(ValueError):
+        review_resolution(git, base, base, candidate)
+
+
+def test_resolution_input_rejects_extra_fields():
+    from nexus.developer_conflicts import resolution_input
+    import json
+    data = dict(base="a"*40, other="b"*40, candidate="c"*40)
+    assert resolution_input(json.dumps(data)) == data
+    with pytest.raises(ValueError):
+        resolution_input(json.dumps(dict(data, branch="main")))
+    with pytest.raises(ValueError):
+        resolution_input(json.dumps(dict(data, candidate="HEAD")))

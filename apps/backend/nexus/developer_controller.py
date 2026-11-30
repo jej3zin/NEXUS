@@ -11,6 +11,7 @@ from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
 from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 from nexus.developer_bundle import read_bundle, validate_checkout_tree
+from nexus.developer_conflicts import parse_merge_preview, review_resolution, resolution_input
 
 from nexus.developer import DeveloperStore
 from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, operation_scope, require_ticket, run_isolated, workspace_lock
@@ -40,7 +41,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("--branch", help="Explicit branch for import-bundle")
     args = parser.parse_args()
@@ -235,6 +236,46 @@ def main():
             print(git(workspace, root, guardian, "diff", "--cached", "--no-ext-diff", "--no-textconv"))
             approved("developer.git.write", "Commit staged files in " + args.workspace + ": " + args.value)
             print(git(workspace, root, guardian, "commit", "-m", args.value, write=True))
+        elif args.action == "conflict-preview":
+            if not SHA.fullmatch(args.value):
+                raise ValueError("Expected exact other commit SHA")
+            base = revision(workspace, root, guardian, "HEAD")
+            other = revision(workspace, root, guardian, args.value)
+            if base == other:
+                raise ValueError("Distinct commits required")
+            ticket = approved("developer.git.write", "Preview merge tree for " + base + " and " + other +
+                              " in " + args.workspace + " (writes temporary Git objects only)")
+            result = run_isolated(workspace, root, [*GIT_PREFIX, "-c", "merge.renames=false",
+                                  "merge-tree", "--write-tree", "--name-only", "-z", base, other],
+                                  guardian, True, write=True, operation_ticket=ticket)
+            require_ticket(guardian, ticket)
+            if result["exit_code"] not in (0, 1):
+                raise RuntimeError("Merge preview failed")
+            tree, paths = parse_merge_preview(result["log"])
+            if result["exit_code"] == 1 and not paths:
+                raise ValueError("Unsupported conflict output; inspect locally")
+            print(json.dumps({"base_sha": base, "other_sha": other, "tree_sha": tree,
+                              "conflicts": paths, "state": "conflicts" if result["exit_code"] else "clean-preview"}))
+        elif args.action == "review-resolution":
+            refs = resolution_input(args.value)
+            def read(*command):
+                return git(workspace, root, guardian, *command)
+            evidence = review_resolution(read, **refs)
+            validate_checkout_tree(read("ls-tree", "-r", "-l", "-z", refs["candidate"]))
+            # Show both parent comparisons, with terminal-safe escaping.
+            for parent in (refs["base"], refs["other"]):
+                print("Diff against", parent)
+                print(repr(read("diff", "--no-ext-diff", "--no-textconv", parent, refs["candidate"])))
+            key = store.create("review", "Conflict resolution " + args.workspace, json.dumps(evidence))
+            store.bind_review(key, args.workspace, refs["base"], refs["candidate"])
+            store.change(key, "open", "")
+            approved("developer.review.approve", "Approve resolved review " + key + " " +
+                     refs["base"] + " + " + refs["other"] + " -> " + refs["candidate"])
+            require_ticket(guardian, operation_ticket)
+            if review_resolution(read, **refs) != evidence:
+                raise ValueError("Resolution changed")
+            store.change(key, "approve", "Human approved exact two-parent resolution", True)
+            print("Approved resolution:", key)
         elif args.action == "review":
             if not NAME.fullmatch(args.value) or args.value.startswith("-"):
                 raise ValueError("Base branch required")
