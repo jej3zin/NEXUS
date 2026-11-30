@@ -200,7 +200,7 @@ def provision(destination, sources):
         for key, relative in LAYOUT.items():
             target = home / relative
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            if key == "driver":
+            if key in EXECUTABLES:
                 shutil.copy2(Path(sources[key]), target)
                 target.chmod(0o700)
             else:
