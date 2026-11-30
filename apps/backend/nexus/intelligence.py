@@ -6,10 +6,11 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from typing import Literal
 from uuid import UUID
+from threading import Event
 from base64 import b64encode
 from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
-from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, analyze_media
+from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
 router = APIRouter(prefix="/api/v1")
@@ -22,7 +23,7 @@ STYLE_GUIDANCE = {
 }
 STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
 CANCELED_CHUNK = json.dumps({"error": "Generation canceled", "reason": "user_cancel", "done": True}) + "\n"
-active_generations: dict[UUID, asyncio.Event] = {}
+active_generations: dict[UUID, Event] = {}
 
 def client():
     return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
@@ -110,6 +111,38 @@ async def cancel_chat(request_id: UUID, request: Request):
 
 @router.post("/chat")
 async def chat(body: ChatInput, request: Request):
+    authorize(request, "chat.generate")
+    canceled = Event()
+    request_id = body.request_id
+    if request_id is not None:
+        if request_id in active_generations:
+            raise HTTPException(409, "Duplicate generation identifier")
+        if len(active_generations) >= 4:
+            raise HTTPException(429, "Too many chat requests")
+        active_generations[request_id] = canceled
+    try:
+        response = await prepare_chat(body, request, canceled)
+    except MediaCanceled:
+        async def terminal():
+            yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
+        response = StreamingResponse(terminal(), media_type="application/x-ndjson")
+    except BaseException:
+        if request_id is not None:
+            active_generations.pop(request_id, None)
+        raise
+    original = response.body_iterator
+    async def release():
+        try:
+            async for chunk in original:
+                yield chunk
+        finally:
+            if request_id is not None:
+                active_generations.pop(request_id, None)
+    response.body_iterator = release()
+    return response
+
+
+async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     guardian = request.app.state.core.guardian
     if body.attachment is not None and body.attachments:
         raise HTTPException(422, "Use one attachment input")
@@ -121,8 +154,6 @@ async def chat(body: ChatInput, request: Request):
     has_images = any(a.kind in {"png", "jpeg"} or a.kind in VIDEO_KINDS for a in attachments)
     has_documents = any(a.kind in {"txt", "pdf", "docx"} or a.kind in MEDIA_KINDS for a in attachments)
     images = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
-    if body.request_id is not None and body.request_id in active_generations:
-        raise HTTPException(409, "Duplicate generation identifier")
     with guardian.lock:
         authorize(request, "chat.generate")
         if has_images:
@@ -132,6 +163,10 @@ async def chat(body: ChatInput, request: Request):
         if body.memory_query is not None:
             authorize(request, "memory.read")
         epoch = guardian.epoch
+    def interrupted():
+        return canceled.is_set() or guardian.status()["stopped"] or guardian.epoch != epoch
+    if interrupted():
+        raise MediaCanceled()
     decoded = []
     try:
         for attachment in attachments:
@@ -175,22 +210,26 @@ async def chat(body: ChatInput, request: Request):
                     budget = 12000
                     remaining_documents = sum(a.kind not in {"png", "jpeg"} for a, _ in decoded)
                     for attachment, data in decoded:
-                        if guardian.status()["stopped"] or guardian.epoch != epoch:
-                            raise HTTPException(403, "Guardian stopped")
+                        if interrupted():
+                            raise MediaCanceled()
                         if attachment.kind in {"png", "jpeg"}:
                             continue
                         if attachment.kind in MEDIA_KINDS:
-                            text, frame = await asyncio.to_thread(analyze_media, attachment.kind, data)
+                            text, frame = await asyncio.to_thread(analyze_media, attachment.kind, data, interrupted)
                             if frame is not None:
                                 images.append(b64encode(frame).decode("ascii"))
                         else:
                             text = await asyncio.to_thread(extract_text, attachment.kind, data)
+                        if interrupted():
+                            raise MediaCanceled()
                         excerpt = text[:budget // remaining_documents]
                         remaining_documents -= 1
                         budget -= len(excerpt)
                         if excerpt:
                             parts.append(excerpt)
                     document_text = parts[0] if len(parts) == 1 else parts
+            except MediaCanceled:
+                raise
             except ValueError as error:
                 raise HTTPException(422, "No readable text or invalid document") from error
             except (RuntimeError, OSError) as error:
@@ -206,6 +245,8 @@ async def chat(body: ChatInput, request: Request):
                 raise HTTPException(409, "Recommendation no longer available; review routing again")
         except ValueError:
             raise HTTPException(422, "Invalid routing selection")
+    if interrupted():
+        raise MediaCanceled()
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
@@ -249,12 +290,6 @@ async def chat(body: ChatInput, request: Request):
 
     async def stream():
         async with generation:
-            canceled = asyncio.Event()
-            if body.request_id is not None:
-                if body.request_id in active_generations:
-                    yield json.dumps({"error": "Duplicate generation identifier", "done": True}) + "\n"
-                    return
-                active_generations[body.request_id] = canceled
             try:
                 async with asyncio.timeout(180):
                     if guardian.status()["stopped"] or guardian.epoch != epoch:
@@ -330,8 +365,5 @@ async def chat(body: ChatInput, request: Request):
                             raise ValueError("Incomplete stream")
             except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError, sqlite3.Error):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
-            finally:
-                if body.request_id is not None:
-                    active_generations.pop(body.request_id, None)
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
