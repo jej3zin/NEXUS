@@ -1,5 +1,6 @@
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
+import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
 import {ArrowUp, Paperclip, Sparkles, Square} from "lucide-react";
 import React, {useEffect, useRef, useState, type CSSProperties} from "react";
@@ -92,7 +93,69 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSup
  const folderInput=useRef<HTMLInputElement>(null);
  const [capturing,setCapturing]=useState(false);
  const [reading,setReading]=useState(false);
- async function captureScreen(){if(capturing||generating)return;if(!navigator.mediaDevices?.getDisplayMedia){setUnsupported("Captura de tela indisponível neste WebView. Anexe uma captura PNG local.");return;}if(!window.confirm("Autorizar uma única captura da tela ou janela que você selecionar?"))return;setCapturing(true);let stream:MediaStream|undefined;try{await invoke("guardian_check_local_input",{action:"screen.capture"});stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});const video=document.createElement("video");video.muted=true;video.srcObject=stream;await video.play();if(!video.videoWidth||!video.videoHeight)throw Error("Captura sem imagem.");const scale=Math.min(1,1920/video.videoWidth,1080/video.videoHeight);const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.floor(video.videoWidth*scale));canvas.height=Math.max(1,Math.floor(video.videoHeight*scale));const ctx=canvas.getContext("2d");if(!ctx)throw Error("Captura indisponível.");ctx.drawImage(video,0,0,canvas.width,canvas.height);const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Captura inválida.")),"image/jpeg",.8));video.pause();video.srcObject=null;onAttachFiles([new File([blob],"captura-de-tela.jpg",{type:"image/jpeg"})]);setAttachMenu(false);setUnsupported("");}catch(e){setUnsupported("Captura não concluída: "+(e instanceof Error?e.message:"permissão negada ou recurso indisponível."));}finally{stream?.getTracks().forEach(t=>t.stop());setCapturing(false);}}
+ const [preparedInput,setPreparedInput]=useState<{action:"screen.capture"|"folder.select";observation:InputObservation;session:string;expires:number}|null>(null);
+ const preparation=useRef(0);
+ const captureSession=useRef(active.id);captureSession.current=active.id;
+ const captureStop=useRef<(()=>void)|null>(null);
+ const folderRequest=useRef<{observation:InputObservation;session:string}|null>(null);
+ useEffect(()=>{preparation.current++;setPreparedInput(null);folderRequest.current=null;},[active.id]);
+ useEffect(()=>{if(!preparedInput)return;const timer=window.setTimeout(()=>setPreparedInput(null),Math.max(0,preparedInput.expires-Date.now()));const stop=watchInput(preparedInput.action,preparedInput.observation,()=>{setPreparedInput(null);setUnsupported("Autorização revogada pelo Guardian.");});return()=>{clearTimeout(timer);stop();};},[preparedInput]);
+ useEffect(()=>()=>{preparation.current++;captureStop.current?.();folderRequest.current=null;},[]);
+ async function prepareInput(action:"screen.capture"|"folder.select"){
+  if(capturing||generating)return;
+  if(action==="screen.capture"&&!navigator.mediaDevices?.getDisplayMedia){setUnsupported("Captura de tela indisponível neste WebView. Anexe uma captura PNG local.");return;}
+  if(!window.confirm(action==="screen.capture"?"Autorizar uma única captura da tela ou janela que você selecionar?":"Autorizar a seleção local de uma pasta, sem acesso permanente?"))return;
+  const ticket=++preparation.current,session=active.id;
+  try{const observation=await authorizeInput(action);if(ticket!==preparation.current||captureSession.current!==session)return;setPreparedInput({action,observation,session,expires:Date.now()+15000});setUnsupported("Autorizado. Clique novamente para abrir o seletor do sistema.");}
+  catch{if(ticket===preparation.current)setUnsupported("Entrada bloqueada ou Guardian indisponível.");}
+ }
+ async function captureScreen(){
+  const prepared=preparedInput;
+  if(!prepared||prepared.action!=="screen.capture"||prepared.session!==active.id||prepared.expires<=Date.now()){void prepareInput("screen.capture");return;}
+  if(capturing||generating)return;
+  setPreparedInput(null);setCapturing(true);
+  let stream:MediaStream|undefined,video:HTMLVideoElement|undefined;
+  let revoked=false;
+  const revoke=()=>{revoked=true;stream?.getTracks().forEach(t=>t.stop());if(video){video.pause();video.srcObject=null;}};
+  captureStop.current=revoke;
+  const stop=watchInput("screen.capture",prepared.observation,revoke);
+  try{
+   // Must invoke the native chooser synchronously from this second user gesture.
+   stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});
+   if(revoked||!await verifyInput("screen.capture",prepared.observation)||captureSession.current!==prepared.session)throw Error("Autorização revogada.");
+   video=document.createElement("video");video.muted=true;video.srcObject=stream;
+   const element=video;
+   let timeout:number|undefined;
+   try{await Promise.race([element.play(),new Promise<never>((_,reject)=>{timeout=window.setTimeout(()=>reject(Error("A captura não respondeu.")),5000);})]);}finally{if(timeout!==undefined)clearTimeout(timeout);}
+   if(!element.videoWidth||!element.videoHeight||revoked)throw Error("Captura sem imagem ou revogada.");
+   const scale=Math.min(1,1920/element.videoWidth,1080/element.videoHeight);
+   const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.floor(element.videoWidth*scale));canvas.height=Math.max(1,Math.floor(element.videoHeight*scale));
+   const ctx=canvas.getContext("2d");if(!ctx)throw Error("Captura indisponível.");
+   ctx.drawImage(element,0,0,canvas.width,canvas.height);
+   stream.getTracks().forEach(t=>t.stop());element.pause();element.srcObject=null;
+   const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Captura inválida.")),"image/jpeg",.8));
+   if(revoked||!await verifyInput("screen.capture",prepared.observation)||captureSession.current!==prepared.session)throw Error("Captura descartada pelo Guardian.");
+   onAttachFiles([new File([blob],"captura-de-tela.jpg",{type:"image/jpeg"})]);setAttachMenu(false);setUnsupported("");
+  }catch(e){setUnsupported("Captura não concluída: "+(e instanceof Error?e.message:"permissão negada ou recurso indisponível."));}
+  finally{stop();revoke();captureStop.current=null;setCapturing(false);}
+ }
+ function openFolder(){
+  const prepared=preparedInput;
+  if(!prepared||prepared.action!=="folder.select"||prepared.session!==active.id||prepared.expires<=Date.now()){void prepareInput("folder.select");return;}
+  if(capturing||generating)return;
+  const input=folderInput.current;
+  if(!input||!("webkitdirectory" in input)){setPreparedInput(null);setUnsupported("Seleção de pastas indisponível neste WebView.");return;}
+  setPreparedInput(null);folderRequest.current={observation:prepared.observation,session:prepared.session};
+  input.click();
+ }
+ async function attachFolder(selected:File[]){
+  const request=folderRequest.current;folderRequest.current=null;
+  if(!selected.length||!request||request.session!==active.id||generating)return;
+  if(selected.length>4){setUnsupported("Selecione uma pasta com até quatro arquivos; nenhum conteúdo foi anexado.");return;}
+  if(!window.confirm("Anexar somente estes arquivos selecionados?\n"+selected.map(f=>f.webkitRelativePath||f.name).join("\n")))return;
+  setCapturing(true);
+  try{if(!await verifyInput("folder.select",request.observation)||captureSession.current!==request.session){setUnsupported("Seleção descartada pelo Guardian.");return;}onAttachFiles(selected);setAttachMenu(false);setUnsupported("");}finally{setCapturing(false);}
+ }
  async function readMessage(text:string){if(reading||dictating||!nativeVoice.synthesis)return;setReading(true);try{const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});if(g.stopped!==false)throw Error("Guardian bloqueado.");onSpeaking?.(true);await invoke("voice_speak",{voice:"pt-BR",rate:100,volume:65,text:Array.from(text).slice(0,500).join("")});}catch{setError("Voz local indisponível, ocupada ou bloqueada.");}finally{setReading(false);onSpeaking?.(false);}}
  async function saveMessage(text:string){if(!window.confirm("Salvar esta mensagem na memória permanente local?"))return;try{await invoke("backend_memory",{action:"add",query:text.slice(0,16000),model:""});notify("success","Memória registrada","Mensagem salva na memória local.",{source:"memory"});}catch{setError("Não foi possível salvar a mensagem.");}}
  const textareaRef=useRef<HTMLTextAreaElement>(null);
@@ -155,7 +218,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSup
   finally {setLoading(false);}
  }
  async function send(){
-  if(requestId.current||generating||dictating||!message.trim())return;
+  if(requestId.current||generating||dictating||capturing||!message.trim())return;
   if(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim())){onOpenMusic();setMessage("");return;}
   if(!model||(useMemory&&!memoryQuery.trim()))return;
   if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
@@ -337,23 +400,23 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSup
        if(files.length)onAttachFiles(files);
        event.target.value="";
      }}/>
-   <input ref={el=>{folderInput.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple hidden onChange={e=>{const selected=Array.from(e.target.files??[]);e.target.value="";if(!selected.length)return;if(selected.length>4){setUnsupported("Selecione uma pasta com até quatro arquivos; nenhum conteúdo foi anexado.");return;}if(window.confirm("Anexar somente estes arquivos selecionados?\n"+selected.map(f=>f.webkitRelativePath||f.name).join("\n"))){onAttachFiles(selected);setAttachMenu(false);setUnsupported("");}}}/>
+   <input ref={el=>{folderInput.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple hidden onChange={e=>{const selected=Array.from(e.target.files??[]);e.target.value="";void attachFolder(selected);}}/>
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
      disabled={generating} aria-expanded={attachMenu} onClick={() => {cue("attach");setAttachMenu(v=>!v);}}><Paperclip size={19} aria-hidden="true"/></button>
    <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
-     disabled={dictating || !message.trim() || (!model&&!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()))) || (useMemory && !memoryQuery.trim())}>
+     disabled={dictating || capturing || !message.trim() || (!model&&!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()))) || (useMemory && !memoryQuery.trim())}>
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
  {attachMenu&&<section className="attachment-menu" aria-label="Tipos de anexos">
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código</button>
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Áudio ou vídeo</button>
-  <button type="button" onClick={()=>{if(window.confirm("Selecionar uma pasta local? Apenas os arquivos escolhidos serão lidos; não será concedido acesso permanente."))void invoke("guardian_check_local_input",{action:"folder.select"}).then(()=>folderInput.current?.click()).catch(()=>setUnsupported("Pasta bloqueada ou Guardian indisponível."));}}>Pasta local</button>
-  <button type="button" disabled={capturing} onClick={()=>void captureScreen()}>Captura de tela</button>
-  <button type="button" onClick={()=>{setAttachMenu(false);setUnsupported("");}}>Fechar</button>
+  <button type="button" disabled={capturing||generating} onClick={openFolder}>{preparedInput?.action==="folder.select"?"Abrir seletor de pasta autorizado":"Pasta local"}</button>
+  <button type="button" disabled={capturing||generating} onClick={()=>void captureScreen()}>{preparedInput?.action==="screen.capture"?"Abrir seletor de tela autorizado":"Captura de tela"}</button>
+  <button type="button" onClick={()=>{setAttachMenu(false);setPreparedInput(null);preparation.current++;setUnsupported("");}}>Fechar</button>
   {unsupported&&<p role="status">{unsupported}</p>}<small>Áudio: amostra inicial de 15 s. Vídeo: primeiro quadro e amostra de áudio. Dependem de ferramentas locais.</small>
  </section>}
  <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha · Arraste arquivos para anexar</p>
