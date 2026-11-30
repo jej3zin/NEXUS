@@ -30,7 +30,7 @@ export function Home({api,activity="active",conversation=false,successfulUpdateA
  const motion=prefs.motion&&!reduced&&visible;
  const ambientMotion=prefs.ambientMotion&&!reduced&&visible;
  const settings=(p:Partial<SpectralPreferences>)=>setPrefs(old=>({...old,...p}));
- const style={"--spectral":color,"--orb-size":`${3*prefs.size}px`,"--ambient":(prefs.brightness/100)*(conversation?.3:1),"--orb-light":.4+.6*prefs.brightness/100,"--cycle":`${Math.max(1,8-prefs.speed*.065)}s`} as CSSProperties;
+ const style={"--spectral":color,"--orb-size":`${3*prefs.size}px`,"--ambient":(prefs.brightness/100)*(conversation ? .3 : 1),"--orb-light":.4+.6*prefs.brightness/100,"--cycle":`${Math.max(1,8-prefs.speed*.065)}s`} as CSSProperties;
  const count=Math.round(stars.length*prefs.density/100);
  const particles=stars.slice(0,count);
  return <section className="spectral-home" aria-label="Início" data-conversation={conversation} data-motion={motion} data-ambient-motion={ambientMotion} data-activity={activity} style={style}>
