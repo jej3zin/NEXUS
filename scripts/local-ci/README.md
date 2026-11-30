@@ -378,3 +378,17 @@ the native graphical smoke, but does not establish real production
 desktop service activation, compatibility with all host libraries, or
 migration of a user's legacy installation. All new code requires native
 acceptance before enabling production installation.
+
+## Managed desktop graphics compatibility
+
+Native operator trial on EndeavourOS, Wayland, Intel i915 and NVIDIA RTX 2050:
+with NEXUS_WEBKIT_SOFTWARE=1, Wayland and XWayland both rendered normally
+when WEBKIT_DISABLE_DMABUF_RENDERER=1; XWayland without the DMA-BUF workaround
+showed a black window. The managed desktop service sets both environment
+variables locally. It does not force GDK_BACKEND, change GPU drivers, change
+session type, or change the backend service environment. This conservative
+compatibility default may reduce graphics performance on other systems.
+The existing exported 26ccfa4 executable already supports the WebKit flag;
+no change to that executable is required for a graphics retest. A new release
+still requires acceptance for its own exact commit. Permanent unit installation
+and activation must be reviewed separately; no global environment changes.

@@ -155,3 +155,15 @@ def test_locked_start_uses_existing_lock(layout, service):
     with m.lifecycle_lock(root):
         m.start_locked(root, security, expected_generation=0, expected_sha=SHA)
     assert service[1] == {m.BACKEND, m.DESKTOP}
+
+
+def test_desktop_graphics_workaround_is_service_local():
+    from pathlib import Path
+    here = Path(__file__).resolve().parent
+    desktop = (here / "nexus-managed-desktop.service").read_text()
+    backend = (here / "nexus-managed-backend.service").read_text()
+    for setting in ("Environment=NEXUS_WEBKIT_SOFTWARE=1",
+                    "Environment=WEBKIT_DISABLE_DMABUF_RENDERER=1"):
+        assert desktop.splitlines().count(setting) == 1
+        assert setting not in backend
+    assert "Environment=GDK_BACKEND=" not in desktop

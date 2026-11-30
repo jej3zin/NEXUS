@@ -6,6 +6,9 @@ PartOf=nexus-managed-backend.service
 
 [Service]
 Type=exec
+# Compatibility with hybrid Intel/NVIDIA graphics; keep the session backend.
+Environment=NEXUS_WEBKIT_SOFTWARE=1
+Environment=WEBKIT_DISABLE_DMABUF_RENDERER=1
 ExecStart=/usr/bin/python3 %h/.local/lib/nexus-local-ci/launch-managed.py desktop
 UMask=0077
 NoNewPrivileges=yes
