@@ -12,13 +12,14 @@ SYSTEM_TOOLS = ("uv", "node", "npm", "cargo", "rustc", "python",
                 "tauri-driver", "xvfb-run", "xauth", "WebKitWebDriver")
 
 
-def sandbox_prefix(bwrap):
+def sandbox_prefix(bwrap, *, run_home=None):
     return [
         bwrap, "--unshare-all", "--die-with-parent", "--new-session",
         "--clearenv", "--ro-bind", "/usr", "/usr",
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib", "/lib64", "--proc", "/proc",
-        "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/home",
+        "--dev", "/dev", "--tmpfs", "/tmp",
+        *(["--dir", "/home"] if run_home is None else ["--bind", str(run_home), "/home"]),
         "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/home",
         "--setenv", "CARGO_NET_OFFLINE", "true",
         "--setenv", "UV_OFFLINE", "1", "--setenv", "npm_config_offline", "true",
