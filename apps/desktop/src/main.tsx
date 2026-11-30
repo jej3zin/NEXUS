@@ -305,7 +305,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
