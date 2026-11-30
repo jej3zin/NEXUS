@@ -81,3 +81,49 @@ def test_controller_uses_hardened_git_prefix(monkeypatch, tmp_path):
     assert tuple(argv[:len(GIT_PREFIX)]) == GIT_PREFIX
     assert confirmed is True
     assert kwargs["write"] is False
+
+
+def test_workspace_lock_is_exclusive_and_released(tmp_path):
+    from nexus.developer_sandbox import workspace_lock
+    root = tmp_path / "workspaces"
+    root.mkdir(mode=0o700)
+    with workspace_lock(root):
+        with pytest.raises(RuntimeError, match="Another developer operation"):
+            with workspace_lock(root):
+                pytest.fail("Concurrent operation admitted")
+    with workspace_lock(root):
+        pass
+
+
+def test_workspace_lock_rejects_symlink(tmp_path):
+    from nexus.developer_sandbox import workspace_lock
+    root = tmp_path / "workspaces"
+    root.mkdir(mode=0o700)
+    target = tmp_path / "target"
+    target.write_text("untouched")
+    (root / ".controller-lock").symlink_to(target)
+    with pytest.raises(OSError):
+        with workspace_lock(root):
+            pytest.fail("Symlink lock admitted")
+    assert target.read_text() == "untouched"
+
+
+def test_run_task_cannot_overlap_controller(monkeypatch, tmp_path):
+    from nexus import developer_sandbox
+    from nexus.guardian import Policy
+    root = tmp_path / "workspaces"
+    root.mkdir(mode=0o700)
+    workspace = root / "sample"
+    workspace.mkdir()
+    guardian = Policy(allowed=frozenset({"developer.execute"}))
+    calls = []
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        return {"exit_code": 0, "log": ""}
+    monkeypatch.setattr(developer_sandbox, "run_isolated", fake_run)
+    with developer_sandbox.workspace_lock(root):
+        with pytest.raises(RuntimeError, match="Another developer operation"):
+            developer_sandbox.run_task(workspace, root, "git-status", guardian, True)
+    assert not calls
+    assert developer_sandbox.run_task(workspace, root, "git-status", guardian, True)["exit_code"] == 0
+    assert len(calls) == 1

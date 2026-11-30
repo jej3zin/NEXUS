@@ -1,29 +1,18 @@
 """Human-operated local controller. Never register this module as an agent tool."""
 import argparse
-import fcntl
 import os
 from pathlib import Path
 import re
 import sys
 import hashlib
 import tempfile
-from contextlib import contextmanager
 
 from nexus.developer import DeveloperStore
-from nexus.developer_sandbox import GIT_PREFIX, run_isolated
+from nexus.developer_sandbox import GIT_PREFIX, run_isolated, workspace_lock
 from nexus.guardian import RuntimeGuardian, Policy
 
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
 SHA = re.compile(r"[0-9a-f]{40}")
-
-@contextmanager
-def workspace_lock(root):
-    fd = os.open(root / ".controller-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        os.close(fd)
 
 def confirm(message):
     if not sys.stdin.isatty() or input(message + " [type YES]: ") != "YES":

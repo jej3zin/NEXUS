@@ -1,5 +1,8 @@
 """Fail-closed Linux sandbox for explicitly approved, fixed tasks."""
 import os
+import fcntl
+import stat
+from contextlib import contextmanager
 import subprocess
 import tempfile
 from pathlib import Path
@@ -16,10 +19,45 @@ TASKS = {
 }
 
 
+@contextmanager
+def workspace_lock(root: Path):
+    """Serialize API tasks and human controller commands across processes."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError("Invalid workspace root")
+    # The root is private Foundation storage, not a repository mount.
+    info = root.stat()
+    if info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise PermissionError("Unsafe workspace root")
+    fd = os.open(root / ".controller-lock",
+                 os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1):
+            raise PermissionError("Unsafe workspace lock")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Another developer operation is running") from error
+        yield
+    finally:
+        os.close(fd)
+
+
 def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
     if task not in TASKS:
         raise ValueError("Unknown task")
-    return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
+    if confirmed is not True:
+        raise PermissionError("Explicit approval and registered task required")
+    guardian.require("developer.execute")
+    if root.is_symlink() or workspace.is_symlink():
+        raise ValueError("Symlink workspace not allowed")
+    root = root.resolve(strict=True)
+    workspace = workspace.resolve(strict=True)
+    if workspace == root or not workspace.is_relative_to(root) or not workspace.is_dir():
+        raise ValueError("Workspace outside authorized root")
+    with workspace_lock(root):
+        return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
 
 
 def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False, output_dir=None):
