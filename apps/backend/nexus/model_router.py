@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 from datetime import datetime, timezone
+from nexus.schema_objects import initialize_domain
 
 TASKS=("chat","planning","coding","reasoning","embedding","vision")
 MAX_PROFILES=100
@@ -98,11 +99,7 @@ class ModelCatalog:
     def __init__(self,path):
         self.path=path
         with closing(self.connect()) as db,db:
-            db.execute("""CREATE TABLE IF NOT EXISTS model_profiles (
-                identity TEXT PRIMARY KEY, profile TEXT NOT NULL, revision INTEGER NOT NULL,
-                updated_at TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS model_profile_revisions (
-                identity TEXT PRIMARY KEY, revision INTEGER NOT NULL)""")
+            initialize_domain(db, "model_router")
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)

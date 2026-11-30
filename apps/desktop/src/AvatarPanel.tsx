@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, type AvatarPreferences, type AvatarPreset } from "./avatarPreferences";
+import { AVATAR_CHANGED, AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, type AvatarPreferences, type AvatarPreset } from "./avatarPreferences";
 
 function storedAvatar(): AvatarPreferences {
   try {
@@ -14,6 +14,7 @@ export function AvatarPanel() {
   const [error, setError] = useState("");
   function apply(next: AvatarPreferences) {
     setAvatar(next);
+    window.dispatchEvent(new CustomEvent(AVATAR_CHANGED, { detail: next.preset }));
     setError("");
     try {
       if (next === AVATAR_DEFAULT) window.localStorage.removeItem(AVATAR_KEY);

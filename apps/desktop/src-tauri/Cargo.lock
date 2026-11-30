@@ -1999,6 +1999,8 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tokio",
+ "webkit2gtk",
 ]
 
 [[package]]
