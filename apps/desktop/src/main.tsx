@@ -10,6 +10,7 @@ import {ChatPanel} from "./ChatPanel";
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const FederationExchangePanel = lazy(() => import("./FederationExchangePanel").then(module => ({ default: module.FederationExchangePanel })));
 const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
 const AgendaPanel = lazy(() => import("./AgendaPanel").then(module => ({ default: module.AgendaPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
@@ -194,7 +195,7 @@ function App() {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"}/></>,
     workspace: <WorkspacePanel/>,
-    knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
+    knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/><FederationExchangePanel/></>,
     research: <><ResearchPanel/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,

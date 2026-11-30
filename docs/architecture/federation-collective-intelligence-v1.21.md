@@ -47,3 +47,17 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Intercâmbio explícito de propostas e resultados
+
+Em **Conhecimento → Intercâmbio de colaboração**, digite uma proposta
+ou um resultado, revise o conteúdo e baixe um pacote JSON v1. Para
+receber um pacote, abra o arquivo local, confira a origem declarada e
+escolha se deseja salvá-lo na caixa. A caixa limita a coleção a 30
+pacotes e recusa identificadores duplicados.
+
+O formato carrega apenas o texto digitado, título, tipo, origem
+declarada, versão e identificador. A origem ainda não é autenticada.
+O painel não envia dados pela rede, executa propostas ou incorpora
+os textos à memória. Identidade autenticada e transporte seguem
+pendentes.
