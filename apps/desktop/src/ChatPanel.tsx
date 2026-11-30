@@ -28,7 +28,7 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting,onActivityChange}:{onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting,onActivityChange,showTranscript=true}:{showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
@@ -133,7 +133,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
      complete=true;
      const id=++nextTurnId.current;
      const assistant=reply;
-     setHistory(previous=>[...previous,{id,user,assistant}].slice(-3));
+     setHistory(previous=>[...previous,{id,user,assistant}]);
      setAnswer("");
     } else {
      setAnswer(reply);
@@ -154,7 +154,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    const payload=attachment ? await encodeAttachment(attachment) : null;
    await invoke("backend_chat",{
     model,message:user,onChunk:channel,style,attachment:payload,
-    history:history.map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
+    history:history.slice(-3).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
     memoryQuery:useMemory?memoryQuery.trim():null,
     routing:selectedRoute?{digest:selectedRoute.digest,context_tokens:selectedRoute.context_tokens,task:selectedRoute.task,preference:selectedRoute.preference}:null,
    });
@@ -196,7 +196,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
  <details className="chat-settings"><summary>Configurações do chat</summary>
  <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
- {(history.length > 0 || generating || answer) && <div className="chat-transcript" aria-label="Conversa">
+ {(history.length > 0 || generating || answer) && <div className="chat-transcript" hidden={!showTranscript} aria-label="Conversa">
  {history.map((turn,index)=><article key={turn.id} className="chat-turn">
  {messageSides.map(side=>{
   const author=side==="user"?"Você":"NEXUS";
