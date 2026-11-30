@@ -212,3 +212,13 @@ apply only to the isolated validation environment; no GPU device, host X socket,
 real /etc or desktop session is shared. The probe checks the socket directory
 mode and Mesa manifest in addition to fonts and GTK. It still fails closed if
 Mesa or Xvfb cannot initialize. No host driver changes or WebKit sandbox bypass.
+
+The 7c21a74 native run passed graphical preflight and all eight preceding
+checks, but the smoke exited 1 immediately after the UV overlay installation
+without a traceback. Reopening /dev/stderr from xvfb-run may fail when stderr
+is an inherited systemd journal socket rather than the pipe used by preflight.
+The native smoke now uses a private mktemp file in the guest /tmp for Xvfb
+logs, prints its last 16 KiB to inherited stderr, cleans the file and preserves
+the actual exit code. Python runs unbuffered; the executor logs check start
+and exit status. This avoids reopening the journal descriptor. The exact
+previous failure still needs a journal-backed diagnostic to confirm.

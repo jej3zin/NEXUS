@@ -105,6 +105,7 @@ def validate(repo, base, head, service_unit, report_dir):
                 "--bind", str(source), "/work",
                 "--chdir", cwd, "--", *check["argv"],
             ]
+            print("CHECK START:", check["name"], json.dumps(check["argv"]), flush=True)
             try:
                 # The parent transient service bounds the complete executor and all descendants.
                 result = subprocess.run(cmd, timeout=check_timeout(check["name"]), stdin=subprocess.DEVNULL,
@@ -112,6 +113,7 @@ def validate(repo, base, head, service_unit, report_dir):
                 code = result.returncode
             except subprocess.TimeoutExpired:
                 code = 124
+            print("CHECK EXIT:", check["name"], code, flush=True)
             results.append({"name": check["name"], "argv": check["argv"], "exit_code": code})
             if code:
                 break

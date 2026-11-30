@@ -99,8 +99,8 @@ def test_native_smoke_uses_locked_backend_python_and_offline_selenium():
     smoke = [check for check in planner.CHECKS if check[0] == "native_smoke"]
     assert smoke == [("native_smoke", "apps/desktop", (
         "uv", "run", "--project", "../backend", "--locked", "--offline",
-        "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "-e", "/dev/stderr", "python",
-        "smoke_native.py", "src-tauri/target/release/nexus-desktop"))]
+        "--with", "selenium>=4.30,<5", "/bin/sh", "-c", planner.XVFB_WRAPPER,
+        "nexus-native-smoke", "python", "-u", "smoke_native.py", "src-tauri/target/release/nexus-desktop"))]
 
 
 def test_only_disposable_home_is_mounted(tmp_path):
@@ -439,3 +439,32 @@ def test_graphics_is_software_only_with_private_x11_socket_directory():
     assert mounts == [["/usr", "/usr"]]
     assert "--unshare-all" in command
     assert "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" not in env
+
+
+@pytest.mark.parametrize("exit_code", [0, 1, 42])
+def test_xvfb_wrapper_preserves_exit_code_and_private_log(tmp_path, exit_code):
+    import os
+    import subprocess
+    planner = load("validation-plan")
+    fake = tmp_path / "xvfb-run"
+    fake.write_text(
+        '#!/bin/sh\n'
+        'test "$1" = -a && test "$2" = -e || exit 97\n'
+        'test -f "$3" || exit 98\n'
+        'printf "%s\\n" "$3" > "$TEST_LOG_PATH"\n'
+        'printf "test Xvfb diagnostic\\n" >> "$3"\n'
+        'shift 3\n'
+        'exec "$@"\n')
+    fake.chmod(0o700)
+    log_path = tmp_path / "log-path"
+    result = subprocess.run(
+        ["/bin/sh", "-c", planner.XVFB_WRAPPER, "nexus-native-smoke",
+         "/bin/sh", "-c", 'printf "child output\\n"; exit "$1"', "test", str(exit_code)],
+        env=dict(os.environ, PATH=str(tmp_path) + ":/usr/bin", TEST_LOG_PATH=str(log_path)),
+        capture_output=True, text=True, timeout=10)
+    assert result.returncode == exit_code
+    assert "child output" in result.stdout
+    assert "test Xvfb diagnostic" in result.stderr
+    assert f"Xvfb command exited {exit_code}" in result.stderr
+    assert not Path(log_path.read_text().strip()).exists()
+    assert "/dev/stderr" not in planner.XVFB_WRAPPER

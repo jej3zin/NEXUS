@@ -6,6 +6,21 @@ from pathlib import Path
 import re
 import subprocess
 
+# Xvfb must write to a real guest file, not a systemd journal socket.
+XVFB_WRAPPER = """log=$(mktemp /tmp/nexus-xvfb.XXXXXXXX) || exit 1
+trap 'rm -f "$log"' EXIT
+printf '%s\\n' 'NEXUS: starting isolated Xvfb' >&2
+xvfb-run -a -e "$log" "$@"
+code=$?
+if [ -s "$log" ]; then
+    printf '%s\\n' '=== Xvfb diagnostics ===' >&2
+    tail -c 16384 -- "$log" >&2
+fi
+printf 'NEXUS: Xvfb command exited %s\\n' "$code" >&2
+exit "$code"
+"""
+
+
 CHECKS = (
     ("backend", "apps/backend", ("uv", "sync", "--locked", "--offline")),
     ("backend", "apps/backend", ("uv", "run", "--locked", "--offline", "pytest", "-v")),
@@ -15,7 +30,7 @@ CHECKS = (
     ("frontend", "apps/desktop", ("npm", "run", "build")),
     ("rust", "apps/desktop", ("cargo", "check", "--locked", "--offline", "--manifest-path", "src-tauri/Cargo.toml")),
     ("release", "apps/desktop", ("npm", "run", "tauri", "--", "build", "--no-bundle")),
-    ("native_smoke", "apps/desktop", ("uv", "run", "--project", "../backend", "--locked", "--offline", "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "-e", "/dev/stderr", "python", "smoke_native.py", "src-tauri/target/release/nexus-desktop")),
+    ("native_smoke", "apps/desktop", ("uv", "run", "--project", "../backend", "--locked", "--offline", "--with", "selenium>=4.30,<5", "/bin/sh", "-c", XVFB_WRAPPER, "nexus-native-smoke", "python", "-u", "smoke_native.py", "src-tauri/target/release/nexus-desktop")),
 )
 
 
