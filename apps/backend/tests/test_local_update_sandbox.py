@@ -207,3 +207,48 @@ def test_seeded_preflight_has_disposable_bin_and_no_personal_home(tmp_path):
     assert "UV_PYTHON" in command and "3.12" in command
     assert "UV_PYTHON_DOWNLOADS" in command and "never" in command
     assert str(Path.home()) not in command
+
+
+def test_uv_snapshot_omits_cached_venvs_but_preserves_wheels(tmp_path):
+    import shutil
+    bundle = load("offline-bundle")
+    root = tmp_path / "uv"
+    archive = root / "archive-v0"
+    venv = archive / "cached-env"
+    (venv / "bin").mkdir(parents=True)
+    (venv / "pyvenv.cfg").write_text("home = /external/python")
+    (venv / "bin/python").symlink_to("/external/python")
+    package = archive / "cached-wheel"
+    package.mkdir()
+    (package / "module.py").write_text("value = 1")
+    wheels = root / "wheels-v6"
+    wheels.mkdir()
+    (wheels / "package").symlink_to("../archive-v0/cached-wheel")
+    environments = root / "environments-v2"
+    environments.mkdir()
+    (environments / "cached").symlink_to("../archive-v0/cached-env")
+    (root / "old-env-reference").symlink_to("archive-v0/cached-env")
+    ignore, omitted = bundle.uv_cache_filter(root)
+    assert omitted == 2
+    bundle.inventory(root, ignore=ignore)
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(root, snapshot, symlinks=True, ignore=ignore)
+    bundle.inventory(snapshot, independent=True)
+    assert (snapshot / "wheels-v6/package/module.py").read_text() == "value = 1"
+    assert not (snapshot / "archive-v0/cached-env").exists()
+    assert not (snapshot / "environments-v2").exists()
+    assert not (snapshot / "old-env-reference").is_symlink()
+    assert (venv / "bin/python").is_symlink()
+    assert (environments / "cached").is_symlink()
+
+
+def test_uv_snapshot_still_rejects_unrelated_external_link(tmp_path):
+    bundle = load("offline-bundle")
+    root = tmp_path / "uv"
+    archive = root / "archive-v0" / "unknown-package"
+    archive.mkdir(parents=True)
+    (archive / "unsafe").symlink_to("/etc/passwd")
+    ignore, omitted = bundle.uv_cache_filter(root)
+    assert omitted == 0
+    with pytest.raises(ValueError, match="Escaping"):
+        bundle.inventory(root, ignore=ignore)
