@@ -103,3 +103,43 @@ def native_review(body: NativeReview, request: Request):
         raise HTTPException(403, "Native review not approved")
     except (OSError, ValueError, RuntimeError):
         raise HTTPException(409, "Native review unavailable or invalid")
+
+
+class ConflictInput(BaseModel):
+    workspace: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    path: str = Field(min_length=1, max_length=512)
+    model_config = {"extra": "forbid"}
+
+
+class ConflictResolution(ConflictInput):
+    identity: str = Field(pattern=r"^[0-9a-f]{64}$")
+    resolution: str = Field(max_length=16384)
+
+
+@router.post("/conflict-inspect")
+def conflict_inspect(body: ConflictInput, request: Request):
+    from nexus.developer_conflict_editor import conflict_edit
+    authorize(request, "developer.read")
+    authorize(request, "developer.execute")
+    try:
+        return conflict_edit(request.app.state.db.parent / "workspaces", body.workspace,
+                             body.path, request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403, "Conflict inspection denied")
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(409, "Unsupported or unavailable conflict")
+
+
+@router.post("/conflict-resolve")
+def conflict_resolve(body: ConflictResolution, request: Request):
+    from nexus.developer_conflict_editor import conflict_edit
+    authorize(request, "developer.write")
+    authorize(request, "developer.execute")
+    try:
+        return conflict_edit(request.app.state.db.parent / "workspaces", body.workspace,
+                             body.path, request.app.state.core.guardian,
+                             expected=body.identity, resolution=body.resolution)
+    except PermissionError:
+        raise HTTPException(403, "Conflict resolution denied")
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(409, "Conflict changed or resolution unavailable")

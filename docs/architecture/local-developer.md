@@ -159,3 +159,17 @@ backend process with access to the trusted graphical session; there is no
 silent fallback. This is not isolation from a compromised same-UID OS process.
 Native display, actual cancellation, sandbox and end-to-end testing are required
 before production acceptance. 
+
+
+## Desktop conflict editor
+
+For an existing local merge, the editor inspects one regular text file with
+all three Git index stages. It shows base/ours/theirs and an editable draft.
+A snapshot identity binds the workspace, path, HEAD, MERGE_HEAD and all
+three blob SHAs. The backend rechecks that identity, requires a native
+Zenity confirmation showing all versions and exact proposed text, then
+writes a blob and stages only the selected resolution. It does not modify
+the worktree or create a commit. Binary, missing-stage, executable and
+oversized conflicts are unsupported. Review the index and worktree before
+finishing the merge manually. External Git writers and interrupted writes
+remain a limitation. Native E2E and cancellation tests are required.

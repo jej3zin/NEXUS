@@ -566,3 +566,28 @@ def test_native_review_model_rejects_client_confirmation():
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
         NativeReview(workspace="sample", base_sha="a"*40, head_sha="b"*40, confirmed=True)
+
+
+def test_conflict_editor_stage_identity_and_restrictions():
+    from nexus.developer_conflict_editor import parse_stages, identity
+    path = "src/main.py"
+    output = "".join(f"100644 {sha*40} {i}\t{path}\0" for i, sha in enumerate("abc", 1))
+    stages = parse_stages(output, path)
+    assert stages == {"1": "a"*40, "2": "b"*40, "3": "c"*40}
+    assert identity("sample", path, "d"*40, "e"*40, stages) != identity("sample", path, "e"*40, "d"*40, stages)
+    for bad in (output.replace("100644", "120000"), output.split("\0")[0]+"\0", output.replace(path, "../escape")):
+        with pytest.raises(ValueError):
+            parse_stages(bad, path)
+
+
+def test_conflict_editor_preview_exact_bytes():
+    import hashlib
+    from nexus.developer_conflict_editor import preview_text, text_bytes
+    snapshot = dict(workspace="sample", path="file.py", head="a"*40, other="b"*40,
+                    identity="c"*64, base="base\n", ours="ours\n", theirs="theirs\n")
+    text, digest, raw = preview_text(snapshot, "resolved\n")
+    assert raw == b"resolved\n" and digest == hashlib.sha256(raw).hexdigest()
+    assert all(v in text for v in ("base", "ours", "theirs", "resolved"))
+    for bad in ("\0", "\ufffd", "x"*16385):
+        with pytest.raises(ValueError):
+            text_bytes(bad)

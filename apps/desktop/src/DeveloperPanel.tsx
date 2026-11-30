@@ -1,5 +1,6 @@
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {ConflictEditor} from "./ConflictEditor";
 type RecordItem={id:string;kind:string;title:string;body:string;state:string};
 export function DeveloperPanel(){
  const [kind,setKind]=useState("issue");
@@ -42,6 +43,7 @@ export function DeveloperPanel(){
  <label>Commit candidato <input value={headSha} maxLength={40} onChange={e=>setHeadSha(e.target.value)}/></label>
  <button disabled={busy||!/^[a-zA-Z0-9_-]{1,64}$/.test(workspace)||!validSha(baseSha)||!validSha(headSha)||baseSha===headSha} onClick={()=>void action("native-review",{workspace,base_sha:baseSha,head_sha:headSha})}>Solicitar revisão nativa</button>
  </fieldset>
+ <ConflictEditor key={workspace} workspace={workspace} disabled={busy}/>
  <p>Testes registrados exigem checkout limpo e guardam o log localmente. O código de saída não comprova cobertura ou quantidade de testes.</p>
  <button disabled={busy} onClick={()=>void action("runs")}>Histórico de testes</button>
  <label>ID da execução <input maxLength={36} value={runId} onChange={e=>setRunId(e.target.value)}/></label>
