@@ -53,4 +53,4 @@ Rascunho — proposta pós-MVP; implementação pendente.
 Criação, edição e pesquisa de até 50 notas Markdown no armazenamento do
 WebView. A edição trabalha com texto Markdown. A primeira versão não
 renderiza HTML, sincroniza vaults ou compartilha notas entre instalações.
-Versionamento, vínculos com projetos e exportação permanecem pendentes.
+Cada nota conserva até três versões anteriores. Use **Versões anteriores** para carregar uma versão no editor e **Salvar nota** para confirmá-la. Notas criadas antes desse recurso são aceitas sem histórico. Vínculos com projetos, sincronização com vault e exportação permanecem pendentes.
