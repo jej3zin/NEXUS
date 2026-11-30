@@ -181,14 +181,14 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     {!supported && !nativeAvailable && checkStatus === "ready" && <p role="status">
       Ditado local indisponível. {missing?.length ? `Falta configurar: ${missing.join(", ")}.` : "Você pode digitar sua mensagem."}
     </p>}
-    {(supported || nativeAvailable) && <>
-    <p>{nativeAvailable ? "Ditado nativo configurado." : "Ditado local do WebView disponível."} Clique em Ativar microfone para testar a captura.</p>
-
-    {nativeAvailable && <label>Microfone <select value={selectedDevice} disabled={recording || disabled || checkStatus === "checking"}
+    {(nativeAvailable || (microphones?.length ?? 0) > 0) && <label>Microfone <select value={selectedDevice} disabled={recording || disabled || checkStatus === "checking"}
       onChange={event => setDevice(event.target.value)}>
       <option value="default">Padrão do sistema</option>
       {microphones?.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
     </select></label>}
+    {(supported || nativeAvailable) && <>
+    <p>{nativeAvailable ? "Ditado nativo configurado." : "Ditado local do WebView disponível."} Clique em Ativar microfone para testar a captura.</p>
+
     <label>Idioma do ditado <select value={language} disabled={recording || disabled}
       onChange={event => setLanguage(event.target.value)}>
       <option value="pt-BR">Português (Brasil)</option>
