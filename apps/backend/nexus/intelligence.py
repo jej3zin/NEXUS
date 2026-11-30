@@ -1,5 +1,6 @@
 import json
 import asyncio
+from contextlib import AsyncExitStack
 import sqlite3
 import httpx
 from fastapi import APIRouter, HTTPException, Request
@@ -143,6 +144,23 @@ async def chat(body: ChatInput, request: Request):
     return response
 
 
+async def await_interruptible(awaitable, interrupted):
+    """Cancel pending local I/O without abandoning a running coroutine."""
+    task = asyncio.ensure_future(awaitable)
+    try:
+        while not task.done():
+            if interrupted():
+                raise MediaCanceled()
+            await asyncio.wait({task}, timeout=0.1)
+        if interrupted():
+            raise MediaCanceled()
+        return task.result()
+    finally:
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
 async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     guardian = request.app.state.core.guardian
     if body.attachment is not None and body.attachments:
@@ -187,7 +205,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     except (RuntimeError, OSError):
         raise HTTPException(503, "Insufficient local resources")
     try:
-        available = await models()
+        available = await await_interruptible(models(), interrupted)
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(503, "Local model provider unavailable")
     if body.model.endswith((":cloud", "-cloud")):
@@ -197,7 +215,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     document_text = None
     if attachments:
         try:
-            compatible = await supports_local_attachment(body.model, image=has_images)
+            compatible = await await_interruptible(supports_local_attachment(body.model, image=has_images), interrupted)
         except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
             raise HTTPException(503, "Local model capabilities unavailable") from error
         if not compatible:
@@ -240,7 +258,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         from nexus.model_router import identity
         try:
             choice = body.routing
-            result = await preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request)
+            result = await await_interruptible(preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request), interrupted)
             selected = result["selected"]
             if not selected or selected["identity"] != identity(body.model, choice.digest):
                 raise HTTPException(409, "Recommendation no longer available; review routing again")
@@ -290,6 +308,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     messages.append(current)
 
     async def stream():
+        if generation.locked():
+            yield json.dumps({"error": "Generation already running", "done": True}) + "\n"
+            return
         async with generation:
             try:
                 async with asyncio.timeout(180):
@@ -300,11 +321,12 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                         yield CANCELED_CHUNK
                         return
                     async with client() as c:
-                        async with c.stream("POST", "/api/chat", json={
+                        async with AsyncExitStack() as stack:
+                            response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
                             "stream": True, "options": {"num_predict": 1024, "num_ctx": body.routing.context_tokens if body.routing else 2048},
                             "keep_alive": 0
-                        }) as response:
+                            })), interrupted)
                             response.raise_for_status()
                             if excerpts and not guardian.status()["stopped"] and guardian.epoch == epoch:
                                 yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
@@ -364,6 +386,8 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                 if done:
                                     return
                             raise ValueError("Incomplete stream")
+            except MediaCanceled:
+                yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
             except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError, sqlite3.Error):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
 
