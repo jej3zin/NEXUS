@@ -60,3 +60,26 @@ def test_preparation_failure_releases_request(monkeypatch):
         assert body.request_id not in intelligence.active_generations
 
     asyncio.run(scenario())
+
+
+def test_interruptible_io_cancels_pending_coroutine():
+    async def scenario():
+        entered = asyncio.Event()
+        cleaned = asyncio.Event()
+        interrupted = asyncio.Event()
+
+        async def provider():
+            entered.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                cleaned.set()
+
+        task = asyncio.create_task(intelligence.await_interruptible(provider(), interrupted.is_set))
+        await asyncio.wait_for(entered.wait(), 2)
+        interrupted.set()
+        with pytest.raises(MediaCanceled):
+            await asyncio.wait_for(task, 2)
+        assert cleaned.is_set()
+
+    asyncio.run(scenario())
