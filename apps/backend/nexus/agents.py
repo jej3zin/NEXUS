@@ -73,13 +73,15 @@ class AgentTasks:
             raise ValueError("Unknown task")
         self.controls.require(item["agent"])
 
-    def transition(self, task, before, after, result=None):
+    def transition(self, task, before, after, result=None, *, expected_ticket=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if after in {"running", "completed"}:
                 row = db.execute("SELECT agent FROM agent_tasks WHERE id=?", (task,)).fetchone()
                 if row is None or not self.controls.enabled(row["agent"], db):
                     raise PermissionError("Agent or area disabled")
+                if expected_ticket is not None and self.controls.ticket(row["agent"], db)!=expected_ticket:
+                    raise PermissionError("Specialist profile changed")
             return db.execute("UPDATE agent_tasks SET state=?,result=? WHERE id=? AND state=?",(after,result,task,before)).rowcount==1
 
     def cancel(self, task):
