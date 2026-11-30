@@ -9,6 +9,7 @@ import subprocess
 CHECKS = (
     ("backend", "apps/backend", ("uv", "sync", "--locked", "--offline")),
     ("backend", "apps/backend", ("uv", "run", "--locked", "--offline", "pytest", "-v")),
+    ("local_ci", "apps/backend", ("uv", "run", "--locked", "--offline", "pytest", "-v", "../../scripts/local-ci")),
     ("frontend", "apps/desktop", ("npm", "ci", "--offline")),
     ("frontend", "apps/desktop", ("npm", "test")),
     ("frontend", "apps/desktop", ("npm", "run", "build")),
