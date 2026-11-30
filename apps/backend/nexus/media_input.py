@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import stat
 import subprocess
+from time import monotonic
 from tempfile import TemporaryDirectory
 from nexus.vision_input import validate_jpeg
 
@@ -11,7 +12,11 @@ VIDEO_KINDS = frozenset({"mp4", "webm"})
 FORMATS = {"wav": "wav", "mp3": "mp3", "ogg": "ogg", "flac": "flac", "mp4": "mov", "webm": "matroska"}
 
 
-def _run(args, directory, *, model=None, timeout=20):
+class MediaCanceled(Exception):
+    pass
+
+
+def _run(args, directory, *, model=None, timeout=20, interrupted=lambda: False):
     # Only the isolated temporary directory and runtime libraries are visible.
     # No home, network, shell, device access, or user-supplied flags.
     command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
@@ -24,13 +29,28 @@ def _run(args, directory, *, model=None, timeout=20):
         command += ["--ro-bind", str(model), "/model.bin"]
     command += ["--", "/usr/bin/prlimit", "--fsize=4194304", "--cpu=120",
                 "--nofile=64", "--as=" + ("3221225472" if model else "1073741824"), "--", *args]
-    try:
-        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL, timeout=timeout, check=True)
-    except subprocess.TimeoutExpired as error:
-        raise RuntimeError("Local media operation timed out") from error
-    except subprocess.CalledProcessError as error:
-        raise ValueError("Media decoding or local sandbox failed") from error
+    if interrupted():
+        raise MediaCanceled()
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL) as child:
+        deadline = monotonic() + timeout
+        try:
+            while True:
+                if interrupted():
+                    raise MediaCanceled()
+                if monotonic() >= deadline:
+                    raise RuntimeError("Local media operation timed out")
+                try:
+                    status = child.wait(timeout=0.1)
+                except subprocess.TimeoutExpired:
+                    continue
+                if status:
+                    raise ValueError("Media decoding or local sandbox failed")
+                return
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.wait()
 
 
 def _read_output(path, limit):
@@ -44,7 +64,7 @@ def _read_output(path, limit):
     return data
 
 
-def analyze_media(kind: str, data: bytes):
+def analyze_media(kind: str, data: bytes, interrupted=lambda: False):
     if kind not in MEDIA_KINDS:
         raise ValueError("Unsupported media")
     if not all(Path(p).is_file() for p in ("/usr/bin/bwrap", "/usr/bin/prlimit", "/usr/bin/ffmpeg")):
@@ -58,12 +78,12 @@ def analyze_media(kind: str, data: bytes):
         frame = None
         if kind in VIDEO_KINDS:
             _run(base + ["-an", "-frames:v", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease",
-                         "-c:v", "mjpeg", "/work/frame.jpg"], root)
+                         "-c:v", "mjpeg", "/work/frame.jpg"], root, interrupted=interrupted)
             frame = _read_output(root / "frame.jpg", 524288)
             validate_jpeg(frame)
         try:
             _run(base + ["-vn", "-t", "15", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
-                         "/work/audio.wav"], root)
+                         "/work/audio.wav"], root, interrupted=interrupted)
         except ValueError:
             if frame is not None:
                 return "Apenas o primeiro quadro do vídeo foi extraído; áudio não disponível ou não decodificado.", frame
@@ -75,7 +95,7 @@ def analyze_media(kind: str, data: bytes):
                 return "Primeiro quadro do vídeo; transcrição local indisponível.", frame
             raise RuntimeError("Local Whisper model or whisper-cli unavailable")
         _run([whisper, "-m", "/model.bin", "-f", "/work/audio.wav", "-l", "auto", "-t", "2",
-              "--no-gpu", "-otxt", "-of", "/work/transcript"], root, model=model.resolve(), timeout=60)
+              "--no-gpu", "-otxt", "-of", "/work/transcript"], root, model=model.resolve(), timeout=60, interrupted=interrupted)
         text = _read_output(root / "transcript.txt", 16000)
         prefix = "Amostra dos primeiros 15 segundos de áudio; "
         if frame is not None:
