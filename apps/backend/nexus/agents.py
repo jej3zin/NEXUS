@@ -11,7 +11,7 @@ class AgentTasks:
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agents")
-            db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping')")
+            db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping','pausing')")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)
@@ -27,7 +27,7 @@ class AgentTasks:
             db.execute("BEGIN IMMEDIATE")
             if not self.controls.enabled(agent, db):
                 raise PermissionError("Agent or area disabled")
-            if db.execute("SELECT count(*) FROM agent_tasks WHERE state IN ('queued','running')").fetchone()[0]>=100:
+            if db.execute("SELECT count(*) FROM agent_tasks WHERE state IN ('queued','running','stopping','pausing','paused')").fetchone()[0]>=100:
                 raise ValueError("Queue full")
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
         return self.get(task)
@@ -40,6 +40,32 @@ class AgentTasks:
     def list(self):
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute("SELECT * FROM agent_tasks ORDER BY created_at DESC,id LIMIT 100")]
+
+    def activity(self):
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,agent,state,created_at FROM agent_tasks WHERE state IN ('running','stopping','pausing','paused','queued') ORDER BY created_at DESC,id LIMIT 100")]
+
+    def history(self, agent):
+        from nexus.agent_controls import CATALOG
+        if not any(agent in entries for entries in CATALOG.values()):
+            raise ValueError("Unknown specialist")
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,agent,state,created_at,goal,result FROM agent_tasks WHERE agent=? ORDER BY created_at DESC,id LIMIT 30", (agent,))]
+
+    def pause(self, task):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return db.execute("UPDATE agent_tasks SET state=CASE WHEN state='queued' THEN 'paused' ELSE 'pausing' END WHERE id=? AND state IN ('queued','running')", (task,)).rowcount == 1
+
+    def resume(self, task):
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row=db.execute("SELECT agent FROM agent_tasks WHERE id=? AND state='paused'", (task,)).fetchone()
+            if row is None or not self.controls.enabled(row["agent"], db):
+                return False
+            return db.execute("UPDATE agent_tasks SET state='queued',result=NULL WHERE id=? AND state='paused'", (task,)).rowcount == 1
 
     def require_enabled(self, task):
         item = self.get(task)
@@ -58,7 +84,7 @@ class AgentTasks:
 
     def cancel(self, task):
         with closing(self.connect()) as db, db:
-            return db.execute("UPDATE agent_tasks SET state='cancelled' WHERE id=? AND state IN ('queued','running')",(task,)).rowcount==1
+            return db.execute("UPDATE agent_tasks SET state='cancelled' WHERE id=? AND state IN ('queued','running','paused','pausing','stopping')",(task,)).rowcount==1
 
     @staticmethod
     def advisory(agent, goal):
@@ -71,6 +97,7 @@ class AgentTasks:
 
     def run(self, task, guardian):
         guardian.require("agents.run")
+        epoch=guardian.epoch
         if not self.transition(task,"queued","running"):
             raise ValueError("Task not queued")
         try:
@@ -78,11 +105,15 @@ class AgentTasks:
             # Deterministic advisory plans only; no shell, filesystem or network tools.
             self.require_enabled(task)
             result = self.advisory(item["agent"],item["goal"])["result"]
-            guardian.require("agents.run")
-            self.transition(task,"running","completed",result)
+            with guardian.lock:
+                guardian.require("agents.run")
+                if guardian.epoch != epoch:
+                    raise PermissionError("Task revoked")
+                self.transition(task,"running","completed",result)
         except Exception:
             self.transition(task,"running","failed")
             raise
         finally:
             self.transition(task,"stopping","interrupted")
+            self.transition(task,"pausing","paused")
         return self.get(task)
