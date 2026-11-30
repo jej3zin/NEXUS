@@ -7,6 +7,7 @@ import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum} from "./audioSpectrum";
+import {listen} from "@tauri-apps/api/event";
 import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
@@ -97,6 +98,8 @@ function App() {
   const [musicPlaying,setMusicPlaying]=useState(false);
   const onMusic=useCallback((playing:boolean,bands:readonly number[])=>{publishSpectrum(playing?bands:[]);setMusicPlaying(playing);},[]);
   const [speaking,setSpeaking]=useState(false);
+  const [voiceLevel,setVoiceLevel]=useState(0);
+  useEffect(()=>{let alive=true;const update=(e:{payload:{level?:number}})=>{if(alive&&typeof e.payload.level==="number"&&Number.isFinite(e.payload.level))setVoiceLevel(Math.min(1,Math.max(0,e.payload.level)));};const subs=[listen<{level?:number}>("nexus-voice-input",update),listen<{level?:number}>("nexus-voice-output",update)];return()=>{alive=false;for(const sub of subs)void sub.then(fn=>fn()).catch(()=>{});};},[]);
   const [researching,setResearching]=useState(false);
   const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
   const [updateEvents,setUpdateEvents]=useState<{id:number;timestamp:string;actor:string;event:string;base_sha:string;head_sha:string}[]>([]);
@@ -289,7 +292,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
+      {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} voiceLevel={voiceLevel} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
