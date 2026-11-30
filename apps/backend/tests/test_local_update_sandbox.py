@@ -373,3 +373,23 @@ def test_guest_config_is_synthetic_and_read_only(tmp_path):
     assert mounts == [["/usr", "/usr"], [str(config), "/etc"]]
     assert "--unshare-all" in command
     assert "/etc" not in [mount[0] for mount in mounts]
+
+
+def test_rust_parallelism_matches_supervisor_budget():
+    probe = load("sandbox-check")
+    command = probe.sandbox_prefix("/usr/bin/bwrap")
+    env = {command[i+1]: command[i+2] for i, arg in enumerate(command)
+           if arg == "--setenv"}
+    assert env["CARGO_NET_OFFLINE"] == "true"
+    assert env["CARGO_BUILD_JOBS"] == "2"
+    assert env["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"] == "2"
+    assert env["CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_CODEGEN_UNITS"] == "1"
+    assert env["RAYON_NUM_THREADS"] == "2"
+
+
+def test_cold_build_timeouts_remain_bounded():
+    validator = load("validate-candidate")
+    assert validator.check_timeout("rust") == 1800
+    assert validator.check_timeout("release") == 2700
+    assert validator.check_timeout("native_smoke") == 900
+    assert validator.check_timeout("backend") == 900

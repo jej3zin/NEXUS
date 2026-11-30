@@ -185,3 +185,12 @@ resolver configuration or session sockets are mounted. The network namespace
 remains isolated. The isolation probe verifies loopback-only localhost answers
 and absence of resolv.conf before candidate checks. This addresses the native
 Vitest EAI_AGAIN localhost failure without enabling external DNS.
+
+The isolated compiler uses two Cargo jobs, two release codegen units (one for
+release build dependencies), and a two-thread Rayon pool. This addresses the
+observed rustc EAGAIN helper-thread/ctrl-C-handler failure under the supervisor
+CPU quota and task cap without raising MemoryMax or TasksMax. Cargo check has
+a 1800-second deadline and release build 2700 seconds; other checks retain
+900 seconds and the overall supervisor deadline remains at most 7200 seconds.
+These settings bound normal tool concurrency, not arbitrary candidate behavior;
+the systemd service remains the enforcement boundary. Native retest required.

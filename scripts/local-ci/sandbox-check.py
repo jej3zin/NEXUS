@@ -38,6 +38,11 @@ def sandbox_prefix(bwrap, *, run_home=None, config_dir=None):
         *(["--dir", "/home"] if run_home is None else ["--bind", str(run_home), "/home"]),
         "--setenv", "PATH", "/home/.local/bin:/usr/bin", "--setenv", "HOME", "/home",
         "--setenv", "CARGO_NET_OFFLINE", "true",
+        # Match the supervisor CPU quota and avoid exhausting its task budget.
+        "--setenv", "CARGO_BUILD_JOBS", "2",
+        "--setenv", "CARGO_PROFILE_RELEASE_CODEGEN_UNITS", "2",
+        "--setenv", "CARGO_PROFILE_RELEASE_BUILD_OVERRIDE_CODEGEN_UNITS", "1",
+        "--setenv", "RAYON_NUM_THREADS", "2",
         "--setenv", "UV_OFFLINE", "1", "--setenv", "npm_config_offline", "true",
         "--setenv", "UV_PYTHON", "3.12", "--setenv", "UV_PYTHON_DOWNLOADS", "never",
         "--setenv", "UV_LINK_MODE", "copy",

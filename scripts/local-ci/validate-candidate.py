@@ -26,6 +26,11 @@ seed = importlib.util.module_from_spec(seed_spec)
 seed_spec.loader.exec_module(seed)
 
 
+def check_timeout(name):
+    # Bounded extra time for cold Rust builds under a two-CPU quota.
+    return {"rust": 1800, "release": 2700}.get(name, 900)
+
+
 def limits():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (1024**3, 1024**3))
@@ -96,7 +101,7 @@ def validate(repo, base, head, service_unit, report_dir):
             ]
             try:
                 # The parent transient service bounds the complete executor and all descendants.
-                result = subprocess.run(cmd, timeout=900, stdin=subprocess.DEVNULL,
+                result = subprocess.run(cmd, timeout=check_timeout(check["name"]), stdin=subprocess.DEVNULL,
                                         preexec_fn=limits)
                 code = result.returncode
             except subprocess.TimeoutExpired:
