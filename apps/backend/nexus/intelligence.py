@@ -5,6 +5,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from typing import Literal
+from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
@@ -18,6 +19,8 @@ STYLE_GUIDANCE = {
     "step_by_step": "Use ordered steps when helpful and keep essential qualifications.",
 }
 STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
+CANCELED_CHUNK = json.dumps({"error": "Generation canceled", "reason": "user_cancel", "done": True}) + "\n"
+active_generations: dict[UUID, asyncio.Event] = {}
 
 def client():
     return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
@@ -50,6 +53,8 @@ class ChatInput(BaseModel):
     routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
     attachment: ChatAttachment | None = None
+    attachments: list[ChatAttachment] = Field(default_factory=list, max_length=4)
+    request_id: UUID | None = None
     style: Literal["standard", "concise", "step_by_step"] = "standard"
 
 async def models():
@@ -91,27 +96,50 @@ async def list_models(request: Request):
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(503, "Local model provider unavailable")
 
+@router.post("/chat/{request_id}/cancel")
+async def cancel_chat(request_id: UUID, request: Request):
+    authorize(request, "chat.generate")
+    event = active_generations.get(request_id)
+    if event is None:
+        raise HTTPException(404, "Generation not active")
+    event.set()
+    return {"requested": True}
+
+
 @router.post("/chat")
 async def chat(body: ChatInput, request: Request):
     guardian = request.app.state.core.guardian
-    attachment = body.attachment
-    is_image = attachment is not None and attachment.kind in {"png", "jpeg"}
+    if body.attachment is not None and body.attachments:
+        raise HTTPException(422, "Use one attachment input")
+    attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
+    if sum(len(a.data) for a in attachments) > MAX_ATTACHMENT_BASE64:
+        raise HTTPException(422, "Combined attachments exceed the local limit")
+    has_images = any(a.kind in {"png", "jpeg"} for a in attachments)
+    has_documents = any(a.kind in {"txt", "pdf"} for a in attachments)
+    if body.request_id is not None and body.request_id in active_generations:
+        raise HTTPException(409, "Duplicate generation identifier")
     with guardian.lock:
         authorize(request, "chat.generate")
-        if attachment is not None:
-            authorize(request, "vision.analyze" if is_image else "documents.read")
+        if has_images:
+            authorize(request, "vision.analyze")
+        if has_documents:
+            authorize(request, "documents.read")
         if body.memory_query is not None:
             authorize(request, "memory.read")
         epoch = guardian.epoch
-    if attachment is not None:
-        try:
+    decoded = []
+    try:
+        for attachment in attachments:
             data = decode_attachment(attachment.data)
             if attachment.kind == "png":
                 validate_png(data)
             elif attachment.kind == "jpeg":
                 validate_jpeg(data)
-        except ValueError as error:
-            raise HTTPException(422, "Invalid or unsupported attachment") from error
+            decoded.append((attachment, data))
+        if sum(len(data) for _, data in decoded) > 2 * 1024 * 1024:
+            raise ValueError("Combined attachments too large")
+    except ValueError as error:
+        raise HTTPException(422, "Invalid or unsupported attachment") from error
     from nexus.resources import admit
     try:
         admit(request.app.state.db.parent)
@@ -124,19 +152,29 @@ async def chat(body: ChatInput, request: Request):
     if body.model not in available:
         raise HTTPException(400, "Model not installed locally")
     document_text = None
-    if attachment is not None:
+    if attachments:
         try:
-            compatible = await supports_local_attachment(body.model, image=is_image)
+            compatible = await supports_local_attachment(body.model, image=has_images)
         except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
             raise HTTPException(503, "Local model capabilities unavailable") from error
         if not compatible:
             raise HTTPException(415, "Select a compatible installed local model")
-        if not is_image:
+        if has_documents:
             if document_extraction.locked():
                 raise HTTPException(429, "Document extraction already running")
             try:
                 async with document_extraction:
-                    document_text = await asyncio.to_thread(extract_text, attachment.kind, data)
+                    parts = []
+                    budget = 12000
+                    for attachment, data in decoded:
+                        if attachment.kind not in {"txt", "pdf"}:
+                            continue
+                        text = await asyncio.to_thread(extract_text, attachment.kind, data)
+                        excerpt = text[:budget]
+                        budget -= len(excerpt)
+                        if excerpt:
+                            parts.append(excerpt)
+                    document_text = parts[0] if len(parts) == 1 else parts
             except ValueError as error:
                 raise HTTPException(422, "No readable text or invalid document") from error
             except (RuntimeError, OSError) as error:
@@ -189,16 +227,25 @@ async def chat(body: ChatInput, request: Request):
     if instructions:
         messages.insert(0, {"role": "system", "content": " ".join(instructions)})
     current = {"role": "user", "content": content}
-    if is_image and attachment is not None:
-        current["images"] = [attachment.data]
+    if has_images:
+        current["images"] = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
     messages.append(current)
 
     async def stream():
         async with generation:
+            canceled = asyncio.Event()
+            if body.request_id is not None:
+                if body.request_id in active_generations:
+                    yield json.dumps({"error": "Duplicate generation identifier", "done": True}) + "\n"
+                    return
+                active_generations[body.request_id] = canceled
             try:
                 async with asyncio.timeout(180):
                     if guardian.status()["stopped"] or guardian.epoch != epoch:
                         yield STOPPED_CHUNK
+                        return
+                    if canceled.is_set():
+                        yield CANCELED_CHUNK
                         return
                     async with client() as c:
                         async with c.stream("POST", "/api/chat", json={
@@ -214,6 +261,9 @@ async def chat(body: ChatInput, request: Request):
                                 if guardian.status()["stopped"] or guardian.epoch != epoch:
                                     yield STOPPED_CHUNK
                                     return
+                                if canceled.is_set():
+                                    yield CANCELED_CHUNK
+                                    return
                                 if await request.is_disconnected():
                                     return
                                 pending = asyncio.create_task(anext(lines))
@@ -225,6 +275,14 @@ async def chat(body: ChatInput, request: Request):
                                             await asyncio.gather(pending, return_exceptions=True)
                                             yield STOPPED_CHUNK
                                             return
+                                        if canceled.is_set():
+                                            pending.cancel()
+                                            await asyncio.gather(pending, return_exceptions=True)
+                                            yield CANCELED_CHUNK
+                                            return
+                                    if canceled.is_set():
+                                        yield CANCELED_CHUNK
+                                        return
                                     try:
                                         line = pending.result()
                                     except StopAsyncIteration:
@@ -256,5 +314,8 @@ async def chat(body: ChatInput, request: Request):
                             raise ValueError("Incomplete stream")
             except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError, sqlite3.Error):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
+            finally:
+                if body.request_id is not None:
+                    active_generations.pop(body.request_id, None)
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
