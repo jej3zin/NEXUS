@@ -43,10 +43,22 @@ class AgentControls:
         return row[0] if row else 0
 
     def set(self, kind, name, enabled):
-        if type(enabled) is not bool or not ((kind == "area" and name in CATALOG) or (kind == "agent" and any(name in a for a in CATALOG.values()))):
+        if type(enabled) is not bool or not ((kind == "all_optional" and name == "optional") or (kind == "area" and name in CATALOG) or (kind == "agent" and any(name in a for a in CATALOG.values()))):
             raise ValueError("Invalid availability preference")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if kind == "all_optional":
+                # Explicit global operation applies only to catalog specializations.
+                # Never includes Guardian, permissions, audit or the operational core.
+                for area, agents in CATALOG.items():
+                    self._set(db, "area", area, enabled)
+                    for agent in agents:
+                        self._set(db, "agent", agent, enabled)
+                return
+            self._set(db, kind, name, enabled)
+
+    @staticmethod
+    def _set(db, kind, name, enabled):
             existing = db.execute("SELECT enabled FROM agent_availability WHERE kind=? AND name=?", (kind, name)).fetchone()
             if bool(existing[0] if existing else True) == enabled:
                 return
