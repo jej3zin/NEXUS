@@ -25,7 +25,7 @@ def test_toolchain_checked_inside_same_isolation(monkeypatch, missing):
 
     def run(command):
         commands.append(command)
-        return SimpleNamespace(returncode=0, stdout=json.dumps(missing), stderr="")
+        return SimpleNamespace(returncode=0, stdout=json.dumps({"missing": missing, "uv_path": None if "uv" in missing else "/usr/bin/uv", "uv_version": None if "uv" in missing else "uv 0.13.10"}), stderr="")
 
     monkeypatch.setattr(probe, "run_probe", run)
     result = probe.probe(toolchain=True)
@@ -117,7 +117,7 @@ def make_seed_sources(tmp_path, bundle):
     for name, relative in bundle.LAYOUT.items():
         path = inputs / name / Path(relative).name
         path.parent.mkdir()
-        if name == "driver":
+        if name in bundle.EXECUTABLES:
             path.write_bytes(b"reviewed driver")
             path.chmod(0o700)
         else:
@@ -141,9 +141,9 @@ def test_offline_seed_copy_is_independent_and_tampering_blocks(tmp_path):
     manifest = bundle.clone_seed(destination, run_home)
     assert manifest["sha256"] == result["sha256"]
     for key, relative in bundle.LAYOUT.items():
-        source = sources[key] if key == "driver" else sources[key] / "package"
+        source = sources[key] if key in bundle.EXECUTABLES else sources[key] / "package"
         target = run_home / relative
-        if key != "driver":
+        if key not in bundle.EXECUTABLES:
             target /= "package"
         assert target.read_bytes() == source.read_bytes()
         assert target.stat().st_ino != source.stat().st_ino
@@ -308,3 +308,39 @@ def test_unrecognized_absolute_python_link_still_rejected(tmp_path):
     assert not aliases
     with pytest.raises(ValueError, match="Escaping dependency symlink"):
         bundle.inventory(root, ignore=ignore)
+
+
+@pytest.mark.parametrize("uv_path,expected", [
+    ("/usr/bin/uv", False),
+    ("/home/.local/bin/uv", True),
+])
+def test_seeded_preflight_never_falls_back_to_system_uv(tmp_path, monkeypatch, uv_path, expected):
+    probe = load("sandbox-check")
+    monkeypatch.setattr(probe.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(probe.shutil, "which", lambda _: "/usr/bin/bwrap")
+    commands = []
+
+    def run(command):
+        commands.append(command)
+        return SimpleNamespace(returncode=0, stdout=json.dumps({
+            "missing": [], "uv_path": uv_path, "uv_version": "uv 0.13.7"}), stderr="")
+
+    monkeypatch.setattr(probe, "run_probe", run)
+    result = probe.probe(toolchain=True, run_home=tmp_path)
+    assert result["ready"] is expected
+    assert result["uv_path"] == uv_path
+    assert result["uv_version"] == "uv 0.13.7"
+    assert result["dependency_cache_verified"] is False
+    assert ("seeded_uv_required" if not expected else "system_tools_present") == result["reason"]
+    assert "UV_CACHE_DIR" in commands[-1] and "/home/.cache/uv" in commands[-1]
+    assert "UV_PYTHON_INSTALL_DIR" in commands[-1]
+
+
+def test_seed_requires_explicit_uv_binary(tmp_path):
+    bundle = load("offline-bundle")
+    if bundle.os.getuid() == 0:
+        pytest.skip("Provisioning requires the normal user")
+    sources = make_seed_sources(tmp_path, bundle)
+    del sources["uv_binary"]
+    with pytest.raises(ValueError, match="six dependency sources"):
+        bundle.provision(tmp_path / "state" / "offline-bundle", sources)
