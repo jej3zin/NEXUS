@@ -12,11 +12,15 @@ import resource
 import re
 import datetime
 import hashlib
+import stat
 
 HERE = Path(__file__).resolve().parent
 spec = importlib.util.spec_from_file_location("validation_plan", HERE / "validation-plan.py")
 planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
+probe_spec = importlib.util.spec_from_file_location("sandbox_check", HERE / "sandbox-check.py")
+sandbox = importlib.util.module_from_spec(probe_spec)
+probe_spec.loader.exec_module(sandbox)
 
 
 def limits():
@@ -25,7 +29,15 @@ def limits():
     resource.setrlimit(resource.RLIMIT_NOFILE, (1024, 1024))
 
 
-def validate(repo, base, head, service_unit):
+def private_report_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    meta = path.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise PermissionError("Unsafe validation report directory")
+    return path
+
+
+def validate(repo, base, head, service_unit, report_dir):
     if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
         raise PermissionError("Managed validation unit required")
     groups = Path("/proc/self/cgroup").read_text().splitlines()
@@ -34,9 +46,16 @@ def validate(repo, base, head, service_unit):
     plan = planner.plan(repo, base, head)
     if os.getuid() == 0 or not shutil.which("bwrap"):
         raise RuntimeError("Rootless bubblewrap required")
-    subprocess.run(["python3", str(HERE / "sandbox-check.py")], check=True, timeout=30)
+    report_dir = private_report_dir(report_dir)
+    preflight = sandbox.probe(toolchain=True)
+    if not preflight["ready"]:
+        return {"base_sha": base, "head_sha": head, "results": [],
+                "state": "blocked", "preflight": preflight,
+                "integration_allowed": False}
     results = []
-    with tempfile.TemporaryDirectory(prefix="nexus-validation-") as temp:
+    # Stage under the trusted private report directory instead of host /tmp.
+    # Only the candidate source subtree is mounted inside its sandbox.
+    with tempfile.TemporaryDirectory(prefix=".validation-", dir=report_dir) as temp:
         root = Path(temp)
         source = root / "source"
         source.mkdir()
@@ -55,15 +74,8 @@ def validate(repo, base, head, service_unit):
             tar.extractall(source, members=members, filter="data")
         for check in plan["checks"]:
             cwd = "/work/" + check["cwd"]
-            cmd = [
-                "bwrap", "--unshare-all", "--die-with-parent", "--new-session",
-                "--clearenv", "--ro-bind", "/usr", "/usr",
-                "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
-                "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
-                "--tmpfs", "/tmp", "--dir", "/home", "--bind", str(source), "/work",
-                "--setenv", "HOME", "/home", "--setenv", "PATH", "/usr/bin",
-                "--setenv", "CARGO_NET_OFFLINE", "true",
-                "--setenv", "UV_OFFLINE", "1", "--setenv", "npm_config_offline", "true",
+            cmd = sandbox.sandbox_prefix(shutil.which("bwrap")) + [
+                "--bind", str(source), "/work",
                 "--chdir", cwd, "--", *check["argv"],
             ]
             try:
@@ -76,7 +88,7 @@ def validate(repo, base, head, service_unit):
             results.append({"name": check["name"], "argv": check["argv"], "exit_code": code})
             if code:
                 break
-    return {"base_sha": base, "head_sha": head, "results": results,
+    return {"base_sha": base, "head_sha": head, "results": results, "preflight": preflight,
             "state": "checks_completed" if len(results) == len(plan["checks"]) and
             all(r["exit_code"] == 0 for r in results) else "blocked",
             "integration_allowed": False}
@@ -90,10 +102,10 @@ if __name__ == "__main__":
     parser.add_argument("--report-dir", required=True, type=Path)
     parser.add_argument("--service-unit", required=True)
     args = parser.parse_args()
-    result = validate(args.repo.resolve(strict=True), args.base, args.head, args.service_unit)
+    result = validate(args.repo.resolve(strict=True), args.base, args.head, args.service_unit, args.report_dir)
     result["checked_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["executor_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    args.report_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_report_dir(args.report_dir)
     with tempfile.NamedTemporaryFile(mode="w", dir=args.report_dir, prefix="report-",
                                      suffix=".json", delete=False) as report:
         json.dump(result, report, indent=2)
