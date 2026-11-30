@@ -58,6 +58,7 @@ def test_sandbox_rejects_unapproved_or_outside_workspace(tmp_path):
 
 def test_fixed_git_tasks_disable_repository_hooks_and_fsmonitor():
     from nexus.developer_sandbox import GIT_PREFIX, TASKS
+    assert "--no-replace-objects" in GIT_PREFIX
     assert "core.hooksPath=/dev/null" in GIT_PREFIX
     assert "core.fsmonitor=false" in GIT_PREFIX
     assert "protocol.allow=never" in GIT_PREFIX

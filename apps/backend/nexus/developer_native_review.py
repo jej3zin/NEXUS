@@ -5,7 +5,6 @@ import re
 import subprocess
 import tempfile
 import time
-from pathlib import Path
 
 from nexus.developer_sandbox import GIT_PREFIX, operation_scope, require_ticket, run_isolated, workspace_lock
 
@@ -78,7 +77,7 @@ def request_native_review(root, workspace_name, base, head, guardian, store):
             require_ticket(guardian, ticket)
         def git(*args):
             check()
-            result = run_isolated(workspace, root, [*GIT_PREFIX, "--no-replace-objects", *args],
+            result = run_isolated(workspace, root, [*GIT_PREFIX, *args],
                                   guardian, True, operation_ticket=ticket)
             check()
             if result["exit_code"]:

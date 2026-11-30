@@ -15,7 +15,7 @@ from pathlib import Path
 _OPERATION = ContextVar("developer_operation", default=None)
 
 # Repository configuration is untrusted, including fsmonitor and hooks.
-GIT_PREFIX = ("/usr/bin/git", "--no-pager", "-c", "core.hooksPath=/dev/null",
+GIT_PREFIX = ("/usr/bin/git", "--no-pager", "--no-replace-objects", "-c", "core.hooksPath=/dev/null",
               "-c", "core.fsmonitor=false", "-c", "protocol.allow=never")
 TASKS = {
     "git-branches": [*GIT_PREFIX, "branch", "--list"],
