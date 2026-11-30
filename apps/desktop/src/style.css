@@ -257,8 +257,21 @@ button:disabled { cursor: default; opacity: .45; }
   .orbit-two { width: 245px; height: 245px; }
   .chat-dock { width: calc(100% - 28px); }
 }
+.app-shell[data-motion="off"],
+.app-shell[data-motion="off"] *,
+.app-shell[data-motion="off"] *::before,
+.app-shell[data-motion="off"] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 .scale-setting input[type="range"] { accent-color: var(--purple); }

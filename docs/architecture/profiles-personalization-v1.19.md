@@ -83,3 +83,8 @@ troca a aparência ativa e conserva as combinações salvas. O recorte usa
 as formas existentes e mantém o roxo como parte da identidade.
 Renderização corporal, voz por aparência e isolamento entre perfis
 seguem pendentes.
+
+Em **Configurações → Aparência**, desmarcar **Animações do aplicativo**
+desativa movimentos e transições da interface. A escolha fica salva no
+WebView. Com a opção marcada, ainda vale a preferência de movimento
+reduzido do sistema. O chat também mantém seu controle específico.
