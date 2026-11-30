@@ -6,8 +6,10 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from typing import Literal
 from uuid import UUID
+from base64 import b64encode
 from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
+from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
 router = APIRouter(prefix="/api/v1")
@@ -42,7 +44,7 @@ class RouteSelection(BaseModel):
 
 class ChatAttachment(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["png", "jpeg", "txt", "pdf"]
+    kind: Literal["png", "jpeg", "txt", "pdf", "docx", "wav", "mp3", "ogg", "flac", "mp4", "webm"]
     data: str = Field(max_length=MAX_ATTACHMENT_BASE64)
 
 
@@ -114,8 +116,9 @@ async def chat(body: ChatInput, request: Request):
     attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
     if sum(len(a.data) for a in attachments) > MAX_ATTACHMENT_BASE64 + 12:
         raise HTTPException(422, "Combined attachments exceed the local limit")
-    has_images = any(a.kind in {"png", "jpeg"} for a in attachments)
-    has_documents = any(a.kind in {"txt", "pdf"} for a in attachments)
+    has_images = any(a.kind in {"png", "jpeg"} or a.kind in VIDEO_KINDS for a in attachments)
+    has_documents = any(a.kind in {"txt", "pdf", "docx"} or a.kind in MEDIA_KINDS for a in attachments)
+    images = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
     if body.request_id is not None and body.request_id in active_generations:
         raise HTTPException(409, "Duplicate generation identifier")
     with guardian.lock:
@@ -166,11 +169,16 @@ async def chat(body: ChatInput, request: Request):
                 async with document_extraction:
                     parts = []
                     budget = 12000
-                    remaining_documents = sum(a.kind in {"txt", "pdf"} for a, _ in decoded)
+                    remaining_documents = sum(a.kind not in {"png", "jpeg"} for a, _ in decoded)
                     for attachment, data in decoded:
-                        if attachment.kind not in {"txt", "pdf"}:
+                        if attachment.kind in {"png", "jpeg"}:
                             continue
-                        text = await asyncio.to_thread(extract_text, attachment.kind, data)
+                        if attachment.kind in MEDIA_KINDS:
+                            text, frame = await asyncio.to_thread(analyze_media, attachment.kind, data)
+                            if frame is not None:
+                                images.append(b64encode(frame).decode("ascii"))
+                        else:
+                            text = await asyncio.to_thread(extract_text, attachment.kind, data)
                         excerpt = text[:budget // remaining_documents]
                         remaining_documents -= 1
                         budget -= len(excerpt)
@@ -230,7 +238,7 @@ async def chat(body: ChatInput, request: Request):
         messages.insert(0, {"role": "system", "content": " ".join(instructions)})
     current = {"role": "user", "content": content}
     if has_images:
-        current["images"] = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
+        current["images"] = images
     messages.append(current)
 
     async def stream():
