@@ -113,6 +113,8 @@ pub(crate) async fn backend_developer(action: String, payload: serde_json::Value
   "list" => client.get(format!("{base}/records")),
   "create" => client.post(format!("{base}/records")).json(&payload),
   "export" => client.get(format!("{base}/export")),
+  "runs" => client.get(format!("{base}/runs")),
+  "run-detail" if valid_key => client.get(format!("{base}/runs/{key}")),
   "history" if valid_key => client.get(format!("{base}/records/{key}/history")),
   "change" if valid_key => client.post(format!("{base}/records/{key}/change")).json(&payload),
   "execute" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(format!("{base}/execute")).json(&payload),

@@ -24,3 +24,21 @@ Review and write commands require terminal confirmation and Guardian authorizati
 Execution uses fixed tasks, Bubblewrap namespaces, no host credentials or network, read-only workspace for tests, and process resource limits. No fallback to unsandboxed execution. Git write operations and artifact output use specifically scoped writable mounts. Bubblewrap/prlimit availability was tested by the operator on EndeavourOS, not this implementation.
 
 Known outstanding requirements: versioned build manifests and persisted SHA-linked execution logs, fully interactive desktop Git approval, repository import and patch staging, conflict resolution, compiled packages, optional GitHub adapter, #48 integration, aggregate resource isolation and end-to-end native validation. Separate-process Guardian stop/resume races and review/merge concurrency need further hardening before production. This is not full acceptance of #47.
+
+
+## Local test evidence (manifest v1)
+
+The fixed Python unittest task, when invoked by the authenticated Developer API,
+requires clean Git status (including ignored files) and a valid HEAD before and
+after execution. The local SQLite history records the observed SHA, fixed
+command manifest, duration, exit code, state and SHA-256 of the stored UTF-8
+log (up to 1 MiB). A changed source or interruption is never marked passed.
+A crash may leave a running entry; it is not a successful run. A zero exit
+code is only the subprocess result, not evidence of test count or coverage.
+The host can still edit the checkout outside the controller lock; clean checks
+are not an immutable snapshot. Logs may contain sensitive project output;
+they remain local and are shown only via authenticated read endpoints, not
+included in record exports. The full database backup includes run history.
+The history is capped at 100 entries and refuses further recorded tests at
+capacity pending an explicit retention/export workflow. No automatic deletion.
+Compiled builds and artifact attestation are not provided by this test runner.

@@ -1,6 +1,8 @@
 """Offline developer records. No external execution or network access."""
 from contextlib import closing
 import sqlite3
+import hashlib
+import re
 from nexus.schema_objects import initialize_domain
 import json
 from uuid import uuid4
@@ -11,6 +13,7 @@ class DeveloperStore:
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "developer")
+            initialize_domain(db, "developer_runs")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)
@@ -128,3 +131,56 @@ class DeveloperStore:
             for row in records:
                 db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",(str(uuid4()),row["id"],"restored; approvals require renewed confirmation",self.now()))
         return len(records)
+
+
+    def begin_test_run(self, workspace, commit_sha):
+        if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", workspace) or not re.fullmatch(r"[0-9a-f]{40}", commit_sha):
+            raise ValueError("Invalid run identity")
+        key = str(uuid4())
+        manifest = json.dumps({"version": 1, "task": "python-tests",
+                               "argv": ["/usr/bin/python", "-m", "unittest", "discover"],
+                               "network": "disabled", "workspace": "read-only",
+                               "timeout_seconds": 60}, sort_keys=True)
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            # A crashed run remains visibly unfinished; never infer success.
+            if db.execute("SELECT COUNT(*) FROM developer_runs").fetchone()[0] >= 100:
+                raise RuntimeError("Developer run history capacity reached")
+            db.execute("INSERT INTO developer_runs VALUES (?,?,?,?,?,?,?,?,?,?)",
+                       (key, workspace, commit_sha, manifest, "running", self.now(), None, None, None, None))
+        return key
+
+    def finish_test_run(self, key, state, duration_ms, exit_code=None, log=None):
+        if state not in {"passed", "failed", "interrupted", "source_changed"} or type(duration_ms) is not int or duration_ms < 0:
+            raise ValueError("Invalid run result")
+        if state in {"passed", "failed"}:
+            if type(exit_code) is not int or (exit_code == 0) != (state == "passed") or not isinstance(log, str):
+                raise ValueError("Inconsistent run result")
+        elif exit_code is not None or log is not None:
+            raise ValueError("Interrupted runs cannot certify output")
+        if log is not None:
+            raw = log.encode("utf-8")
+            if len(raw) > 1048576:
+                raise ValueError("Run log too large")
+            digest = hashlib.sha256(raw).hexdigest()
+        else:
+            digest = None
+        with closing(self.connect()) as db, db:
+            cursor = db.execute(
+                "UPDATE developer_runs SET state=?,duration_ms=?,exit_code=?,log=?,log_sha256=? WHERE id=? AND state='running'",
+                (state,duration_ms,exit_code,log,digest,key))
+            if cursor.rowcount != 1:
+                raise ValueError("Unknown or completed run")
+
+    def runs(self):
+        with closing(self.connect()) as db:
+            return [dict(row) for row in db.execute(
+                "SELECT id,workspace,commit_sha,manifest,state,started_at,duration_ms,exit_code,log_sha256 "
+                "FROM developer_runs ORDER BY started_at DESC,id DESC LIMIT 100")]
+
+    def run_detail(self, key):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM developer_runs WHERE id=?", (key,)).fetchone()
+            if row is None:
+                raise ValueError("Unknown run")
+            return dict(row)

@@ -39,7 +39,7 @@ def execute(body: Execution, request: Request):
     authorize(request, "developer.execute")
     root = request.app.state.db.parent / "workspaces"
     try:
-        return run_task(root / body.workspace, root, body.task, request.app.state.core.guardian, body.confirmed)
+        return run_task(root / body.workspace, root, body.task, request.app.state.core.guardian, body.confirmed, store=request.app.state.developer)
     except PermissionError:
         raise HTTPException(403, "Execution denied")
     except (OSError, ValueError, RuntimeError):
@@ -64,3 +64,18 @@ def change(key: str, body: RecordChange, request: Request):
 def history(key: str, request: Request):
     authorize(request, "developer.read")
     return request.app.state.developer.history(key)
+
+
+@router.get("/runs")
+def runs(request: Request):
+    authorize(request, "developer.read")
+    return request.app.state.developer.runs()
+
+
+@router.get("/runs/{key}")
+def run_detail(key: str, request: Request):
+    authorize(request, "developer.read")
+    try:
+        return request.app.state.developer.run_detail(key)
+    except ValueError:
+        raise HTTPException(404, "Unknown run")

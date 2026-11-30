@@ -7,6 +7,7 @@ export function DeveloperPanel(){
  const [body,setBody]=useState("");
  const [workspace,setWorkspace]=useState("");
  const [task,setTask]=useState("git-status");
+ const [runId,setRunId]=useState("");
  const [records,setRecords]=useState<RecordItem[]>([]);
  const [output,setOutput]=useState("");
  const [busy,setBusy]=useState(false);
@@ -32,5 +33,9 @@ export function DeveloperPanel(){
  <label>Workspace <input value={workspace} onChange={e=>setWorkspace(e.target.value)}/></label>
  <label>Tarefa <select value={task} onChange={e=>setTask(e.target.value)}>{["git-status","git-branches","git-log","git-diff","python-tests"].map(t=><option key={t}>{t}</option>)}</select></label>
  <button disabled={busy||!workspace.trim()} onClick={()=>{if(window.confirm("Autorizar execução local isolada?"))void action("execute",{workspace,task,confirmed:true});}}>Executar</button>
+ <p>Testes registrados exigem checkout limpo e guardam o log localmente. O código de saída não comprova cobertura ou quantidade de testes.</p>
+ <button disabled={busy} onClick={()=>void action("runs")}>Histórico de testes</button>
+ <label>ID da execução <input maxLength={36} value={runId} onChange={e=>setRunId(e.target.value)}/></label>
+ <button disabled={busy||runId.length!==36} onClick={()=>void action("run-detail",{key:runId})}>Consultar log</button>
  <pre role="status">{output}</pre></section>;
 }

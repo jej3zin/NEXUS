@@ -7,6 +7,8 @@ from contextlib import closing
 from contextlib import contextmanager
 import subprocess
 import tempfile
+import re
+import time
 from pathlib import Path
 
 # Repository configuration is untrusted, including fsmonitor and hooks.
@@ -46,7 +48,7 @@ def workspace_lock(root: Path):
         os.close(fd)
 
 
-def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
+def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool, *, store=None):
     if task not in TASKS:
         raise ValueError("Unknown task")
     if confirmed is not True:
@@ -59,6 +61,8 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
     if workspace == root or not workspace.is_relative_to(root) or not workspace.is_dir():
         raise ValueError("Workspace outside authorized root")
     with workspace_lock(root):
+        if task == "python-tests" and store is not None:
+            return recorded_test(workspace, root, guardian, store)
         return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
 
 
@@ -139,3 +143,50 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
                 raise RuntimeError("Output limit exceeded")
             output.seek(0)
             return {"exit_code": process.returncode, "log": output.read(1048576).decode("utf-8", errors="replace")}
+
+
+def recorded_test(workspace, root, guardian, store):
+    """Record observed clean HEAD before/after a fixed test; not a snapshot attestation."""
+    ticket = guardian_ticket(guardian)
+
+    def git(*args):
+        require_ticket(guardian, ticket)
+        result = run_isolated(workspace, root, [*GIT_PREFIX, *args], guardian, True)
+        require_ticket(guardian, ticket)
+        if result["exit_code"] != 0:
+            raise RuntimeError("Cannot inspect source revision")
+        return result["log"].strip()
+
+    def clean_head():
+        if git("status", "--porcelain", "--untracked-files=all", "--ignored=matching"):
+            raise ValueError("Recorded tests require a clean workspace, including ignored files")
+        sha = git("rev-parse", "--verify", "HEAD^{commit}")
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise ValueError("Invalid source commit")
+        return sha
+
+    head = clean_head()
+    require_ticket(guardian, ticket)
+    key = store.begin_test_run(workspace.name, head)
+    start = time.monotonic()
+    elapsed = lambda: int((time.monotonic() - start) * 1000)
+    try:
+        result = run_isolated(workspace, root, TASKS["python-tests"], guardian, True)
+        require_ticket(guardian, ticket)
+        try:
+            final_head = clean_head()
+        except ValueError:
+            final_head = None
+        if final_head != head:
+            store.finish_test_run(key, "source_changed", elapsed())
+            return {"run_id": key, "commit_sha": head, "state": "source_changed"}
+        require_ticket(guardian, ticket)
+        state = "passed" if result["exit_code"] == 0 else "failed"
+        # Limit the stored UTF-8 representation too (replacement characters can expand).
+        log = result["log"].encode("utf-8")[:1048576].decode("utf-8", errors="ignore")
+        store.finish_test_run(key, state, elapsed(), result["exit_code"], log)
+        return {"run_id": key, "commit_sha": head, "state": state,
+                "exit_code": result["exit_code"], "log": log}
+    except (OSError, ValueError, RuntimeError, sqlite3.Error):
+        store.finish_test_run(key, "interrupted", elapsed())
+        raise

@@ -171,3 +171,49 @@ def test_developer_schema_migrates_v3_preserving_records(tmp_path):
     with sqlite3.connect(path) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
     assert DeveloperStore(path).list()[0]["id"] == key
+
+
+def test_recorded_test_history_is_immutable(tmp_path):
+    path = tmp_path / "developer.db"
+    path.touch()
+    store = DeveloperStore(path)
+    key = store.begin_test_run("sample", "a"*40)
+    assert store.runs()[0]["state"] == "running"
+    store.finish_test_run(key, "failed", 12, 1, "failure")
+    row = DeveloperStore(path).run_detail(key)
+    import hashlib
+    assert row["log_sha256"] == hashlib.sha256(b"failure").hexdigest()
+    assert row["commit_sha"] == "a"*40
+    assert "log" not in store.runs()[0]
+    with pytest.raises(ValueError):
+        store.finish_test_run(key, "passed", 1, 0, "")
+
+
+def test_recorded_test_detects_changed_head(monkeypatch, tmp_path):
+    from nexus import developer_sandbox as sandbox
+    path = tmp_path / "developer.db"
+    path.touch()
+    store = DeveloperStore(path)
+    monkeypatch.setattr(sandbox, "guardian_ticket", lambda guardian: (0, 0))
+    monkeypatch.setattr(sandbox, "require_ticket", lambda guardian, ticket: None)
+    heads = iter(["a"*40, "b"*40])
+    def fake_run(workspace, root, argv, guardian, confirmed):
+        log = next(heads) if "rev-parse" in argv else ""
+        return {"exit_code": 0, "log": log}
+    monkeypatch.setattr(sandbox, "run_isolated", fake_run)
+    result = sandbox.recorded_test(tmp_path / "sample", tmp_path, object(), store)
+    assert result["state"] == "source_changed"
+    assert store.run_detail(result["run_id"])["log"] is None
+
+
+def test_recorded_test_rejects_dirty_workspace(monkeypatch, tmp_path):
+    from nexus import developer_sandbox as sandbox
+    path = tmp_path / "developer.db"
+    path.touch()
+    store = DeveloperStore(path)
+    monkeypatch.setattr(sandbox, "guardian_ticket", lambda guardian: (0, 0))
+    monkeypatch.setattr(sandbox, "require_ticket", lambda guardian, ticket: None)
+    monkeypatch.setattr(sandbox, "run_isolated", lambda *args: {"exit_code": 0, "log": "?? file"})
+    with pytest.raises(ValueError, match="clean workspace"):
+        sandbox.recorded_test(tmp_path / "sample", tmp_path, object(), store)
+    assert store.runs() == []
