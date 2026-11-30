@@ -36,6 +36,8 @@ pub fn voice_control(state: tauri::State<'_, VoiceJob>, finish: bool) {
 
 async fn run<T: Send + 'static>(
     state: &VoiceJob,
+    action: &'static str,
+    authorization: serde_json::Value,
     work: impl FnOnce(&AtomicU8) -> Result<T, &'static str> + Send + 'static,
 ) -> Result<T, String> {
     let control = Arc::new(AtomicU8::new(0));
@@ -53,7 +55,7 @@ async fn run<T: Send + 'static>(
     let monitor=tauri::async_runtime::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_millis(500)).await;
-            if crate::guardian::backend_guardian("status".to_owned()).await.ok().and_then(|value|value.get("stopped").and_then(serde_json::Value::as_bool)) != Some(false) {
+            if !crate::guardian::local_input_still_authorized(action,&authorization).await {
                 monitor_control.store(2, Relaxed); break;
             }
         }
@@ -75,8 +77,8 @@ pub async fn voice_transcribe(
     language: String,
     input: Option<String>,
 ) -> Result<String, String> {
-    crate::guardian::check_local_input("voice.capture").await?;
-    run(&state, move |control| {
+    let authorization=crate::guardian::authorize_local_input("voice.capture").await?;
+    run(&state, "voice.capture", authorization, move |control| {
         #[cfg(target_os = "linux")]
         return crate::voice_linux::dictate(&language, input.as_deref(), control, |event| { let _=app.emit("nexus-voice-input",event); });
         #[cfg(not(target_os = "linux"))]
@@ -97,8 +99,8 @@ pub async fn voice_speak(
     volume: u32,
     text: String,
 ) -> Result<(), String> {
-    crate::guardian::check_local_input("voice.speak").await?;
-    run(&state, move |control| {
+    let authorization=crate::guardian::authorize_local_input("voice.speak").await?;
+    run(&state, "voice.speak", authorization, move |control| {
         #[cfg(target_os = "linux")]
         return crate::voice_linux::speak(&voice, rate, volume, &text, control, |event| { let _=app.emit("nexus-voice-output",event); });
         #[cfg(not(target_os = "linux"))]
