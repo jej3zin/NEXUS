@@ -14,7 +14,8 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
  useEffect(()=>{
   if(!playing){onActivity(false,[]);return;}
   let frame=0,last=0;
-  const read=(now:number)=>{if(now-last>=50){last=now;const node=analyser.current;if(node&&context.current?.state==="running"){const data=new Uint8Array(node.frequencyBinCount);node.getByteFrequencyData(data);const bands=Array.from({length:48},(_,i)=>{const start=Math.floor(i*data.length/48),end=Math.floor((i+1)*data.length/48);let peak=0;for(let j=start;j<end;j++)peak=Math.max(peak,data[j]);return peak/255;});onActivity(true,bands);}else onActivity(true,[]);}frame=requestAnimationFrame(read);};
+  const data=new Uint8Array(analyser.current?.frequencyBinCount??256);
+  const read=(now:number)=>{if(now-last>=50){last=now;const node=analyser.current;if(node&&context.current?.state==="running"){node.getByteFrequencyData(data);const bands=Array.from({length:48},(_,i)=>{const start=Math.floor(i*data.length/48),end=Math.floor((i+1)*data.length/48);let peak=0;for(let j=start;j<end;j++)peak=Math.max(peak,data[j]);return peak/255;});onActivity(true,bands);}else onActivity(true,[]);}frame=requestAnimationFrame(read);};
   const update=()=>{cancelAnimationFrame(frame);if(!document.hidden)frame=requestAnimationFrame(read);else onActivity(true,[]);};
   document.addEventListener("visibilitychange",update);update();return()=>{cancelAnimationFrame(frame);document.removeEventListener("visibilitychange",update);};
  },[playing,onActivity]);
