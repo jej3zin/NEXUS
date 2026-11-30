@@ -33,11 +33,12 @@ function readPreferences(preset: AvatarPreset): VoicePreferences {
   } catch { return defaults; }
 }
 
-export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }: {
+export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, onActivity }: {
   reply?: string;
   replyId?: number;
   nativeAvailable: boolean;
   disabled: boolean;
+  onActivity?: (speaking:boolean)=>void;
 }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [preset, setPreset] = useState<AvatarPreset>(readPreset);
@@ -50,12 +51,15 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
   const current = useRef<SpeechSynthesisUtterance | null>(null);
   const nativeSession = useRef<{ canceled: boolean } | null>(null);
   const [nativePlaying, setNativePlaying] = useState(false);
+  const [webPlaying,setWebPlaying]=useState(false);
+  useEffect(()=>{onActivity?.(nativePlaying||webPlaying);return()=>onActivity?.(false);},[nativePlaying,webPlaying,onActivity]);
   const isNative = nativeAvailable && Object.hasOwn(nativeVoices, voiceId.slice(7)) && voiceId.startsWith("native:");
   const voiceAvailable = isNative || voices.some(voice => 'web:' + voice.voiceURI === voiceId);
 
   function stop() {
     current.current = null;
     speech?.cancel();
+    setWebPlaying(false);
     if (nativeSession.current) {
       nativeSession.current.canceled = true;
       void invoke("voice_control", { finish: false }).catch(() => setStatus("Controle de voz indisponível."));
@@ -117,14 +121,17 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
     utterance.lang = voice.lang;
     utterance.rate = rate;
     utterance.volume = volume / 100;
+    utterance.onstart=()=>{if(current.current===utterance)setWebPlaying(true);};
     utterance.onend = () => {
       if (current.current !== utterance) return;
       current.current = null;
+      setWebPlaying(false);
       setStatus("Reprodução concluída.");
     };
     utterance.onerror = event => {
       if (current.current !== utterance) return;
       current.current = null;
+      setWebPlaying(false);
       setStatus(event.error === "canceled" || event.error === "interrupted"
         ? "Reprodução interrompida." : "Voz local indisponível.");
     };
