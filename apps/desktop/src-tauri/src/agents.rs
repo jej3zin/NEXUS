@@ -105,3 +105,18 @@ pub(crate) async fn backend_agent_controls(kind: String, name: String, enabled: 
  if !response.status().is_success() { return Err("Availability operation failed".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_agent_profile(agent:String, payload:Option<serde_json::Value>) -> Result<serde_json::Value,String>{
+ if agent.is_empty()||agent.len()>64||!agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-'){return Err("Invalid specialist".into());}
+ let client=intelligence_client()?;
+ let url=format!("http://127.0.0.1:8765/api/v1/agents/profiles/{agent}");
+ let req=match payload{
+  None=>client.get(url),
+  Some(value) if value.get("confirmed").and_then(|v|v.as_bool())==Some(true)=>client.put(url).json(&value),
+  _=>return Err("Confirmation required".into())
+ };
+ let response=req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_|"Backend unavailable")?;
+ if !response.status().is_success(){return Err("Profile operation denied or stale".into());}
+ response.json().await.map_err(|_|"Invalid profile response".into())
+}
