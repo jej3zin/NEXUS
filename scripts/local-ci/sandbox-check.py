@@ -83,7 +83,27 @@ def probe(*, toolchain=False, run_home=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--toolchain", action="store_true")
+    parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    result = probe(toolchain=args.toolchain)
+    if args.bundle is None:
+        result = probe(toolchain=args.toolchain)
+    else:
+        if not args.toolchain:
+            parser.error("--bundle requires --toolchain")
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "offline_bundle", Path(__file__).resolve().with_name("offline-bundle.py"))
+        seed = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(seed)
+        try:
+            seed.private_directory(args.bundle.parent)
+            with tempfile.TemporaryDirectory(prefix=".preflight-", dir=args.bundle.parent) as directory:
+                run_home = Path(directory)
+                manifest = seed.clone_seed(args.bundle, run_home)
+                result = probe(toolchain=True, run_home=run_home)
+                result["dependency_seed"] = manifest
+        except (OSError, ValueError, RuntimeError) as exc:
+            result = {"ready": False, "reason": "dependency_seed_invalid",
+                      "error": type(exc).__name__, "detail": str(exc)[:500]}
     print(json.dumps(result, indent=2))
     raise SystemExit(0 if result["ready"] else 1)
