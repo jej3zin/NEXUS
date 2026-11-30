@@ -6,7 +6,7 @@ import "./memoryUniverse.css";
 type Node = GraphNode;
 type Edge = GraphEdge;
 type Overview = { nodes: Node[]; edges: Edge[]; next_offset: number | null; partial_edges: boolean };
-type Detail = { id: string; content: string; source: string; created_at: string; topics: string[]; pinned?:boolean;revision?:number;layer?:string };
+type Detail = { id: string; content: string; source: string; created_at: string; topics: string[]; pinned?:boolean;revision?:number;layer?:string;declared_confidence?:number|null };
 
 const relationNames: Record<string, string> = {
   supports: "Apoia", contradicts: "Contradiz", relates: "Relaciona-se", duplicates: "Duplica",
@@ -174,7 +174,7 @@ export function MemoryGraph({ revision,onManage,visible=true }: { revision: numb
         <aside className="memory-graph-detail" aria-label="Detalhes da memória">
           <h3>Memória selecionada</h3>
           <p className="memory-graph-content">{detail.content}</p>
-          <p>Origem: {provenance(detail.source)} ({detail.source}) · {new Date(detail.created_at).toLocaleString("pt-BR")}</p><p>Revisão: {detail.revision??"não registrada"} · {detail.pinned?"Protegida":"Sem proteção registrada"} · Camada: {detail.layer??"não classificada"}</p><p>Confiança: não informada neste registro.</p>{onManage&&<button onClick={()=>onManage(detail.id)}>Gerenciar memória selecionada</button>}
+          <p>Origem: {provenance(detail.source)} ({detail.source}) · {new Date(detail.created_at).toLocaleString("pt-BR")}</p><p>Revisão: {detail.revision??"não registrada"} · {detail.pinned?"Protegida":"Sem proteção registrada"} · Camada: {detail.layer??"não classificada"}</p><p>Confiança declarada: {typeof detail.declared_confidence==="number"&&Number.isFinite(detail.declared_confidence)?detail.declared_confidence.toLocaleString("pt-BR",{style:"percent",maximumFractionDigits:1})+" (proposta aprovada; não é verificação factual)":"não informada neste registro."}</p>{onManage&&<button onClick={()=>onManage(detail.id)}>Gerenciar memória selecionada</button>}
           {detail.topics.length > 0 && <p>Temas: {detail.topics.join(", ")}</p>}
           <h4>Conexões nesta página</h4>
           {adjacent.length ? <ul>{adjacent.map((edge, index) => {
