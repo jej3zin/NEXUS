@@ -1,6 +1,8 @@
 """Local availability preferences, independent of Guardian permissions."""
 from contextlib import closing
 import sqlite3
+import json
+from datetime import datetime, timezone
 from nexus.schema_objects import initialize_domain
 
 CATALOG = {
@@ -10,11 +12,34 @@ CATALOG = {
     "coding": {"developer": "Programação (reservado para integração futura)"},
 }
 
+TOOLS = frozenset({"memory_search","research_plan","skill_list","skill_run"})
+DEFAULT_PROFILE = {"tools": sorted(TOOLS), "timeout_seconds":120,"max_tool_calls":3,
+                   "context_tokens":4096,"output_tokens":512,"cpu_threads":2,
+                   "minimum_available_ram_mib":512,"model":None}
+
+def validate_profile(value):
+    if not isinstance(value,dict) or set(value)!=set(DEFAULT_PROFILE):
+        raise ValueError("Invalid profile fields")
+    tools=value["tools"]
+    if not isinstance(tools,list) or not all(isinstance(t,str) and t in TOOLS for t in tools) or len(tools)!=len(set(tools)):
+        raise ValueError("Invalid tool selection")
+    limits={"timeout_seconds":(5,120),"max_tool_calls":(0,3),"context_tokens":(512,4096),
+            "output_tokens":(32,512),"cpu_threads":(1,2),"minimum_available_ram_mib":(512,32768)}
+    for key,(low,high) in limits.items():
+        if type(value[key]) is not int or not low<=value[key]<=high:
+            raise ValueError("Invalid resource limit")
+    model=value["model"]
+    if model is not None and (not isinstance(model,str) or not model.strip() or len(model)>200 or model.endswith((":cloud","-cloud"))):
+        raise ValueError("Invalid local model")
+    return dict(value,tools=sorted(tools))
+
+
 class AgentControls:
     def __init__(self, path):
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agent_controls")
+            initialize_domain(db, "agent_profiles")
 
     def connect(self):
         return sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)
@@ -41,6 +66,42 @@ class AgentControls:
             raise PermissionError("Agent or area disabled")
         row = db.execute("SELECT revision FROM agent_availability_epoch WHERE agent=?", (agent,)).fetchone()
         return row[0] if row else 0
+
+    def profile(self, agent, db=None):
+        if not any(agent in entries for entries in CATALOG.values()):
+            raise ValueError("Unknown specialist")
+        if db is None:
+            with closing(self.connect()) as connection, connection:
+                connection.execute("BEGIN")
+                return self.profile(agent, connection)
+        row=db.execute("SELECT profile FROM agent_profiles WHERE agent=?", (agent,)).fetchone()
+        value=validate_profile(json.loads(row[0])) if row else dict(DEFAULT_PROFILE,tools=list(DEFAULT_PROFILE["tools"]))
+        revision=db.execute("SELECT revision FROM agent_availability_epoch WHERE agent=?", (agent,)).fetchone()
+        return {"profile":value,"revision":revision[0] if revision else 0}
+
+    def configure(self, agent, value, expected_revision):
+        value=validate_profile(value)
+        if type(expected_revision) is not int or expected_revision<0:
+            raise ValueError("Invalid revision")
+        with closing(self.connect()) as db,db:
+            db.execute("BEGIN IMMEDIATE")
+            prior=self.profile(agent,db)
+            if prior["revision"]!=expected_revision:
+                raise ValueError("Stale profile")
+            if prior["profile"]==value:
+                return prior
+            db.execute("INSERT INTO agent_profiles VALUES (?,?) ON CONFLICT(agent) DO UPDATE SET profile=excluded.profile",(agent,json.dumps(value)))
+            db.execute("INSERT INTO agent_availability_epoch VALUES (?,1) ON CONFLICT(agent) DO UPDATE SET revision=revision+1",(agent,))
+            db.execute("UPDATE agent_tasks SET state='stopping' WHERE agent=? AND state IN ('running','pausing')",(agent,))
+            updated=self.profile(agent,db)
+            db.execute("INSERT INTO agent_profile_events(agent,timestamp,revision) VALUES (?,?,?)",(agent,datetime.now(timezone.utc).isoformat(),updated["revision"]))
+            db.execute("DELETE FROM agent_profile_events WHERE id <= (SELECT max(id)-2000 FROM agent_profile_events)")
+            return updated
+
+    def profile_history(self,agent):
+        self.profile(agent)
+        with closing(self.connect()) as db:
+            return [{"timestamp":t,"revision":r} for t,r in db.execute("SELECT timestamp,revision FROM agent_profile_events WHERE agent=? ORDER BY id DESC LIMIT 30",(agent,))]
 
     def set(self, kind, name, enabled):
         if type(enabled) is not bool or not ((kind == "all_optional" and name == "optional") or (kind == "area" and name in CATALOG) or (kind == "agent" and any(name in a for a in CATALOG.values()))):
