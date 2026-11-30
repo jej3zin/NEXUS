@@ -31,7 +31,6 @@ const LearningPanel = lazy(() => import("./LearningPanel").then(module => ({ def
 const ResourcesPanel = lazy(() => import("./ResourcesPanel").then(module => ({ default: module.ResourcesPanel })));
 const IntegrationPanel = lazy(() => import("./IntegrationPanel").then(module => ({ default: module.IntegrationPanel })));
 const ModelRouterPanel = lazy(() => import("./ModelRouterPanel").then(module => ({ default: module.ModelRouterPanel })));
-const AdvancedMemoryPanel = lazy(() => import("./AdvancedMemoryPanel").then(module => ({ default: module.AdvancedMemoryPanel })));
 const ResearchPanel = lazy(() => import("./ResearchPanel").then(module => ({ default: module.ResearchPanel })));
 const SkillsPanel = lazy(() => import("./SkillsPanel").then(module => ({ default: module.SkillsPanel })));
 const ProjectsPanel = lazy(() => import("./ProjectsPanel").then(module => ({ default: module.ProjectsPanel })));
@@ -241,7 +240,7 @@ function App() {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/></>,
     workspace: <ProjectsPanel/>,
-    knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
+    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
