@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocalCollection } from "./localCollection";
 
 const firstDate = "2000-01-01";
@@ -10,6 +10,8 @@ type AgendaItem = {
   title: string;
   date: string;
   timezone: string;
+  reminder?: boolean;
+  acknowledged?: string[];
   repeat?: { frequency: "daily" | "weekly"; count: number };
 };
 
@@ -31,6 +33,10 @@ function isAgendaItem(value: unknown): value is AgendaItem {
     value.title.trim().length > 0 && value.title.length <= 100 &&
     typeof value.date === "string" && validDate(value.date) &&
     typeof value.timezone === "string" && value.timezone.length <= 100)) return false;
+  if ("reminder" in value && typeof value.reminder !== "boolean") return false;
+  if ("acknowledged" in value && (!Array.isArray(value.acknowledged) ||
+      value.acknowledged.length > maxOccurrences ||
+      !value.acknowledged.every(date => typeof date === "string" && validDate(date)))) return false;
   if (!("repeat" in value)) return true;
   const repeat = value.repeat;
   return !!repeat && typeof repeat === "object" && "frequency" in repeat && "count" in repeat &&
@@ -49,32 +55,88 @@ function validTimezone(value: string) {
   }
 }
 
-export function AgendaPanel() {
+function reminderDate(item: AgendaItem, now: Date) {
+  if (!item.reminder) return null;
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = new Intl.DateTimeFormat("en", {
+      timeZone: item.timezone, year: "numeric", month: "2-digit", day: "2-digit",
+    }).formatToParts(now);
+  } catch {
+    return null;
+  }
+  const part = (type: string) => parts.find(value => value.type === type)?.value;
+  const today = `${part("year")}-${part("month")}-${part("day")}`;
+  if (item.acknowledged?.includes(today)) return null;
+  if (!item.repeat) return today === item.date ? today : null;
+  const days = (Date.parse(today) - Date.parse(item.date)) / 86_400_000;
+  const interval = item.repeat.frequency === "weekly" ? 7 : 1;
+  return days >= 0 && days % interval === 0 && days / interval < item.repeat.count ? today : null;
+}
+
+export function AgendaPanel({ visible }: { visible: boolean }) {
   const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [frequency, setFrequency] = useState<Recurrence>("once");
+  const [reminder, setReminder] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    if (!visible) return;
+    const update = () => setNow(new Date());
+    update();
+    const timer = window.setInterval(update, 30_000);
+    window.addEventListener("focus", update);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", update);
+    };
+  }, [visible]);
   const [count, setCount] = useState("2");
   const eventTimezone = timezone.trim();
   const timezoneValid = validTimezone(eventTimezone);
   const sorted = [...items].sort((left, right) => left.date.localeCompare(right.date));
 
+  const reminders = visible ? sorted.flatMap(item => {
+    const date = reminderDate(item, now);
+    return date ? [{ item, date }] : [];
+  }) : [];
+
+  function updateEvent(item: AgendaItem) {
+    return save(items.map(event => event.id === item.id ? item : event));
+  }
+
   async function addEvent() {
     if (!title.trim() || !validDate(date) || !timezoneValid) return;
-    const item: AgendaItem = { id: crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone };
+    const item: AgendaItem = { id: crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder };
     if (frequency !== "once") item.repeat = { frequency, count: Number(count) };
     if (await save([...items, item])) {
       setTitle("");
       setDate("");
       setFrequency("once");
       setCount("2");
+      setReminder(false);
     }
   }
 
   return <section aria-busy={saving}>
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
+    {reminders.length > 0 && <div>
+      <h3>Lembretes de hoje</h3>
+      <ul>{reminders.map(({ item, date }) => <li key={item.id}>
+        {item.title} · <time dateTime={date}>{date}</time> · {item.timezone}{" "}
+        <button disabled={saving} aria-label={`Marcar lembrete de ${item.title} como visto`}
+          onClick={() => {
+            if (reminderDate(item, new Date()) === date) {
+              void updateEvent({ ...item, acknowledged: [...(item.acknowledged ?? []), date] });
+            } else {
+              setNow(new Date());
+            }
+          }}>Marcar como visto</button>
+      </li>)}</ul>
+    </div>}
     <form inert={saving} onSubmit={event => { event.preventDefault(); void addEvent(); }}>
       <label>Evento <input maxLength={100} required value={title} onChange={event => setTitle(event.target.value)}/></label>
       <label>Data <input type="date" required min={firstDate} max={lastDate} value={date} onChange={event => setDate(event.target.value)}/></label>
@@ -87,6 +149,8 @@ export function AgendaPanel() {
       </select></label>
       {frequency !== "once" && <label>Total de ocorrências <input type="number" required min={2} max={maxOccurrences}
         value={count} onChange={event => setCount(event.target.value)}/></label>}
+      <label><input type="checkbox" checked={reminder}
+        onChange={event => setReminder(event.target.checked)}/> Lembrar na Agenda no dia do evento</label>
       <button disabled={saving || !title.trim() || !date || !timezoneValid}>Adicionar evento</button>
     </form>
     {error && <p role="alert">{error}</p>}
@@ -102,6 +166,10 @@ export function AgendaPanel() {
             return <li key={date}><time dateTime={date}>{date}</time></li>;
           })}</ol>
         </details>}
+        <button disabled={saving} aria-label={`${item.reminder ? "Pausar" : "Ativar"} lembretes de ${item.title}`}
+          onClick={() => void updateEvent({ ...item, reminder: !item.reminder })}>
+          {item.reminder ? "Pausar lembretes" : "Ativar lembretes"}
+        </button>
         <button disabled={saving} aria-label={`Remover ${item.repeat ? "série" : "evento"} ${item.title}`}
           onClick={() => void save(items.filter(event => event.id !== item.id))}>
           {item.repeat ? "Remover série" : "Remover"}

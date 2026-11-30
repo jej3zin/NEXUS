@@ -169,7 +169,7 @@ function App() {
 
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/><AgendaPanel/></>,
+    tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"}/></>,
     workspace: <WorkspacePanel/>,
     knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
     research: <><ResearchPanel/><SkillsPanel/></>,
