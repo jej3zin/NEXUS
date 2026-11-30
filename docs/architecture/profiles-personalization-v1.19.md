@@ -81,8 +81,12 @@ O Armário guarda até 20 combinações nomeadas no WebView e permite
 reabrir, editar e remover uma combinação. Restaurar o avatar espectral
 troca a aparência ativa e conserva as combinações salvas. O recorte usa
 as formas existentes e mantém o roxo como parte da identidade.
-Renderização corporal, voz por aparência e isolamento entre perfis
-seguem pendentes.
+Renderização corporal e isolamento entre perfis seguem pendentes.
+A aparência pode definir uma voz eSpeak NG independente da forma e do
+apelido. Ao aplicar a aparência, o chat usa essa voz na prévia e no
+aviso de conclusão quando habilitado. Se o sintetizador estiver
+indisponível, a interface sinaliza a indisponibilidade. A opção de usar
+a preferência de voz do chat mantém a configuração anterior.
 
 Em **Configurações → Aparência**, desmarcar **Animações do aplicativo**
 desativa movimentos e transições da interface. A escolha fica salva no

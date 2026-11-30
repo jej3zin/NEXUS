@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useLocalCollection } from "./localCollection";
-import { AVATAR_CHANGED, AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, type AvatarPreferences, type AvatarPreset } from "./avatarPreferences";
+import { AVATAR_CHANGED, AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, isNativeVoice, NATIVE_VOICES, type AvatarPreferences, type AvatarPreset } from "./avatarPreferences";
 
 function storedAvatar(): AvatarPreferences {
   try {
@@ -14,16 +14,15 @@ type SavedAppearance = AvatarPreferences & { id: string; name: string };
 
 function isSavedAppearance(value: unknown): value is SavedAppearance {
   if (!value || typeof value !== "object") return false;
-  const { id, name, preset, nickname } = value as Partial<SavedAppearance>;
+  const { id, name, preset, nickname, voice } = value as Partial<SavedAppearance>;
   return typeof id === "string" && id.length === 36 &&
     typeof name === "string" && Boolean(name.trim()) && name.length <= 40 &&
     (preset === "spectral" || preset === "ana" || preset === "arthur") &&
-    typeof nickname === "string" && nickname.length <= 40;
+    typeof nickname === "string" && nickname.length <= 40 && (voice === undefined || isNativeVoice(voice));
 }
 
 export function AvatarPanel() {
-  const [avatar, setAvatar] = useState(storedAvatar);
-  const [draft, setDraft] = useState(avatar);
+  const [draft, setDraft] = useState(storedAvatar);
   const { items, save, refresh, conflict, error: collectionError, saving } =
     useLocalCollection("nexus.avatar.wardrobe.v1", 20, isSavedAppearance);
   const [appearanceId, setAppearanceId] = useState("");
@@ -31,9 +30,8 @@ export function AvatarPanel() {
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   function apply(next: AvatarPreferences) {
-    setAvatar(next);
     setDraft(next);
-    window.dispatchEvent(new CustomEvent(AVATAR_CHANGED, { detail: next.preset }));
+    window.dispatchEvent(new CustomEvent(AVATAR_CHANGED, { detail: next }));
     setError("");
     try {
       if (next === AVATAR_DEFAULT) window.localStorage.removeItem(AVATAR_KEY);
@@ -47,7 +45,7 @@ export function AvatarPanel() {
     const appearance = items.find(item => item.id === id);
     setAppearanceId(id);
     setAppearanceName(appearance?.name ?? "");
-    if (appearance) setDraft({ preset: appearance.preset, nickname: appearance.nickname });
+    if (appearance) setDraft({ preset: appearance.preset, nickname: appearance.nickname, voice: appearance.voice });
     setStatus("");
   }
 
@@ -77,6 +75,13 @@ export function AvatarPanel() {
       <label>Apelido do avatar
         <input value={draft.nickname} maxLength={40} onChange={event => setDraft({ ...draft, nickname: event.target.value })}/>
       </label>
+      <label>Voz da aparência <select value={draft.voice ?? ""} onChange={event => {
+        const voice = event.target.value;
+        setDraft({ ...draft, voice: isNativeVoice(voice) ? voice : undefined });
+      }}>
+        <option value="">Usar a preferência de voz do chat</option>
+        {Object.entries(NATIVE_VOICES).map(([id, label]) => <option key={id} value={id}>{label} · eSpeak NG</option>)}
+      </select></label>
       <button onClick={() => apply(draft)}>Aplicar aparência</button>
       <button onClick={() => {
         apply(AVATAR_DEFAULT);
