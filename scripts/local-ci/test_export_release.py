@@ -110,3 +110,23 @@ def test_seed_minor_alias_resolves_inside_installations(build):
     result = exporter.export(source, seed, reports, head=HEAD,
                              probe=lambda *args: None, digest=tree_digest)
     assert result["packaged_health"] is True
+
+
+def test_standard_site_packages_readme_does_not_block_packaging(build):
+    source, seed, reports, python = build
+    packages = python / "lib/python3.12/site-packages"
+    packages.mkdir(mode=0o700)
+    (packages / "README.txt").write_text("standard CPython site-packages")
+    result = exporter.export(source, seed, reports, head=HEAD,
+                             probe=lambda *args: None, digest=tree_digest)
+    assert result["packaged_health"] is True
+
+
+def test_unreviewed_preinstalled_dependencies_block_packaging(build):
+    source, seed, reports, python = build
+    packages = python / "lib/python3.12/site-packages"
+    packages.mkdir(mode=0o700)
+    (packages / "unknown.py").write_text("unreviewed")
+    with pytest.raises(ValueError, match="no preinstalled dependencies"):
+        exporter.export(source, seed, reports, head=HEAD,
+                        probe=lambda *args: pytest.fail("unsafe package executed"), digest=tree_digest)

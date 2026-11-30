@@ -163,8 +163,14 @@ def assemble(source, seed_home, destination):
                exclude=("__pycache__",))
     packages = python / "lib/python3.12/site-packages"
     if packages.exists():
-        if not packages.is_dir() or any(packages.iterdir()):
-            raise ValueError("Packaged Python must have empty site-packages")
+        # CPython distributions may ship the standard site-packages README.
+        # Do not merge unknown preinstalled dependencies with locked packages.
+        if not packages.is_dir() or any(
+                child.name != "README.txt" or not child.is_file()
+                for child in packages.iterdir()):
+            raise ValueError("Packaged Python must have no preinstalled dependencies")
+        for child in packages.iterdir():
+            child.unlink()
         packages.rmdir()
     _copy_tree(source / "apps/backend/.venv/lib/python3.12/site-packages",
                packages, exclude=("__pycache__",))
