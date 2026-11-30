@@ -127,6 +127,7 @@ async def chat(body: ChatInput, request: Request):
             yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
         response = StreamingResponse(terminal(), media_type="application/x-ndjson")
     except BaseException:
+        canceled.set()
         if request_id is not None:
             active_generations.pop(request_id, None)
         raise
