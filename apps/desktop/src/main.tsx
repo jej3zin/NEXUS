@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { Camera, BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
+import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
@@ -79,6 +80,7 @@ function App() {
   const [{ page, visited }, setNavigation] = useState<{ page: Page; visited: ReadonlySet<Page> }>(
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
+  const [chatActivity,setChatActivity] = useState({thinking:false,listening:false,conversation:false});
   const [model, setModel] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [attachmentError, setAttachmentError] = useState("");
@@ -184,7 +186,7 @@ function App() {
     </section><IntegrationPanel/><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/></>,
   };
 
-  return <main className="app-shell" data-file-drag={fileDrag}
+  return <main className="app-shell" data-home={page === "home"} data-file-drag={fileDrag}
     onDragOver={event => {
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
@@ -231,7 +233,7 @@ function App() {
     </header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div><Home api={health}/></div>}
+      {page === "home" && <div><Home api={health} activity={resolveActivity(chatActivity)} conversation={chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
@@ -242,7 +244,7 @@ function App() {
         </div>
       </div>)}
     </div>
-    <ChatPanel attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel onActivityChange={setChatActivity} attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
