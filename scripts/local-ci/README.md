@@ -310,3 +310,71 @@ environment. No persistent seed is altered. The reduced diagnostic uses a
 deliberately nonfunctional desktop placeholder, tests relocation and backend
 health only, discards all output and never generates an acceptance report or
 release approval. Full export acceptance remains mandatory.
+
+
+## Supervised installation controller and native lifecycle acceptance
+
+Run managed-install.py only from an independent, explicitly reviewed
+controller checkout with the matching backend nexus modules. Never execute
+controller code from a candidate package. Normal user only; automatic and
+autonomous installation remain disabled. The controller requires exact
+installed launcher/helper bytes, loaded matching user service fragments
+without drop-ins, default systemd XDG_DATA_HOME and a pre-existing stable
+Guardian database with its migration marker. It does not install service
+files, enable units, reset security, or stop unmanaged processes.
+
+Stage an artifact first using stage_release.py and the exact successful
+export report. For an existing managed installation, use
+managed-install.py inventory to list the files requiring review, then
+managed-install.py install with --base, --head, --report, --report-sha256,
+--executor-sha256, --seed-sha256, --artifact-sha256, one --config-file
+per reviewed file, --confirm-code-security-review and --confirm-install.
+The operator must independently review provenance, security and all
+state writers; the controller can quiesce only the named managed services.
+The configured mode must be manual or supervised. A fresh single-use
+Guardian grant is bound to the exact base/head pair. The transaction
+verifies the staged receipt and release digest, stops the managed services,
+prepares a verified independent backup and recovered data, probes a copy
+of the restored state in a bounded, rootless transient service with no
+network or live security data, and starts the published managed services
+only after the durable pointer transaction commits.
+
+On prepublication failure, stop services, restore the previous pointer,
+verify the previous release and state, and republish only if the Guardian
+generation is unchanged. A persistent stop revokes further publication.
+For an interrupted transaction, managed-install.py recover
+--confirm-recovery restores the previous selection without restarting
+after revocation. If publication fails AFTER the commit point, stop
+services and preserve both states and the selected new version for
+explicit review; automatic rollback at that point could lose accepted
+writes. No automatic restart is configured. Use --backend-only if the
+desktop graphical session is not available. Desktop launch status alone
+is not a full graphical acceptance test.
+
+Initial provisioning is separate from an update. Stage the first release
+from its export report, initialize the stable Guardian using a reviewed
+existing Foundation installation, and prepare a separately reviewed,
+quiesced private XDG state tree (not the entire home directory or live
+XDG tree). managed-install.py bootstrap takes the same report pins and
+review confirmations plus --source-state and --confirm-quiesced-bootstrap.
+It imports the reviewed files/database, verifies the restored state and
+selects the initial release only if there is no existing current pointer.
+It never starts services. The source tree remains unchanged. Legacy
+application data and external configuration migration are explicit
+operator tasks, not silently imported or overwritten. If bootstrap fails,
+preserve any orphan state/backup for inspection.
+
+native-lifecycle-test.py takes --base-report, --head-report, --base,
+--head and --confirm-fixture-test. Both reports must describe the exact
+chain of two real packages. It uses only synthetic memory/vault data,
+a disposable Guardian and uniquely named rootless systemd services,
+private Unix socket transport and isolated networking. It exercises the
+real installer, staging, snapshot/recovery, restored-state probe, actual
+backend publication, an intentionally incompatible candidate database
+rollback, and interrupted recovery after emergency stop. The production
+service/transport boundary is replaced only in the test fixture; the
+production TCP port and desktop service are not used. This complements
+the native graphical smoke, but does not establish real production
+desktop service activation, compatibility with all host libraries, or
+migration of a user's legacy installation. All new code requires native
+acceptance before enabling production installation.

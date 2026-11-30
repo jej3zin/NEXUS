@@ -100,3 +100,32 @@ def test_unsafe_state_blocks(managed, kind):
     with pytest.raises(PermissionError):
         prepare_state(root, C, config_paths=(CONFIG,))
     assert not (root / "state" / C.head_sha).exists()
+
+
+def test_bootstrap_import_preserves_source_and_does_not_select(managed, tmp_path):
+    from nexus.local_update_state import bootstrap_state
+    import shutil
+    root, source, security = managed
+    (root / "current").unlink()
+    independent = tmp_path / "reviewed-source"
+    shutil.copytree(source, independent)
+    result = bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+    assert not (root / "current").exists()
+    assert result["state"] == root / "state" / C.head_sha
+    assert (independent / CONFIG).read_text() == "private note"
+    assert (result["state"] / CONFIG).read_text() == "private note"
+    assert not (result["state"] / "nexus/foundation/api-token").exists()
+    assert (security / "guardian.db").read_bytes() == b"stable security"
+    with pytest.raises(FileExistsError):
+        bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+
+
+def test_bootstrap_refuses_existing_selection(managed, tmp_path):
+    from nexus.local_update_state import bootstrap_state
+    import shutil
+    root, source, _ = managed
+    independent = tmp_path / "reviewed-source"
+    shutil.copytree(source, independent)
+    with pytest.raises(FileExistsError, match="already initialized"):
+        bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+    assert selected(root) == C.base_sha

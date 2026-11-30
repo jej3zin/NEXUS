@@ -14,8 +14,8 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "apps/backend")]
 
 import managed_services as services
-from managed_runtime import ManagedRuntime, approved_release
-from stage_release import _read_private, verify_report
+from managed_runtime import ManagedRuntime, approved_release, isolated_probe
+from stage_release import _read_private, verify_report, _sync
 from update_settings import config_dir, read_mode
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus.guardian_storage import _validate
@@ -24,7 +24,7 @@ from nexus.local_update_guardian import scope
 from nexus.local_update_journal import UpdateJournal
 from nexus.local_update_policy import Candidate, Evidence, REQUIRED_CHECKS, UpdateMode
 from nexus.local_update_release import selected
-from nexus.local_update_state import inventory, state_root
+from nexus.local_update_state import inventory, state_root, bootstrap_state
 
 
 def controller_guardian(security):
@@ -66,21 +66,26 @@ def check_units():
         raise PermissionError("Custom systemd XDG_DATA_HOME not supported by this controller")
 
 
-def evidence_for(root, candidate, report, *, report_sha256, executor_sha256,
-                 seed_sha256, artifact_sha256, reviewed):
+def verify_staged(root, candidate, report, *, report_sha256, executor_sha256,
+                  seed_sha256, artifact_sha256, reviewed):
     if reviewed is not True:
         raise PermissionError("Explicit code and security review required")
     expected = verify_report(report, base=candidate.base_sha, head=candidate.head_sha,
         report_sha256=report_sha256, executor_sha256=executor_sha256,
         seed_sha256=seed_sha256, artifact_sha256=artifact_sha256)
-    if selected(root) != candidate.base_sha:
-        raise PermissionError("Stale installation base")
-    approved_release(root, candidate.base_sha)
     release, digest = approved_release(root, candidate.head_sha)
     receipt = json.loads(_read_private(root / "approvals" / (candidate.head_sha + ".json"), 16384))
     if receipt != dict(expected, artifact_sha256=artifact_sha256, release_sha256=digest,
                        review="explicit_local_operator", activation_allowed=False):
         raise PermissionError("Staged receipt does not match report and release")
+    return release, digest
+
+
+def evidence_for(root, candidate, report, **options):
+    if selected(root) != candidate.base_sha:
+        raise PermissionError("Stale installation base")
+    approved_release(root, candidate.base_sha)
+    verify_staged(root, candidate, report, **options)
     if os.path.lexists(root / "state" / candidate.head_sha):
         raise FileExistsError("Candidate state already exists; preserve it for manual review")
     inventory(state_root(root, candidate.base_sha))
@@ -91,7 +96,7 @@ def evidence_for(root, candidate, report, *, report_sha256, executor_sha256,
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("install", "recover", "inventory"))
+    parser.add_argument("action", choices=("install", "recover", "inventory", "bootstrap"))
     parser.add_argument("--base")
     parser.add_argument("--head")
     parser.add_argument("--report", type=Path)
@@ -102,6 +107,8 @@ def main():
     parser.add_argument("--confirm-install", action="store_true")
     parser.add_argument("--confirm-code-security-review", action="store_true")
     parser.add_argument("--confirm-recovery", action="store_true")
+    parser.add_argument("--source-state", type=Path)
+    parser.add_argument("--confirm-quiesced-bootstrap", action="store_true")
     args = parser.parse_args()
     if os.getuid() == 0:
         parser.error("Rootless operation required")
@@ -116,11 +123,13 @@ def main():
             files, dirs = inventory(state_root(root, sha))
             print(json.dumps({"release": sha, "review_files": sorted(files)}, indent=2))
         return
-    if args.action == "install":
+    if args.action in ("install", "bootstrap"):
         if not (args.confirm_install and args.confirm_code_security_review
                 and all((args.base, args.head, args.report, args.report_sha256,
                          args.executor_sha256, args.seed_sha256, args.artifact_sha256))):
             parser.error("Exact candidate, evidence hashes and explicit approvals required")
+        if args.action == "bootstrap" and not (args.source_state and args.confirm_quiesced_bootstrap):
+            parser.error("Independent reviewed state and explicit quiescence confirmation required")
         mode = UpdateMode(read_mode(config_dir()))
         if mode not in (UpdateMode.MANUAL, UpdateMode.SUPERVISED):
             raise PermissionError("Requested mode cannot install")
@@ -141,6 +150,39 @@ def main():
         print("Recovery:", "completed" if recovered else "no pending transaction")
         return
     candidate = Candidate(args.base, args.head)
+    if args.action == "bootstrap":
+        # An initial managed selection is separate from migration of the live
+        # unmanaged installation. No host service is started here.
+        with services.lifecycle_lock(root):
+            for unit in (services.BACKEND, services.DESKTOP):
+                services.require_inactive(unit)
+            generation = services.security_generation(security)
+            def check():
+                if services.security_generation(security) != generation:
+                    raise PermissionError("Bootstrap authorization revoked")
+            release, digest = verify_staged(root, candidate, args.report,
+                report_sha256=args.report_sha256, executor_sha256=args.executor_sha256,
+                seed_sha256=args.seed_sha256, artifact_sha256=args.artifact_sha256,
+                reviewed=args.confirm_code_security_review)
+            token = guardian.approve(ACTION, scope(candidate))
+            guardian.require(ACTION, scope=scope(candidate), approval=token)
+            check()
+            journal.record(candidate, "approved", "user")
+            result = bootstrap_state(root, args.source_state, candidate.head_sha,
+                                     config_paths=tuple(args.config_file))
+            journal.record(candidate, "backup_created", "nexus")
+            check()
+            isolated_probe(root, release, result["state"], candidate.head_sha, check)
+            from release_integrity import verify_release
+            verify_release(release, digest)
+            check()
+            if os.path.lexists(root / "pending-install.json"):
+                raise RuntimeError("Installation recovery required")
+            # symlink fails if current already exists; no replacement permitted.
+            (root / "current").symlink_to("releases/" + candidate.head_sha)
+            _sync(root)
+        print("MANAGED BOOTSTRAP: PASS (services remain stopped)")
+        return
     evidence = evidence_for(root, candidate, args.report,
         report_sha256=args.report_sha256, executor_sha256=args.executor_sha256,
         seed_sha256=args.seed_sha256, artifact_sha256=args.artifact_sha256,

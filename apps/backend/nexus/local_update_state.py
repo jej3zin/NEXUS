@@ -83,23 +83,47 @@ def prepare_state(root, candidate: Candidate, *, config_paths: tuple[str, ...]):
     if root.resolve() != root or selected(root) != candidate.base_sha:
         raise ValueError("Current release changed or unsafe root")
     source = state_root(root, candidate.base_sha)
+    return _prepare_from(root, source, candidate.head_sha, config_paths,
+                         candidate.base_sha, lambda: selected(root) == candidate.base_sha)
+
+
+def bootstrap_state(root, source, sha, *, config_paths: tuple[str, ...]):
+    """Import a separately reviewed, quiesced XDG state; never select a release."""
+    import re
+    root = private(Path(root).absolute(), True)
+    source = private(Path(source).absolute(), True)
+    if (root.resolve() != root or source.resolve() != source
+            or source.is_relative_to(root) or root.is_relative_to(source)
+            or not re.fullmatch(r"[0-9a-f]{40}", sha)):
+        raise ValueError("Independent canonical bootstrap source required")
+    if os.path.lexists(root / "current") or os.path.lexists(root / "pending-install.json"):
+        raise FileExistsError("Managed installation already initialized")
+    parent = root / "state"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    private(parent, True)
+    return _prepare_from(root, source, sha, config_paths, "bootstrap",
+                         lambda: not os.path.lexists(root / "current")
+                         and not os.path.lexists(root / "pending-install.json"))
+
+
+def _prepare_from(root, source, target_sha, config_paths, base_sha, unchanged):
     files, directories = inventory(source)
     if len(set(config_paths)) != len(config_paths) or set(config_paths) != files:
         raise ValueError("Every non-transient state file requires explicit review")
     parent = private(root / "state", True)
-    target = parent / candidate.head_sha
+    target = parent / target_sha
     if os.path.lexists(target):
         raise FileExistsError("Candidate state already exists")
     backups = root / "backups"
     backups.mkdir(mode=0o700, exist_ok=True)
     private(backups, True)
-    name = candidate.base_sha + "-" + candidate.head_sha + "-" + uuid.uuid4().hex
+    name = base_sha + "-" + target_sha + "-" + uuid.uuid4().hex
     backup = backups / name
     digest = create_bundle(source / DATABASE, source, config_paths, backup)
     receipt = backups / (name + ".json")
     with receipt.open("x") as stream:
         os.fchmod(stream.fileno(), 0o600)
-        json.dump({"base_sha": candidate.base_sha, "head_sha": candidate.head_sha,
+        json.dump({"base_sha": base_sha, "head_sha": target_sha,
                    "bundle_sha256": digest, "config_paths": sorted(config_paths),
                    "directories": sorted(directories)}, stream, sort_keys=True)
         stream.write("\n")
@@ -124,7 +148,7 @@ def prepare_state(root, candidate: Candidate, *, config_paths: tuple[str, ...]):
             raise ValueError("Recovered state inventory mismatch")
         for directory, _, _ in os.walk(ready, topdown=False):
             _sync(Path(directory))
-        if selected(root) != candidate.base_sha or os.path.lexists(target):
+        if not unchanged() or os.path.lexists(target):
             raise RuntimeError("State publication conflict")
         os.rename(ready, target)
         _sync(parent)
