@@ -57,6 +57,7 @@ def validate(repo, base, head, service_unit, report_dir):
         source.mkdir()
         run_home = root / "home"
         run_home.mkdir(mode=0o700)
+        config_dir = sandbox.write_guest_config(root / "etc")
         bundle = report_dir.parent / "offline-bundle"
         bundle_info = None
         try:
@@ -88,7 +89,8 @@ def validate(repo, base, head, service_unit, report_dir):
             tar.extractall(source, members=members, filter="data")
         for check in plan["checks"]:
             cwd = "/work/" + check["cwd"]
-            cmd = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=run_home) + [
+            cmd = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=run_home,
+                                         config_dir=config_dir) + [
                 "--bind", str(source), "/work",
                 "--chdir", cwd, "--", *check["argv"],
             ]

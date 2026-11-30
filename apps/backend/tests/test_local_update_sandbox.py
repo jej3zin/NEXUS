@@ -34,10 +34,14 @@ def test_toolchain_checked_inside_same_isolation(monkeypatch, missing):
     assert result["dependency_cache_verified"] is False
     assert len(commands) == 2
     for command in commands:
-        assert command[:len(probe.sandbox_prefix("/usr/bin/bwrap"))] == probe.sandbox_prefix("/usr/bin/bwrap")
+        config_index = command.index("/etc")
+        prefix = probe.sandbox_prefix("/usr/bin/bwrap", config_dir=Path(command[config_index - 1]))
+        assert command[:len(prefix)] == prefix
+        assert command[config_index - 1] != "/etc"
         assert "--unshare-all" in command and "--clearenv" in command
         assert "--bind" not in command
     assert str(Path.home()) == commands[0][-1]
+    assert "socket.getaddrinfo" in commands[0][commands[0].index("-c") + 1]
 
 
 def test_probe_fails_closed_on_invalid_report(monkeypatch):
@@ -352,3 +356,20 @@ def test_seed_requires_explicit_uv_binary(tmp_path):
     del sources["uv_binary"]
     with pytest.raises(ValueError, match="six dependency sources"):
         bundle.provision(tmp_path / "state" / "offline-bundle", sources)
+
+
+def test_guest_config_is_synthetic_and_read_only(tmp_path):
+    probe = load("sandbox-check")
+    config = probe.write_guest_config(tmp_path / "etc")
+    assert set(p.name for p in config.iterdir()) == {
+        "hosts", "nsswitch.conf", "passwd", "group"}
+    assert (config / "hosts").read_text() == "127.0.0.1 localhost\n::1 localhost\n"
+    assert (config / "nsswitch.conf").read_text().splitlines() == [
+        "hosts: files", "passwd: files", "group: files"]
+    assert not (config / "resolv.conf").exists()
+    command = probe.sandbox_prefix("/usr/bin/bwrap", config_dir=config)
+    mounts = [command[i+1:i+3] for i, arg in enumerate(command)
+              if arg in {"--bind", "--ro-bind"}]
+    assert mounts == [["/usr", "/usr"], [str(config), "/etc"]]
+    assert "--unshare-all" in command
+    assert "/etc" not in [mount[0] for mount in mounts]

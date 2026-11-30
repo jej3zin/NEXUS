@@ -12,10 +12,26 @@ SYSTEM_TOOLS = ("uv", "node", "npm", "cargo", "rustc", "python",
                 "tauri-driver", "xvfb-run", "xauth", "WebKitWebDriver")
 
 
-def sandbox_prefix(bwrap, *, run_home=None):
+def write_guest_config(directory):
+    """Create synthetic local name and user records, never copy host /etc."""
+    directory.mkdir(mode=0o700)
+    records = {
+        "hosts": "127.0.0.1 localhost\n::1 localhost\n",
+        "nsswitch.conf": "hosts: files\npasswd: files\ngroup: files\n",
+        "passwd": f"nexus:x:{os.getuid()}:{os.getgid()}:Sandbox user:/home:/bin/bash\n",
+        "group": f"nexus:x:{os.getgid()}:\n",
+    }
+    for name, content in records.items():
+        with (directory / name).open("x") as stream:
+            stream.write(content)
+    return directory
+
+
+def sandbox_prefix(bwrap, *, run_home=None, config_dir=None):
     return [
         bwrap, "--unshare-all", "--die-with-parent", "--new-session",
         "--clearenv", "--ro-bind", "/usr", "/usr",
+        *(["--ro-bind", str(config_dir), "/etc"] if config_dir is not None else []),
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib", "/lib64", "--proc", "/proc",
         "--dev", "/dev", "--tmpfs", "/tmp",
@@ -44,12 +60,16 @@ def probe(*, toolchain=False, run_home=None):
     with tempfile.TemporaryDirectory() as directory:
         secret = Path(directory) / "host-only"
         secret.write_text("probe")
-        command = sandbox_prefix(bwrap) + [
+        config_dir = write_guest_config(Path(directory) / "etc")
+        command = sandbox_prefix(bwrap, config_dir=config_dir) + [
             "/usr/bin/python3", "-I", "-c",
-            "import os,sys; assert not os.path.exists(sys.argv[1]); "
+            "import os,sys,socket,ipaddress; assert not os.path.exists(sys.argv[1]); "
             "assert os.readlink('/proc/self/ns/net') != sys.argv[2]; "
             "assert not os.path.exists('/run/user'); "
-            "assert not os.path.exists(sys.argv[3])",
+            "assert not os.path.exists(sys.argv[3]); "
+            "assert all(ipaddress.ip_address(row[4][0]).is_loopback "
+            "for row in socket.getaddrinfo('localhost', 0)); "
+            "assert not os.path.exists('/etc/resolv.conf')",
             str(secret), os.readlink("/proc/self/ns/net"), str(Path.home()),
         ]
         try:
@@ -61,7 +81,7 @@ def probe(*, toolchain=False, run_home=None):
                     "returncode": result.returncode, "diagnostic": result.stderr[-2000:]}
         if not toolchain:
             return {"ready": True, "reason": "probe_passed", "returncode": 0}
-        command = sandbox_prefix(bwrap, run_home=run_home) + [
+        command = sandbox_prefix(bwrap, run_home=run_home, config_dir=config_dir) + [
             "/usr/bin/python3", "-I", "-c",
             "import json,shutil,subprocess,sys; "
             "missing=[name for name in sys.argv[1:] if not shutil.which(name)]; "

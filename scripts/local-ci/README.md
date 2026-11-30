@@ -178,3 +178,10 @@ observed host UV 0.13.7 and system UV 0.13.10 with differing offline results;
 matching the executable and cache location is required before retrying builds.
 This does not by itself prove cache compatibility. Older seeds must be
 reprovisioned to include the executable. No system binary is replaced.
+
+The sandbox generates a minimal read-only guest /etc for localhost lookup and
+synthetic user/group records. Name lookup uses files only; no host /etc,
+resolver configuration or session sockets are mounted. The network namespace
+remains isolated. The isolation probe verifies loopback-only localhost answers
+and absence of resolv.conf before candidate checks. This addresses the native
+Vitest EAI_AGAIN localhost failure without enabling external DNS.
