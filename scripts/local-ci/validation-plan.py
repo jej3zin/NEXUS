@@ -14,7 +14,7 @@ CHECKS = (
     ("frontend", "apps/desktop", ("npm", "run", "build")),
     ("rust", "apps/desktop", ("cargo", "check", "--locked", "--offline", "--manifest-path", "src-tauri/Cargo.toml")),
     ("release", "apps/desktop", ("npm", "run", "tauri", "--", "build", "--no-bundle")),
-    ("native_smoke", "apps/desktop", ("xvfb-run", "-a", "python", "smoke_native.py", "src-tauri/target/release/nexus-desktop")),
+    ("native_smoke", "apps/desktop", ("uv", "run", "--project", "../backend", "--locked", "--offline", "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "python", "smoke_native.py", "src-tauri/target/release/nexus-desktop")),
 )
 
 
