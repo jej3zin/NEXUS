@@ -209,6 +209,7 @@ def main():
         avatar = "//section[h2='Avatar do NEXUS']"
         avatar_select = (By.XPATH, avatar + "//select")
         Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
+        click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
         browser.refresh()
         navigate("Configurações")
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "ana")

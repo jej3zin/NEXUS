@@ -72,3 +72,14 @@ Cada aparência de avatar poderá armazenar apelido próprio, apresentação vis
 - Ana: predefinição feminina adulta opcional, voz feminina, seios e glúteos grandes, olhos roxos; atributos editáveis exceto invariantes de identidade.
 - Arthur: predefinição masculina adulta opcional, voz masculina, corpo musculoso, olhos roxos; atributos editáveis exceto invariantes de identidade.
 As predefinições são aparências selecionáveis da mesma inteligência. O padrão espectral não precisa de olhos figurativos. Não definir arte final, tecnologia de renderização ou voz padrão do NEXUS sem decisão posterior.
+
+## Armário local
+
+Em **Configurações → Avatar do NEXUS**, a forma e o apelido mudam
+primeiro na prévia. **Aplicar aparência** atualiza a preferência ativa.
+O Armário guarda até 20 combinações nomeadas no WebView e permite
+reabrir, editar e remover uma combinação. Restaurar o avatar espectral
+troca a aparência ativa e conserva as combinações salvas. O recorte usa
+as formas existentes e mantém o roxo como parte da identidade.
+Renderização corporal, voz por aparência e isolamento entre perfis
+seguem pendentes.
