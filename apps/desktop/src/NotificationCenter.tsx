@@ -39,7 +39,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
    setList(old=>{
     let next=old.map(n=>{const id=n.source?.startsWith("learning:")?n.source.slice(9):"";const row=rows.find(p=>p.id===id);return row&&row.state!=="pending"&&!n.resolved?{...n,resolved:row.state,dismissed:true}:n;});
     for(const p of rows.filter(p=>p.state==="pending")){const id="learning:"+p.id;if(!next.some(n=>n.id===id))next=mergeNotice(next,{id,category:"authorization",title:"Revisão de aprendizado",message:"Uma proposta local aguarda decisão humana.",at:Date.now(),source:id},false);}
-    return next;
+    return next.length===old.length&&next.every((x,i)=>x===old[i])?old:next;
    });
    setReviewError("");
   }catch{if(alive)setReviewError("Não foi possível verificar as propostas de aprendizado.");}finally{busy=false;}}
