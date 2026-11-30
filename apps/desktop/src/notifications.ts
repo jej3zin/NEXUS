@@ -1,5 +1,5 @@
 export type NoticeCategory="info"|"success"|"evolution"|"warning"|"error"|"authorization";
-export type Notice={id:string;category:NoticeCategory;title:string;message:string;at:number;critical?:boolean;source?:string;read?:boolean;dismissed?:boolean;count?:number};
+export type Notice={id:string;category:NoticeCategory;title:string;message:string;at:number;critical?:boolean;source?:string;read?:boolean;dismissed?:boolean;count?:number;resolved?:string};
 export const noticeDurations:Record<NoticeCategory,number>={info:4000,success:3000,evolution:3000,warning:6000,error:8000,authorization:Infinity};
 export const positions=["top-left","top-center","top-right","bottom-left","bottom-center","bottom-right"] as const;
 export type NoticePosition=typeof positions[number];
@@ -9,7 +9,7 @@ export const noticeEvent="nexus:notification";
 export function notify(category:NoticeCategory,title:string,message:string,options:Pick<Notice,"source"|"critical">={}){
  window.dispatchEvent(new CustomEvent<Notice>(noticeEvent,{detail:{id:crypto.randomUUID(),category,title,message,at:Date.now(),...options}}));
 }
-export function pending(n:Notice){return n.category==="authorization"||n.critical===true;}
+export function pending(n:Notice){return !n.resolved&&(n.category==="authorization"||n.critical===true);}
 export function mergeNotice(list:Notice[],n:Notice,group:boolean):Notice[]{
  if(list.some(x=>x.id===n.id))return list;
  const old=group&&!pending(n)?list.find(x=>!pending(x)&&!x.dismissed&&x.category===n.category&&x.title===n.title&&x.message===n.message&&n.at-x.at<10000&&n.at>=x.at):undefined;
