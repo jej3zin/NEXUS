@@ -51,14 +51,31 @@
 
 .memory-graph-controls { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
 .memory-graph button[aria-pressed="true"] { outline: 2px solid #c9aaff; outline-offset: 2px; }
-.memory-graph-viewport { max-height: 23rem; overflow: auto; border: 1px solid #525a70; border-radius: .5rem; background: var(--nx-surface); }
+.memory-graph-viewport { max-height: 23rem; overflow: auto; border: 1px solid var(--nx-line); border-radius: .5rem; background: var(--nx-surface); }
 .memory-graph-stage { position: relative; }
 .memory-edge { position: absolute; transform-origin: left center; border-top: 2px solid #c9aaff; }
 .memory-edge--topic { border-top: 2px dashed #8ebcd8; }
-.memory-node { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; width: 2rem; height: 2rem; padding: 0; background: #9468dc; color: var(--nx-bg); }
+.memory-node { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; width: 2rem; height: 2rem; padding: 0; background: var(--nx-spectral); color: var(--nx-bg); }
 .memory-node[data-neighbor="true"] { background: #d6c2f5; }
 .memory-graph-legend { display: flex; flex-wrap: wrap; gap: 1rem; }
 .memory-graph-legend span::before { content: ""; display: inline-block; width: 1.4rem; margin-right: .35rem; border-top: 2px solid #c9aaff; vertical-align: middle; }
 .memory-graph-legend span:last-child::before { border-top: 2px dashed #8ebcd8; }
-.memory-graph-detail { margin: .8rem 0; border-left: 2px solid #9468dc; padding: .2rem .8rem; }
+.memory-graph-detail { margin: .8rem 0; border-left: 2px solid var(--nx-spectral); padding: .2rem .8rem; }
 .memory-graph-content { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* DA-001 — shared control materials and keyboard accessibility. */
+:root { color-scheme: dark; accent-color: var(--nx-spectral); }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible,
+.topbar .main-nav button:focus-visible, .topbar .settings-trigger:focus-visible {
+  outline: 2px solid var(--nx-core);
+  outline-offset: 3px;
+}
+button:disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+body { min-height: 100vh; }
+section { border-radius: 14px; background: var(--nx-surface); }
+button { border-radius: 10px; }
+button:not(:disabled):hover { outline: 1px solid var(--nx-interface); }
