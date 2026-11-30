@@ -2,7 +2,7 @@ import {useEffect,useState,type ReactNode} from "react";
 import {Settings2,type LucideIcon} from "lucide-react";
 type Region="left"|"center"|"right";
 type Shortcut={id:string;region:Region;visible:boolean;label:boolean};
-type Item={id:string;label:string;icon:LucideIcon;action:()=>void;selected?:boolean};
+type Item={id:string;label:string;icon:LucideIcon;action:()=>void;selected?:boolean;badge?:number};
 const regions:Region[]=["left","center","right"];
 const names={left:"Esquerda",center:"Centro",right:"Direita"};
 const key="nexus.home.header.v1";
@@ -25,7 +25,7 @@ export function Header({items,children}:{items:Item[];children?:ReactNode}){
  function move(id:string,direction:number){setShortcuts(old=>{const a=[...old];const i=a.findIndex(s=>s.id===id);if(i<0)return old;const peers=a.map((s,n)=>s.region===a[i].region?n:-1).filter(n=>n>=0);const j=peers[peers.indexOf(i)+direction];if(j===undefined)return old;[a[i],a[j]]=[a[j],a[i]];return a;});}
  return <header className="topbar spectral-header">
   {regions.map(region=><nav key={region} className={"spectral-nav spectral-nav-"+region} aria-label={"Atalhos — "+names[region]}>
-   {shortcuts.filter(s=>s.region===region&&s.visible).map(s=>{const item=items.find(i=>i.id===s.id);if(!item)return null;const Icon=item.icon;return <button key={s.id} type="button" className={item.selected?"selected":undefined} aria-current={item.selected?"page":undefined} aria-label={item.label} title={item.label} onClick={item.action}><Icon size={19} aria-hidden="true"/>{s.label&&<span>{item.label}</span>}</button>;})}
+   {shortcuts.filter(s=>s.region===region&&s.visible).map(s=>{const item=items.find(i=>i.id===s.id);if(!item)return null;const Icon=item.icon;return <button key={s.id} type="button" className={item.selected?"selected":undefined} aria-current={item.selected?"page":undefined} aria-label={item.label} title={item.label} onClick={item.action}><Icon size={19} aria-hidden="true"/>{s.label&&<span>{item.label}</span>}{!!item.badge&&<span className="header-unread" aria-hidden="true">{item.badge>99?"99+":item.badge}</span>}</button>;})}
    {region==="right"&&children}
   </nav>)}
   <details className="header-customize"><summary aria-label="Personalizar cabeçalho" title="Personalizar cabeçalho"><Settings2 size={17}/></summary>
