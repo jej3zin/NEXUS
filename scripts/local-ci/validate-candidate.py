@@ -57,6 +57,8 @@ def validate(repo, base, head, service_unit, report_dir):
         root = Path(temp)
         source = root / "source"
         source.mkdir()
+        run_home = root / "home"
+        run_home.mkdir(mode=0o700)
         # Archive avoids checking out candidate hooks or copying host credentials.
         archive = root / "candidate.tar"
         with archive.open("wb") as output:
@@ -72,7 +74,7 @@ def validate(repo, base, head, service_unit, report_dir):
             tar.extractall(source, members=members, filter="data")
         for check in plan["checks"]:
             cwd = "/work/" + check["cwd"]
-            cmd = sandbox.sandbox_prefix(shutil.which("bwrap")) + [
+            cmd = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=run_home) + [
                 "--bind", str(source), "/work",
                 "--chdir", cwd, "--", *check["argv"],
             ]
