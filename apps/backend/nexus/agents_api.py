@@ -1,4 +1,5 @@
 from uuid import UUID
+from typing import Literal
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field, StrictBool, ConfigDict
 from nexus.guardian import Decision
@@ -140,6 +141,7 @@ class ComparisonInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
     baseline: str=Field(min_length=1,max_length=200)
     candidate: str=Field(min_length=1,max_length=200)
+    suite: Literal["specialist-exact-v1","specialist-exact-v2"]="specialist-exact-v1"
     confirmed: StrictBool
 
 
@@ -151,7 +153,7 @@ async def evaluate_specialist(agent: str, body: ComparisonInput, request: Reques
     check_resources(request)
     from nexus.specialist_benchmark import compare
     try:
-        return await compare(request.app.state.agents,request.app.state.core.guardian,agent,body.baseline,body.candidate)
+        return await compare(request.app.state.agents,request.app.state.core.guardian,agent,body.baseline,body.candidate,suite=body.suite)
     except PermissionError:
         raise HTTPException(403,"Evaluation denied or revoked")
     except ValueError:
