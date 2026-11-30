@@ -77,3 +77,35 @@ def test_runner_fails_closed_without_partial_evidence(setup, mode):
     assert history(store, "planner") == []
     assert not p.generation.locked()
     assert len(calls) == (0 if mode in {"remote", "same_digest"} else 1)
+
+
+@pytest.mark.parametrize("agent", sorted(FIXTURES))
+def test_extended_suite_preserves_v1_and_reports_dimensions(setup, agent):
+    from nexus.specialist_evaluation import EXTENDED_SUITE, fixtures_for
+    store, guardian = setup
+    fixtures = fixtures_for(agent, EXTENDED_SUITE)
+    assert fixtures[:3] == FIXTURES[agent]
+    assert len(fixtures) == 6
+    expected = dict(fixtures)
+    calls = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        calls.append(body)
+        answer = expected[body["messages"][1]["content"]] if body["model"] == "next" else "incorrect"
+        return httpx.Response(200, json={"done": True, "done_reason": "stop", "message": {"content": answer}})
+
+    result = asyncio.run(compare(store, guardian, agent, "base", "next", provider=provider(handler), suite=EXTENDED_SUITE))
+    assert result["suite"] == EXTENDED_SUITE and result["total"] == 6
+    assert result["candidate_passed"] == 6 and len(calls) == 12
+    assert sum(d["total"] for d in result["dimensions"].values()) == 6
+    assert history(store, agent) == [result]
+
+
+def test_unknown_suite_rejected_before_inference(setup):
+    store, guardian = setup
+    p = provider(lambda _: pytest.fail("Unexpected inference"))
+    with pytest.raises(ValueError):
+        asyncio.run(compare(store, guardian, "planner", "base", "next", provider=p, suite="unknown"))
+    p.installed.assert_not_called()
+    assert history(store, "planner") == []
