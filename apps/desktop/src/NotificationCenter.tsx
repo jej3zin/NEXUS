@@ -7,6 +7,9 @@ const labels={info:"Informação",success:"Sucesso",evolution:"Evolução",warni
 const positionLabels=["Superior esquerda","Superior central","Superior direita","Inferior esquerda","Inferior central","Inferior direita"];
 export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false,communication=false,updateEvents=[],updateAvailable=false}:{open:boolean;onClose:()=>void;onUnread:(n:number)=>void;onGuardian:()=>void;music?:boolean;communication?:boolean;updateEvents?:{id:number;timestamp:string;actor:string;event:string;head_sha:string}[];updateAvailable?:boolean}){
  const [list,setList]=useState(readNotices);
+ const [timeline,setTimeline]=useState<{id:string;timestamp:string;category:string;action:string;source:string}[]>([]);
+ const [timelineError,setTimelineError]=useState("");
+ useEffect(()=>{if(!open)return;let alive=true,busy=false;async function refresh(){if(busy||document.hidden)return;busy=true;try{const data=await invoke<{events:typeof timeline}>("backend_home_timeline");if(alive){setTimeline(data.events);setTimelineError("");}}catch{if(alive)setTimelineError("Timeline local indisponível.");}finally{busy=false;}}void refresh();const timer=window.setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[open]);
  const [prefs,setPrefs]=useState(readNoticePrefs);
  const [now,setNow]=useState(Date.now);
  const [storageError,setStorageError]=useState(false);
@@ -81,8 +84,9 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
    <details><summary>Timeline · últimos 7 dias</summary>
     {!updateAvailable&&<p>Registro de atualizações ainda indisponível no backend.</p>}
     {updateEvents.map(e=><p key={e.id}>{new Date(e.timestamp).toLocaleString()} · {e.actor==="user"?"Usuário":"NEXUS"} · {e.event} · {e.head_sha.slice(0,12)}</p>)}
-    {list.filter(n=>Date.now()-n.at<=7*86400000).map(n=><p key={n.id}>{new Date(n.at).toLocaleString()} · {n.title} · {n.source??"Interface local"}</p>)}
-    <small>Histórico visual, não substitui auditoria do Guardian.</small>
+    {timelineError&&<p role="status">{timelineError}</p>}
+    {timeline.map(e=><p key={e.id}>{new Date(e.timestamp).toLocaleString()} · {e.category} · {e.action} · {e.source}</p>)}
+    <small>Registros persistentes do backend, independentes da limpeza de avisos. Identidade do autor só é exibida quando a fonte a registra.</small>
    </details>
    {list.length===0&&<p>Nenhum aviso registrado.</p>}
    {list.map(n=><article key={n.id} data-category={n.category} className="notice-record"><strong>{labels[n.category]} · {n.title}</strong><p>{n.message}</p><small>{new Date(n.at).toLocaleString()} · {n.source??"Interface local"}{pending(n)?" · Revisão necessária":n.resolved?" · "+n.resolved:""}</small>{!n.read&&<button type="button" onClick={()=>mark(n.id)}>Marcar lida</button>}{n.category==="authorization"&&!n.resolved&&<button type="button" onClick={onGuardian}>Abrir Guardian</button>}</article>)}
