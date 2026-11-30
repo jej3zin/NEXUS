@@ -1,6 +1,6 @@
 from uuid import UUID
 from fastapi import APIRouter, Request, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, ConfigDict
 from nexus.intelligence import authorize
 from nexus.resources import admit
 
@@ -25,6 +25,44 @@ def submit(body: TaskInput, request: Request):
         raise HTTPException(409,"Agent or area disabled")
     except ValueError:
         raise HTTPException(422,"Invalid task or queue full")
+
+class TaskControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+
+
+@router.post("/tasks/{task}/pause")
+def pause(task: UUID, body: TaskControl, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403, "Explicit confirmation required")
+    with request.app.state.core.guardian.lock:
+        authorize(request, "agents.cancel")
+        store=request.app.state.agents
+        if not store.pause(str(task)):
+            raise HTTPException(409, "Task not pausable")
+        return store.get(str(task))
+
+
+@router.post("/tasks/{task}/resume")
+def resume(task: UUID, body: TaskControl, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403, "Explicit confirmation required")
+    with request.app.state.core.guardian.lock:
+        authorize(request, "agents.write")
+        store=request.app.state.agents
+        if not store.resume(str(task)):
+            raise HTTPException(409, "Task not resumable or specialist disabled")
+        return store.get(str(task))
+
+
+@router.get("/history/{agent}")
+def history(agent: str, request: Request):
+    authorize(request, "agents.read")
+    try:
+        return request.app.state.agents.history(agent)
+    except ValueError:
+        raise HTTPException(404, "Unknown specialist")
+
 
 @router.get("/tasks")
 def tasks(request: Request):
@@ -79,7 +117,7 @@ class AvailabilityInput(BaseModel):
 def availability(request: Request):
     authorize(request, "agents.read")
     store = request.app.state.agents
-    return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] in {"running", "stopping"}]}
+    return {"areas": store.controls.list(), "running": store.activity()}
 
 @router.put("/availability")
 def change_availability(body: AvailabilityInput, request: Request):
