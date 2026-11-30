@@ -69,8 +69,13 @@ existentes são preservados. O app informa o caminho após exportar.
 Vínculos e versões ficam na coleção local. Ao escolher um projeto da nota,
 o editor lista as tarefas desse projeto. Trocar de projeto limpa a seleção
 da tarefa antiga. As versões guardam o vínculo e o editor preserva a
-referência se a tarefa estiver indisponível. Sincronização automática,
-e vínculos a decisões continuam pendentes.
+referência se a tarefa estiver indisponível. A sincronização automática
+continua pendente.
+
+Em **Decisões do workspace**, registre uma decisão e seu motivo. O editor
+permite vincular uma decisão a cada nota. Ao salvar uma nova versão, o
+vínculo anterior fica no histórico e pode ser recuperado junto com o texto.
+O registro comporta até 50 decisões locais.
 
 
 ## Tabelas locais

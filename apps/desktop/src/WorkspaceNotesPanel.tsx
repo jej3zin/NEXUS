@@ -4,16 +4,26 @@ import { useLocalCollection } from "./localCollection";
 
 import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
 
-type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string };
+type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string; decisionId?: string };
 type Revision = NoteContent & { savedAt: string };
 type Note = NoteContent & { id: string; revisions?: Revision[] };
 const revisionLimit = 3;
+type Decision = { id: string; title: string; rationale: string };
+
+function isDecision(value: unknown): value is Decision {
+  if (!value || typeof value !== "object") return false;
+  const { id, title, rationale } = value as Partial<Decision>;
+  return typeof id === "string" && id.length <= 64 &&
+    typeof title === "string" && Boolean(title.trim()) && title.length <= 100 &&
+    typeof rationale === "string" && rationale.length <= 2000;
+}
 
 function isContent(value: unknown): value is NoteContent {
   if (!value || typeof value !== "object" || !("title" in value) || !("markdown" in value)) return false;
   return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 100 &&
     typeof value.markdown === "string" && value.markdown.length <= 8000 &&
     (!("projectId" in value) || (typeof value.projectId === "string" && value.projectId.length <= 64)) &&
+    (!("decisionId" in value) || (typeof value.decisionId === "string" && value.decisionId.length <= 64)) &&
     (!("taskKey" in value) || (typeof value.taskKey === "string" && value.taskKey.length <= 64 &&
       (!value.taskKey || Boolean("projectId" in value && value.projectId))));
 }
@@ -31,6 +41,8 @@ function isNote(value: unknown): value is Note {
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
   const { items, save, error } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
+  const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
+  const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [transferStatus, setTransferStatus] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -70,13 +82,15 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     if (!title) return;
     const projectId = content.projectId ?? "";
     const taskKey = projectId ? content.taskKey ?? "" : "";
+    const decisionId = content.decisionId ?? "";
     if (selected?.title === title && selected.markdown === content.markdown &&
-        (selected.projectId ?? "") === projectId && (selected.taskKey ?? "") === taskKey) return;
+        (selected.projectId ?? "") === projectId && (selected.taskKey ?? "") === taskKey &&
+        (selected.decisionId ?? "") === decisionId) return;
     const revisions = selected
-      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", savedAt: new Date().toISOString() },
+      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", decisionId: selected.decisionId ?? "", savedAt: new Date().toISOString() },
         ...(selected.revisions ?? [])].slice(0, revisionLimit)
       : [];
-    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, revisions };
+    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, revisions };
     if (save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) setDraft(note);
   }
 
@@ -166,6 +180,13 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       {!currentTasks && <p role="status">Carregando tarefas do projeto…</p>}
       {currentTasks?.failed && <p role="status">Tarefas indisponíveis. Atualize os projetos para tentar novamente.</p>}
     </>}
+    <label>Decisão da nota <select value={draft.decisionId ?? ""}
+      onChange={event => setDraft({ ...draft, decisionId: event.target.value })}>
+      <option value="">Sem decisão</option>
+      {draft.decisionId && !decisions.items.some(item => item.id === draft.decisionId) &&
+        <option value={draft.decisionId}>Decisão indisponível</option>}
+      {decisions.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
+    </select></label>
     <label>Texto Markdown <textarea maxLength={8000} value={draft.markdown} onChange={event => setDraft({ ...draft, markdown: event.target.value })}/></label>
     <button disabled={!draft.title.trim()} onClick={() => record(draft)}>Salvar nota</button>
     {selected?.revisions && selected.revisions.length > 0 && <details>
@@ -173,11 +194,32 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       <ol>{selected.revisions.map((revision, index) => <li key={`${revision.savedAt}-${index}`}>
         <strong>{revision.title}</strong> · <time dateTime={revision.savedAt}>{new Date(revision.savedAt).toLocaleString("pt-BR")}</time>
         <pre>{revision.markdown}</pre>
-        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "" })}>
+        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "", decisionId: revision.decisionId ?? "" })}>
           Usar esta versão no editor
         </button>
       </li>)}</ol>
     </details>}
+    <details>
+      <summary>Decisões do workspace</summary>
+      <form onSubmit={event => {
+        event.preventDefault();
+        const title = decision.title.trim();
+        if (!title) return;
+        const item = { id: crypto.randomUUID(), title, rationale: decision.rationale.trim() };
+        if (decisions.save([item, ...decisions.items])) setDecision({ title: "", rationale: "" });
+      }}>
+        <label>Título da decisão <input required maxLength={100} value={decision.title}
+          onChange={event => setDecision({ ...decision, title: event.target.value })}/></label>
+        <label>Motivo da decisão <textarea maxLength={2000} value={decision.rationale}
+          onChange={event => setDecision({ ...decision, rationale: event.target.value })}/></label>
+        <button disabled={!decision.title.trim()}>Registrar decisão</button>
+      </form>
+      <ul>{decisions.items.map(item => <li key={item.id}>
+        <strong>{item.title}</strong>
+        {item.rationale && <p>{item.rationale}</p>}
+      </li>)}</ul>
+      {decisions.error && <p role="alert">{decisions.error}</p>}
+    </details>
     {error && <p role="alert">{error}</p>}
   </section>;
 }
