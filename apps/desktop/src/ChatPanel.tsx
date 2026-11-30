@@ -1,3 +1,4 @@
+import {memoryChanged} from "./memoryChanged";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
@@ -157,7 +158,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSup
   try{if(!await verifyInput("folder.select",request.observation)||captureSession.current!==request.session){setUnsupported("Seleção descartada pelo Guardian.");return;}onAttachFiles(selected);setAttachMenu(false);setUnsupported("");}finally{setCapturing(false);}
  }
  async function readMessage(text:string){if(reading||dictating||!nativeVoice.synthesis)return;setReading(true);try{const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});if(g.stopped!==false)throw Error("Guardian bloqueado.");onSpeaking?.(true);await invoke("voice_speak",{voice:"pt-BR",rate:100,volume:65,text:Array.from(text).slice(0,500).join("")});}catch{setError("Voz local indisponível, ocupada ou bloqueada.");}finally{setReading(false);onSpeaking?.(false);}}
- async function saveMessage(text:string){if(!window.confirm("Salvar esta mensagem na memória permanente local?"))return;try{await invoke("backend_memory",{action:"add",query:text.slice(0,16000),model:""});notify("success","Memória registrada","Mensagem salva na memória local.",{source:"memory"});}catch{setError("Não foi possível salvar a mensagem.");}}
+ async function saveMessage(text:string){if(!window.confirm("Salvar esta mensagem na memória permanente local?"))return;try{await invoke("backend_memory",{action:"add",query:text.slice(0,16000),model:""});memoryChanged();notify("success","Memória registrada","Mensagem salva na memória local.",{source:"memory"});}catch{setError("Não foi possível salvar a mensagem.");}}
  const textareaRef=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
  const [motion,setMotion]=useState(readMotion);
