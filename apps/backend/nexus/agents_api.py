@@ -178,8 +178,18 @@ def write_profile(agent: str, body: ProfileInput, request: Request):
             raise HTTPException(409,"Invalid or stale specialist profile")
 
 
+@router.get("/collaboration-activity")
+def collaboration_activity(request: Request):
+    authorize(request,"projects.read")
+    try:
+        return request.app.state.projects.collaboration_activity(request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403,"Collaboration activity denied")
+
+
 @router.get("/collaborations")
 def collaborations(request: Request):
+    authorize(request,"projects.read")
     try:
         return request.app.state.projects.collaborations(request.app.state.core.guardian)
     except PermissionError:
