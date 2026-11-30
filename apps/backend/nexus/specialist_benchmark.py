@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from nexus.resources import snapshot
-from nexus.specialist_evaluation import FIXTURES, score, record
+from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
 
 
 @dataclass(frozen=True)
@@ -22,8 +22,9 @@ def local_provider():
     return Provider(client, generation, OllamaCatalog().installed, supports_local_attachment)
 
 
-async def compare(store, guardian, agent, baseline, candidate, *, provider=None):
-    if agent not in FIXTURES or baseline == candidate:
+async def compare(store, guardian, agent, baseline, candidate, *, provider=None, suite=SUITE):
+    fixtures = fixtures_for(agent, suite)
+    if baseline == candidate:
         raise ValueError("Select two distinct local models and an implemented specialist")
     for action in ("agents.read", "agents.run", "agents.write", "models.read", "chat.generate"):
         guardian.require(action)
@@ -108,7 +109,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None)
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}
             async with provider.client() as c:
-                for i, (question, _) in enumerate(FIXTURES[agent]):
+                for i, (question, _) in enumerate(fixtures):
                     # Alternate order to limit consistent first-model bias.
                     for model in ((baseline, candidate) if i % 2 == 0 else (candidate, baseline)):
                         if await bounded(identities()) != initial:
@@ -118,4 +119,5 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None)
                 raise PermissionError("Model identity changed")
             check()
             return record(store, guardian, agent, ticket, epoch, initial[baseline], initial[candidate],
-                          options, score(agent, answers[baseline]), score(agent, answers[candidate]))
+                          options, score(agent, answers[baseline], suite=suite),
+                          score(agent, answers[candidate], suite=suite), suite=suite)
