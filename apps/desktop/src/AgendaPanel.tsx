@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocalCollection } from "./localCollection";
 
 const firstDate = "2000-01-01";
@@ -55,6 +55,13 @@ function validTimezone(value: string) {
   }
 }
 
+function occursOn(item: AgendaItem, date: string) {
+  if (!item.repeat) return date === item.date;
+  const days = (Date.parse(date) - Date.parse(item.date)) / 86_400_000;
+  const interval = item.repeat.frequency === "weekly" ? 7 : 1;
+  return days >= 0 && days % interval === 0 && days / interval < item.repeat.count;
+}
+
 function reminderDate(item: AgendaItem, now: Date) {
   if (!item.reminder) return null;
   let parts: Intl.DateTimeFormatPart[];
@@ -68,14 +75,14 @@ function reminderDate(item: AgendaItem, now: Date) {
   const part = (type: string) => parts.find(value => value.type === type)?.value;
   const today = `${part("year")}-${part("month")}-${part("day")}`;
   if (item.acknowledged?.includes(today)) return null;
-  if (!item.repeat) return today === item.date ? today : null;
-  const days = (Date.parse(today) - Date.parse(item.date)) / 86_400_000;
-  const interval = item.repeat.frequency === "weekly" ? 7 : 1;
-  return days >= 0 && days % interval === 0 && days / interval < item.repeat.count ? today : null;
+  return occursOn(item, today) ? today : null;
 }
 
 export function AgendaPanel({ visible }: { visible: boolean }) {
   const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
+  const [editingId, setEditingId] = useState("");
+  const [formStatus, setFormStatus] = useState("");
+  const titleInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -107,16 +114,55 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     return save(items.map(event => event.id === item.id ? item : event));
   }
 
-  async function addEvent() {
+  function resetForm() {
+    setEditingId("");
+    setTitle("");
+    setDate("");
+    setFrequency("once");
+    setCount("2");
+    setReminder(false);
+  }
+
+  function editEvent(item: AgendaItem) {
+    setFormStatus("");
+    setEditingId(item.id);
+    setTitle(item.title);
+    setDate(item.date);
+    setTimezone(item.timezone);
+    setFrequency(item.repeat?.frequency ?? "once");
+    setCount(String(item.repeat?.count ?? 2));
+    setReminder(Boolean(item.reminder));
+    titleInput.current?.focus();
+  }
+
+  async function submitEvent() {
     if (!title.trim() || !validDate(date) || !timezoneValid) return;
-    const item: AgendaItem = { id: crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder };
+    setFormStatus("");
+    const existing = items.find(item => item.id === editingId);
+    if (editingId && !existing) return;
+    const item: AgendaItem = {
+      id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder,
+    };
     if (frequency !== "once") item.repeat = { frequency, count: Number(count) };
-    if (await save([...items, item])) {
-      setTitle("");
-      setDate("");
-      setFrequency("once");
-      setCount("2");
-      setReminder(false);
+    if (!isAgendaItem(item)) {
+      setFormStatus("Escolha entre 2 e 52 ocorrências, com todas as datas até 31/12/2099.");
+      return;
+    }
+    if (existing?.acknowledged && existing.timezone === item.timezone) {
+      item.acknowledged = existing.acknowledged.filter(day => occursOn(item, day));
+    }
+    const saved = existing ? await updateEvent(item) : await save([...items, item]);
+    if (saved) {
+      resetForm();
+      setFormStatus(existing ? "Alterações salvas." : "Evento adicionado.");
+    }
+  }
+
+  function loadCurrentAgenda() {
+    const current = refresh();
+    if (current && editingId) {
+      resetForm();
+      setFormStatus("Agenda atualizada. Selecione o evento novamente para editar.");
     }
   }
 
@@ -137,8 +183,8 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
           }}>Marcar como visto</button>
       </li>)}</ul>
     </div>}
-    <form inert={saving} onSubmit={event => { event.preventDefault(); void addEvent(); }}>
-      <label>Evento <input maxLength={100} required value={title} onChange={event => setTitle(event.target.value)}/></label>
+    <form inert={saving} onSubmit={event => { event.preventDefault(); void submitEvent(); }}>
+      <label>Evento <input ref={titleInput} maxLength={100} required value={title} onChange={event => setTitle(event.target.value)}/></label>
       <label>Data <input type="date" required min={firstDate} max={lastDate} value={date} onChange={event => setDate(event.target.value)}/></label>
       <label>Fuso horário <input required maxLength={100} value={timezone} aria-invalid={!timezoneValid} aria-describedby="agenda-timezone" onChange={event => setTimezone(event.target.value)}/></label>
       <span id="agenda-timezone">{timezoneValid ? "Use um identificador IANA, como America/Sao_Paulo." : "Informe um fuso horário IANA válido."}</span>
@@ -151,10 +197,14 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
         value={count} onChange={event => setCount(event.target.value)}/></label>}
       <label><input type="checkbox" checked={reminder}
         onChange={event => setReminder(event.target.checked)}/> Lembrar na Agenda no dia do evento</label>
-      <button disabled={saving || !title.trim() || !date || !timezoneValid}>Adicionar evento</button>
+      <button disabled={saving || !title.trim() || !date || !timezoneValid}>{editingId ? "Salvar alterações" : "Adicionar evento"}</button>
+      {editingId && <button type="button" onClick={() => { resetForm(); setFormStatus(""); }}>Cancelar edição</button>}
     </form>
+    {formStatus && <p role="status">{formStatus}</p>}
     {error && <p role="alert">{error}</p>}
-    {conflict && <button disabled={saving} onClick={() => refresh()}>Carregar agenda atual</button>}
+    {conflict && <button disabled={saving} onClick={loadCurrentAgenda}>
+      {editingId ? "Descartar edição e carregar agenda atual" : "Carregar agenda atual"}
+    </button>}
     <ul>{sorted.map(item => {
       const repeat = item.repeat;
       return <li key={item.id}>
@@ -166,11 +216,13 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
             return <li key={date}><time dateTime={date}>{date}</time></li>;
           })}</ol>
         </details>}
-        <button disabled={saving} aria-label={`${item.reminder ? "Pausar" : "Ativar"} lembretes de ${item.title}`}
+        <button disabled={saving || Boolean(editingId)} aria-label={`Editar ${item.title}`}
+          onClick={() => editEvent(item)}>Editar</button>
+        <button disabled={saving || editingId === item.id} aria-label={`${item.reminder ? "Pausar" : "Ativar"} lembretes de ${item.title}`}
           onClick={() => void updateEvent({ ...item, reminder: !item.reminder })}>
           {item.reminder ? "Pausar lembretes" : "Ativar lembretes"}
         </button>
-        <button disabled={saving} aria-label={`Remover ${item.repeat ? "série" : "evento"} ${item.title}`}
+        <button disabled={saving || editingId === item.id} aria-label={`Remover ${item.repeat ? "série" : "evento"} ${item.title}`}
           onClick={() => void save(items.filter(event => event.id !== item.id))}>
           {item.repeat ? "Remover série" : "Remover"}
         </button>

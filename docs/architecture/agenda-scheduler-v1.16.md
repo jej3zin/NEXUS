@@ -59,7 +59,11 @@ do WebView. Exibe datas ordenadas e o fuso IANA registrado para cada evento. O f
 A Agenda fica na área **Tarefas**. A data civil não muda ao viajar.
 Eventos podem ocorrer uma vez ou formar séries diárias e semanais de
 até 52 ocorrências. Abra a série para consultar as datas. A remoção
-da série retira todas as suas ocorrências.
+da série retira todas as suas ocorrências. **Editar** permite corrigir
+o título, a data, o fuso, a repetição e a preferência de lembrete.
+Em uma série, a edição se aplica a todas as ocorrências. O estado
+de lembrete visto é mantido nas datas que continuam na programação
+quando o fuso permanece o mesmo.
 
 Os lembretes da Agenda são opt-in e aparecem no painel no dia da
 ocorrência, conforme o fuso do evento. Pausar, reativar ou marcar
