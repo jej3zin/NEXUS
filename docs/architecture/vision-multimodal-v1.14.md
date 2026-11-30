@@ -5,7 +5,8 @@ Interpretar imagens, vídeos, documentos e telas por processamento multimodal lo
 
 ## Escopo e checklist
 ### Implementação registrada
-- [x] Anexar PNG ao chat e analisar com modelo Ollama local que declara suporte a visão.
+- [x] Anexar PNG ou JPEG ao chat e analisar com um modelo Ollama local de visão.
+- [x] Usar texto de arquivos TXT, Markdown e PDF como contexto de um modelo local.
 - [x] Prévia local de câmera após ativação explícita.
 
 ### Implementação prevista
@@ -46,32 +47,39 @@ A suíte Foundation e os testes do adaptador Ollama simulado cobrem envio, limit
 - [ ] Aprovação para merge.
 
 ## Estado
-Rascunho com análise de PNG implementada e validação nativa pendente.
+Rascunho com anexos de imagem e texto implementados e validação nativa pendente.
 
 ## Inspeção local implementada
 
-Selecionar um PNG mostra nome, tamanho e dimensões declaradas. Para
-analisá-lo, use **Anexar PNG ao chat**, selecione um modelo Ollama local
-com suporte a visão, escreva uma pergunta e envie. O arquivo só entra na
-requisição ao enviar. O backend valida os chunks e seus CRCs, limita a
-entrada a 2 MiB e 2048 × 2048 px e recusa PNG animado.
+Em **Câmera e arquivos**, selecione um arquivo e clique em **Anexar ao chat**.
+Escreva uma pergunta e envie. A seleção por si só não envia o arquivo.
+O limite é de 2 MiB por arquivo.
 
-O Guardian exige a permissão `vision.analyze` além de `chat.generate`.
-O modelo precisa estar instalado, declarar a capacidade `vision` e não
-estar marcado como remoto no Ollama. A imagem segue apenas para o serviço
-Ollama em loopback. O NEXUS não grava o arquivo nem retransmite o anexo
-no histórico do chat. Use Ollama com suporte a serviços cloud desativado
-se quiser aplicar a mesma política ao próprio provedor.
+- PNG e JPEG exigem um modelo Ollama instalado que declare visão. O
+  backend verifica o formato e limita a resolução a 2048 × 2048 px.
+- TXT e Markdown são lidos como UTF-8 e funcionam com modelos de texto.
+- PDF com texto usa `pdftotext` do Poppler e `prlimit` do util-linux no
+  Linux. A extração é local e limitada às primeiras dez páginas, cinco
+  segundos e 256 MiB de memória virtual. PDFs digitalizados precisam de
+  OCR, que esta versão ainda não oferece.
 
-Vídeos, documentos e captura de tela continuam pendentes.
+Documentos fornecem até 12.000 caracteres como referência. O Guardian
+exige `vision.analyze` ou `documents.read` além de `chat.generate`.
+O modelo precisa estar instalado e o Ollama não pode marcá-lo como remoto.
+O NEXUS encaminha a imagem ou o texto extraído apenas ao Ollama em loopback.
+Ele não grava o anexo e não o inclui nos turnos seguintes. Para aplicar a
+mesma política de rede ao próprio Ollama, execute-o com os serviços cloud
+desativados.
+
+Vídeos, arquivos Office e captura de tela continuam pendentes.
 
 ## Prévia de câmera
 
-Em **Câmera e imagens**, o NEXUS consulta as câmeras que o sistema
+Em **Câmera e arquivos**, o NEXUS consulta as câmeras que o sistema
 disponibiliza ao WebView. A opção inicial usa a câmera padrão. Se o sistema
 ocultar nomes antes da permissão, abra a prévia uma vez para identificá-las.
 
 A prévia pede acesso somente depois de **Ativar câmera**, sem áudio.
 O vídeo fica no WebView, limitado a 640 × 480 e 15 quadros por segundo.
 **Desativar câmera**, sair da página, ocultar a janela ou desconectar a
-câmera encerra a captura. Importar um PNG continua disponível na mesma página.
+câmera encerra a captura. Anexar um arquivo continua disponível na mesma página.

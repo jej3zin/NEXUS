@@ -273,9 +273,9 @@ def main():
         )))
         print("Native Tauri microphone button and local dictation panel available")
 
-        navigate("Câmera e imagens")
+        navigate("Câmera e arquivos")
         wait.until(conditions.visibility_of_element_located((
-            By.XPATH, "//h2[.='Metadados de imagem']",
+            By.XPATH, "//h2[.='Anexar arquivo']",
         )))
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//p[.='Câmera desligada' or contains(., 'Captura de câmera indisponível')]",

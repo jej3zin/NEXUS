@@ -7,6 +7,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
 import "./style.css";
 import {ChatPanel} from "./ChatPanel";
+import type { Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
@@ -29,10 +30,10 @@ const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ d
 const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
 
 const CameraPanel = lazy(() => import("./CameraPanel").then(module => ({ default: module.CameraPanel })));
-const ImageMetadataPanel = lazy(() => import("./ImageMetadataPanel").then(module => ({ default: module.ImageMetadataPanel })));
+const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(module => ({ default: module.FileAttachmentPanel })));
 
 const pages = [
-  { id: "media", label: "Câmera e imagens", icon: Camera },
+  { id: "media", label: "Câmera e arquivos", icon: Camera },
   { id: "tasks", label: "Tarefas", icon: ListTodo },
   { id: "workspace", label: "Workspace", icon: FolderKanban },
   { id: "home", label: "Início", icon: House },
@@ -79,7 +80,7 @@ function App() {
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
   const [model, setModel] = useState("");
-  const [image, setImage] = useState<File | null>(null);
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [routing, setRouting] = useState<ChatRoute | null>(null);
   const [health, setHealth] = useState<boolean | null>(null);
   const [status, setStatus] = useState("Não verificado");
@@ -144,7 +145,7 @@ function App() {
   }
 
   const views = {
-    media: <><CameraPanel visible={page === "media"}/><ImageMetadataPanel onAttach={setImage}/></>,
+    media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={setAttachment}/></>,
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/></>,
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
@@ -199,7 +200,7 @@ function App() {
         </div>
       </div>)}
     </div>
-    <ChatPanel image={image} setImage={setImage} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel attachment={attachment} setAttachment={setAttachment} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 

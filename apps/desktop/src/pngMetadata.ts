@@ -13,30 +13,3 @@ export function pngDimensions(bytes: Uint8Array) {
   }
   return { width, height };
 }
-
-export const visionImageMaxBytes = 2 * 1024 * 1024;
-export const visionImageMaxDimension = 2048;
-
-export function fitsVisionImage(size: number, width: number, height: number) {
-  return size <= visionImageMaxBytes && width <= visionImageMaxDimension && height <= visionImageMaxDimension;
-}
-
-export function encodePngAttachment(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    if (file.size > visionImageMaxBytes) {
-      reject(new Error("O PNG excede 2 MiB."));
-      return;
-    }
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error("Não foi possível ler a imagem."));
-    reader.onload = () => {
-      const value = reader.result;
-      if (typeof value !== "string" || !value.includes(";base64,")) {
-        reject(new Error("Não foi possível preparar a imagem."));
-        return;
-      }
-      resolve(value.split(";base64,", 2)[1]);
-    };
-    reader.readAsDataURL(file);
-  });
-}

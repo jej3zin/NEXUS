@@ -1,4 +1,4 @@
-import {encodePngAttachment} from "./pngMetadata";
+import {encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
 import {ArrowUp, Sparkles} from "lucide-react";
@@ -28,7 +28,7 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({image,setImage,model,setModel,routing,clearRouting}:{image:File|null;setImage:React.Dispatch<React.SetStateAction<File|null>>;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({attachment,setAttachment,model,setModel,routing,clearRouting}:{attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
@@ -146,9 +146,9 @@ export function ChatPanel({image,setImage,model,setModel,routing,clearRouting}:{
    }
   };
   try {
-   const imagePng=image ? await encodePngAttachment(image) : null;
+   const payload=attachment ? await encodeAttachment(attachment) : null;
    await invoke("backend_chat",{
-    model,message:user,onChunk:channel,style,imagePng,
+    model,message:user,onChunk:channel,style,attachment:payload,
     history:history.map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
     memoryQuery:useMemory?memoryQuery.trim():null,
     routing:selectedRoute?{digest:selectedRoute.digest,context_tokens:selectedRoute.context_tokens,task:selectedRoute.task,preference:selectedRoute.preference}:null,
@@ -161,13 +161,18 @@ export function ChatPanel({image,setImage,model,setModel,routing,clearRouting}:{
      }),
     ]);
    }
-   if(complete&&image)setImage(current=>current===image?null:current);
+   if(complete&&attachment)setAttachment(current=>current===attachment?null:current);
   } catch (e) {
    setMessage(user);
    const failure=String(e);
    if(failure.includes("HTTP 409"))setError("Recomendação indisponível ou recursos alterados. Reavalie o roteador.");
-   else if(image&&failure.includes("HTTP 415"))setError("Escolha um modelo Ollama local com suporte a imagens.");
-   else if(image&&failure.includes("HTTP 422"))setError("PNG inválido ou incompatível. Selecione outro arquivo.");
+   else if(attachment&&failure.includes("HTTP 415"))setError(
+    attachment.kind==="png" || attachment.kind==="jpeg"
+      ? "Escolha um modelo Ollama local com suporte a imagens."
+      : "Escolha um modelo Ollama local para ler o documento."
+   );
+   else if(attachment&&failure.includes("HTTP 422"))setError("Arquivo inválido, fora dos limites ou sem texto legível.");
+   else if(attachment?.kind==="pdf"&&failure.includes("HTTP 503"))setError("PDF indisponível. Confira o backend, o Ollama e a instalação do Poppler.");
    else setError("Geração interrompida ou indisponível.");
   }
   finally {
@@ -180,7 +185,7 @@ export function ChatPanel({image,setImage,model,setModel,routing,clearRouting}:{
  }
  useEffect(() => { void refresh(true); }, []);
  function clearChat(){
-  setImage(null);setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
+  setAttachment(null);setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
  }
  return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" data-generating={generating}>
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
@@ -218,9 +223,9 @@ export function ChatPanel({image,setImage,model,setModel,routing,clearRouting}:{
    <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
- {image && <p className="chat-settings">
-   PNG anexado: {image.name}. Envie uma pergunta com um modelo local de visão.
-   <button type="button" disabled={generating} onClick={() => setImage(null)}>Remover imagem</button>
+ {attachment && <p className="chat-settings">
+   Arquivo anexado: {attachment.file.name}.
+   <button type="button" disabled={generating} onClick={() => setAttachment(null)}>Remover arquivo</button>
  </p>}
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
