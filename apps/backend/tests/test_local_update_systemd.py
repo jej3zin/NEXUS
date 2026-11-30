@@ -21,6 +21,7 @@ def test_managed_unit_lifecycle(tmp_path, monkeypatch, revoke, status, expected)
     other = RuntimeGuardian(tmp_path / "db", policy)
     candidate = Candidate("a" * 40, "b" * 40)
     calls = []
+    observed_units = []
 
     def run(argv, **kwargs):
         calls.append(argv)
@@ -33,11 +34,12 @@ def test_managed_unit_lifecycle(tmp_path, monkeypatch, revoke, status, expected)
     token = guardian.approve(ACTION, scope(candidate))
     if revoke:
         with pytest.raises(PermissionError):
-            supervise_unit(guardian, candidate, token, ("/trusted/executor",))
+            supervise_unit(guardian, candidate, token, ("/trusted/executor",), on_unit=observed_units.append)
     else:
         assert supervise_unit(guardian, candidate, token, ("/trusted/executor",)) == expected
     start, stop = calls[0], calls[-1]
     unit = next(arg.split("=", 1)[1] for arg in start if arg.startswith("--unit="))
+    assert observed_units == [unit]
     assert start[-2:] == ["--service-unit", unit]
     assert "--property=KillMode=control-group" in start
     assert stop == ["systemctl", "--user", "stop", unit]
