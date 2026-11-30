@@ -157,3 +157,10 @@ same-user attacker. A copied cache can be incomplete, incompatible with the
 candidate's lockfiles, or contain stale package metadata. A seed inventory
 and toolchain preflight are not proof that any build passed.
 Automatic installation and integration remain unavailable.
+
+UV cache snapshots omit cached virtual environments identified by an ordinary
+pyvenv.cfg in archive-v0, the versioned environment/interpreter/build buckets,
+and references to those omitted entries. Package archives and wheel references
+remain available; any other escaping symlink still blocks provisioning. The
+original cache is never modified or pruned. The seed report counts omitted
+entries; offline dependency completeness must still be demonstrated by builds.
