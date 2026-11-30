@@ -49,9 +49,10 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,attachme
  const history=active.turns,message=active.draft;
  const attachment=attachments[0]??null;
  const requestId=useRef<string|null>(null);
+ const cancelIntent=useRef(false);
  const [cancelRequested,setCancelRequested]=useState(false);
  const [cancelStatus,setCancelStatus]=useState("");
- async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;setCancelRequested(true);setCancelStatus("Solicitando interrupção…");try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
+ async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;cancelIntent.current=true;setCancelRequested(true);setCancelStatus("Solicitando interrupção…");try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
  const [storageError,setStorageError]=useState("");
  useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(store));setStorageError("");}catch{setStorageError("Não foi possível salvar as conversas localmente. Exporte seus dados antes de fechar.");}},[store]);
  const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
@@ -160,7 +161,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,attachme
   const selectedRoute=routing;
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
-  setJobSession(active.id);requestId.current=id;setCancelRequested(false);setCancelStatus("");
+  setJobSession(active.id);requestId.current=id;cancelIntent.current=false;setCancelRequested(false);setCancelStatus("");
   setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   let complete=false;
@@ -210,6 +211,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,attachme
   };
   try {
    const payload=await Promise.all(attachments.map(encodeAttachment));
+   if(cancelIntent.current){setCancelStatus("Envio interrompido antes de iniciar o backend.");setError("");return;}
    await invoke("backend_chat",{
     model,message:user,onChunk:channel,style,attachments:payload,requestId:id,
     history:history.slice(-3).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
@@ -244,7 +246,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,attachme
    if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
    channel.onmessage=()=>{};
    if(!complete)setAnswer(reply);
-   requestId.current=null;setCancelRequested(false);setGenerating(false);setPendingUser("");
+   requestId.current=null;cancelIntent.current=false;setCancelRequested(false);setGenerating(false);setPendingUser("");
   }
  }
  useEffect(() => { void refresh(true); }, []);
