@@ -136,7 +136,7 @@ and dependency-cache provisioning still need native verification.
 The trusted operator can provision a private `offline-bundle` directory alongside
 the private reports directory. The helper `offline-bundle.py` is executed outside
 candidate code and only with explicit, reviewed local sources. Its arguments
-are `--destination`, `--driver`, `--uv-cache`, `--npm-cache` (the _cacache
+are `--destination`, `--driver`, `--uv-binary`, `--uv-cache`, `--npm-cache` (the _cacache
 subdirectory only), `--cargo-registry`, `--uv-python` and
 `--confirm-reviewed-cache`. Do not pass caches containing private packages,
 credentials or other confidential content: candidates can read the copied
@@ -170,3 +170,11 @@ are recreated as relative links only when they resolve to a matching, owned,
 versioned installation directory directly inside the reviewed Python source.
 External, mismatched and other absolute links are rejected. The original
 Python installation is not changed. The seed report counts relocated aliases.
+
+The seed must include the explicitly reviewed UV executable used to prepare
+its cache (`--uv-binary`). Seed-backed preflight reports UV path and version
+and rejects fallback to /usr/bin/uv. The original EndeavourOS diagnostic
+observed host UV 0.13.7 and system UV 0.13.10 with differing offline results;
+matching the executable and cache location is required before retrying builds.
+This does not by itself prove cache compatibility. Older seeds must be
+reprovisioned to include the executable. No system binary is replaced.
