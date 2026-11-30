@@ -19,7 +19,7 @@ class MediaCanceled(Exception):
 def _run(args, directory, *, model=None, timeout=20, interrupted=lambda: False):
     # Only the isolated temporary directory and runtime libraries are visible.
     # No home, network, shell, device access, or user-supplied flags.
-    command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
+    command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--cap-drop", "ALL",
                "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
                "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
                "--bind", str(directory), "/work", "--chdir", "/work", "--clearenv",
@@ -88,13 +88,21 @@ def analyze_media(kind: str, data: bytes, interrupted=lambda: False):
             if frame is not None:
                 return "Apenas o primeiro quadro do vídeo foi extraído; áudio não disponível ou não decodificado.", frame
             raise
+        # Never hand an unchecked decoder output to a second parser.
+        audio = _read_output(root / "audio.wav", 1_048_576)
+        if len(audio) < 44 or audio[:4] != b"RIFF" or audio[8:12] != b"WAVE":
+            raise ValueError("Invalid decoded WAV")
+        (root / "audio.wav").unlink()
+        # Remove any decoder-generated alias and create a fresh regular input.
+        with (root / "verified.wav").open("xb") as stream:
+            stream.write(audio)
         model = Path(os.environ.get("NEXUS_WHISPER_MODEL", ""))
         whisper = next((p for p in ("/usr/bin/whisper-cli", "/usr/local/bin/whisper-cli") if Path(p).is_file()), None)
         if not whisper or not model.is_absolute() or not model.is_file():
             if frame is not None:
                 return "Primeiro quadro do vídeo; transcrição local indisponível.", frame
             raise RuntimeError("Local Whisper model or whisper-cli unavailable")
-        _run([whisper, "-m", "/model.bin", "-f", "/work/audio.wav", "-l", "auto", "-t", "2",
+        _run([whisper, "-m", "/model.bin", "-f", "/work/verified.wav", "-l", "auto", "-t", "2",
               "--no-gpu", "-otxt", "-of", "/work/transcript"], root, model=model.resolve(), timeout=60, interrupted=interrupted)
         text = _read_output(root / "transcript.txt", 16000)
         prefix = "Amostra dos primeiros 15 segundos de áudio; "
