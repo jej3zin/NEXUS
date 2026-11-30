@@ -1,0 +1,112 @@
+import hashlib
+import json
+import os
+
+import pytest
+
+import stage_release as stage
+from release_integrity import tree_digest, verify_release
+
+BASE, HEAD = "a" * 40, "b" * 40
+EXECUTOR, SEED = "c" * 64, "d" * 64
+
+
+@pytest.fixture
+def reviewed(tmp_path, monkeypatch):
+    if os.getuid() == 0:
+        pytest.skip("Staging requires a normal user")
+    root, source = tmp_path / "managed", tmp_path / "artifact"
+    root.mkdir(mode=0o700)
+    source.mkdir(mode=0o700)
+    (root / "current").symlink_to("releases/" + BASE)
+    for name in (*stage.COMPONENTS, "apps/backend/nexus/main.py"):
+        path = source / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("reviewed fixture")
+        path.chmod(0o700)
+    report = tmp_path / "report.json"
+    doc = {"base_sha": BASE, "head_sha": HEAD, "state": "checks_completed",
+           "integration_allowed": False, "executor_sha256": EXECUTOR,
+           "results": stage._checks(), "preflight": {"ready": True, "missing": [],
+               "graphics": {"ready": True, "returncode": 0},
+               "dependency_seed": {"sha256": SEED}}}
+    def write():
+        report.write_text(json.dumps(doc))
+        report.chmod(0o600)
+        return hashlib.sha256(report.read_bytes()).hexdigest()
+    options = dict(base=BASE, head=HEAD, artifact_sha256=tree_digest(source),
+                   report_sha256=write(), executor_sha256=EXECUTOR,
+                   seed_sha256=SEED, confirmed=True)
+    return root, source, report, options, doc, write
+
+
+def test_stage_independent_and_never_activates(reviewed):
+    root, source, report, options, _, _ = reviewed
+    result = stage.stage_release(root, source, report, **options)
+    target = root / "releases" / HEAD
+    assert os.readlink(root / "current") == "releases/" + BASE
+    assert not (root / "state").exists()
+    assert not (root / "pending-install.json").exists()
+    assert result["activation_allowed"] is False
+    assert (target / "approved-release").read_text() == HEAD + "\n"
+    assert not (source / "approved-release").exists()
+    expected = (root / "approvals" / (HEAD + ".sha256")).read_text().strip()
+    verify_release(target, expected)
+    assert json.loads((root / "approvals" / (HEAD + ".json")).read_text()) == result
+    assert (target / stage.COMPONENTS[0]).stat().st_ino != (source / stage.COMPONENTS[0]).stat().st_ino
+    with pytest.raises(FileExistsError):
+        stage.stage_release(root, source, report, **options)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("head_sha", "e" * 40), ("state", "blocked"),
+    ("integration_allowed", True), ("executor_sha256", "f" * 64),
+    ("results", []),
+])
+def test_rejects_even_pinned_incomplete_report(reviewed, field, value):
+    root, source, report, options, doc, write = reviewed
+    doc[field] = value
+    options["report_sha256"] = write()
+    with pytest.raises(PermissionError):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases").exists()
+
+
+def test_report_bytes_and_artifact_are_independently_pinned(reviewed):
+    root, source, report, options, doc, write = reviewed
+    report.write_text(report.read_text() + "\n")
+    with pytest.raises(PermissionError, match="report digest"):
+        stage.stage_release(root, source, report, **options)
+    options["report_sha256"] = write()
+    (source / stage.COMPONENTS[0]).write_text("modified")
+    with pytest.raises(PermissionError, match="integrity mismatch"):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases" / HEAD).exists()
+
+
+def test_no_implicit_review_or_overwrite(reviewed):
+    root, source, report, options, _, _ = reviewed
+    options["confirmed"] = False
+    with pytest.raises(PermissionError):
+        stage.stage_release(root, source, report, **options)
+    options["confirmed"] = True
+    (root / "pending-install.json").touch()
+    with pytest.raises(RuntimeError, match="recovery"):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases").exists()
+
+
+def test_stage_refuses_existing_lifecycle_lock(reviewed):
+    root, source, report, options, _, _ = reviewed
+    with stage.lifecycle_lock(root), pytest.raises(BlockingIOError):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases").exists()
+
+
+def test_rejects_candidate_approval_marker(reviewed):
+    root, source, report, options, _, _ = reviewed
+    (source / "approved-release").write_text(HEAD + "\n")
+    options["artifact_sha256"] = tree_digest(source)
+    with pytest.raises(ValueError, match="approval marker"):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases" / HEAD).exists()

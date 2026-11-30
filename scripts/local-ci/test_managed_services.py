@@ -121,3 +121,23 @@ def test_health_identity(layout, monkeypatch):
 def test_missing_token_waits_for_backend(layout):
     _, _, state = layout
     assert not m.healthy(state, SHA)
+
+
+def test_marker_blocks_start_before_systemctl(layout, service):
+    root, security, _ = layout
+    (security / 'guardian.db.guardian-stop').touch()
+    with pytest.raises(PermissionError, match='persistent marker'):
+        m.start(root, security)
+    assert not service[0]
+
+
+def test_resume_generation_revokes_startup(layout, service, monkeypatch):
+    root, security, _ = layout
+    def revoke(*args):
+        with sqlite3.connect(security / 'guardian.db') as db:
+            db.execute("INSERT INTO guardian_audit VALUES(1,'guardian.resume','allow')")
+        return True
+    monkeypatch.setattr(m, 'healthy', revoke)
+    with pytest.raises(PermissionError, match='revoked'):
+        m.start(root, security)
+    assert not service[1]

@@ -222,3 +222,33 @@ logs, prints its last 16 KiB to inherited stderr, cleans the file and preserves
 the actual exit code. Python runs unbuffered; the executor logs check start
 and exit status. This avoids reopening the journal descriptor. The exact
 previous failure still needs a journal-backed diagnostic to confirm.
+
+
+## Reviewed artifact staging (no activation)
+
+stage_release.py accepts only an independent, quiesced, operator-reviewed
+release tree with the existing backend/desktop executable layout, and an
+exactly pinned private acceptance report. It verifies the complete trusted
+validation-plan command list and successful exit codes, exact base/head,
+executor and offline seed hashes, and the report hash. The report must have
+integration_allowed=false. Provide --root, --source, --report, --base, --head,
+--artifact-sha256, --report-sha256, --executor-sha256, --seed-sha256 and
+--confirm-reviewed-artifact explicitly. No network, current pointer change,
+state migration, service launch, or installation takes place.
+
+The operator must independently review the artifact and establish provenance:
+a successful report alone does not identify artifact bytes. Staging checks
+the supplied artifact digest before and after an independent copy, rejects
+candidate-supplied approval markers, holds install.lock, and creates a
+trusted marker, receipt and external release digest. The digest is published
+last. Existing releases/approvals are never overwritten; interrupted staging
+can leave an orphan requiring manual inspection. The receipt is not an
+installation approval. The acceptance validator still discards build output;
+portable release packaging/export and a concrete health/publication adapter
+are separate outstanding tasks.
+
+Managed service startup now checks the persistent emergency-stop marker and
+stop/resume generation as well as the SQLite state. Rollback clears its
+durable pending marker before publishing the recovered version, and stops
+the version if publication fails. This is transaction logic, not evidence
+of real deployment or rollback. Autonomous installation remains disabled.

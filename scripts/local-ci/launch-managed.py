@@ -29,6 +29,8 @@ def launch_plan(root, security, component):
     private_file(security / "guardian.db")
     if private_file(security / "migration.lock").read_bytes() != b"1":
         raise ValueError("Guardian migration incomplete")
+    from managed_services import security_generation
+    generation = security_generation(security)
     if os.path.lexists(root / "pending-install.json"):
         raise RuntimeError("Installation recovery required")
     releases = private_dir(root / "releases")
@@ -68,6 +70,8 @@ def launch_plan(root, security, component):
     for name in ("PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH"):
         env.pop(name, None)
     env.update(XDG_DATA_HOME=str(state), NEXUS_GUARDIAN_ROOT=str(security), NEXUS_MANAGED_RELEASE=sha)
+    if security_generation(security) != generation or os.path.lexists(root / "pending-install.json"):
+        raise PermissionError("Launch authorization revoked")
     return cwd, argv, env
 
 

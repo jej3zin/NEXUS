@@ -1,4 +1,5 @@
 import importlib.util
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,12 @@ def layout(tmp_path, monkeypatch):
     for directory in (root, security, root / 'releases', release, root / 'state', state,
                       state / 'nexus', state / 'nexus/foundation'):
         directory.mkdir(mode=0o700)
-    for path, data in ((security / 'guardian.db', b'db'), (security / 'migration.lock', b'1'),
+    with sqlite3.connect(security / 'guardian.db') as db:
+        db.execute('CREATE TABLE guardian_state(id INTEGER, stopped INTEGER)')
+        db.execute('INSERT INTO guardian_state VALUES(1,0)')
+        db.execute('CREATE TABLE guardian_audit(id INTEGER, action TEXT, decision TEXT)')
+    (security / 'guardian.db').chmod(0o600)
+    for path, data in ((security / 'migration.lock', b'1'),
                        (release / 'approved-release', (SHA + '\n').encode())):
         path.write_bytes(data)
         path.chmod(0o600)
@@ -110,4 +116,11 @@ def test_missing_external_digest_blocks_launch(layout):
     root, security, _, _ = layout
     (root / 'approvals' / (SHA + '.sha256')).unlink()
     with pytest.raises(FileNotFoundError):
+        launcher.launch_plan(root, security, 'backend')
+
+
+def test_stop_marker_blocks_direct_launch(layout):
+    root, security, _, _ = layout
+    (security / 'guardian.db.guardian-stop').touch()
+    with pytest.raises(PermissionError, match='persistent marker'):
         launcher.launch_plan(root, security, 'backend')

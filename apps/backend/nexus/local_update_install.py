@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import stat
 from typing import Protocol
 
 from nexus.local_update_guardian import require_running, scope
@@ -37,8 +38,11 @@ class Installer:
 
     @contextmanager
     def _lock(self):
-        fd = os.open(self.root / 'install.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fd = os.open(self.root / 'install.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise PermissionError('Unsafe installation lock')
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield
         finally:
@@ -92,9 +96,20 @@ class Installer:
             except PermissionError:
                 self.runtime.stop(candidate.base_sha)
                 raise
-            self.runtime.publish(candidate.base_sha)
+            restart = True
+        else:
+            restart = False
         self.journal.record(candidate, 'rolled_back', 'nexus')
         self._clear()
+        # Published launchers reject pending transactions. Keep the health
+        # probe isolated until the rollback pointer and journal are durable.
+        if restart:
+            try:
+                self._check(generation)
+                self.runtime.publish(candidate.base_sha)
+            except BaseException:
+                self.runtime.stop(candidate.base_sha)
+                raise
 
     def install(self, candidate: Candidate, evidence: Evidence, approval: str, *,
                 mode: UpdateMode = UpdateMode.SUPERVISED) -> None:
@@ -140,10 +155,20 @@ class Installer:
 
     def recover_interrupted(self) -> bool:
         with self._lock():
-            if not self.pending.exists():
+            if not os.path.lexists(self.pending):
                 return False
-            fd = os.open(self.pending, os.O_RDONLY | os.O_NOFOLLOW)
+            fd = os.open(self.pending, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd) as stream:
-                doc = json.loads(stream.read(4096))
+                info = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                        or info.st_mode & 0o077 or info.st_size > 4096):
+                    raise PermissionError('Unsafe installation transaction')
+                raw = stream.read(4097)
+            if len(raw) > 4096:
+                raise ValueError('Oversized installation transaction')
+            doc = json.loads(raw)
+            if (not isinstance(doc, dict) or set(doc) != {'base', 'head', 'generation'}
+                    or type(doc['generation']) is not int or doc['generation'] < 0):
+                raise ValueError('Invalid installation transaction')
             self._rollback(Candidate(doc['base'], doc['head']), doc['generation'])
             return True

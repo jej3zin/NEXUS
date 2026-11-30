@@ -64,11 +64,17 @@ def security_generation(security):
     if private(security / 'migration.lock').read_bytes() != b'1':
         raise PermissionError('Guardian not initialized')
     path = private(security / 'guardian.db')
+    marker = path.with_name(path.name + '.guardian-stop')
+    if os.path.lexists(marker):
+        raise PermissionError('Guardian stopped by persistent marker')
     with closing(sqlite3.connect(path.absolute().as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
         db.execute('BEGIN')
         if db.execute('SELECT id,stopped FROM guardian_state').fetchall() != [(1, 0)]:
             raise PermissionError('Guardian stopped or invalid')
-        return db.execute("SELECT COALESCE(MAX(id),0) FROM guardian_audit WHERE action='guardian.stop' AND decision='allow'").fetchone()[0]
+        generation = db.execute("SELECT COALESCE(MAX(id),0) FROM guardian_audit WHERE action IN ('guardian.stop','guardian.resume') AND decision='allow'").fetchone()[0]
+    if os.path.lexists(marker):
+        raise PermissionError('Guardian stopped by persistent marker')
+    return generation
 
 
 def healthy(state, sha):

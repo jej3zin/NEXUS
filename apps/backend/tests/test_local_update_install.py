@@ -125,3 +125,34 @@ def test_lock_blocks_second_install(installation):
     with installer._lock(), pytest.raises(BlockingIOError):
         installer.install(C, E, 'valid')
     assert runtime.calls == []
+
+
+def test_rollback_clears_pending_before_publish(installation, monkeypatch):
+    installer, runtime, _ = installation
+    runtime.fail = True
+    publish = runtime.publish
+    def check(sha):
+        assert not installer.pending.exists()
+        publish(sha)
+    monkeypatch.setattr(runtime, 'publish', check)
+    with pytest.raises(RuntimeError, match='health check'):
+        installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.base_sha
+    assert runtime.calls[-1] == ('publish', C.base_sha)
+
+
+def test_recovery_rejects_symlink_transaction(installation, tmp_path):
+    installer, runtime, _ = installation
+    installer.pending.symlink_to(tmp_path / 'missing')
+    with pytest.raises(OSError):
+        installer.recover_interrupted()
+    assert not runtime.calls
+
+
+def test_recovery_rejects_malformed_generation(installation):
+    installer, runtime, _ = installation
+    installer.pending.write_text('{"base":"' + C.base_sha + '","head":"' + C.head_sha + '","generation":true}')
+    installer.pending.chmod(0o600)
+    with pytest.raises(ValueError, match='Invalid installation transaction'):
+        installer.recover_interrupted()
+    assert not runtime.calls
