@@ -25,6 +25,8 @@ def sandbox_prefix(bwrap, *, run_home=None):
         "--setenv", "UV_OFFLINE", "1", "--setenv", "npm_config_offline", "true",
         "--setenv", "UV_PYTHON", "3.12", "--setenv", "UV_PYTHON_DOWNLOADS", "never",
         "--setenv", "UV_LINK_MODE", "copy",
+        "--setenv", "UV_CACHE_DIR", "/home/.cache/uv",
+        "--setenv", "UV_PYTHON_INSTALL_DIR", "/home/.local/share/uv/python",
     ]
 
 
@@ -61,23 +63,32 @@ def probe(*, toolchain=False, run_home=None):
             return {"ready": True, "reason": "probe_passed", "returncode": 0}
         command = sandbox_prefix(bwrap, run_home=run_home) + [
             "/usr/bin/python3", "-I", "-c",
-            "import json,shutil,sys; "
-            "print(json.dumps([name for name in sys.argv[1:] if not shutil.which(name)]))",
+            "import json,shutil,subprocess,sys; "
+            "missing=[name for name in sys.argv[1:] if not shutil.which(name)]; "
+            "uv=shutil.which('uv'); "
+            "print(json.dumps({'missing':missing,'uv_path':uv, "
+            "'uv_version':subprocess.check_output([uv,'--version'],text=True).strip() if uv else None}))",
             *SYSTEM_TOOLS,
         ]
         try:
             result = run_probe(command)
             if result.returncode:
                 raise ValueError("Toolchain probe failed")
-            missing = json.loads(result.stdout)
+            data = json.loads(result.stdout)
+            missing = data["missing"]
             if (not isinstance(missing, list)
                     or any(item not in SYSTEM_TOOLS for item in missing)):
                 raise ValueError("Invalid toolchain probe output")
-        except (OSError, ValueError, subprocess.SubprocessError):
+            if run_home is not None and data.get("uv_path") != "/home/.local/bin/uv":
+                return {"ready": False, "reason": "seeded_uv_required",
+                        "missing": missing, "uv_path": data.get("uv_path"),
+                        "uv_version": data.get("uv_version"), "dependency_cache_verified": False}
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
             return {"ready": False, "reason": "toolchain_probe_failed"}
         return {"ready": not missing,
                 "reason": "system_tools_present" if not missing else "system_tools_missing",
-                "missing": missing, "dependency_cache_verified": False}
+                "missing": missing, "uv_path": data.get("uv_path"),
+                "uv_version": data.get("uv_version"), "dependency_cache_verified": False}
 
 
 if __name__ == "__main__":
