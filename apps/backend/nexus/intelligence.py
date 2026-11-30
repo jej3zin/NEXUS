@@ -116,6 +116,8 @@ async def chat(body: ChatInput, request: Request):
     attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
     if sum(len(a.data) for a in attachments) > MAX_ATTACHMENT_BASE64 + 12:
         raise HTTPException(422, "Combined attachments exceed the local limit")
+    if sum(a.kind in MEDIA_KINDS for a in attachments) > 1:
+        raise HTTPException(422, "Only one media file per request")
     has_images = any(a.kind in {"png", "jpeg"} or a.kind in VIDEO_KINDS for a in attachments)
     has_documents = any(a.kind in {"txt", "pdf", "docx"} or a.kind in MEDIA_KINDS for a in attachments)
     images = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
@@ -152,6 +154,8 @@ async def chat(body: ChatInput, request: Request):
         available = await models()
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(503, "Local model provider unavailable")
+    if body.model.endswith((":cloud", "-cloud")):
+        raise HTTPException(415, "Cloud models are not allowed")
     if body.model not in available:
         raise HTTPException(400, "Model not installed locally")
     document_text = None
@@ -171,6 +175,8 @@ async def chat(body: ChatInput, request: Request):
                     budget = 12000
                     remaining_documents = sum(a.kind not in {"png", "jpeg"} for a, _ in decoded)
                     for attachment, data in decoded:
+                        if guardian.status()["stopped"] or guardian.epoch != epoch:
+                            raise HTTPException(403, "Guardian stopped")
                         if attachment.kind in {"png", "jpeg"}:
                             continue
                         if attachment.kind in MEDIA_KINDS:
