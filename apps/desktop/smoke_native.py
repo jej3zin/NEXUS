@@ -244,7 +244,7 @@ def main():
         navigate("Conhecimento")
         click((By.XPATH, "//button[.='Buscar memórias']"))
         click((
-            By.CSS_SELECTOR, ".memory-node[aria-label='Nota de teste A']",
+            By.CSS_SELECTOR, ".memory-node[aria-label^='Nota de teste A · ']",
         ))
         memory_detail = (By.CSS_SELECTOR, ".memory-graph-content")
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste A"))
@@ -290,13 +290,10 @@ def main():
                 new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: contents})
             );
         """)
-        wait.until(conditions.visibility_of_element_located((
-            By.XPATH, "//p[contains(., 'Arquivo anexado: smoke.txt')]",
-        )))
-        click((By.XPATH, "//button[.='Remover arquivo']"))
-        wait.until(conditions.invisibility_of_element_located((
-            By.XPATH, "//p[contains(., 'Arquivo anexado: smoke.txt')]",
-        )))
+        attachment_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'smoke.txt')]"
+        wait.until(conditions.visibility_of_element_located((By.XPATH, attachment_row)))
+        click((By.XPATH, attachment_row + "/button[normalize-space()='Remover']"))
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, attachment_row)))
         print("Native Tauri chat accepted and removed a simulated file drop")
 
 
