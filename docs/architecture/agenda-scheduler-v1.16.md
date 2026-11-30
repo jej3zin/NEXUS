@@ -88,3 +88,11 @@ Agendamentos cancelados ou concluídos não podem ser retomados.
 O aplicativo web grava cada lembrete no histórico. O aviso no desktop é
 opcional na criação e fica desmarcado por padrão no formulário. A API
 preserva o comportamento anterior quando o cliente omite a preferência.
+
+**Importar calendário (.ics)** abre uma prévia antes de gravar. A Agenda
+aceita arquivos UTF-8 de até 128 KiB com eventos de dia inteiro e séries
+diárias ou semanais com total de ocorrências definido. Identificadores
+já cadastrados são ignorados e os novos eventos entram juntos após
+confirmação. A importação usa o fuso do sistema e começa com lembretes
+desativados. Horários, alarmes e outros padrões de recorrência ficam
+fora deste formato de intercâmbio.

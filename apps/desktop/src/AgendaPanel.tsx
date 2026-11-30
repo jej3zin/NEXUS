@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { agendaCalendar } from "./agendaCalendar";
+import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
 import { useLocalCollection } from "./localCollection";
 
 const firstDate = "2000-01-01";
@@ -11,6 +11,7 @@ type AgendaItem = {
   title: string;
   date: string;
   timezone: string;
+  calendarUid?: string;
   reminder?: boolean;
   acknowledged?: string[];
   repeat?: { frequency: "daily" | "weekly"; count: number };
@@ -34,6 +35,8 @@ function isAgendaItem(value: unknown): value is AgendaItem {
     value.title.trim().length > 0 && value.title.length <= 100 &&
     typeof value.date === "string" && validDate(value.date) &&
     typeof value.timezone === "string" && value.timezone.length <= 100)) return false;
+  if ("calendarUid" in value && (typeof value.calendarUid !== "string" ||
+      !value.calendarUid || value.calendarUid.length > 255 || /[\x00-\x1f\x7f]/.test(value.calendarUid))) return false;
   if ("reminder" in value && typeof value.reminder !== "boolean") return false;
   if ("acknowledged" in value && (!Array.isArray(value.acknowledged) ||
       value.acknowledged.length > maxOccurrences ||
@@ -83,6 +86,10 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
   const [editingId, setEditingId] = useState("");
   const [formStatus, setFormStatus] = useState("");
+  const calendarInput = useRef<HTMLInputElement>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importStatus, setImportStatus] = useState("");
+  const [pendingImport, setPendingImport] = useState<AgendaItem[]>([]);
   const titleInput = useRef<HTMLInputElement>(null);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
@@ -144,6 +151,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     const item: AgendaItem = {
       id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder,
     };
+    if (existing?.calendarUid) item.calendarUid = existing.calendarUid;
     if (frequency !== "once") item.repeat = { frequency, count: Number(count) };
     if (!isAgendaItem(item)) {
       setFormStatus("Escolha entre 2 e 52 ocorrências, com todas as datas até 31/12/2099.");
@@ -167,6 +175,43 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     }
   }
 
+  async function previewImport(file: File) {
+    setImportBusy(true);
+    setImportStatus("");
+    setPendingImport([]);
+    try {
+      if (!/\.ics$/i.test(file.name) || file.size > 131_072) throw new Error("Escolha um arquivo .ics de até 128 KiB.");
+      const source = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
+      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+      const events = readAgendaCalendar(source).map(event => ({
+        ...event, timezone, id: crypto.randomUUID(),
+      }));
+      if (!events.every(isAgendaItem)) throw new Error("O arquivo excede os limites de título, data ou recorrência da Agenda.");
+      setPendingImport(events);
+    } catch (failure) {
+      setImportStatus(failure instanceof TypeError ? "O arquivo precisa estar em UTF-8."
+        : failure instanceof Error ? failure.message : "Não foi possível ler o calendário.");
+    } finally {
+      setImportBusy(false);
+    }
+  }
+
+  const knownUids = new Set(items.map(eventCalendarUid));
+  const importable = pendingImport.filter(event => {
+    const uid = eventCalendarUid(event);
+    if (knownUids.has(uid)) return false;
+    knownUids.add(uid);
+    return true;
+  });
+
+  async function importCalendar() {
+    if (!importable.length || items.length + importable.length > 100) return;
+    if (await save([...items, ...importable])) {
+      setImportStatus(`Eventos importados: ${importable.length}.`);
+      setPendingImport([]);
+    }
+  }
+
   function downloadCalendar() {
     const calendar = new Blob([agendaCalendar(sorted, new Date())], { type: "text/calendar;charset=utf-8" });
     const url = URL.createObjectURL(calendar);
@@ -183,6 +228,26 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
     <button type="button" disabled={saving || !items.length} onClick={downloadCalendar}>Exportar calendário (.ics)</button>
+    <input ref={calendarInput} type="file" accept=".ics,text/calendar" hidden onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) void previewImport(file);
+    }}/>
+    <button type="button" disabled={saving || importBusy} onClick={() => calendarInput.current?.click()}>
+      Importar calendário (.ics)
+    </button>
+    {importStatus && <p role="status">{importStatus}</p>}
+    {pendingImport.length > 0 && <div>
+      <h3>Prévia da importação</h3>
+      <p>Novos eventos: {importable.length}. Identificadores repetidos: {pendingImport.length - importable.length}.</p>
+      {items.length + importable.length > 100 && <p role="alert">O total excede o limite de 100 eventos.</p>}
+      <ul>{importable.map(event => <li key={event.id}>{event.title} · <time dateTime={event.date}>{event.date}</time>
+        {event.repeat && ` · ${event.repeat.count} ocorrências ${event.repeat.frequency === "daily" ? "diárias" : "semanais"}`}
+      </li>)}</ul>
+      <button type="button" disabled={saving || !importable.length || items.length + importable.length > 100}
+        onClick={() => void importCalendar()}>Confirmar importação</button>
+      <button type="button" disabled={saving} onClick={() => setPendingImport([])}>Cancelar importação</button>
+    </div>}
     {reminders.length > 0 && <div>
       <h3>Lembretes de hoje</h3>
       <ul>{reminders.map(({ item, date }) => <li key={item.id}>
