@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import { BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
@@ -42,6 +42,23 @@ const pages = [
 type Page = (typeof pages)[number]["id"] | "settings";
 
 const SCALE_KEY = "nexus-ui-scale";
+
+class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <section>
+      <p role="alert">Não foi possível abrir este painel.</p>
+      <button onClick={this.props.onHome}>Voltar ao início</button>
+    </section>;
+  }
+}
+
 
 function readScale() {
   try {
@@ -92,7 +109,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.style.zoom = String(scale / 100);
     try {
       window.localStorage.setItem(SCALE_KEY, String(scale));
     } catch {
@@ -139,7 +155,7 @@ function App() {
     </section><IntegrationPanel/><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/></>,
   };
 
-  return <main className="app-shell"><div className="main-column">
+  return <main className="app-shell" style={{ zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
     <header className="topbar">
       <button className={page === "settings" ? "settings-trigger selected" : "settings-trigger"}
         aria-label="Configurações" data-tooltip="Configurações"
@@ -171,7 +187,9 @@ function App() {
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
         <div className="foundation-panels">
-          <Suspense fallback={<p role="status">Carregando painel…</p>}>{views[id]}</Suspense>
+          <PanelBoundary onHome={() => navigate("home")}>
+            <Suspense fallback={<p role="status">Carregando painel…</p>}>{views[id]}</Suspense>
+          </PanelBoundary>
         </div>
       </div>)}
     </div>

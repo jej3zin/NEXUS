@@ -13,6 +13,7 @@
       {
         "title": "NEXUS",
         "fullscreen": true,
+        "backgroundColor": "#050507",
         "width": 900,
         "height": 650
       }
