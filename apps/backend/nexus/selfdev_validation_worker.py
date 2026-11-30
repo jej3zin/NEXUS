@@ -9,6 +9,7 @@ import os
 import stat
 
 from nexus.selfdev_process import ProcessReport, _supervise
+from nexus.selfdev_dependency_preflight import missing_dependencies
 from nexus.selfdev_validation_plan import CHECKS
 
 BWRAP = "/usr/bin/bwrap"
@@ -61,6 +62,9 @@ def run_check_report(name, *, rootfs, workspace, guardian, cancelled=lambda: Fal
     check = next(item for item in CHECKS if item.name == name)
     if not all(os.access(path, os.X_OK) for path in (BWRAP, PRLIMIT)):
         return ProcessReport("unavailable")
+    missing = missing_dependencies(name, rootfs=rootfs, workspace=workspace)
+    if missing:
+        return ProcessReport("unavailable", output=("Missing local prerequisites:\n" + "\n".join(missing)).encode("utf-8"))
     return _supervise(argv, timeout=check.timeout_seconds, authorize=authorize, cancelled=cancelled)
 
 

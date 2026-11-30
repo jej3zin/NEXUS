@@ -20,6 +20,7 @@ def case(tmp_path, monkeypatch):
     if workspace.stat().st_uid == 0:
         import os
         os.chown(workspace, 1000, 1000)
+    monkeypatch.setattr(worker, "missing_dependencies", lambda *args, **kwargs: ())
     return dict(rootfs=rootfs, workspace=workspace, guardian=Guardian())
 
 
@@ -77,3 +78,12 @@ def test_guardian_denial(case, monkeypatch):
     monkeypatch.setattr(worker, "_supervise", lambda *args, **kwargs: pytest.fail("Unauthorized execution"))
     with pytest.raises(PermissionError):
         worker.run_check("python-tests", **case)
+
+
+def test_missing_dependencies(case, monkeypatch):
+    monkeypatch.setattr(worker.os, "access", lambda *args: True)
+    monkeypatch.setattr(worker, "missing_dependencies", lambda *args, **kwargs: ("/workspace/apps/backend/uv.lock",))
+    monkeypatch.setattr(worker, "_supervise", lambda *args, **kwargs: pytest.fail("Missing dependencies must not launch"))
+    report = worker.run_check_report("python-tests", **case)
+    assert report.outcome == "unavailable"
+    assert b"uv.lock" in report.output
