@@ -75,3 +75,19 @@ existing sandbox with an empty template. No commit, execution, dependency
 install or network access is performed automatically. Failure discards staging.
 The supplied archive should contain only intended project files, including no
 credentials. This is source import, not a full Git history migration.
+
+
+## Restricted local patch staging
+
+`python -m nexus.developer_controller demo stage-patch /absolute/change.diff`
+accepts bounded UTF-8 Git textual diffs for regular non-executable files
+(additions, deletions and modifications). Binary patches, renames, mode changes,
+submodules, unsafe paths and terminal control characters are rejected.
+A clean index and worktree, exact HEAD and successful sandboxed Git apply
+check are required. The exact patch is shown as escaped text, and approval is
+bound to its SHA-256, HEAD and workspace. Rechecks precede index-only staging
+with Git apply --cached. The patch bytes enter the sandbox via stdin, not
+through a host file mount. No commit, worktree update or merge is automatic.
+The working tree can differ from the staged index afterward; inspect both
+before committing. Concurrent external Git processes and interrupted writes
+remain a limitation; do not retry blindly after a failed operation.

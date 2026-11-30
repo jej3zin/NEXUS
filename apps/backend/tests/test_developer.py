@@ -349,3 +349,39 @@ def test_source_import_reads_bounded_file_and_hash(tmp_path):
     link.symlink_to(path)
     with pytest.raises(OSError):
         read_source_archive(link)
+
+
+def _text_patch(path="sample.py"):
+    return (f"diff --git a/{path} b/{path}\n"
+            f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-old\n+new\n").encode()
+
+
+def test_patch_validation_and_hash(tmp_path):
+    import hashlib
+    from nexus.developer_patch import read_patch
+    path = tmp_path / "change.diff"
+    data = _text_patch()
+    path.write_bytes(data)
+    assert read_patch(path) == (data, hashlib.sha256(data).hexdigest(), ["sample.py"])
+
+
+@pytest.mark.parametrize("path", ["../escape", ".git/config", "a/.GIT/hooks/x", "/absolute"])
+def test_patch_rejects_unsafe_paths(path):
+    from nexus.developer_patch import inspect_patch
+    with pytest.raises(ValueError):
+        inspect_patch(_text_patch(path))
+
+
+@pytest.mark.parametrize("metadata", ["new file mode 120000", "old mode 100644", "GIT binary patch", "rename from sample.py"])
+def test_patch_rejects_unsupported_metadata(metadata):
+    from nexus.developer_patch import inspect_patch
+    patch = _text_patch().replace(b"--- a/", metadata.encode() + b"\n--- a/", 1)
+    with pytest.raises(ValueError):
+        inspect_patch(patch)
+
+
+def test_patch_rejects_duplicate_and_terminal_escape():
+    from nexus.developer_patch import inspect_patch
+    for data in (_text_patch()*2, _text_patch().replace(b"+new", b"+\x1b[31m")):
+        with pytest.raises(ValueError):
+            inspect_patch(data)

@@ -9,6 +9,7 @@ import tempfile
 import json
 from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
 from nexus.developer_import import read_source_archive, unpack_source
+from nexus.developer_patch import read_patch
 
 from nexus.developer import DeveloperStore
 from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, require_ticket, run_isolated, workspace_lock
@@ -38,7 +39,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "stage-patch", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     args = parser.parse_args()
     if not NAME.fullmatch(args.workspace):
@@ -55,7 +56,7 @@ def main():
     if not db.is_file() or db.is_symlink():
         raise ValueError("Initialize Foundation first")
     guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import"})))
+        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import", "developer.patch"})))
     store = DeveloperStore(db)
     def approved(action, scope):
         ticket = guardian_ticket(guardian)
@@ -125,7 +126,55 @@ def main():
             return
         if workspace.is_symlink() or not workspace.is_dir() or not (workspace / ".git").is_dir() or (workspace / ".git").is_symlink():
             raise ValueError("Managed Git workspace required")
-        if args.action == "branch":
+        if args.action == "stage-patch":
+            patch_path = Path(args.value).expanduser()
+            if not patch_path.is_absolute():
+                raise ValueError("Use an absolute patch path")
+            patch, digest, files = read_patch(patch_path)
+            head = revision(workspace, root, guardian, "HEAD")
+            ticket = guardian_ticket(guardian)
+
+            def require_clean():
+                require_ticket(guardian, ticket)
+                if revision(workspace, root, guardian, "HEAD") != head:
+                    raise ValueError("Base commit changed")
+                if git(workspace, root, guardian, "status", "--porcelain", "--untracked-files=all"):
+                    raise ValueError("Patch requires a clean index and working tree")
+                # Refuse existing nonregular index entries for the affected paths.
+                for path in files:
+                    entry = git(workspace, root, guardian, "ls-files", "--stage", "--", path)
+                    if entry and (not entry.startswith("100644 ") or "\n" in entry):
+                        raise ValueError("Unsupported existing index mode")
+                require_ticket(guardian, ticket)
+
+            def apply(check_only):
+                argv = [*GIT_PREFIX, "apply", "--cached", "--whitespace=error"]
+                if check_only:
+                    argv.append("--check")
+                result = run_isolated(workspace, root, [*argv, "-"], guardian, True,
+                                      write=not check_only, input_bytes=patch,
+                                      operation_ticket=ticket)
+                if result["exit_code"]:
+                    raise RuntimeError("Patch check or staging failed; inspect index before retry")
+
+            require_clean()
+            apply(True)
+            # Plain UTF-8 excludes terminal control characters; repr also escapes
+            # invisible Unicode characters in the exact reviewed patch.
+            print(repr(patch.decode("utf-8")))
+            print("Files:", ", ".join(files))
+            approved_ticket = approved("developer.patch", "Stage patch SHA256 " + digest +
+                                       " at " + head + " in " + args.workspace)
+            if approved_ticket != ticket:
+                raise PermissionError("Guardian changed after patch preview")
+            require_clean()
+            apply(True)
+            require_clean()
+            apply(False)
+            require_ticket(guardian, ticket)
+            print(json.dumps({"workspace": args.workspace, "base_sha": head,
+                              "patch_sha256": digest, "files": files, "state": "index-staged"}))
+        elif args.action == "branch":
             if not NAME.fullmatch(args.value) or args.value.startswith("-"):
                 raise ValueError("Invalid branch")
             approved("developer.git.write", "Create branch " + args.value + " in " + args.workspace)

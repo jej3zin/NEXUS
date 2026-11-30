@@ -94,7 +94,7 @@ def require_ticket(guardian, ticket):
         raise PermissionError("Guardian changed during operation")
 
 
-def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False, output_dir=None):
+def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False, output_dir=None, input_bytes=None, operation_ticket=None):
     if confirmed is not True:
         raise PermissionError("Explicit approval and registered task required")
     guardian.require("developer.execute")
@@ -117,10 +117,16 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
             raise ValueError("Invalid artifact directory")
         index = command.index("--chdir")
         command[index:index] = ["--bind", str(output_dir.resolve(strict=True)), "/out"]
-    ticket = guardian_ticket(guardian)
+    ticket = guardian_ticket(guardian) if operation_ticket is None else operation_ticket
     require_ticket(guardian, ticket)
-    with tempfile.TemporaryFile() as output:
-        with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
+    if input_bytes is not None and (not isinstance(input_bytes, bytes) or len(input_bytes) > 262144):
+        raise ValueError("Invalid sandbox input")
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as source:
+        if input_bytes is not None:
+            source.write(input_bytes)
+            source.seek(0)
+        require_ticket(guardian, ticket)
+        with subprocess.Popen(command, stdin=source if input_bytes is not None else subprocess.DEVNULL, stdout=output,
                               stderr=subprocess.STDOUT, env={"PATH":"/usr/bin"},
                               start_new_session=True) as process:
             import time
