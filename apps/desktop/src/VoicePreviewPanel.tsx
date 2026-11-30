@@ -33,9 +33,10 @@ function readPreferences(preset: AvatarPreset): VoicePreferences {
   } catch { return defaults; }
 }
 
-export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, onActivity }: {
+export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, onActivity, conversationId }: {
   reply?: string;
   replyId?: number;
+  conversationId?: string;
   nativeAvailable: boolean;
   disabled: boolean;
   onActivity?: (speaking:boolean)=>void;
@@ -47,6 +48,7 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
   const [text, setText] = useState("");
   const [status, setStatus] = useState("");
   const previousReply = useRef(replyId);
+  const previousConversation=useRef(conversationId);
   const speech = window.speechSynthesis;
   const current = useRef<SpeechSynthesisUtterance | null>(null);
   const nativeSession = useRef<{ canceled: boolean } | null>(null);
@@ -141,10 +143,12 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
   }
 
   useEffect(() => {
-    const changed = replyId !== undefined && replyId !== previousReply.current;
+    const sameConversation=previousConversation.current===conversationId;
+    previousConversation.current=conversationId;
+    const changed = sameConversation && replyId !== undefined && replyId !== previousReply.current;
     previousReply.current = replyId;
     if (changed && announce && voiceAvailable && !current.current) speak("A resposta está pronta.");
-  }, [replyId, announce, voiceAvailable, disabled, volume, rate, voiceId, speech]);
+  }, [replyId, conversationId, announce, voiceAvailable, disabled, volume, rate, voiceId, speech]);
 
   return <section>
     <h2>Prévia de voz local</h2>
