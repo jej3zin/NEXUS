@@ -6,6 +6,7 @@ import sqlite3
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints, model_validator
+from nexus.schema_objects import initialize_domain
 
 StepKind = Literal["review", "document", "verify"]
 REVIEW_QUESTIONS = {
@@ -82,7 +83,7 @@ def append_revision(path, action: Approval | Restore) -> dict:
 
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True)) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        db.execute("CREATE TABLE IF NOT EXISTS autonomy_reviews (revision INTEGER PRIMARY KEY, proposal TEXT NOT NULL)")
+        initialize_domain(db, "autonomy_preview")
         current = db.execute("SELECT coalesce(max(revision), 0) FROM autonomy_reviews").fetchone()[0]
         if current != action.expected_revision or current >= 50:
             raise ValueError("Stale revision or review history is full")

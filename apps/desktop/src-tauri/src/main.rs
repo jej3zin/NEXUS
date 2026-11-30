@@ -16,7 +16,33 @@ mod agents;
 mod system;
 mod research;
 mod memory;
+mod voice;
+#[cfg(target_os = "linux")]
+mod voice_linux;
+
+#[cfg(target_os = "linux")]
+fn configure_webkit(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri::Manager;
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
+
+    if std::env::var_os("NEXUS_WEBKIT_SOFTWARE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return Ok(());
+    }
+    let webview = app.get_webview_window("main").ok_or("NEXUS main WebView unavailable")?;
+    webview.with_webview(|platform| {
+        if let Some(settings) = platform.inner().settings() {
+            settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
+            eprintln!("NEXUS WebKitGTK acceleration: {:?}", settings.hardware_acceleration_policy());
+        } else {
+            eprintln!("NEXUS WebKitGTK settings unavailable");
+        }
+    })?;
+    Ok(())
+}
 
 fn main() {
- tauri::Builder::default().invoke_handler(tauri::generate_handler![system::backend_health, chat::backend_models, chat::backend_chat, memory::backend_memory, guardian::backend_guardian, agents::backend_agents, agents::backend_agent_controls, agents::backend_learning, system::backend_resources, system::backend_linux_diagnostics, system::backend_integrations, research::backend_research, agents::backend_skills, agents::backend_projects, research::backend_cognition, research::backend_metacognition, memory::backend_advanced_memory, chat::backend_model_router]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
+ let builder = tauri::Builder::default();
+ #[cfg(target_os = "linux")]
+ let builder = builder.setup(configure_webkit);
+ builder.manage(voice::VoiceJob::default()).invoke_handler(tauri::generate_handler![system::backend_health, chat::backend_models, chat::backend_chat, memory::backend_memory, guardian::backend_guardian, agents::backend_agents, agents::backend_agent_controls, agents::backend_learning, system::backend_resources, system::backend_linux_diagnostics, system::backend_integrations, research::backend_research, agents::backend_skills, agents::backend_projects, research::backend_cognition, research::backend_metacognition, memory::backend_advanced_memory, chat::backend_model_router, voice::voice_capabilities, voice::voice_control, voice::voice_transcribe, voice::voice_speak]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

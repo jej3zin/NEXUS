@@ -1,6 +1,7 @@
 """Local availability preferences, independent of Guardian permissions."""
 from contextlib import closing
 import sqlite3
+from nexus.schema_objects import initialize_domain
 
 CATALOG = {
     "planning": {"planner": "Planejamento de tarefas"},
@@ -13,8 +14,7 @@ class AgentControls:
     def __init__(self, path):
         self.path = path
         with closing(self.connect()) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS agent_availability (kind TEXT, name TEXT, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(kind,name))")
-            db.execute("CREATE TABLE IF NOT EXISTS agent_availability_epoch (agent TEXT PRIMARY KEY, revision INTEGER NOT NULL)")
+            initialize_domain(db, "agent_controls")
 
     def connect(self):
         return sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)

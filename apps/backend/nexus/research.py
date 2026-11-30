@@ -10,6 +10,7 @@ import sqlite3
 from uuid import uuid4
 
 from nexus.integration_transport import ExternalTransport
+from nexus.schema_objects import initialize_domain
 
 ORIGIN = "https://api.github.com"
 MAX_BYTES = 24000
@@ -63,11 +64,7 @@ class ResearchStore:
     def __init__(self, path):
         self.path = path
         with closing(self.connect()) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS research_evidence (
-                id TEXT PRIMARY KEY, repository TEXT NOT NULL, revision TEXT NOT NULL,
-                filename TEXT NOT NULL, blob_sha TEXT NOT NULL, digest TEXT NOT NULL,
-                license_reported TEXT NOT NULL, content TEXT NOT NULL, created_at TEXT NOT NULL
-            )""")
+            initialize_domain(db, "research")
 
     def connect(self):
         db = sqlite3.connect(self.path.absolute().as_uri() + "?mode=rw", uri=True)
