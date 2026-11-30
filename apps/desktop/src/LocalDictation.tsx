@@ -38,9 +38,11 @@ type Session = {
   transcript: string;
 };
 
-export function LocalDictation({ nativeAvailable, missing, disabled, recording, setRecording, onTranscript }: {
+export function LocalDictation({ nativeAvailable, missing, checkStatus, onCheck, disabled, recording, setRecording, onTranscript }: {
   nativeAvailable: boolean;
   missing?: string[];
+  checkStatus: "checking" | "ready" | "error";
+  onCheck: () => void;
   disabled: boolean;
   recording: boolean;
   setRecording: (recording: boolean) => void;
@@ -167,7 +169,14 @@ export function LocalDictation({ nativeAvailable, missing, disabled, recording, 
       <Mic size={17} aria-hidden="true"/>
     </button>
     <fieldset id={panelId} className="chat-dictation" hidden={!open}>
-    {!supported && !nativeAvailable ? <p role="status">Ditado local indisponível. {missing?.length ? `Falta configurar: ${missing.join(", ")}.` : "Você pode digitar sua mensagem."}</p> : <>
+    <button type="button" disabled={recording || checkStatus === "checking"} onClick={onCheck}>Verificar configuração</button>
+    {checkStatus === "checking" && <p role="status">Verificando os requisitos do ditado…</p>}
+    {checkStatus === "error" && <p role="status">Não foi possível consultar a configuração nativa.</p>}
+    {!supported && !nativeAvailable && checkStatus === "ready" && <p role="status">
+      Ditado local indisponível. {missing?.length ? `Falta configurar: ${missing.join(", ")}.` : "Você pode digitar sua mensagem."}
+    </p>}
+    {(supported || nativeAvailable) && <>
+    <p>{nativeAvailable ? "Ditado nativo configurado." : "Ditado local do WebView disponível."} Clique em Ativar microfone para testar a captura.</p>
 
     <label>Idioma do ditado <select value={language} disabled={recording || disabled}
       onChange={event => setLanguage(event.target.value)}>

@@ -43,13 +43,24 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
  const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[]}>({dictation:false,synthesis:false});
- useEffect(() => {
-  let active = true;
-  invoke<typeof nativeVoice>("voice_capabilities")
-   .then(capabilities => { if (active && capabilities) setNativeVoice(capabilities); })
-   .catch(() => {});
-  return () => { active = false; };
- }, []);
+ const [voiceCheck,setVoiceCheck]=useState<"checking" | "ready" | "error">("checking");
+ const voiceCheckInFlight=useRef(false);
+ async function checkVoice(){
+  if(voiceCheckInFlight.current)return;
+  voiceCheckInFlight.current=true;
+  setVoiceCheck("checking");
+  try {
+   const capabilities=await invoke<typeof nativeVoice>("voice_capabilities");
+   if(typeof capabilities?.dictation!=="boolean" || typeof capabilities.synthesis!=="boolean")throw Error();
+   setNativeVoice(capabilities);
+   setVoiceCheck("ready");
+  } catch {
+   setVoiceCheck("error");
+  } finally {
+   voiceCheckInFlight.current=false;
+  }
+ }
+ useEffect(() => { void checkVoice(); }, []);
  const [loading,setLoading]=useState(false);
  const [contextStatus,setContextStatus]=useState("");
  function changeStyle(next: ChatStyle){
@@ -199,13 +210,21 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  </div>}
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
-     value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}/>
- <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} disabled={generating} recording={dictating} setRecording={setDictating}
+     aria-describedby="chat-send-shortcut"
+     value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}
+     onKeyDown={event => {
+       if(event.key!=="Enter" || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey ||
+          event.nativeEvent.isComposing || event.nativeEvent.keyCode===229)return;
+       event.preventDefault();
+       if(!event.repeat)event.currentTarget.form?.requestSubmit();
+     }}/>
+ <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    <button type="submit" className="send-button" aria-label="Enviar mensagem"
      disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
      <ArrowUp size={17} aria-hidden="true"/>
    </button>
  </form>
+ <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha</p>
  </section>;
 }
