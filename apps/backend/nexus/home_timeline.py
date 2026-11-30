@@ -9,13 +9,13 @@ router = APIRouter(prefix="/api/v1/home")
 
 # Fixed statements; never return memory contents, proposal bodies or credentials.
 QUERIES = (
-    ("memory", "SELECT id, created_at, 'created', source FROM memories WHERE julianday(created_at)>=julianday(?) ORDER BY julianday(created_at) DESC LIMIT ?"),
-    ("learning", "SELECT id, created_at, 'proposed', source FROM learning_proposals WHERE julianday(created_at)>=julianday(?) ORDER BY julianday(created_at) DESC LIMIT ?"),
-    ("learning-review", "SELECT id, reviewed_at, state, 'review' FROM learning_proposals WHERE julianday(reviewed_at)>=julianday(?) ORDER BY julianday(reviewed_at) DESC LIMIT ?"),
-    ("project", "SELECT id, timestamp, action, 'project' FROM strategic_events WHERE julianday(timestamp)>=julianday(?) ORDER BY julianday(timestamp) DESC LIMIT ?"),
-    ("skill", "SELECT id, timestamp, action, 'skill' FROM skill_events WHERE julianday(timestamp)>=julianday(?) ORDER BY julianday(timestamp) DESC LIMIT ?"),
-    ("research", "SELECT id, created_at, 'captured', 'research' FROM research_evidence WHERE julianday(created_at)>=julianday(?) ORDER BY julianday(created_at) DESC LIMIT ?"),
-    ("guardian", "SELECT id, timestamp, action || ':' || decision, 'guardian' FROM guardian_audit WHERE julianday(timestamp)>=julianday(?) AND (action IN ('guardian.stop','guardian.resume','memory.write','memory.delete','learning.review','voice.capture','voice.speak','screen.capture','folder.select') OR decision!='allow') ORDER BY julianday(timestamp) DESC LIMIT ?"),
+    ("memory", "SELECT id, created_at, 'created', source FROM memories WHERE julianday(created_at) BETWEEN julianday(?) AND julianday(?) ORDER BY julianday(created_at) DESC LIMIT ?"),
+    ("learning", "SELECT id, created_at, 'proposed', source FROM learning_proposals WHERE julianday(created_at) BETWEEN julianday(?) AND julianday(?) ORDER BY julianday(created_at) DESC LIMIT ?"),
+    ("learning-review", "SELECT id, reviewed_at, state, 'review' FROM learning_proposals WHERE julianday(reviewed_at) BETWEEN julianday(?) AND julianday(?) ORDER BY julianday(reviewed_at) DESC LIMIT ?"),
+    ("project", "SELECT id, timestamp, action, 'project' FROM strategic_events WHERE julianday(timestamp) BETWEEN julianday(?) AND julianday(?) ORDER BY julianday(timestamp) DESC LIMIT ?"),
+    ("skill", "SELECT id, timestamp, action, 'skill' FROM skill_events WHERE julianday(timestamp) BETWEEN julianday(?) AND julianday(?) ORDER BY julianday(timestamp) DESC LIMIT ?"),
+    ("research", "SELECT id, created_at, 'captured', 'research' FROM research_evidence WHERE julianday(created_at) BETWEEN julianday(?) AND julianday(?) ORDER BY julianday(created_at) DESC LIMIT ?"),
+    ("guardian", "SELECT id, timestamp, action || ':' || decision, 'guardian' FROM guardian_audit WHERE julianday(timestamp) BETWEEN julianday(?) AND julianday(?) AND (action IN ('guardian.stop','guardian.resume','memory.write','memory.delete','learning.review','voice.capture','voice.speak','screen.capture','folder.select') OR decision!='allow') ORDER BY julianday(timestamp) DESC LIMIT ?"),
 )
 
 
@@ -30,7 +30,7 @@ def recent_events(path, limit=200, now=None):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("PRAGMA query_only=ON")
         for category, sql in QUERIES:
-            for identifier, timestamp, action, source in db.execute(sql, (cutoff, limit)):
+            for identifier, timestamp, action, source in db.execute(sql, (cutoff, now.isoformat(), limit)):
                 try:
                     date = datetime.fromisoformat(timestamp)
                     if date.tzinfo is None or not now-timedelta(days=7) <= date <= now:
