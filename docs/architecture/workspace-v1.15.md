@@ -77,8 +77,12 @@ Workspace, abra a mesma versão salva e use **Revisar alterações do vault**.
 A prévia carrega o arquivo correspondente ao conteúdo exportado. Use
 **Carregar versão do vault no editor** e **Salvar nota** para confirmar.
 Os vínculos locais são preservados e a versão anterior fica no histórico.
-O fluxo é manual e vinculado à versão que foi exportada. Alterações nos
-dois lados exigem revisão e conciliação manual.
+O fluxo é manual e vinculado à versão que foi exportada. Se a nota local
+já mudou, abra **Versões anteriores** e use **Revisar exportação desta
+versão no vault**. Quando houver alterações dos dois lados, compare o
+texto original, o atual e o do vault. Você pode levar o texto do vault ao
+editor para conciliar as mudanças ou preparar uma nova nota a partir dele.
+A consulta a versões anteriores depende do histórico local disponível.
 
 Em **Decisões do workspace**, registre uma decisão e seu motivo. O editor
 permite vincular uma decisão a cada nota. Ao salvar uma nova versão, o
@@ -106,4 +110,4 @@ Quando o WebView oferece a API Web Locks, as janelas da mesma origem
 executam a comparação e a gravação sob um bloqueio exclusivo por coleção.
 Em runtimes sem essa API, a comparação ainda detecta alterações já gravadas,
 mas duas gravações simultâneas podem concorrer. Conflitos com arquivos
-externos ao app permanecem pendentes.
+externos ao app são revisados pelo fluxo manual do vault descrito acima.

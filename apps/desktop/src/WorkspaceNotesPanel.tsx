@@ -43,7 +43,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
   const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
   const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
-  const [vaultPreview, setVaultPreview] = useState<{ base: Note; title: string; markdown: string }>();
+  const [vaultPreview, setVaultPreview] = useState<{ note: Note; base: NoteContent; title: string; markdown: string }>();
   const [transferStatus, setTransferStatus] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -123,19 +123,19 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     }
   }
 
-  async function previewVault(note: Note) {
+  async function previewVault(note: Note, base: NoteContent = note) {
     setTransferBusy(true);
     setTransferStatus("");
     setVaultPreview(undefined);
     try {
       const result = await invoke<{ title: string; markdown: string; changed: boolean }>("backend_workspace_preview", {
-        id: note.id, title: note.title, markdown: note.markdown, confirmed: true,
+        id: note.id, title: base.title, markdown: base.markdown, confirmed: true,
       });
-      if (result.changed) setVaultPreview({ base: note, title: result.title, markdown: result.markdown });
-      else setTransferStatus("O arquivo do vault corresponde à nota salva.");
+      if (result.changed) setVaultPreview({ note, base, title: result.title, markdown: result.markdown });
+      else setTransferStatus("O arquivo do vault corresponde à versão consultada.");
     } catch (error) {
       setTransferStatus(String(error).includes("HTTP 404")
-        ? "Exporte esta versão salva antes de buscar alterações no vault."
+        ? "Nenhuma exportação encontrada para a versão consultada."
         : "Não foi possível ler o arquivo. Confira o formato Markdown, o backend e o Guardian.");
     } finally {
       setTransferBusy(false);
@@ -173,7 +173,16 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     <button disabled={!selected || draft !== selected || transferBusy} onClick={() => {
       if (selected) void previewVault(selected);
     }}>Revisar alterações do vault</button>
-    {vaultPreview && draft === vaultPreview.base && selected === vaultPreview.base && <div>
+    {vaultPreview && draft === vaultPreview.note && selected === vaultPreview.note && <div>
+      {(vaultPreview.base.title !== selected.title || vaultPreview.base.markdown !== selected.markdown) && <>
+        <p>A versão local mudou desde a exportação. Compare os textos antes de escolher o que salvar.</p>
+        <h3>Versão exportada originalmente</h3>
+        <strong>{vaultPreview.base.title}</strong>
+        <pre>{vaultPreview.base.markdown}</pre>
+        <h3>Versão local atual</h3>
+        <strong>{selected.title}</strong>
+        <pre>{selected.markdown}</pre>
+      </>}
       <h3>Versão do vault</h3>
       <strong>{vaultPreview.title}</strong>
       <pre>{vaultPreview.markdown}</pre>
@@ -182,6 +191,11 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         setVaultPreview(undefined);
         setTransferStatus("Alterações carregadas no editor. Use Salvar nota para confirmá-las.");
       }}>Carregar versão do vault no editor</button>
+      <button onClick={() => {
+        setDraft({ ...selected, id: "", title: vaultPreview.title, markdown: vaultPreview.markdown, revisions: [] });
+        setVaultPreview(undefined);
+        setTransferStatus("Cópia carregada no editor. Use Salvar nota para criá-la.");
+      }}>Preparar cópia da versão do vault</button>
       <button onClick={() => setVaultPreview(undefined)}>Fechar prévia</button>
     </div>}
     {transferStatus && <p role="status">{transferStatus}</p>}
@@ -230,6 +244,9 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       <ol>{selected.revisions.map((revision, index) => <li key={`${revision.savedAt}-${index}`}>
         <strong>{revision.title}</strong> · <time dateTime={revision.savedAt}>{new Date(revision.savedAt).toLocaleString("pt-BR")}</time>
         <pre>{revision.markdown}</pre>
+        <button disabled={draft !== selected || transferBusy} onClick={() => void previewVault(selected, revision)}>
+          Revisar exportação desta versão no vault
+        </button>
         <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "", decisionId: revision.decisionId ?? "" })}>
           Usar esta versão no editor
         </button>
