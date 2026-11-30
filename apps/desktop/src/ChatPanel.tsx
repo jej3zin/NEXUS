@@ -1,4 +1,4 @@
-import {encodeAttachment, type Attachment} from "./attachment";
+import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
 import {ArrowUp, Paperclip, Sparkles, Square} from "lucide-react";
@@ -80,6 +80,12 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  function fork(turn:ChatTurn,edit:boolean){if(dictating||attachment)return;setStore(old=>branchConversation(old,active.id,turn.id,turn.user));if(edit)requestAnimationFrame(()=>textareaRef.current?.focus());}
 
  const fileInput=useRef<HTMLInputElement>(null);
+ const folderInput=useRef<HTMLInputElement>(null);
+ const [capturing,setCapturing]=useState(false);
+ const [reading,setReading]=useState(false);
+ async function captureScreen(){if(capturing||generating)return;if(!navigator.mediaDevices?.getDisplayMedia){setUnsupported("Captura de tela indisponível neste WebView. Anexe uma captura PNG local.");return;}if(!window.confirm("Autorizar uma única captura da tela ou janela que você selecionar?"))return;setCapturing(true);let stream:MediaStream|undefined;try{const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});if(g.stopped!==false)throw Error("Guardian bloqueado.");stream=await navigator.mediaDevices.getDisplayMedia({video:true,audio:false});const video=document.createElement("video");video.muted=true;video.srcObject=stream;await video.play();if(!video.videoWidth||!video.videoHeight)throw Error("Captura sem imagem.");const scale=Math.min(1,1920/video.videoWidth,1080/video.videoHeight);const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.floor(video.videoWidth*scale));canvas.height=Math.max(1,Math.floor(video.videoHeight*scale));const ctx=canvas.getContext("2d");if(!ctx)throw Error("Captura indisponível.");ctx.drawImage(video,0,0,canvas.width,canvas.height);const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Captura inválida.")),"image/jpeg",.8));video.pause();video.srcObject=null;onAttachFiles([new File([blob],"captura-de-tela.jpg",{type:"image/jpeg"})]);setAttachMenu(false);setUnsupported("");}catch(e){setUnsupported("Captura não concluída: "+(e instanceof Error?e.message:"permissão negada ou recurso indisponível."));}finally{stream?.getTracks().forEach(t=>t.stop());setCapturing(false);}}
+ async function readMessage(text:string){if(reading||dictating||!nativeVoice.synthesis)return;setReading(true);try{const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});if(g.stopped!==false)throw Error("Guardian bloqueado.");onSpeaking?.(true);await invoke("voice_speak",{voice:"pt-BR",rate:100,volume:65,text:Array.from(text).slice(0,500).join("")});}catch{setError("Voz local indisponível, ocupada ou bloqueada.");}finally{setReading(false);onSpeaking?.(false);}}
+ async function saveMessage(text:string){if(!window.confirm("Salvar esta mensagem na memória permanente local?"))return;try{await invoke("backend_memory",{action:"add",query:text.slice(0,16000),model:""});notify("success","Memória registrada","Mensagem salva na memória local.",{source:"memory"});}catch{setError("Não foi possível salvar a mensagem.");}}
  const textareaRef=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
  const [motion,setMotion]=useState(readMotion);
@@ -271,7 +277,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
    <span>{author}</span><p>{turn[side]}</p>
-   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button>{side==="user"&&<button type="button" disabled={dictating||!!attachment} onClick={()=>fork(turn,true)}>Editar em ramificação</button>}{side==="assistant"&&<button type="button" disabled={dictating||!!attachment} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
+   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<button type="button" disabled={dictating||!!attachment} onClick={()=>fork(turn,true)}>Editar em ramificação</button>}{side==="assistant"&&<button type="button" disabled={dictating||!!attachment} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
    <label> Sua reação
     <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
@@ -313,12 +319,13 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
        event.preventDefault();
        if(!event.repeat)event.currentTarget.form?.requestSubmit();
      }}/>
-   <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.txt,.md,.pdf" multiple hidden
+   <input ref={fileInput} type="file" accept={attachmentAccept} multiple hidden
      onChange={event => {
        const files=Array.from(event.target.files??[]);
        if(files.length)onAttachFiles(files);
        event.target.value="";
      }}/>
+   <input ref={el=>{folderInput.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple hidden onChange={e=>{const selected=Array.from(e.target.files??[]);e.target.value="";if(!selected.length)return;if(selected.length>4){setUnsupported("Selecione uma pasta com até quatro arquivos; nenhum conteúdo foi anexado.");return;}if(window.confirm("Anexar somente estes arquivos selecionados?\n"+selected.map(f=>f.webkitRelativePath||f.name).join("\n"))){onAttachFiles(selected);setAttachMenu(false);setUnsupported("");}}}/>
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
      disabled={generating} aria-expanded={attachMenu} onClick={() => setAttachMenu(v=>!v)}><Paperclip size={19} aria-hidden="true"/></button>
    <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
@@ -330,12 +337,12 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
    </button>}
  </form>
  {attachMenu&&<section className="attachment-menu" aria-label="Tipos de anexos">
-  <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código TXT/MD</button>
-  <button type="button" onClick={()=>setUnsupported("Áudio e vídeo como anexos ainda não são suportados pelo modelo local de chat.")}>Áudio ou vídeo</button>
-  <button type="button" onClick={()=>setUnsupported("Pastas exigem escopo autorizado pelo Guardian; acesso recursivo não está habilitado.")}>Pasta local</button>
-  <button type="button" onClick={()=>setUnsupported("A captura de tela exige integração nativa autorizada ainda indisponível.")}>Captura de tela</button>
+  <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código</button>
+  <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Áudio ou vídeo</button>
+  <button type="button" onClick={()=>{if(window.confirm("Selecionar uma pasta local? Apenas os arquivos escolhidos serão lidos; não será concedido acesso permanente."))folderInput.current?.click();}}>Pasta local</button>
+  <button type="button" disabled={capturing} onClick={()=>void captureScreen()}>Captura de tela</button>
   <button type="button" onClick={()=>{setAttachMenu(false);setUnsupported("");}}>Fechar</button>
-  {unsupported&&<p role="status">{unsupported}</p>}
+  {unsupported&&<p role="status">{unsupported}</p>}<small>Áudio: amostra inicial de 15 s. Vídeo: primeiro quadro e amostra de áudio. Dependem de ferramentas locais.</small>
  </section>}
  <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha · Arraste arquivos para anexar</p>
  </section>;
