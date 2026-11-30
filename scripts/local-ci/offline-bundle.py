@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""Explicit, local-only dependency seed. Never execute candidate code or download."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import tempfile
+
+MAX_BYTES = 32 * 1024**3
+MAX_ENTRIES = 500_000
+LAYOUT = {
+    "driver": ".local/bin/tauri-driver",
+    "uv_cache": ".cache/uv",
+    "npm_cache": ".npm/_cacache",
+    "cargo_registry": ".cargo/registry",
+    "uv_python": ".local/share/uv/python",
+}
+
+
+def private_directory(path):
+    meta = path.lstat()
+    if (not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid()
+            or meta.st_mode & 0o077):
+        raise PermissionError("Expected private directory: " + str(path))
+
+
+def inventory(root, *, independent=False):
+    """Bound traversal, reject special files and escaping symlinks."""
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError("Expected ordinary directory")
+    root = root.resolve(strict=True)
+    digest = hashlib.sha256()
+    count = size = 0
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        dirs.sort()
+        files.sort()
+        for name in sorted(dirs + files):
+            path = Path(directory) / name
+            meta = path.lstat()
+            count += 1
+            if count > MAX_ENTRIES or meta.st_uid != os.getuid() or meta.st_mode & 0o6000:
+                raise ValueError("Unsafe or oversized dependency tree")
+            relative = path.relative_to(root).as_posix()
+            mode = stat.S_IMODE(meta.st_mode)
+            if stat.S_ISLNK(meta.st_mode):
+                target = os.readlink(path)
+                if os.path.isabs(target) or not path.resolve().is_relative_to(root):
+                    raise ValueError("Escaping dependency symlink: " + relative)
+                record = [relative, "link", target]
+            elif stat.S_ISDIR(meta.st_mode):
+                record = [relative, "directory", mode]
+            elif stat.S_ISREG(meta.st_mode):
+                if independent and meta.st_nlink != 1:
+                    raise ValueError("Dependency seed contains hardlinks")
+                size += meta.st_size
+                if size > MAX_BYTES:
+                    raise ValueError("Dependency seed exceeds byte limit")
+                h = hashlib.sha256()
+                with path.open("rb") as source:
+                    for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                        h.update(chunk)
+                record = [relative, "file", mode, meta.st_size, h.hexdigest()]
+            else:
+                raise ValueError("Special dependency file: " + relative)
+            digest.update(json.dumps(record, ensure_ascii=True, separators=(",", ":")).encode() + b"\n")
+    return {"sha256": digest.hexdigest(), "entries": count, "bytes": size}
+
+
+def provision(destination, sources):
+    """Run only by a trusted operator using explicitly reviewed local inputs."""
+    if os.getuid() == 0:
+        raise PermissionError("Rootless provisioning required")
+    if set(sources) != set(LAYOUT):
+        raise ValueError("All five dependency sources must be explicitly supplied")
+    destination = Path(destination).absolute()
+    destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    private_directory(destination.parent)
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError("Seed already exists; choose a new destination")
+    driver = Path(sources["driver"])
+    info = driver.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o6000 or not info.st_mode & 0o100
+            or info.st_size > 64 * 1024**2):
+        raise PermissionError("Invalid reviewed tauri-driver")
+    total = info.st_size
+    entries = 1
+    for key in LAYOUT:
+        if key == "driver":
+            continue
+        summary = inventory(Path(sources[key]))
+        total += summary["bytes"]
+        entries += summary["entries"]
+        if total > MAX_BYTES or entries > MAX_ENTRIES:
+            raise ValueError("Dependency seed exceeds limits")
+    if shutil.disk_usage(destination.parent).free < total + 512 * 1024**2:
+        raise OSError("Insufficient space to copy dependencies")
+    with tempfile.TemporaryDirectory(prefix=".provision-", dir=destination.parent) as temporary:
+        staged = Path(temporary) / "seed"
+        home = staged / "home"
+        home.mkdir(mode=0o700, parents=True)
+        staged.chmod(0o700)
+        for key, relative in LAYOUT.items():
+            target = home / relative
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if key == "driver":
+                shutil.copy2(driver, target)
+                target.chmod(0o700)
+            else:
+                shutil.copytree(Path(sources[key]), target, symlinks=True)
+        summary = inventory(home, independent=True)
+        manifest = staged / "manifest.json"
+        with manifest.open("x") as output:
+            os.fchmod(output.fileno(), 0o600)
+            json.dump({"version": 1, **summary}, output)
+            output.flush()
+            os.fsync(output.fileno())
+        if destination.exists() or destination.is_symlink():
+            raise FileExistsError("Seed already exists")
+        staged.rename(destination)
+    return summary
+
+
+def clone_seed(seed, run_home):
+    """Copy, never mount the persistent seed. Integrity is local, not signed provenance."""
+    private_directory(seed)
+    private_directory(seed / "home")
+    manifest = seed / "manifest.json"
+    meta = manifest.lstat()
+    if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+            or meta.st_mode & 0o077 or meta.st_nlink != 1 or meta.st_size > 4096):
+        raise PermissionError("Invalid dependency manifest")
+    expected = json.loads(manifest.read_text())
+    source = seed / "home"
+    if expected != {"version": 1, **inventory(source, independent=True)}:
+        raise ValueError("Dependency seed integrity mismatch")
+    private_directory(run_home)
+    if any(run_home.iterdir()):
+        raise ValueError("Disposable home must be empty")
+    if shutil.disk_usage(run_home).free < expected["bytes"] + 512 * 1024**2:
+        raise OSError("Insufficient space for disposable dependency copy")
+    shutil.copytree(source, run_home, symlinks=True, dirs_exist_ok=True)
+    if expected != {"version": 1, **inventory(run_home, independent=True)}:
+        raise ValueError("Dependency copy integrity mismatch")
+    return expected
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--destination", type=Path, required=True)
+    for name in LAYOUT:
+        parser.add_argument("--" + name.replace("_", "-"), type=Path, required=True)
+    parser.add_argument("--confirm-reviewed-cache", action="store_true",
+                        help="Confirm sources contain no private packages or credentials")
+    args = parser.parse_args()
+    if not args.confirm_reviewed_cache:
+        parser.error("Review cache contents and explicitly confirm before copying")
+    result = provision(args.destination, {name: getattr(args, name) for name in LAYOUT})
+    print(json.dumps({"state": "seed_prepared", "dependency_cache_verified": False, **result}, indent=2))
+
+
+if __name__ == "__main__":
+    main()
