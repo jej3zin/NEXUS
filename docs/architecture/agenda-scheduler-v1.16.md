@@ -101,3 +101,8 @@ Ao criar ou editar um evento, **Projeto do evento** permite associá-lo
 a um projeto existente do Foundation. A lista de eventos pode ser
 filtrada por projeto. O vínculo é local à Agenda, permanece salvo quando
 o backend está indisponível e fica fora dos arquivos iCalendar.
+
+A Agenda também permite selecionar uma tarefa do projeto. O evento
+guarda a chave da tarefa e mantém a referência se o projeto estiver
+temporariamente indisponível. Trocar de projeto limpa a seleção da
+tarefa anterior. O vínculo não altera a tarefa nem agenda sua execução.

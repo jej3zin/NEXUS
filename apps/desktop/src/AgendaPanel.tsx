@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
-import { listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
+import { getWorkspaceProject, listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
 import { useLocalCollection } from "./localCollection";
 
 const firstDate = "2000-01-01";
@@ -13,6 +13,7 @@ type AgendaItem = {
   date: string;
   timezone: string;
   projectId?: string;
+  taskKey?: string;
   calendarUid?: string;
   reminder?: boolean;
   acknowledged?: string[];
@@ -38,6 +39,8 @@ function isAgendaItem(value: unknown): value is AgendaItem {
     typeof value.date === "string" && validDate(value.date) &&
     typeof value.timezone === "string" && value.timezone.length <= 100)) return false;
   if ("projectId" in value && (typeof value.projectId !== "string" || value.projectId.length > 64)) return false;
+  if ("taskKey" in value && (typeof value.taskKey !== "string" || !value.taskKey ||
+      value.taskKey.length > 64 || !("projectId" in value && value.projectId))) return false;
   if ("calendarUid" in value && (typeof value.calendarUid !== "string" ||
       !value.calendarUid || value.calendarUid.length > 255 || /[\x00-\x1f\x7f]/.test(value.calendarUid))) return false;
   if ("reminder" in value && typeof value.reminder !== "boolean") return false;
@@ -90,6 +93,28 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectLoadFailed, setProjectLoadFailed] = useState(false);
   const [projectId, setProjectId] = useState("");
+  const [taskKey, setTaskKey] = useState("");
+  const [taskList, setTaskList] = useState<{
+    projectId: string;
+    tasks: { key: string; title: string }[];
+    failed?: boolean;
+  }>();
+  const currentTasks = taskList?.projectId === projectId ? taskList : undefined;
+  const tasks = currentTasks?.tasks ?? [];
+  useEffect(() => {
+    if (!visible || !projectId) return;
+    let active = true;
+    setTaskList(undefined);
+    void getWorkspaceProject(projectId).then(project => {
+      if (!active) return;
+      setTaskList({
+        projectId, tasks: project.tasks.map(({ key, definition }) => ({ key, title: definition.title })),
+      });
+    }).catch(() => {
+      if (active) setTaskList({ projectId, tasks: [], failed: true });
+    });
+    return () => { active = false; };
+  }, [visible, projectId]);
   const [projectFilter, setProjectFilter] = useState(":all");
   useEffect(() => {
     if (!visible) return;
@@ -152,6 +177,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   function resetForm() {
     setEditingId("");
     setProjectId("");
+    setTaskKey("");
     setTitle("");
     setDate("");
     setFrequency("once");
@@ -163,6 +189,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     setFormStatus("");
     setEditingId(item.id);
     setProjectId(item.projectId ?? "");
+    setTaskKey(item.taskKey ?? "");
     setTitle(item.title);
     setDate(item.date);
     setTimezone(item.timezone);
@@ -180,7 +207,10 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     const item: AgendaItem = {
       id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder,
     };
-    if (projectId) item.projectId = projectId;
+    if (projectId) {
+      item.projectId = projectId;
+      if (taskKey) item.taskKey = taskKey;
+    }
     if (existing?.calendarUid) item.calendarUid = existing.calendarUid;
     if (frequency !== "once") item.repeat = { frequency, count: Number(count) };
     if (!isAgendaItem(item)) {
@@ -297,12 +327,25 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
       <label>Data <input type="date" required min={firstDate} max={lastDate} value={date} onChange={event => setDate(event.target.value)}/></label>
       <label>Fuso horário <input required maxLength={100} value={timezone} aria-invalid={!timezoneValid} aria-describedby="agenda-timezone" onChange={event => setTimezone(event.target.value)}/></label>
       <span id="agenda-timezone">{timezoneValid ? "Use um identificador IANA, como America/Sao_Paulo." : "Informe um fuso horário IANA válido."}</span>
-      <label>Projeto do evento <select value={projectId} onChange={event => setProjectId(event.target.value)}>
+      <label>Projeto do evento <select value={projectId} onChange={event => {
+        setProjectId(event.target.value);
+        setTaskKey("");
+      }}>
         <option value="">Sem projeto</option>
         {projectId && !projectNames.has(projectId) &&
           <option value={projectId}>{projectOptions.get(projectId) ?? "Projeto indisponível"}</option>}
         {projects.map(project => <option key={project.id} value={project.id}>{project.objective}</option>)}
       </select></label>
+      {projectId && <>
+        <label>Tarefa do evento <select value={taskKey} onChange={event => setTaskKey(event.target.value)}>
+          <option value="">Sem tarefa</option>
+          {taskKey && !tasks.some(task => task.key === taskKey) &&
+            <option value={taskKey}>Tarefa vinculada ({taskKey})</option>}
+          {tasks.map(task => <option key={task.key} value={task.key}>{task.title}</option>)}
+        </select></label>
+        {!currentTasks && <p role="status">Carregando tarefas do projeto…</p>}
+        {currentTasks?.failed && <p role="status">Tarefas indisponíveis. O vínculo salvo pode ser mantido ou removido.</p>}
+      </>}
       {projectLoadFailed && <p role="status">Lista de projetos indisponível. Os vínculos salvos continuam na Agenda.</p>}
       <label>Repetição <select value={frequency} onChange={event => setFrequency(event.target.value as Recurrence)}>
         <option value="once">Uma vez</option>
@@ -334,6 +377,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
       return <li key={item.id}>
         <time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
         {item.projectId && <> · {projectOptions.get(item.projectId)}</>}
+        {item.taskKey && <> · Tarefa {item.taskKey}</>}
         {repeat && <details>
           <summary>{repeat.count} ocorrências {repeat.frequency === "daily" ? "diárias" : "semanais"}</summary>
           <ol>{Array.from({ length: repeat.count }, (_, index) => {
