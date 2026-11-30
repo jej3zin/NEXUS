@@ -9,7 +9,7 @@ export function readConversations():ConversationStore{
  try{
   const raw=JSON.parse(localStorage.getItem(storageKey)??"null");
   if(raw&&Array.isArray(raw.sessions)){
-   const sessions:Conversation[]=raw.sessions.filter((s:Conversation)=>s&&typeof s.id==="string"&&typeof s.title==="string"&&typeof s.draft==="string"&&Array.isArray(s.turns)&&s.turns.every(t=>t&&Number.isSafeInteger(t.id)&&typeof t.user==="string"&&typeof t.assistant==="string")).map((s:Conversation)=>({...s,scroll:Number.isFinite(s.scroll)?Math.max(0,s.scroll):0,pinned:s.pinned===true,archived:s.archived===true}));
+   const sessions:Conversation[]=raw.sessions.filter((s:Conversation)=>s&&typeof s.id==="string"&&typeof s.title==="string"&&typeof s.draft==="string"&&Array.isArray(s.turns)&&s.turns.every(t=>t&&Number.isSafeInteger(t.id)&&typeof t.user==="string"&&typeof t.assistant==="string")).map((s:Conversation)=>({...s,scroll:Number.isFinite(s.scroll)?Math.max(0,s.scroll):0,loadedTurns:typeof s.loadedTurns==="number"&&Number.isSafeInteger(s.loadedTurns)?Math.max(50,Math.min(s.loadedTurns,s.turns.length||50)):50,pinned:s.pinned===true,archived:s.archived===true}));
    if(sessions.length){const active=sessions.find(s=>s.id===raw.active&&!s.archived)??sessions.find(s=>!s.archived);if(active)return {active:active.id,sessions};const fresh=newConversation();return {active:fresh.id,sessions:[...sessions,fresh]};}
   }
  }catch{/* invalid or inaccessible storage */}
