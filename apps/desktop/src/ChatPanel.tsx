@@ -1,7 +1,7 @@
 import {encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
-import {ArrowUp, Plus, Sparkles} from "lucide-react";
+import {ArrowUp, Paperclip, Sparkles} from "lucide-react";
 import React, {useEffect, useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
@@ -28,15 +28,18 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting}:{attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting,onActivityChange}:{onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
- const [message,setMessage]=useState("");
+ const [message,setMessage]=useState(()=>{try{return (localStorage.getItem("nexus.chat.draft.v1")??"").slice(0,16000);}catch{return "";}});
+ useEffect(()=>{try{localStorage.setItem("nexus.chat.draft.v1",message);}catch{/* session-only */}},[message]);
  const [answer,setAnswer]=useState("");
  const [history,setHistory]=useState<ChatTurn[]>([]);
  const nextTurnId=useRef(0);
  const fileInput=useRef<HTMLInputElement>(null);
+ const textareaRef=useRef<HTMLTextAreaElement>(null);
+ useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
  const [motion,setMotion]=useState(readMotion);
  const [useMemory,setUseMemory]=useState(false);
  const [memoryQuery,setMemoryQuery]=useState("");
@@ -44,6 +47,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
+ useEffect(()=>{onActivityChange?.({thinking:generating,listening:dictating,conversation:history.length>0||generating||!!answer});},[onActivityChange,generating,dictating,history.length,answer]);
  const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[];microphones?:{id:string;label:string}[]}>({dictation:false,synthesis:false});
  const [voiceCheck,setVoiceCheck]=useState<"checking" | "ready" | "error">("checking");
  const voiceCheckInFlight=useRef(false);
@@ -230,7 +234,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    <button type="button" disabled={generating} onClick={() => setAttachment(null)}>Remover arquivo</button>
  </p>}
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
-   <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
+   <textarea ref={textareaRef} aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
      aria-describedby="chat-send-shortcut"
      value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}
      onKeyDown={event => {
@@ -246,7 +250,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
        event.target.value="";
      }}/>
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
-     onClick={() => fileInput.current?.click()}><Plus size={19} aria-hidden="true"/></button>
+     onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true"/></button>
    <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
