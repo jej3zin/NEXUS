@@ -136,3 +136,16 @@ pub(crate) async fn backend_specialist_consult(task:String,payload:serde_json::V
  if !response.status().is_success(){return Err("Consultation denied or interrupted".into());}
  response.json().await.map_err(|_|"Invalid consultation result".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_specialist_evaluation(agent:String,payload:serde_json::Value)->Result<serde_json::Value,String>{
+ if !["planner","archivist","reviewer"].contains(&agent.as_str()) ||
+    payload.get("confirmed").and_then(|v|v.as_bool())!=Some(true){
+    return Err("Invalid evaluation request".into());
+ }
+ let response=intelligence_client()?.post(format!("http://127.0.0.1:8765/api/v1/agents/evaluations/{agent}"))
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(125)).json(&payload)
+  .send().await.map_err(|_|"Local evaluation unavailable")?;
+ if !response.status().is_success(){return Err("Evaluation denied, busy or unavailable".into());}
+ response.json().await.map_err(|_|"Invalid evaluation result".into())
+}
