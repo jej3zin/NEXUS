@@ -16,6 +16,10 @@ SCHEMA_OBJECTS = {
         """CREATE TABLE IF NOT EXISTS agent_availability (kind TEXT, name TEXT, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(kind,name))""",
         """CREATE TABLE IF NOT EXISTS agent_availability_epoch (agent TEXT PRIMARY KEY, revision INTEGER NOT NULL)""",
     ),
+    "agent_profiles": (
+        """CREATE TABLE IF NOT EXISTS agent_profiles (agent TEXT PRIMARY KEY, profile TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS agent_profile_events (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, revision INTEGER NOT NULL)""",
+    ),
     "projects": (
         """CREATE TABLE IF NOT EXISTS strategic_projects (
         id TEXT PRIMARY KEY, objective TEXT NOT NULL, state TEXT NOT NULL,
