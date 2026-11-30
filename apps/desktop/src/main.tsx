@@ -1,8 +1,11 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Camera, BookOpen, FolderKanban, Globe2, House, ListTodo, MessageCircle, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { Camera, Bell, BookOpen, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
+import {NotificationCenter} from "./NotificationCenter";
+import {notify} from "./notifications";
+import {LocalMusic} from "./LocalMusic";
 import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
@@ -83,6 +86,21 @@ function App() {
   );
   const [chatActivity,setChatActivity] = useState({thinking:false,listening:false,conversation:false});
   const [conversationOpen,setConversationOpen]=useState(false);
+  const [noticesOpen,setNoticesOpen]=useState(false);
+  const [unread,setUnread]=useState(0);
+  const [musicOpen,setMusicOpen]=useState(false);
+  const [music,setMusic]=useState<{playing:boolean;bands:readonly number[]}>({playing:false,bands:[]});
+  const onMusic=useCallback((playing:boolean,bands:readonly number[])=>setMusic(old=>!playing&&!old.playing?old:{playing,bands}),[]);
+  const [speaking,setSpeaking]=useState(false);
+  const [researching,setResearching]=useState(false);
+  const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
+  useEffect(()=>{
+    const event=(e:Event)=>{const detail=(e as CustomEvent<{id:string;successful:boolean}>).detail;if(detail?.successful===true&&typeof detail.id==="string")setEvolutionAt(performance.now());};
+    // This event is only dispatched by the trusted native update integration once available.
+    // No fabricated events or user-facing simulation.
+    window.addEventListener("nexus:confirmed-update",event);
+    return()=>window.removeEventListener("nexus:confirmed-update",event);
+  },[]);
   const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
   useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
   const [model, setModel] = useState("");
@@ -107,6 +125,7 @@ function App() {
     } catch {
       setHealth(false);
       setStatus("Backend indisponível");
+      notify("error","Backend indisponível","Verifique os serviços locais.",{source:"health"});
     } finally {
       setBusy(false);
     }
@@ -177,7 +196,7 @@ function App() {
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/></>,
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
-    research: <><ResearchPanel/><SkillsPanel/></>,
+    research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
     monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
@@ -185,7 +204,7 @@ function App() {
       <label>Escala da interface <input aria-label="Escala da interface" type="range" min={80} max={130}
         step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
       <output>{scale}%</output><button onClick={() => setScale(100)}>Padrão</button>
-    </section><AvatarPanel/><section><h2>Backend local</h2><p role="status">{status}</p>
+    </section><button type="button" onClick={()=>setNoticesOpen(true)}>Central de notificações</button><AvatarPanel/><section><h2>Backend local</h2><p role="status">{status}</p>
       <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button>
     </section><IntegrationPanel/><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/></>,
   };
@@ -214,6 +233,8 @@ function App() {
     <Header items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
+      {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
+      {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,action:()=>setNoticesOpen(v=>!v)},
       {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
       {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
     ]}>
@@ -226,7 +247,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div><Home api={health} activity={resolveActivity(chatActivity)} conversation={conversationOpen&&chatActivity.conversation}/></div>}
+      {page === "home" && <div><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:music.playing})} audioBands={music.bands} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
@@ -237,7 +258,9 @@ function App() {
         </div>
       </div>)}
     </div>
-    <ChatPanel onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={music.playing} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <ChatPanel onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
