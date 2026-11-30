@@ -86,6 +86,9 @@ class StartupJournal:
             state = "incomplete"
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            prior = self._record(db, session)
+            if any(checks.get(k) != v for k, v in prior["checks"].items()):
+                raise ValueError("Recorded check cannot be changed or removed")
             result = db.execute("UPDATE selfdev_startup SET state=?,ended=?,checks=? WHERE session=? AND state='running'",
                                 (state, _now(), json.dumps(checks, sort_keys=True), session))
             if result.rowcount != 1:
@@ -95,3 +98,32 @@ class StartupJournal:
     def get(self, session):
         with closing(self._connect()) as db:
             return self._record(db, _session(session))
+
+    def record_check(self, session, check, outcome):
+        """Persist one immutable check result before starting the next check."""
+        session = _session(session)
+        if check not in CHECKS or not isinstance(outcome, str) or outcome not in OUTCOMES:
+            raise ValueError("Invalid check result")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            record = self._record(db, session)
+            if record["state"] != "running" or check in record["checks"]:
+                raise ValueError("Check not writable")
+            record["checks"][check] = outcome
+            db.execute("UPDATE selfdev_startup SET checks=? WHERE session=?",
+                       (json.dumps(record["checks"], sort_keys=True), session))
+
+    def running(self):
+        with closing(self._connect()) as db:
+            row = db.execute("SELECT session FROM selfdev_startup WHERE state='running'").fetchone()
+            return self._record(db, row["session"]) if row else None
+
+    def recent_results(self, limit=20):
+        """Durable notification source; consumers deduplicate by session UUID."""
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError("Invalid result limit")
+        with closing(self._connect()) as db:
+            db.execute("BEGIN")
+            rows = db.execute("SELECT session FROM selfdev_startup WHERE ended IS NOT NULL "
+                              "ORDER BY ended DESC, session DESC LIMIT ?", (limit,)).fetchall()
+            return [self._record(db, row["session"]) for row in rows]
