@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import "./agentConstellation.css";
 import {SpecialistProfile} from "./SpecialistProfile";
+import {SpecialistConversation} from "./SpecialistConversation";
 type Agent={name:string;description:string;enabled:boolean;effective:boolean;implemented:boolean};
 type Area={area:string;enabled:boolean;agents:Agent[]};
 type Activity={id:string;agent:string;state:string;created_at?:string};
@@ -10,7 +11,7 @@ type Handoff={project_id:string;objective:string;project_state:string;target:str
 const labels:Record<string,string>={planning:"Planejamento",memory:"Memória",review:"Revisão",coding:"Programação"};
 const names:Record<string,string>={planner:"Planejador",archivist:"Arquivista",reviewer:"Revisor",developer:"Programador"};
 function nameOf(agent:Agent){return names[agent.name]??agent.name;}
-export function AgentControlsPanel({visible=true,onSelect,onGuardian,onKnowledge,onResources}:{visible?:boolean;onSelect?:(agent:string)=>void;onGuardian?:()=>void;onKnowledge?:()=>void;onResources?:()=>void}={}){
+export function AgentControlsPanel({visible=true,model="",onSelect,onGuardian,onKnowledge,onResources}:{visible?:boolean;model?:string;onSelect?:(agent:string)=>void;onGuardian?:()=>void;onKnowledge?:()=>void;onResources?:()=>void}={}){
  const [data,setData]=useState<Snapshot|null>(null);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
@@ -61,7 +62,7 @@ export function AgentControlsPanel({visible=true,onSelect,onGuardian,onKnowledge
  {data.areas.map(a=><article key={a.area}><h3>{labels[a.area]??a.area}</h3><label><input type="checkbox" checked={a.enabled} disabled={busy} onChange={e=>void change("area",a.area,e.target.checked)}/>Área habilitada</label>{filtered.filter(g=>g.area===a.area).map(g=><div className="agent-list-row" key={g.name}><button aria-pressed={selected===g.name} onClick={()=>setSelected(g.name)}>{nameOf(g)}</button><span>{state(g)}</span><label><input type="checkbox" checked={g.enabled} disabled={busy} onChange={e=>void change("agent",g.name,e.target.checked)}/>Habilitar</label></div>)}</article>)}
  {current&&<article className="agent-individual" key={current.name}><button onClick={()=>setSelected(null)}>Voltar à central</button><h3>{nameOf(current)}</h3><p>{current.description}</p><p>Estado: {state(current)} · área {current.areaEnabled?"habilitada":"desabilitada"}</p><p>Tarefas em execução ou interrupção: {data.running.filter(t=>t.agent===current.name).length}</p>
  <button disabled={!current.implemented||!current.effective||!onSelect} onClick={()=>onSelect?.(current.name)}>Abrir tarefas do especialista</button><button onClick={()=>void refresh()} disabled={busy}>Diagnosticar disponibilidade</button><button onClick={onGuardian} disabled={!onGuardian}>Guardian</button><button onClick={onResources} disabled={!onResources}>Recursos globais</button><button onClick={onKnowledge} disabled={!onKnowledge}>Conhecimento local</button>
- {current.implemented&&<SpecialistProfile key={current.name} agent={current.name}/>}<p>Evolução do modelo: ainda não verificada. Pausa e retomada explícitas estão no controlador de tarefas; não equivalem a desabilitar.</p></article>}
+ {current.implemented&&<><SpecialistConversation key={current.name} agent={current.name} label={nameOf(current)} model={model} enabled={current.effective}/><SpecialistProfile key={"profile:"+current.name} agent={current.name}/></>}<p>Evolução do modelo: ainda não verificada. Pausa e retomada explícitas estão no controlador de tarefas; não equivalem a desabilitar.</p></article>}
  <section className="agent-synergy"><h3>Sinergia — transferências confirmadas</h3>{synergyError?<p role="status">Histórico de colaboração indisponível.</p>:handoffs.length===0?<p>Nenhuma transferência confirmada entre especialistas.</p>:<><p>Registros de execução sequencial com resultados aceitos; não indicam processamento simultâneo.</p>{handoffs.map(h=><article key={h.project_id+":"+h.task_key}><button aria-pressed={chosen===h} onClick={()=>{setSelectedHandoff(chosen===h?null:h.project_id+":"+h.task_key);setQuery("");}}>{h.objective} · {h.title}</button><p>{h.sources.map(x=>names[x.agent]??x.agent).join(", ")} → {names[h.target]??h.target} · {h.state==="completed"?"Resultado aceito":"Aguardando revisão"}</p>{chosen===h&&<><p>Projeto: {h.completed}/{h.total} tarefas aceitas · {h.project_state}</p><progress value={h.completed} max={h.total}/><p>Dependências aceitas:</p>{h.sources.map(x=><button key={x.task_key} onClick={()=>setSelected(x.agent)}>{x.title} · {names[x.agent]??x.agent}</button>)}<button onClick={()=>setSelected(h.target)}>Abrir especialista destinatário</button></>}</article>)}</>}</section>
  </>}
  </section>;
