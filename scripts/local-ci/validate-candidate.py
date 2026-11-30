@@ -21,6 +21,9 @@ spec.loader.exec_module(planner)
 probe_spec = importlib.util.spec_from_file_location("sandbox_check", HERE / "sandbox-check.py")
 sandbox = importlib.util.module_from_spec(probe_spec)
 probe_spec.loader.exec_module(sandbox)
+seed_spec = importlib.util.spec_from_file_location("offline_bundle", HERE / "offline-bundle.py")
+seed = importlib.util.module_from_spec(seed_spec)
+seed_spec.loader.exec_module(seed)
 
 
 def limits():
@@ -45,11 +48,6 @@ def validate(repo, base, head, service_unit, report_dir):
         raise PermissionError("Executor must run inside its managed unit")
     plan = planner.plan(repo, base, head)
     report_dir = private_report_dir(report_dir)
-    preflight = sandbox.probe(toolchain=True)
-    if not preflight["ready"]:
-        return {"base_sha": base, "head_sha": head, "results": [],
-                "state": "blocked", "preflight": preflight,
-                "integration_allowed": False}
     results = []
     # Stage under the trusted private report directory instead of host /tmp.
     # Only the candidate source subtree is mounted inside its sandbox.
@@ -59,6 +57,22 @@ def validate(repo, base, head, service_unit, report_dir):
         source.mkdir()
         run_home = root / "home"
         run_home.mkdir(mode=0o700)
+        bundle = report_dir.parent / "offline-bundle"
+        bundle_info = None
+        try:
+            if bundle.exists() or bundle.is_symlink():
+                bundle_info = seed.clone_seed(bundle, run_home)
+        except (OSError, ValueError, RuntimeError) as exc:
+            return {"base_sha": base, "head_sha": head, "results": [],
+                    "state": "blocked", "preflight": {"ready": False,
+                        "reason": "dependency_seed_invalid", "error": type(exc).__name__},
+                    "integration_allowed": False}
+        preflight = sandbox.probe(toolchain=True, run_home=run_home)
+        preflight["dependency_seed"] = bundle_info
+        if not preflight["ready"]:
+            return {"base_sha": base, "head_sha": head, "results": [],
+                    "state": "blocked", "preflight": preflight,
+                    "integration_allowed": False}
         # Archive avoids checking out candidate hooks or copying host credentials.
         archive = root / "candidate.tar"
         with archive.open("wb") as output:
