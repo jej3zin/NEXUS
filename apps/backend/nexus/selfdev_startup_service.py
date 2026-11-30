@@ -4,6 +4,8 @@ import os
 import stat
 
 from nexus.selfdev_startup import StartupJournal
+from nexus.selfdev_startup_artifacts import StartupArtifacts, WRITE_ACTION, READ_ACTION as ARTIFACT_READ
+from nexus.selfdev_startup_fullstack import fullstack_checks, prepare_workspaces, WORKER_ACTION
 from nexus.selfdev_startup_integrity import source_integrity_outcome
 from nexus.selfdev_startup_runner import ACTION, run_startup
 
@@ -17,7 +19,7 @@ class StartupService:
         self.check_boundary = check_boundary
 
     def require(self, action):
-        if action not in (ACTION, READ_ACTION):
+        if action not in (ACTION, READ_ACTION, WORKER_ACTION, WRITE_ACTION, ARTIFACT_READ):
             raise PermissionError("Unknown startup action")
         self._check_storage()
         self.guardian.require(action)
@@ -36,19 +38,28 @@ class StartupService:
                 raise PermissionError("Unsafe startup journal or sidecar")
 
     def validate(self, session, revision, checks, *, cancelled=lambda: False):
+        return self._validate(session, revision, lambda journal, guard: checks, cancelled=cancelled)
+
+    def _validate(self, session, revision, factory, *, cancelled, extra_actions=()):
         with self.guardian.lock:
             self.require(ACTION)
+            for action in extra_actions:
+                self.require(action)
             epoch = self.guardian.epoch
         service = self
 
         class RunGuard:
             def require(self, action):
                 with service.guardian.lock:
-                    service.require(action)
+                    service.require(ACTION)
+                    if action != ACTION:
+                        service.require(action)
                     if service.guardian.epoch != epoch:
                         raise PermissionError("Startup authorization revoked")
 
-        return run_startup(StartupJournal(self.database), RunGuard(), session,
+        journal, guard = StartupJournal(self.database), RunGuard()
+        checks = factory(journal, guard)
+        return run_startup(journal, guard, session,
                            revision, checks, cancelled=cancelled,
                            before_write=self._check_storage)
 
@@ -58,6 +69,20 @@ class StartupService:
         return self.validate(session, revision,
                              {"integrity": lambda: source_integrity_outcome(root, snapshot)},
                              cancelled=cancelled)
+
+    def validate_fullstack(self, session, revision, *, rootfs, workspaces, cancelled=lambda: False):
+        """Opt-in trusted maintenance path; no automatic provisioning or activation."""
+        self.require(ACTION)
+        rootfs, workspaces = prepare_workspaces(rootfs, workspaces, self.database.parent)
+        return self._validate(session, revision,
+                              lambda journal, guard: fullstack_checks(
+                                  journal, guard, session, revision, rootfs=rootfs, workspaces=workspaces,
+                                  check_storage=self._check_storage, cancelled=cancelled),
+                              cancelled=cancelled, extra_actions=(WORKER_ACTION, WRITE_ACTION))
+
+    def read_artifact(self, session, name):
+        return StartupArtifacts(StartupJournal(self.database, initialize=False), self.guardian,
+                                check_storage=self._check_storage).read(session, name)
 
     def recent_results(self, limit=20):
         self.require(READ_ACTION)
