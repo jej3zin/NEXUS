@@ -1,49 +1,16 @@
-# NEXUS Advanced Memory & Retrieval — proposta v1.6.0
+# NEXUS Advanced Memory & Retrieval — v1.6.0
 
-## Objetivo
-Completar a memória híbrida, recuperação relacional e integração bidirecional com Obsidian.
+## Implementação delimitada
+- Memória canônica: tabela memories existente, metadados e tabelas derivadas aditivos. Seis camadas explícitas; registros anteriores permanecem não classificados. Revisões de metadados e conteúdo com confirmação, digest SHA-256 e controle otimista. Histórico conserva até 20 versões anteriores por memória. Restauração explícita por nova revisão a partir do histórico; não há downgrade destrutivo.
+- Grafo: relações declaradas supports/contradicts/relates/duplicates, proveniência, associação de conceitos normalizados por casefold (até 20 por memória, 4.000 totais), consulta e remoção explícitas. Relações não verificam fatos e podem exigir revisão após alteração de conteúdo. Recuperação de um salto e conceitos compartilhados, até 500 registros recentes. Agente recebe até cinco trechos de 500 caracteres com origem, camada, indicador de truncamento e relação; dados não confiáveis, sem promoção automática de conhecimento.
+- Busca híbrida: ranking de texto/relações fundido por reciprocal rank fusion com similaridade cosseno de índice local SQLite reconstruível. Modelo Ollama instalado identificado por nome/digest informado pelo provedor antes/depois, uma geração simultânea compartilhada, admissão local, confirmação e epoch. Até 64 registros ativos recentes, primeiros 4.000 caracteres por conteúdo (não cobertura integral), lotes de oito, até 2.048 dimensões, retorno por chamada até 1 MiB e 90 s globais. Rebuild transacional após comparar snapshot, cache único substituível, invalidação de conteúdo/arquivamento/exclusão. Modelo incompatível não reutiliza vetores; busca pode retornar somente ranking lexical/relacional quando não há cache compatível. Identidade do modelo não é atestado independente. Sem download de modelos ou rede externa.
+- Retenção: candidatos por data UTC e sinal explícito de uso; uso adia revisão por 30 dias; não há monitoramento invisível, exclusão automática ou promessa de esquecimento adaptativo semântico. Arquivamento explícito exclui de busca textual, FTS, semântica, contagem por habilidades e sugestões relacionadas; exportação completa continua disponível. Duplicatas exatas por SHA-256: consolidação supervisionada arquiva a duplicata e registra relação ao registro preservado; nenhuma mesclagem semântica automática.
+- Proteção: memória fixada ou originada de aprendizado não pode ser sobrescrita/deletada pelos caminhos canônicos; para desfixar exige revisão explícita de metadados. Exclusão remove histórico, relações, conceitos, metadados, uso e vetores no SQLite. Backups, cópias externas e outras fontes independentes não são apagados. Arquivamento é reversível.
+- Obsidian: intercâmbio local manual bidirecional na pasta fixa Vault/NEXUS-managed sob diretório de dados Foundation. Nome UUID-SHA256.md e cabeçalho # Memory UUID. Exportação com criação exclusiva, sem sobrescrever notas, reserva de rastreamento antes da escrita. Preview compara conteúdo atual e hash base, importação exige revisão e hash exato da edição; divergência dos dois lados bloqueia importação. Para novo conteúdo, exportar nova versão. Não é watcher nem sincronização automática de vaults arbitrários. Notas UTF-8 regulares de até 64 KiB, sem links simbólicos/hardlinks na leitura; dirfd e diretórios fixos. Se a escrita for interrompida, a reserva pode permanecer e deve ser tratada explicitamente. Para exclusão, usuário retira a nota rastreada e confirma ausência no caminho original; servidor nunca sobrescreve ou apaga arquivos externos. Nota antiga Vault/UUID.md bloqueia exclusão pela API. Arquivos movidos, duplicados, backups ou cópias de Obsidian não são rastreáveis integralmente; nenhuma garantia de apagamento físico.
+- Desktop: classificação, relações, conceitos, uso, histórico/revisão, busca híbrida, reconstrução/limpeza de cache, consolidação, exportação/prévia/importação e exclusão com confirmação. Rotas fixas via IPC local, Guardian. Sem novas dependências, sem alterar os manifests. 
 
-## Escopo e checklist
-### Implementação registrada
-- [x] Proposta de arquitetura e critérios documentados.
+## Contratos
+Base /api/v1/advanced-memory: GET /search, /review, /duplicates, /records/{UUID}, /graph/{UUID}, /records/{UUID}/history, /records/{UUID}/exports. POST /records/{UUID}/{classify,revise,delete,entity,used}, /links, /unlink, /consolidate, /index/{rebuild,clear}, /hybrid, /records/{UUID}/vault/{export,preview,import,acknowledge}. Mutações e chamadas de modelo têm confirmed=true estrito. Revisão/exclusão usam expected_digest/expected_revision; importação usa base_digest/expected_note/revision/nota. A integração usa o banco Foundation, não migra automaticamente bancos legados de outros aplicativos. O rollback para código anterior não elimina tabelas/triggers aditivos; backup verificado e teste de recuperação da aplicação completa continuam necessários.
 
-### Implementação prevista
-- [ ] Entidades, relações, proveniência e grafo de conhecimento
-- [ ] Índice vetorial local reconstruível e busca híbrida textual/semântica/relacional
-- [ ] Memórias episódica, semântica, pessoal, operacional e arquivada
-- [ ] Sincronização Markdown/Obsidian com conflitos e versões
-- [ ] Consolidação, deduplicação, retenção, esquecimento adaptativo e exclusão autorizada
-- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
-
-### Pendências / limites conhecidos
-- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
-- Não confundir proposta com capacidade disponível.
-
-## Requisitos técnicos e dependências
-- PR #17 e dependências anteriores concluídas e mescladas; atualizar base após merge.
-- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
-
-## Arquivos principais
-- `docs/architecture/advanced-memory-v1.6.md` — arquivo de arquitetura desta PR.
-- Módulos, APIs, SDK, interface e testes a definir durante implementação.
-
-## Segurança
-- [ ] Preservar decisões aprovadas; não apagar automaticamente conhecimento antigo; excluir cópias e índices conforme autorização; dados locais.
-- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
-
-## Testes e evidências
-- [ ] Persistência, reconstrução do índice, edição externa, conflitos, exclusão e migração/rollback.
-- [ ] Testes unitários, integração, segurança e regressão.
-- [ ] Smoke test controlado no Linux alvo, quando aplicável.
-- [ ] CI verde no HEAD final, com SHA e links dos resultados.
-
-Nenhum teste funcional executado nesta proposta.
-
-## Critérios de aceitação e merge
-- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
-- [ ] Casos negativos e limites de segurança validados.
-- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
-- [ ] Aprovação para merge.
-
-## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+## Validação
+Em apps/backend: uv run --locked pytest -v tests/test_advanced_memory.py tests/test_advanced_memory_extended.py tests/test_advanced_memory_api.py. Provedor Ollama simulado em testes de componentes; build nativo, Obsidian real, modelo de embeddings real, regressão integral, revisão de segurança e predecessoras ainda são gates. Sem instalação externa, merge, tag ou release. AnythingLLM/Open WebUI permanecem apenas referências, sujeitas à revisão de licença e segurança.

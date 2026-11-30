@@ -72,6 +72,33 @@ class SchedulerTests(unittest.TestCase):
         self.assertTrue(scheduler.cancel_job(job["id"]))
         self.assertFalse(scheduler.get_job(job["id"])["enabled"])
 
+    def test_pause_survives_restart_and_resume_emits_only_once(self):
+        now = datetime.now(timezone.utc)
+        job = scheduler.create_job("Lembrete", "", now.isoformat())
+        self.assertTrue(scheduler.set_job_paused(job["id"], True))
+        scheduler.init_scheduler()
+        self.assertEqual(scheduler.run_due(now), [])
+        self.assertTrue(scheduler.set_job_paused(job["id"], False))
+        with patch.object(scheduler, "_show_desktop_notification"):
+            self.assertEqual(len(scheduler.run_due(now)), 1)
+            self.assertEqual(scheduler.run_due(now), [])
+        self.assertFalse(scheduler.set_job_paused(job["id"], False))
+
+    def test_cancelling_paused_job_prevents_resume(self):
+        job = scheduler.create_job("Lembrete", "", datetime.now(timezone.utc).isoformat())
+        self.assertTrue(scheduler.set_job_paused(job["id"], True))
+        self.assertTrue(scheduler.cancel_job(job["id"]))
+        self.assertFalse(scheduler.set_job_paused(job["id"], False))
+        self.assertEqual(scheduler.run_due(), [])
+
+    def test_history_only_reminder_skips_desktop_notification(self):
+        now = datetime.now(timezone.utc)
+        job = scheduler.create_job("Privado", "", now.isoformat(), desktop_notification=False)
+        with patch.object(scheduler, "_show_desktop_notification") as show:
+            scheduler.run_due(now)
+        show.assert_not_called()
+        self.assertEqual(scheduler.list_notifications()[0]["job_id"], job["id"])
+
 
 if __name__ == "__main__":
     unittest.main()
