@@ -1,10 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
+import { WorkspaceMemoryLink } from "./WorkspaceMemoryLink";
 import { useLocalCollection } from "./localCollection";
 
 import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
 
-type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string; decisionId?: string; tags?: string };
+type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string; decisionId?: string; memoryId?: string; tags?: string };
 type Revision = NoteContent & { savedAt: string };
 type Note = NoteContent & { id: string; revisions?: Revision[] };
 const revisionLimit = 3;
@@ -31,6 +32,7 @@ function isContent(value: unknown): value is NoteContent {
     typeof value.markdown === "string" && value.markdown.length <= 8000 &&
     (!("tags" in value) || (typeof value.tags === "string" && value.tags.length <= maxTagInputLength)) &&
     (!("projectId" in value) || (typeof value.projectId === "string" && value.projectId.length <= 64)) &&
+    (!("memoryId" in value) || (typeof value.memoryId === "string" && value.memoryId.length <= 64)) &&
     (!("decisionId" in value) || (typeof value.decisionId === "string" && value.decisionId.length <= 64)) &&
     (!("taskKey" in value) || (typeof value.taskKey === "string" && value.taskKey.length <= 64 &&
       (!value.taskKey || Boolean("projectId" in value && value.projectId))));
@@ -97,6 +99,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     const projectId = content.projectId ?? "";
     const taskKey = projectId ? content.taskKey ?? "" : "";
     const decisionId = content.decisionId ?? "";
+    const memoryId = content.memoryId ?? "";
     const uniqueTags = [...new Set(splitTags(content.tags ?? ""))];
     const tags = uniqueTags.join(", ");
     if (uniqueTags.length > maxTags || uniqueTags.some(tag => tag.length > maxTagLength) || tags.length > maxTagInputLength) {
@@ -106,12 +109,13 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     setTagError("");
     if (selected?.title === title && selected.markdown === content.markdown &&
         (selected.projectId ?? "") === projectId && (selected.taskKey ?? "") === taskKey &&
-        (selected.decisionId ?? "") === decisionId && (selected.tags ?? "") === tags) return;
+        (selected.decisionId ?? "") === decisionId && (selected.memoryId ?? "") === memoryId &&
+        (selected.tags ?? "") === tags) return;
     const revisions = selected
-      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", decisionId: selected.decisionId ?? "", tags: selected.tags ?? "", savedAt: new Date().toISOString() },
+      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", decisionId: selected.decisionId ?? "", memoryId: selected.memoryId ?? "", tags: selected.tags ?? "", savedAt: new Date().toISOString() },
         ...(selected.revisions ?? [])].slice(0, revisionLimit)
       : [];
-    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, tags, revisions };
+    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, memoryId, tags, revisions };
     if (await save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) {
       setDraft(current => current === content ? note : current);
     }
@@ -263,6 +267,8 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         <option value={draft.decisionId}>Decisão indisponível</option>}
       {decisions.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
     </select></label>
+    <WorkspaceMemoryLink key={draft.id} memoryId={draft.memoryId ?? ""}
+      onChange={memoryId => setDraft(current => ({ ...current, memoryId }))}/>
     <label>Etiquetas separadas por vírgula <input maxLength={maxTagInputLength} value={draft.tags ?? ""}
       onChange={event => {
         setTagError("");
@@ -279,7 +285,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         <button disabled={draft !== selected || transferBusy} onClick={() => void previewVault(selected, revision)}>
           Revisar exportação desta versão no vault
         </button>
-        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "", decisionId: revision.decisionId ?? "", tags: revision.tags ?? "" })}>
+        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "", decisionId: revision.decisionId ?? "", memoryId: revision.memoryId ?? "", tags: revision.tags ?? "" })}>
           Usar esta versão no editor
         </button>
       </li>)}</ol>

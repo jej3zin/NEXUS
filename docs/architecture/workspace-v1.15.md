@@ -60,6 +60,12 @@ vírgulas. A busca inclui as etiquetas e o filtro por etiqueta pode ser
 combinado com o filtro de projeto. As etiquetas ficam no Workspace e
 acompanham as versões locais da nota.
 
+Em **Vínculo com memória**, busque uma memória existente do Foundation
+e selecione o resultado antes de salvar a nota. O Workspace armazena
+apenas o identificador da memória junto à nota e às suas revisões. O
+vínculo continua editável se o backend estiver indisponível. Remover o
+vínculo preserva a memória original.
+
 
 ## Importação e exportação Markdown
 
