@@ -56,42 +56,51 @@ def isolated_probe(root, release, state, sha, check):
         ]
         unit = "nexus-activation-probe-" + uuid.uuid4().hex + ".service"
         check()
-        process = None
         try:
-            process = subprocess.Popen(["/usr/bin/systemd-run", "--user", "--wait", "--pipe",
-                "--unit=" + unit, "--property=Type=exec", "--property=KillMode=control-group",
+            subprocess.run(["/usr/bin/systemd-run", "--user",
+                "--unit=" + unit, "--property=Type=exec", "--property=RemainAfterExit=yes",
+                "--property=KillMode=control-group",
                 "--property=RuntimeMaxSec=90", "--property=TimeoutStopSec=5s",
                 "--property=MemoryMax=4G", "--property=CPUQuota=200%",
                 "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
-                "--property=LimitCORE=0", "--property=UMask=0077", "--", *command],
-                stdin=subprocess.DEVNULL)
+                "--property=LimitCORE=0", "--property=LimitFSIZE=1G",
+                "--property=LimitNOFILE=1024", "--property=UMask=0077",
+                "--property=StandardOutput=journal", "--property=StandardError=journal",
+                "--", *command], check=True, timeout=30, stdin=subprocess.DEVNULL)
             deadline = time.monotonic() + 110
-            while process.poll() is None:
+            while True:
                 check()
+                result = subprocess.run(["/usr/bin/systemctl", "--user", "show", unit,
+                    "--property=ActiveState,SubState,Result,ExecMainStatus"],
+                    check=True, capture_output=True, text=True, timeout=10)
+                fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+                if fields.get("ActiveState") == "active" and fields.get("SubState") == "exited":
+                    if fields.get("Result") == "success" and fields.get("ExecMainStatus") == "0":
+                        check()
+                        return
+                    raise RuntimeError("Isolated restored-state health check failed")
+                if fields.get("ActiveState") not in {"active", "activating", "reloading"}:
+                    raise RuntimeError("Isolated restored-state health check failed")
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Activation probe deadline exceeded")
                 time.sleep(0.2)
-            check()
-            if process.returncode:
-                raise RuntimeError("Isolated restored-state health check failed")
         finally:
-            # Stop the complete transient service even if the client fails.
+            # The same retained transient-unit pattern as the CI supervisor.
             subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit],
                            check=True, timeout=20, stdin=subprocess.DEVNULL)
-            if process is not None and process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
+
 
 
 class ManagedRuntime:
     """Only invoked under Installer's lifecycle lock by the trusted controller."""
-    def __init__(self, root, security, *, config_paths=(), desktop=True):
+    def __init__(self, root, security, *, config_paths=(), desktop=True, recovery_generation=None):
         self.root = services.private(Path(root).absolute(), True)
         self.security = services.private(Path(security).absolute(), True)
         if (self.root.resolve() != self.root or self.security.resolve() != self.security
                 or self.security.is_relative_to(self.root) or self.root.is_relative_to(self.security)):
             raise ValueError("Independent canonical managed/security roots required")
-        self.generation = services.security_generation(self.security)
+        self.generation = (services.security_generation(self.security) if recovery_generation is None
+                           else recovery_generation)
         self.config_paths = tuple(config_paths)
         self.desktop = desktop
         self.checked = None
