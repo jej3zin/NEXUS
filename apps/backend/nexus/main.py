@@ -3,6 +3,7 @@ import logging
 import sqlite3
 from pathlib import Path
 import os
+import re
 import secrets
 import stat
 
@@ -32,8 +33,11 @@ from nexus.learning import LearningStore
 from nexus.learning_api import router as learning_router
 from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
-from nexus.guardian import RuntimeGuardian, Policy
+from nexus.guardian import Policy
+from nexus.guardian_storage import open_guardian
+from nexus.managed_guardian import guardian_root
 from nexus.guardian_api import router as guardian_router
+from nexus.local_update_api import router as local_update_router
 from nexus.memory import MemoryStore
 from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
@@ -43,6 +47,10 @@ VERSION = "1.0.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    release_sha = os.environ.get("NEXUS_MANAGED_RELEASE")
+    if release_sha is not None and not re.fullmatch(r"[0-9a-f]{40}", release_sha):
+        raise RuntimeError("Invalid managed release identity")
+    app.state.release_sha = release_sha
     root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nexus" / "foundation"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not root.is_absolute() or root.is_symlink() or root.stat().st_uid != os.getuid():
@@ -65,6 +73,7 @@ async def lifespan(app: FastAPI):
     if len(app.state.token) != 64 or any(c not in "0123456789abcdef" for c in app.state.token):
         raise RuntimeError("Invalid Foundation token")
     app.state.db = root / "nexus.db"
+    fresh_database = not app.state.db.exists()
     initialize_schema(app.state.db)
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
@@ -78,11 +87,11 @@ async def lifespan(app: FastAPI):
     app.state.research = ResearchEngine(ResearchStore(app.state.db))
     app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
-    app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
+    app.state.core = Core(guardian=open_guardian(guardian_root(root), app.state.db, Policy(
         allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "memory.read",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
-        approval_required=frozenset({"system.execute", "files.write", "network.external"})
-    )))
+        approval_required=frozenset({"system.execute", "files.write", "network.external", "local_update.validate"})
+    ), fresh=fresh_database))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
     try:
@@ -121,13 +130,17 @@ def health():
         check_schema(app.state.db)
     except (OSError, ValueError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Database unavailable")
-    return {"status": "ok", "version": VERSION, "database": "ok"}
+    result = {"status": "ok", "version": VERSION, "database": "ok"}
+    if getattr(app.state, "release_sha", None) is not None:
+        result["release_sha"] = app.state.release_sha
+    return result
 
 app.include_router(intelligence_router)
 
 app.include_router(memory_router)
 
 app.include_router(guardian_router)
+app.include_router(local_update_router)
 
 app.include_router(agents_router)
 

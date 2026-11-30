@@ -1,0 +1,11 @@
+[Unit]
+Description=NEXUS managed backend (approved release only)
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/python3 %h/.local/lib/nexus-local-ci/launch-managed.py backend
+UMask=0077
+NoNewPrivileges=yes
+KillMode=control-group
+TimeoutStopSec=15s
+Restart=no

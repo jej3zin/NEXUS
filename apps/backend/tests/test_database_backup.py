@@ -130,6 +130,10 @@ def test_foundation_starts_with_restored_database(tmp_path, monkeypatch):
     with TestClient(app, base_url="http://127.0.0.1") as restored:
         restored.headers["Authorization"] = "Bearer " + app.state.token
         assert restored.get("/health").json()["database"] == "ok"
+        # Restored Foundation data is not independent Guardian authorization.
+        assert restored.get("/api/v1/guardian/status").json() == {"stopped": True}
+        assert restored.get("/api/v1/memories/export").status_code == 403
+        assert restored.post("/api/v1/guardian/resume").json() == {"stopped": False}
         response = restored.get("/api/v1/memories/export")
         assert response.status_code == 200
         assert [item["content"] for item in response.json()] == ["Persisted before backup"]

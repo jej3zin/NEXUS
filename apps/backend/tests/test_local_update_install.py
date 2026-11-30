@@ -1,0 +1,171 @@
+import pytest
+
+from nexus.local_update_install import Installer, ACTION
+from nexus.local_update_policy import Candidate, Evidence, REQUIRED_CHECKS, UpdateMode
+from nexus.local_update_release import selected, switch_release
+
+C = Candidate('a' * 40, 'b' * 40)
+E = Evidence(C, REQUIRED_CHECKS)
+
+
+class Guardian:
+    generation = 0
+    stopped = False
+
+    def status(self):
+        return {'stopped': self.stopped}
+
+    def stop_generation(self):
+        return self.generation
+
+    def require(self, action, *, scope, approval):
+        if self.stopped or action != ACTION or scope != f'{C.base_sha}:{C.head_sha}' or approval != 'valid':
+            raise PermissionError('denied')
+
+
+class Runtime:
+    def __init__(self, guardian):
+        self.guardian = guardian
+        self.calls = []
+        self.fail = False
+        self.revoke = False
+
+    def prepare(self, candidate):
+        self.calls.append(('prepare', candidate.head_sha))
+
+    def stop(self, sha):
+        self.calls.append(('stop', sha))
+
+    def start(self, sha):
+        self.calls.append(('start', sha))
+
+    def healthy(self, sha):
+        if sha == C.head_sha and self.revoke:
+            self.guardian.generation += 1
+        return not (sha == C.head_sha and self.fail)
+
+    def publish(self, sha):
+        self.calls.append(('publish', sha))
+
+
+class Journal:
+    def __init__(self):
+        self.events = []
+
+    def record(self, candidate, event, actor):
+        self.events.append(event)
+
+
+@pytest.fixture
+def installation(tmp_path):
+    for sha in (C.base_sha, C.head_sha):
+        (tmp_path / 'releases' / sha).mkdir(parents=True)
+    (tmp_path / 'current').symlink_to('releases/' + C.base_sha)
+    guardian = Guardian()
+    runtime = Runtime(guardian)
+    journal = Journal()
+    return Installer(tmp_path, guardian, runtime, journal), runtime, journal
+
+
+def test_install(installation):
+    installer, runtime, journal = installation
+    installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.head_sha
+    assert not installer.pending.exists()
+    assert runtime.calls[-1] == ('publish', C.head_sha)
+    assert journal.events == ['backup_created', 'deployed']
+
+
+@pytest.mark.parametrize('approval, evidence, mode', [
+    ('invalid', E, UpdateMode.SUPERVISED),
+    ('valid', Evidence(C, frozenset()), UpdateMode.SUPERVISED),
+    ('valid', E, UpdateMode.AUTONOMOUS),
+])
+def test_denial(installation, approval, evidence, mode):
+    installer, runtime, _ = installation
+    with pytest.raises(PermissionError):
+        installer.install(C, evidence, approval, mode=mode)
+    assert runtime.calls == []
+    assert selected(installer.root) == C.base_sha
+
+
+def test_health_failure_rolls_back(installation):
+    installer, runtime, journal = installation
+    runtime.fail = True
+    with pytest.raises(RuntimeError, match='health check'):
+        installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.base_sha
+    assert runtime.calls[-1] == ('publish', C.base_sha)
+    assert journal.events[-1] == 'rolled_back'
+    assert not installer.pending.exists()
+
+
+def test_revocation_prevents_restart(installation):
+    installer, runtime, _ = installation
+    runtime.revoke = True
+    with pytest.raises(PermissionError):
+        installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.base_sha
+    assert not any(action == 'publish' for action, _ in runtime.calls)
+    assert ('start', C.base_sha) not in runtime.calls
+
+
+def test_recover_interrupted(installation):
+    installer, runtime, _ = installation
+    installer._mark(C, 0)
+    switch_release(installer.root, C.base_sha, C.head_sha)
+    assert installer.recover_interrupted()
+    assert selected(installer.root) == C.base_sha
+    assert not installer.recover_interrupted()
+    assert runtime.calls[-1] == ('publish', C.base_sha)
+
+
+def test_lock_blocks_second_install(installation):
+    installer, runtime, _ = installation
+    with installer._lock(), pytest.raises(BlockingIOError):
+        installer.install(C, E, 'valid')
+    assert runtime.calls == []
+
+
+def test_rollback_clears_pending_before_publish(installation, monkeypatch):
+    installer, runtime, _ = installation
+    runtime.fail = True
+    publish = runtime.publish
+    def check(sha):
+        assert not installer.pending.exists()
+        publish(sha)
+    monkeypatch.setattr(runtime, 'publish', check)
+    with pytest.raises(RuntimeError, match='health check'):
+        installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.base_sha
+    assert runtime.calls[-1] == ('publish', C.base_sha)
+
+
+def test_recovery_rejects_symlink_transaction(installation, tmp_path):
+    installer, runtime, _ = installation
+    installer.pending.symlink_to(tmp_path / 'missing')
+    with pytest.raises(OSError):
+        installer.recover_interrupted()
+    assert not runtime.calls
+
+
+def test_recovery_rejects_malformed_generation(installation):
+    installer, runtime, _ = installation
+    installer.pending.write_text('{"base":"' + C.base_sha + '","head":"' + C.head_sha + '","generation":true}')
+    installer.pending.chmod(0o600)
+    with pytest.raises(ValueError, match='Invalid installation transaction'):
+        installer.recover_interrupted()
+    assert not runtime.calls
+
+
+def test_publication_failure_preserves_committed_state(installation, monkeypatch):
+    installer, runtime, journal = installation
+    def fail(sha):
+        raise RuntimeError('publication failed')
+    monkeypatch.setattr(runtime, 'publish', fail)
+    with pytest.raises(RuntimeError, match='publication failed'):
+        installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.head_sha
+    assert not installer.pending.exists()
+    assert runtime.calls[-1] == ('stop', C.head_sha)
+    assert journal.events == ['backup_created', 'blocked']

@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic authorized NEXUS remote discovery
+
+[Timer]
+OnActiveSec=30s
+OnUnitInactiveSec=15min
+Unit=nexus-local-ci-remote.service
+
+[Install]
+WantedBy=timers.target

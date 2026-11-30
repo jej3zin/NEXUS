@@ -14,6 +14,7 @@ const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module
 const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
 const AutonomyPreviewPanel = lazy(() => import("./AutonomyPreviewPanel").then(module => ({ default: module.AutonomyPreviewPanel })));
 const CreativeIdeationPanel = lazy(() => import("./CreativeIdeationPanel").then(module => ({ default: module.CreativeIdeationPanel })));
+const LocalUpdatePanel = lazy(() => import("./LocalUpdatePanel").then(module => ({ default: module.LocalUpdatePanel })));
 const LinuxDiagnosticsPanel = lazy(() => import("./LinuxDiagnosticsPanel").then(module => ({ default: module.LinuxDiagnosticsPanel })));
 const MemoryPanel = lazy(() => import("./MemoryPanel").then(module => ({ default: module.MemoryPanel })));
 const GuardianPanel = lazy(() => import("./GuardianPanel").then(module => ({ default: module.GuardianPanel })));
@@ -174,7 +175,7 @@ function App() {
     research: <><ResearchPanel/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LocalUpdatePanel/><LinuxDiagnosticsPanel/></>,
     settings: <><section className="scale-setting"><h2>Aparência</h2>
       <label>Escala da interface <input aria-label="Escala da interface" type="range" min={80} max={130}
         step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>

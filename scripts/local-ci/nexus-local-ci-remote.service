@@ -1,0 +1,14 @@
+[Unit]
+Description=NEXUS authorized remote update discovery
+ConditionPathExists=%h/.config/nexus-local-ci/allow-network
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/.local/lib/nexus-local-ci/monitor.py --repo %h/NEXUS --state %h/.local/state/nexus-local-ci/remote-status.json --allow-network
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=256M
+CPUQuota=25%
+TimeoutStartSec=180
