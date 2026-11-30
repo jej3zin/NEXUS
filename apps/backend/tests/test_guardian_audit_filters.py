@@ -62,3 +62,23 @@ def test_guardian_stop_reports_unconfirmed_persistence(tmp_path, monkeypatch):
         assert guardian.status()["stopped"] is True
         with pytest.raises(PermissionError):
             guardian.require("resources.read")
+
+
+def test_guardian_policy_reports_effective_stop_without_granting_access(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    url = "/api/v1/guardian/policy"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get(url).status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        active = client.get(url).json()
+        assert active["default"] == "deny"
+        rules = {rule["action"]: rule for rule in active["actions"]}
+        assert rules["system.execute"]["effective"] == "approval_required"
+        assert rules["memory.read"]["effective"] == "allow"
+        assert client.post("/api/v1/guardian/stop").status_code == 200
+        stopped = client.get(url).json()
+        assert stopped["stopped"] is True
+        rules = {rule["action"]: rule for rule in stopped["actions"]}
+        assert rules["memory.read"]["configured"] == "allow"
+        assert rules["memory.read"]["effective"] == "deny"
+        assert rules["guardian.resume"]["effective"] == "allow"

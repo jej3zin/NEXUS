@@ -1,6 +1,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from nexus.guardian import STOP_EXEMPT
 from nexus.intelligence import authorize
 
 router = APIRouter(prefix="/api/v1/guardian")
@@ -9,6 +10,27 @@ router = APIRouter(prefix="/api/v1/guardian")
 def status(request: Request):
     authorize(request, "guardian.read")
     return request.app.state.core.guardian.status()
+
+@router.get("/policy")
+def policy(request: Request):
+    authorize(request, "guardian.read")
+    guardian = request.app.state.core.guardian
+    stopped = guardian.status()["stopped"]
+    rules = guardian.policy
+    actions = {action: rules.evaluate(action).value for action in sorted(rules.allowed | rules.approval_required)}
+    return {
+        "stopped": stopped,
+        "default": "deny",
+        "actions": [
+            {
+                "action": action,
+                "configured": configured,
+                "effective": "deny" if stopped and action not in STOP_EXEMPT else configured,
+            }
+            for action, configured in actions.items()
+        ],
+    }
+
 
 @router.get("/audit")
 def audit(request: Request, limit: int = Query(100, ge=1, le=100),

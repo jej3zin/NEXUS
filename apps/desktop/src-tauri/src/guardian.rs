@@ -5,7 +5,7 @@ pub(crate) async fn backend_guardian(action: String, decision: Option<String>, a
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/guardian";
  let req = match action.as_str() {
-  "status" => client.get(format!("{base}/status")),
+  "status" | "policy" => client.get(format!("{base}/{action}")),
   "audit" => {
    let mut request = client.get(format!("{base}/audit"));
    if let Some(value) = decision { request = request.query(&[("decision", value)]); }

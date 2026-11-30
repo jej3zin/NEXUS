@@ -67,3 +67,8 @@ a gravação no SQLite nem no marcador de parada, a API retorna HTTP 503
 com um código específico. O desktop distingue esse estado de uma falha
 de comunicação e mantém o aviso até uma nova parada confirmada ou uma
 retomada confirmada.
+
+**Política de permissões** mostra a regra configurada e o efeito do
+estado de bloqueio no momento da consulta. A visão exige autenticação
+local e `guardian.read`. Ela omite credenciais, escopos e aprovações
+individuais. Consultar a política não concede acesso nem altera regras.
