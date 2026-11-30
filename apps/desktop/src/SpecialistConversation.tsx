@@ -1,4 +1,4 @@
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 type Turn={user:string;assistant:string};
 type Task={id:string;agent:string;state:string;result:string|null};
@@ -10,6 +10,7 @@ export function SpecialistConversation({agent,label,model,enabled}:{agent:string
  const [busy,setBusy]=useState(false);
  const [taskId,setTaskId]=useState<string|null>(null);
  const job=useRef<Consultation|null>(null);
+ useEffect(()=>()=>{const current=job.current;if(current){current.cancel=true;if(current.id)void invoke("backend_agents",{action:"cancel",agent,goal:"",task:current.id}).catch(()=>{});}},[agent]);
  async function cancel(){
   const current=job.current;
   if(!current||current.cancel)return;
@@ -33,7 +34,7 @@ export function SpecialistConversation({agent,label,model,enabled}:{agent:string
   }catch{setStatus(current.cancel?"Interrupção solicitada; consulte o histórico para confirmar.":submitted?"Consulta não concluída. Consulte a tarefa criada no histórico antes de repetir.":"Consulta indisponível; verifique o especialista e Guardian.");}
   finally{if(job.current===current){job.current=null;setBusy(false);}}
  }
- return <section className="specialist-conversation"><h4>Conversar com NEXUS · {label}</h4><p>Consulta local através da especialização, com o mesmo Guardian e perfil de execução. Cada envio cria uma tarefa registrada; apenas os três últimos turnos desta sessão são enviados como contexto limitado. Não é memória permanente.</p>
+ return <section className="specialist-conversation"><h4>Conversar com NEXUS · {label}</h4><p>Consulta local através da especialização, com o mesmo Guardian e perfil de execução. Cada envio cria uma tarefa registrada; apenas os três últimos turnos desta sessão são enviados como contexto limitado. Não é memória permanente. Fechar o painel solicita interrupção da consulta em andamento.</p>
  {!model&&<p>Selecione um modelo local no controlador principal.</p>}
  {!enabled&&<p>Especialista indisponível ou desabilitado.</p>}
  <div aria-label="Conversa do especialista">{turns.map((t,i)=><article key={i}><strong>Você</strong><p>{t.user}</p><strong>NEXUS · {label}</strong><p style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{t.assistant}</p></article>)}</div>
