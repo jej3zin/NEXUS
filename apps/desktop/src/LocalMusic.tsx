@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {Music2,X} from "lucide-react";
+import {frequencyBands} from "./audioSpectrum";
 export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>void;onActivity:(playing:boolean,bands:readonly number[])=>void}){
  const audio=useRef<HTMLAudioElement>(null);
  const input=useRef<HTMLInputElement>(null);
@@ -15,7 +16,7 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
   if(!playing){onActivity(false,[]);return;}
   let frame=0,last=0;
   const data=new Uint8Array(analyser.current?.frequencyBinCount??256);
-  const read=(now:number)=>{if(now-last>=50){last=now;const node=analyser.current;if(node&&context.current?.state==="running"){node.getByteFrequencyData(data);const bands=Array.from({length:48},(_,i)=>{const start=Math.floor(i*data.length/48),end=Math.floor((i+1)*data.length/48);let peak=0;for(let j=start;j<end;j++)peak=Math.max(peak,data[j]);return peak/255;});onActivity(true,bands);}else onActivity(true,[]);}frame=requestAnimationFrame(read);};
+  const read=(now:number)=>{if(now-last>=50){last=now;const node=analyser.current;if(node&&context.current?.state==="running"){node.getByteFrequencyData(data);const bands=frequencyBands(data,context.current.sampleRate,node.fftSize);onActivity(true,bands);}else onActivity(true,[]);}frame=requestAnimationFrame(read);};
   const update=()=>{cancelAnimationFrame(frame);if(!document.hidden)frame=requestAnimationFrame(read);else onActivity(true,[]);};
   document.addEventListener("visibilitychange",update);update();return()=>{cancelAnimationFrame(frame);document.removeEventListener("visibilitychange",update);};
  },[playing,onActivity]);
@@ -24,7 +25,7 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
   stop();setError("");
   if(!file.type.startsWith("audio/")&&!/\.(mp3|ogg|opus|wav|flac|m4a|aac|webm)$/i.test(file.name)){setError("Formato de áudio não reconhecido.");return;}
   try{const el=audio.current;
-   if(!context.current){const ctx=new AudioContext();context.current=ctx;const source=ctx.createMediaElementSource(el);const node=ctx.createAnalyser();node.fftSize=512;node.smoothingTimeConstant=.72;source.connect(node).connect(ctx.destination);analyser.current=node;}
+   if(!context.current){const ctx=new AudioContext();context.current=ctx;const source=ctx.createMediaElementSource(el);const node=ctx.createAnalyser();node.fftSize=4096;node.smoothingTimeConstant=.72;source.connect(node).connect(ctx.destination);analyser.current=node;}
    await context.current.resume();
    url.current=URL.createObjectURL(file);el.src=url.current;setName(file.name);await el.play();
   }catch{setError("Não foi possível reproduzir ou analisar este arquivo local.");}
