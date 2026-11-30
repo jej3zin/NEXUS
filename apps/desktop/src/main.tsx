@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { Camera, Bell, BookOpen, ChevronUp, ChevronDown, History, Plus, Search, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
@@ -13,6 +13,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
 import "./style.css";
 import {ChatPanel} from "./ChatPanel";
+import {readConversations} from "./conversations";
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
@@ -130,12 +131,17 @@ function App() {
   const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
   useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
   const [model, setModel] = useState("");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const attachmentsRef=useRef<Attachment[]>([]);
-  useEffect(()=>{attachmentsRef.current=attachments;},[attachments]);
-  const [attachmentError, setAttachmentError] = useState("");
+  const [initialConversations]=useState(readConversations);
+  const [activeSession,setActiveSession]=useState(initialConversations.active);
+  const [sessionFiles,setSessionFiles]=useState<Record<string,Attachment[]>>({});
+  const [sessionErrors,setSessionErrors]=useState<Record<string,string>>({});
+  const attachments=sessionFiles[activeSession]??[];
+  const attachmentError=sessionErrors[activeSession]??"";
+  const setAttachments=(value:SetStateAction<Attachment[]>)=>setSessionFiles(old=>({...old,[activeSession]:typeof value==="function"?value(old[activeSession]??[]):value}));
+  const setAttachmentError=(value:string)=>setSessionErrors(old=>({...old,[activeSession]:value}));
+  const removeSessionFiles=useCallback((id:string)=>{setSessionFiles(old=>{const next={...old};delete next[id];return next;});setSessionErrors(old=>{const next={...old};delete next[id];return next;});},[]);
   const [fileDrag, setFileDrag] = useState(false);
-  const attachmentRequest = useRef(0);
+  const attachmentRequest = useRef<Record<string,number>>({});
   const [routing, setRouting] = useState<ChatRoute | null>(null);
   const [health, setHealth] = useState<boolean | null>(null);
   const [status, setStatus] = useState("Não verificado");
@@ -202,26 +208,27 @@ function App() {
 
   function attachSelected(next: Attachment) {
     if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
-    attachmentRequest.current++;
+    attachmentRequest.current[activeSession]=(attachmentRequest.current[activeSession]??0)+1;
     setAttachmentError("");
-    if(attachmentsRef.current.length>=4||attachmentsRef.current.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
+    if(attachments.length>=4||attachments.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     setAttachments(old=>[...old,next]);
   }
 
   async function attachFiles(files: File[]) {
-    const request = ++attachmentRequest.current;
+    const request = (attachmentRequest.current[activeSession]??0)+1;
+    attachmentRequest.current[activeSession]=request;
     setAttachmentError("");
     if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
-    const prior=attachmentsRef.current;
+    const prior=attachments;
     if(prior.length+files.length>4||[...prior.map(a=>a.file),...files].reduce((sum,file)=>sum+file.size,0)>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     try {
       const inspected=await Promise.all(files.map(inspectAttachment));
-      if(request===attachmentRequest.current)setAttachments(old=>{
+      if(request===attachmentRequest.current[activeSession])setAttachments(old=>{
         const next=[...old,...inspected.map(x=>x.attachment)];
         return next.length<=4&&next.reduce((sum,a)=>sum+a.file.size,0)<=2*1024*1024?next:old;
       });
     } catch (error) {
-      if (request === attachmentRequest.current) setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar os arquivos.");
+      if (request === attachmentRequest.current[activeSession]) setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar os arquivos.");
     }
   }
 
@@ -295,7 +302,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
