@@ -40,7 +40,7 @@ function isNote(value: unknown): value is Note {
 }
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
-  const { items, save, error } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
+  const { items, save, refresh, conflict, error } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
   const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [transferStatus, setTransferStatus] = useState("");
@@ -218,8 +218,20 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         <strong>{item.title}</strong>
         {item.rationale && <p>{item.rationale}</p>}
       </li>)}</ul>
+      {decisions.conflict && <button type="button" onClick={() => decisions.refresh()}>
+        Carregar decisões atuais
+      </button>}
       {decisions.error && <p role="alert">{decisions.error}</p>}
     </details>
+    {conflict && <div>
+      <button type="button" onClick={() => {
+        const current = refresh();
+        if (current) setDraft(current.find(note => note.id === draft.id) ?? { id: "", title: "", markdown: "" });
+      }}>Descartar rascunho e carregar notas atuais</button>
+      <button type="button" onClick={() => {
+        if (refresh()) setDraft({ ...draft, id: "", revisions: [] });
+      }}>Manter rascunho como nova nota</button>
+    </div>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

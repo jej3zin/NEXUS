@@ -14,7 +14,7 @@ function displayCell(value: Cell) {
 }
 
 export function WorkspaceTablesPanel() {
-  const { items, save, error } = useLocalCollection("nexus.workspace.tables.v1", tableLimits.tables, validWorkspaceTable);
+  const { items, save, refresh, conflict, error } = useLocalCollection("nexus.workspace.tables.v1", tableLimits.tables, validWorkspaceTable);
   const [tableId, setTableId] = useState("");
   const [tableName, setTableName] = useState("");
   const [columns, setColumns] = useState<Column[]>([newColumn()]);
@@ -136,6 +136,17 @@ export function WorkspaceTablesPanel() {
       </form>
     </>}
     {status && <p role="status">{status}</p>}
+    {conflict && <button type="button" onClick={() => {
+      const current = refresh();
+      if (!current) return;
+      const updated = current.find(item => item.id === tableId);
+      if (updated) selectTable(updated);
+      else {
+        setTableId("");
+        setRowId("");
+        setInput([]);
+      }
+    }}>Carregar tabelas atuais e descartar edição do registro</button>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

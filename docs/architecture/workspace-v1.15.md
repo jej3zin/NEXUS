@@ -85,3 +85,15 @@ número ou sim/não. Os campos podem ficar em branco. Depois de criar a
 tabela, use **Novo registro** ou **Editar registro** e confirme em
 **Salvar registro**. As alterações são locais ao WebView. O limite é
 de dez tabelas, seis colunas por tabela e trinta registros por tabela.
+
+## Conflitos de edição local
+
+Antes de salvar uma nota, decisão ou tabela, o Workspace verifica se a
+coleção mudou desde a leitura. Se mudou, o salvamento é interrompido.
+Para notas, carregue a versão atual ou mantenha o rascunho como nova nota.
+Para decisões, atualizar a lista mantém o formulário aberto. Para tabelas,
+carregar a versão atual encerra a edição do registro aberto.
+
+A verificação usa o armazenamento do WebView. Ela detecta alterações já
+gravadas, mas a comparação e a escrita não formam uma transação atômica
+entre janelas. Conflitos com arquivos externos ao app permanecem pendentes.
