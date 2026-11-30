@@ -35,7 +35,7 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,showTranscript=true}:{onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,command,onOpenMusic,showTranscript=true}:{command?:{action:"history"|"new"|"first"|"last"|"search";seq:number};onOpenMusic?:()=>void;onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [bar,setBar]=useState(readBar);
  const [attachMenu,setAttachMenu]=useState(false);
@@ -60,6 +60,8 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  const [historyOpen,setHistoryOpen]=useState(false);
  const [query,setQuery]=useState("");
  const [findText,setFindText]=useState("");
+ const findRef=useRef<HTMLInputElement>(null);
+ const lastCommand=useRef(0);
  const [limit,setLimit]=useState(50);
  const [newBelow,setNewBelow]=useState(false);
  const [pendingUser,setPendingUser]=useState("");
@@ -138,7 +140,9 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   finally {setLoading(false);}
  }
  async function send(){
-  if(generating||dictating||!model||!message.trim()||(useMemory&&!memoryQuery.trim()))return;
+  if(generating||dictating||!message.trim())return;
+  if(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim())){onOpenMusic();setMessage("");return;}
+  if(!model||(useMemory&&!memoryQuery.trim()))return;
   const user=message;
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
@@ -233,6 +237,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   }
  }
  useEffect(() => { void refresh(true); }, []);
+ useEffect(()=>{if(!command||command.seq===lastCommand.current)return;lastCommand.current=command.seq;switch(command.action){case "history":setHistoryOpen(true);break;case "new":clearChat();break;case "first":goStart();break;case "last":goEnd();break;case "search":requestAnimationFrame(()=>findRef.current?.focus());break;}},[command,showTranscript]);
  function clearChat(){
   if(dictating||attachment)return;setStore(old=>addConversation(old,newConversation()));setMemoryQuery("");
  }
@@ -242,7 +247,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  <div className="conversation-tools" hidden={!showTranscript}>
   <button type="button" onClick={()=>setHistoryOpen(v=>!v)}>Histórico</button><button type="button" disabled={dictating||!!attachment} onClick={clearChat}>Nova conversa</button>
   <button type="button" onClick={goStart}>Primeira</button><button type="button" onClick={goEnd}>Última</button>
-  <input aria-label="Buscar na conversa" placeholder="Buscar na conversa" value={findText} onChange={e=>setFindText(e.target.value)}/>
+  <input ref={findRef} aria-label="Buscar na conversa" placeholder="Buscar na conversa" value={findText} onChange={e=>setFindText(e.target.value)}/>
  </div>
  {historyOpen&&<section className="conversation-history" aria-label="Histórico de conversas">
   <button type="button" onClick={()=>setHistoryOpen(false)}>Fechar histórico</button>
@@ -320,7 +325,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
-     disabled={dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
+     disabled={dictating || !message.trim() || (!model&&!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()))) || (useMemory && !memoryQuery.trim())}>
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
