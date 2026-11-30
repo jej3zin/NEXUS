@@ -1,9 +1,9 @@
 """Explicitly requested local benchmark using the existing generation semaphore."""
 import asyncio
 import json
-
 from dataclasses import dataclass
 from typing import Callable
+
 from nexus.resources import snapshot
 from nexus.specialist_evaluation import FIXTURES, score, record
 
