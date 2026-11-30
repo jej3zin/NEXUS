@@ -97,3 +97,28 @@ transaction controller. Direct systemctl starts are not a supported substitute
 for the lifecycle controller. The health identity is a deployment sanity check,
 not signed provenance. Systemd and the graphical session must be tested on
 the target Linux before enabling installation.
+
+
+## Isolated validation preflight
+
+Run `python3 scripts/local-ci/sandbox-check.py --toolchain` as the normal user
+to diagnose the exact minimal sandbox before approving candidate validation.
+It checks network namespace separation, host-home and session socket isolation,
+then the system executables and Selenium import required by the current plan.
+It does not execute candidate code, install dependencies, or authorize a merge.
+`system_tools_present` does not certify dependency caches or builds.
+The validator records a blocked preflight instead of launching candidate
+commands when the probe fails.
+
+Use a dedicated private report directory (0700) on persistent storage, not
+a RAM-backed /tmp. The candidate archive and source are staged in an isolated
+temporary subdirectory there and cleaned up; only its source is mounted into
+the candidate sandbox, not the reports or host home. Do not point the report
+directory at an untrusted or shared location.
+
+The current sandbox does not mount the user's uv/npm/Rust caches, rustup,
+credentials, or user-local toolchain. A reviewed offline dependency provisioning
+mechanism is still required before complete sandboxed validation can succeed
+on a typical installation. Do not substitute host execution for sandbox
+acceptance, and do not grant broad home access to solve missing dependencies.
+Automatic installation and integration remain unavailable.
