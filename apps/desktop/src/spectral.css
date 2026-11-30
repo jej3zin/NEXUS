@@ -103,3 +103,12 @@
 .attachment-menu{background:#171020;border:1px solid #ad79ec55;border-radius:12px;padding:8px;margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;font-size:.78rem}
 .attachment-menu button{background:#241a35;border:1px solid #ad79ec44;border-radius:7px;color:#eee5fa;padding:6px;cursor:pointer}
 .spectral-nav button{position:relative}.header-unread{font-size:9px;line-height:1.1;background:#7540bc;color:white;padding:2px 4px;border-radius:7px;position:absolute;top:1px;right:1px}
+
+/* Keep the approved focal point centered independently of legacy shell layout. */
+.app-shell[data-home=true] .content-area > .spectral-home-wrap:not([hidden]){display:flex;flex-direction:column;align-items:stretch;justify-content:center;width:100%;min-width:0}
+.spectral-header .spectral-nav{scrollbar-width:none}
+.spectral-header .spectral-nav::-webkit-scrollbar{display:none}
+.spectral-header .spectral-nav button:focus-visible{outline-offset:-2px}
+.notice-center pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.attachment-menu small{flex-basis:100%;color:#b4a1ca}
+@media(max-width:600px){.topbar.spectral-header{height:64px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr)}.spectral-home .spectral-orb{max-width:65vw}}
