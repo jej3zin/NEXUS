@@ -96,3 +96,10 @@
 .spectral-home[data-ambient-motion=true][data-activity=speaking] .spectral-stars{animation:spectral-out var(--cycle) ease-in-out infinite;transform-origin:center}
 .spectral-home[data-ambient-motion=true][data-activity=researching] .spectral-stars{animation:spectral-drift 5s linear infinite}
 .spectral-home[data-ambient-motion=true][data-activity=thinking] .spectral-stars{animation:spectral-drift 5s ease-in-out infinite}
+
+.app-shell[data-home=true] .chat-dock{width:min(var(--chat-width,82%),calc(100% - 24px));min-width:min(420px,calc(100% - 24px))}
+.app-shell[data-home=true] .chat-input-wrap{background:rgba(23,16,32,var(--chat-opacity,.7))}
+.attachment-preview{width:44px;height:44px;object-fit:cover;vertical-align:middle;border-radius:6px;margin-right:5px}
+.attachment-menu{background:#171020;border:1px solid #ad79ec55;border-radius:12px;padding:8px;margin:6px 0;display:flex;flex-wrap:wrap;gap:6px;font-size:.78rem}
+.attachment-menu button{background:#241a35;border:1px solid #ad79ec44;border-radius:7px;color:#eee5fa;padding:6px;cursor:pointer}
+.spectral-nav button{position:relative}.header-unread{font-size:9px;line-height:1.1;background:#7540bc;color:white;padding:2px 4px;border-radius:7px;position:absolute;top:1px;right:1px}
