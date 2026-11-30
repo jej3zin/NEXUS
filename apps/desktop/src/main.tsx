@@ -142,7 +142,7 @@ function App() {
   const attachmentError=sessionErrors[activeSession]??"";
   const setAttachments=(value:SetStateAction<Attachment[]>)=>setSessionFiles(old=>({...old,[activeSession]:typeof value==="function"?value(old[activeSession]??[]):value}));
   const setAttachmentError=(value:string)=>setSessionErrors(old=>({...old,[activeSession]:value}));
-  const removeSessionFiles=useCallback((id:string)=>{setSessionFiles(old=>{const next={...old};delete next[id];return next;});setSessionErrors(old=>{const next={...old};delete next[id];return next;});},[]);
+  const removeSessionFiles=useCallback((id:string)=>{attachmentRequest.current[id]=(attachmentRequest.current[id]??0)+1;setSessionFiles(old=>{const next={...old};delete next[id];return next;});setSessionErrors(old=>{const next={...old};delete next[id];return next;});},[]);
   const [fileDrag, setFileDrag] = useState(false);
   const attachmentRequest = useRef<Record<string,number>>({});
   const [routing, setRouting] = useState<ChatRoute | null>(null);
@@ -214,7 +214,7 @@ function App() {
     attachmentRequest.current[activeSession]=(attachmentRequest.current[activeSession]??0)+1;
     setAttachmentError("");
     if(attachments.length>=4||attachments.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
-    setAttachments(old=>[...old,next]);
+    setAttachments(old=>old.length<4&&old.reduce((n,a)=>n+a.file.size,0)+next.file.size<=2*1024*1024?[...old,next]:old);
   }
 
   async function attachFiles(files: File[]) {
