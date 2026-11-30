@@ -2,6 +2,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 import sqlite3
 from uuid import uuid4
+from nexus.schema_objects import initialize_domain
 
 class AgentTasks:
     def __init__(self, path):
@@ -9,7 +10,7 @@ class AgentTasks:
         self.controls = AgentControls(path)
         self.path = path
         with closing(self.connect()) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)")
+            initialize_domain(db, "agents")
             db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping')")
 
     def connect(self):

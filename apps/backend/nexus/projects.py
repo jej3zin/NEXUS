@@ -10,6 +10,7 @@ from threading import Lock
 from uuid import uuid4
 
 from nexus.skills import SLUG, validate_input
+from nexus.schema_objects import initialize_domain
 
 MAX_PROJECTS = 50
 MAX_TASKS = 30
@@ -76,19 +77,7 @@ class ProjectStore:
         self.path=path
         self.execution=Lock()
         with closing(self.connect()) as db,db:
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_projects (
-                id TEXT PRIMARY KEY, objective TEXT NOT NULL, state TEXT NOT NULL,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_tasks (
-                project_id TEXT NOT NULL, key TEXT NOT NULL, definition TEXT NOT NULL,
-                state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-                claim TEXT, result TEXT, PRIMARY KEY(project_id,key))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_events (
-                id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, task_key TEXT,
-                action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_control (project_id TEXT PRIMARY KEY, revision INTEGER NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_metadata (
-                project_id TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
+            initialize_domain(db, "projects")
             # A restart never resumes or retries an interrupted claim automatically.
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall():
