@@ -1,5 +1,5 @@
 import type {ChatTurn} from "./chatReactions";
-export type Conversation={id:string;title:string;turns:ChatTurn[];draft:string;scroll:number;pinned:boolean;archived:boolean;updated:number;parent?:string};
+export type Conversation={id:string;title:string;turns:ChatTurn[];draft:string;scroll:number;loadedTurns?:number;pinned:boolean;archived:boolean;updated:number;parent?:string};
 export type ConversationStore={active:string;sessions:Conversation[]};
 export const storageKey="nexus.chat.conversations.v1";
 export function newConversation(draft="",parent?:string,turns:ChatTurn[]=[]):Conversation {
