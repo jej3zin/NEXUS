@@ -54,3 +54,30 @@ def test_sandbox_rejects_unapproved_or_outside_workspace(tmp_path):
         run_task(outside, root, "git-status", guardian, True)
     with pytest.raises(ValueError):
         run_task(outside, root, "unknown", guardian, True)
+
+
+def test_fixed_git_tasks_disable_repository_hooks_and_fsmonitor():
+    from nexus.developer_sandbox import GIT_PREFIX, TASKS
+    assert "core.hooksPath=/dev/null" in GIT_PREFIX
+    assert "core.fsmonitor=false" in GIT_PREFIX
+    assert "protocol.allow=never" in GIT_PREFIX
+    for name, argv in TASKS.items():
+        if name.startswith("git-"):
+            assert tuple(argv[:len(GIT_PREFIX)]) == GIT_PREFIX
+    assert "--no-ext-diff" in TASKS["git-diff"]
+    assert "--no-textconv" in TASKS["git-diff"]
+
+
+def test_controller_uses_hardened_git_prefix(monkeypatch, tmp_path):
+    from nexus import developer_controller
+    from nexus.developer_sandbox import GIT_PREFIX
+    calls = []
+    def fake_run(workspace, root, argv, guardian, confirmed, **kwargs):
+        calls.append((argv, confirmed, kwargs))
+        return {"exit_code": 0, "log": "ok"}
+    monkeypatch.setattr(developer_controller, "run_isolated", fake_run)
+    assert developer_controller.git(tmp_path, tmp_path, object(), "status") == "ok"
+    argv, confirmed, kwargs = calls[0]
+    assert tuple(argv[:len(GIT_PREFIX)]) == GIT_PREFIX
+    assert confirmed is True
+    assert kwargs["write"] is False

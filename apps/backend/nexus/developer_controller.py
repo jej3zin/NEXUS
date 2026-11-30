@@ -10,7 +10,7 @@ import tempfile
 from contextlib import contextmanager
 
 from nexus.developer import DeveloperStore
-from nexus.developer_sandbox import run_isolated
+from nexus.developer_sandbox import GIT_PREFIX, run_isolated
 from nexus.guardian import RuntimeGuardian, Policy
 
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
@@ -30,8 +30,7 @@ def confirm(message):
         raise PermissionError("Human terminal confirmation required")
 
 def git(workspace, root, guardian, *args, write=False, output_dir=None):
-    argv = ["/usr/bin/git", "--no-pager", "-c", "core.hooksPath=/dev/null",
-            "-c", "protocol.allow=never", "-c", "commit.gpgSign=false",
+    argv = [*GIT_PREFIX, "-c", "commit.gpgSign=false",
             "-c", "user.name=NEXUS local", "-c", "user.email=nexus@localhost", *args]
     result = run_isolated(workspace, root, argv, guardian, True, write=write, output_dir=output_dir)
     if result["exit_code"]:

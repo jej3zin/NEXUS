@@ -4,10 +4,17 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-TASKS = {"git-branches": ["/usr/bin/git", "--no-pager", "branch", "--list"],
-         "git-log": ["/usr/bin/git", "--no-pager", "log", "-n", "30", "--oneline"],
-         "git-diff": ["/usr/bin/git", "--no-pager", "diff", "--no-ext-diff", "--no-textconv"],"python-tests": ["/usr/bin/python", "-m", "unittest", "discover"],
-         "git-status": ["/usr/bin/git", "--no-optional-locks", "status", "--porcelain"]}
+# Repository configuration is untrusted, including fsmonitor and hooks.
+GIT_PREFIX = ("/usr/bin/git", "--no-pager", "-c", "core.hooksPath=/dev/null",
+              "-c", "core.fsmonitor=false", "-c", "protocol.allow=never")
+TASKS = {
+    "git-branches": [*GIT_PREFIX, "branch", "--list"],
+    "git-log": [*GIT_PREFIX, "log", "-n", "30", "--oneline"],
+    "git-diff": [*GIT_PREFIX, "diff", "--no-ext-diff", "--no-textconv"],
+    "python-tests": ["/usr/bin/python", "-m", "unittest", "discover"],
+    "git-status": [*GIT_PREFIX, "--no-optional-locks", "status", "--porcelain"],
+}
+
 
 def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
     if task not in TASKS:
