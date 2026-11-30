@@ -7,7 +7,7 @@ CATALOG = {
     "planning": {"planner": "Planejamento de tarefas"},
     "memory": {"archivist": "Organização de conhecimento"},
     "review": {"reviewer": "Revisão de resultados"},
-    "coding": {"developer": "Programação (reservado para integração futura)"},
+    "coding": {"developer": "Programação local (tarefas fixas e controlador humano)"},
 }
 
 class AgentControls:
@@ -63,4 +63,4 @@ class AgentControls:
         return [{"area":area,"enabled":prefs.get(("area",area),True),"agents":[
             {"name":name,"description":description,"enabled":prefs.get(("agent",name),True),
              "effective":prefs.get(("area",area),True) and prefs.get(("agent",name),True),
-             "implemented":name!="developer"} for name,description in agents.items()]} for area,agents in CATALOG.items()]
+             "implemented":True} for name,description in agents.items()]} for area,agents in CATALOG.items()]

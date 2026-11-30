@@ -5,11 +5,14 @@ import stat
 import sqlite3
 from contextlib import closing
 from contextlib import contextmanager
+from contextvars import ContextVar
 import subprocess
 import tempfile
 import re
 import time
 from pathlib import Path
+
+_OPERATION = ContextVar("developer_operation", default=None)
 
 # Repository configuration is untrusted, including fsmonitor and hooks.
 GIT_PREFIX = ("/usr/bin/git", "--no-pager", "-c", "core.hooksPath=/dev/null",
@@ -60,7 +63,7 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool, 
     workspace = workspace.resolve(strict=True)
     if workspace == root or not workspace.is_relative_to(root) or not workspace.is_dir():
         raise ValueError("Workspace outside authorized root")
-    with workspace_lock(root):
+    with workspace_lock(root), operation_scope(guardian):
         if task == "python-tests" and store is not None:
             return recorded_test(workspace, root, guardian, store)
         return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
@@ -77,17 +80,36 @@ def guardian_ticket(guardian):
         state = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()
         if state != (0,):
             raise PermissionError("Guardian stopped or state unavailable")
+        if db.execute("SELECT 1 FROM agent_availability WHERE enabled=0 AND "
+                      "((kind='area' AND name='coding') OR (kind='agent' AND name='developer'))").fetchone():
+            raise PermissionError("Developer agent or coding area disabled")
+        availability = db.execute("SELECT revision FROM agent_availability_epoch WHERE agent='developer'").fetchone()
         revision = db.execute(
             "SELECT COALESCE(MAX(id), 0) FROM guardian_audit "
             "WHERE action IN ('guardian.stop', 'guardian.resume') AND decision='allow'"
         ).fetchone()[0]
     if guardian.status()["stopped"] or os.path.lexists(marker):
         raise PermissionError("Guardian stopped")
-    return guardian.epoch, revision
+    return guardian.epoch, revision, availability[0] if availability else 0
+
+
+@contextmanager
+def operation_scope(guardian):
+    """Keep the original ticket across every step, including human confirmation."""
+    ticket = guardian_ticket(guardian)
+    if _OPERATION.get() is not None:
+        raise RuntimeError("Nested developer operation")
+    token = _OPERATION.set(ticket)
+    try:
+        require_ticket(guardian, ticket)
+        yield ticket
+    finally:
+        _OPERATION.reset(token)
 
 
 def require_ticket(guardian, ticket):
-    if guardian_ticket(guardian) != ticket:
+    bound = _OPERATION.get()
+    if (bound is not None and ticket != bound) or guardian_ticket(guardian) != ticket:
         raise PermissionError("Guardian changed during operation")
     guardian.require("developer.execute")
     if guardian_ticket(guardian) != ticket:
@@ -117,7 +139,9 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
             raise ValueError("Invalid artifact directory")
         index = command.index("--chdir")
         command[index:index] = ["--bind", str(output_dir.resolve(strict=True)), "/out"]
-    ticket = guardian_ticket(guardian) if operation_ticket is None else operation_ticket
+    ticket = operation_ticket if operation_ticket is not None else _OPERATION.get()
+    if ticket is None:
+        ticket = guardian_ticket(guardian)
     require_ticket(guardian, ticket)
     if input_bytes is not None and (not isinstance(input_bytes, bytes) or len(input_bytes) > 262144):
         raise ValueError("Invalid sandbox input")

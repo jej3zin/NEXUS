@@ -110,12 +110,15 @@ def test_workspace_lock_rejects_symlink(tmp_path):
 
 def test_run_task_cannot_overlap_controller(monkeypatch, tmp_path):
     from nexus import developer_sandbox
-    from nexus.guardian import Policy
+    from nexus.guardian import Policy, RuntimeGuardian
+    from nexus.schema import initialize_schema
     root = tmp_path / "workspaces"
     root.mkdir(mode=0o700)
     workspace = root / "sample"
     workspace.mkdir()
-    guardian = Policy(allowed=frozenset({"developer.execute"}))
+    db = tmp_path / "foundation.db"
+    initialize_schema(db)
+    guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"developer.execute"})))
     calls = []
     def fake_run(*args, **kwargs):
         calls.append(args)
@@ -132,7 +135,9 @@ def test_run_task_cannot_overlap_controller(monkeypatch, tmp_path):
 def test_developer_guardian_ticket_detects_external_stop_resume(tmp_path):
     from nexus.guardian import RuntimeGuardian, Policy
     from nexus.developer_sandbox import guardian_ticket, require_ticket
+    from nexus.schema import initialize_schema
     path = tmp_path / "guardian.db"
+    initialize_schema(path)
     worker = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"})))
     control = RuntimeGuardian(path, Policy(allowed=frozenset({"guardian.stop", "guardian.resume"})))
     ticket = guardian_ticket(worker)
@@ -385,3 +390,55 @@ def test_patch_rejects_duplicate_and_terminal_escape():
     for data in (_text_patch()*2, _text_patch().replace(b"+new", b"+\x1b[31m")):
         with pytest.raises(ValueError):
             inspect_patch(data)
+
+
+@pytest.mark.parametrize("kind,name", [("area", "coding"), ("agent", "developer")])
+def test_developer_availability_blocks_and_invalidates(kind, name, tmp_path):
+    from nexus.schema import initialize_schema
+    from nexus.agent_controls import AgentControls
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.developer_sandbox import guardian_ticket, operation_scope, require_ticket
+    path = tmp_path / "foundation.db"
+    initialize_schema(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"})))
+    controls = AgentControls(path)
+    with operation_scope(guardian) as ticket:
+        controls.set(kind, name, False)
+        with pytest.raises(PermissionError):
+            require_ticket(guardian, ticket)
+        controls.set(kind, name, True)
+        with pytest.raises(PermissionError):
+            require_ticket(guardian, guardian_ticket(guardian))
+    with operation_scope(guardian) as ticket:
+        require_ticket(guardian, ticket)
+
+
+def test_disabled_developer_never_launches_task(tmp_path, monkeypatch):
+    from nexus.schema import initialize_schema
+    from nexus.agent_controls import AgentControls
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus import developer_sandbox as sandbox
+    path = tmp_path / "foundation.db"
+    initialize_schema(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"})))
+    controls = AgentControls(path)
+    root = tmp_path / "workspaces"
+    root.mkdir(mode=0o700)
+    workspace = root / "sample"
+    workspace.mkdir()
+    controls.set("area", "coding", False)
+    monkeypatch.setattr(sandbox, "run_isolated", lambda *a, **k: pytest.fail("Disabled task launched"))
+    with pytest.raises(PermissionError, match="coding area disabled"):
+        sandbox.run_task(workspace, root, "git-status", guardian, True)
+    assert controls.enabled("planner")
+
+
+def test_developer_availability_does_not_grant_guardian_permission(tmp_path):
+    from nexus.schema import initialize_schema
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.developer_sandbox import operation_scope
+    path = tmp_path / "foundation.db"
+    initialize_schema(path)
+    with pytest.raises(PermissionError):
+        with operation_scope(RuntimeGuardian(path, Policy())):
+            pytest.fail("Guardian permission bypassed")

@@ -91,3 +91,17 @@ through a host file mount. No commit, worktree update or merge is automatic.
 The working tree can differ from the staged index afterward; inspect both
 before committing. Concurrent external Git processes and interrupted writes
 remain a limitation; do not retry blindly after a failed operation.
+
+
+## Availability integration (#48)
+
+The coding area and developer switch independently gate fixed Developer tasks
+and the trusted terminal controller. The shared SQLite availability revision
+is checked together with Guardian state at admission and during subprocess
+polling. Disabling and re-enabling cannot revive an existing operation ticket.
+The terminal controller retains its initial ticket across multi-step commands
+and confirmation. Record/history API reads remain available under Guardian
+permissions; disabling an agent is not a grant of authority. Developer tasks
+are not submitted to the general advisory queue, and that queue does not
+count local Developer subprocesses. Cancellation is cooperative at checkpoints;
+already completed writes are not rolled back.

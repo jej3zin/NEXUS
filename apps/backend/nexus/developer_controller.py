@@ -12,7 +12,7 @@ from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 
 from nexus.developer import DeveloperStore
-from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, require_ticket, run_isolated, workspace_lock
+from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, operation_scope, require_ticket, run_isolated, workspace_lock
 from nexus.guardian import RuntimeGuardian, Policy
 
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
@@ -66,18 +66,21 @@ def main():
         guardian.require(action, scope=scope, approval=token)
         require_ticket(guardian, ticket)
         return ticket
-    with workspace_lock(root):
-        guardian.require("developer.execute")
+    with workspace_lock(root), operation_scope(guardian) as operation_ticket:
+        require_ticket(guardian, operation_ticket)
         if args.action == "backup":
             print(store.export())
             return
         if args.action == "restore":
             approved("developer.git.write", "Restore records into empty profile")
             with open(args.value, encoding="utf-8") as handle:
-                print("Restored records:", store.restore(handle.read(8388609)))
+                backup = handle.read(8388609)
+                require_ticket(guardian, operation_ticket)
+                print("Restored records:", store.restore(backup))
             return
         if args.action == "init":
             approved("developer.git.write", "Initialize " + args.workspace)
+            require_ticket(guardian, operation_ticket)
             workspace.mkdir(mode=0o700, exist_ok=False)
             print(git(workspace, root, guardian, "init", "--initial-branch=main", write=True))
             return
@@ -197,6 +200,7 @@ def main():
             store.bind_review(key, args.workspace, base, head)
             store.change(key, "open", "")
             approved("developer.review.approve", "Approve review " + key + " " + base + " -> " + head)
+            require_ticket(guardian, operation_ticket)
             store.change(key, "approve", "Human terminal approval", True)
             print("Approved review:", key)
         elif args.action == "build-python":
