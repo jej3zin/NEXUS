@@ -64,8 +64,10 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool, 
     if workspace == root or not workspace.is_relative_to(root) or not workspace.is_dir():
         raise ValueError("Workspace outside authorized root")
     with workspace_lock(root), operation_scope(guardian):
-        if task == "python-tests" and store is not None:
-            return recorded_test(workspace, root, guardian, store)
+        if task == "python-tests":
+            if store is None:
+                raise PermissionError("Recorded test store required")
+            return recorded_test(workspace, root, guardian, store, human_confirm=True)
         return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
 
 
@@ -107,13 +109,18 @@ def operation_scope(guardian):
         _OPERATION.reset(token)
 
 
-def require_ticket(guardian, ticket):
+def poll_ticket(guardian, ticket):
+    """Read-only revocation check; no audit write on every poll."""
     bound = _OPERATION.get()
     if (bound is not None and ticket != bound) or guardian_ticket(guardian) != ticket:
         raise PermissionError("Guardian changed during operation")
+    guardian.policy.require("developer.execute")
+
+
+def require_ticket(guardian, ticket):
+    poll_ticket(guardian, ticket)
     guardian.require("developer.execute")
-    if guardian_ticket(guardian) != ticket:
-        raise PermissionError("Guardian changed during operation")
+    poll_ticket(guardian, ticket)
 
 
 def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False, output_dir=None, input_bytes=None, operation_ticket=None):
@@ -133,7 +140,7 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
                "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
                "--tmpfs", "/tmp", "--bind" if write else "--ro-bind", str(workspace), "/workspace",
                "--chdir", "/workspace", "/usr/bin/prlimit", "--as=1073741824",
-               "--cpu=30", "--fsize=16777216", "--nofile=128", "--", *argv]
+               "--cpu=30", "--fsize=16777216", "--nofile=128", "--core=0", "--nproc=64", "--", *argv]
     if output_dir is not None:
         if output_dir.is_symlink() or not output_dir.is_dir():
             raise ValueError("Invalid artifact directory")
@@ -157,7 +164,7 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
             deadline = time.monotonic() + 60
             try:
                 while process.poll() is None:
-                    require_ticket(guardian, ticket)
+                    poll_ticket(guardian, ticket)
                     if time.monotonic() >= deadline:
                         raise RuntimeError("Execution interrupted")
                     if os.fstat(output.fileno()).st_size > 1048576:
@@ -175,7 +182,12 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
             return {"exit_code": process.returncode, "log": output.read(1048576).decode("utf-8", errors="replace")}
 
 
-def recorded_test(workspace, root, guardian, store):
+def positive_unittest_count(log):
+    matches = re.findall(r"(?m)^Ran ([0-9]{1,9}) tests? in [0-9.]+s\s*$", log)
+    return len(matches) == 1 and int(matches[0]) > 0
+
+
+def recorded_test(workspace, root, guardian, store, *, human_confirm=False):
     """Record observed clean HEAD before/after a fixed test; not a snapshot attestation."""
     ticket = guardian_ticket(guardian)
 
@@ -197,6 +209,21 @@ def recorded_test(workspace, root, guardian, store):
 
     head = clean_head()
     require_ticket(guardian, ticket)
+    if human_confirm:
+        from nexus.developer_native_review import native_confirm
+        scope = f"python-tests:{workspace.name}:{head}"
+        native_confirm(root.parent, "NEXUS — execução de testes Python\n\n"
+                       f"Workspace: {workspace.name}\nCommit: {head}\n\n"
+                       "O código do projeto será executado no sandbox, sem rede, "
+                       "com workspace somente leitura e tempo limitado. "
+                       "Aprovar não instala dependências nem autoriza outras tarefas.",
+                       lambda: poll_ticket(guardian, ticket), purpose="execution")
+        require_ticket(guardian, ticket)
+        if clean_head() != head:
+            raise PermissionError("Source changed after confirmation")
+        approval = guardian.approve("developer.test.run", scope)
+        guardian.require("developer.test.run", scope=scope, approval=approval)
+        require_ticket(guardian, ticket)
     key = store.begin_test_run(workspace.name, head)
     start = time.monotonic()
     elapsed = lambda: int((time.monotonic() - start) * 1000)
@@ -211,6 +238,12 @@ def recorded_test(workspace, root, guardian, store):
             store.finish_test_run(key, "source_changed", elapsed())
             return {"run_id": key, "commit_sha": head, "state": "source_changed"}
         require_ticket(guardian, ticket)
+        # unittest exits zero even when discovery found no tests. Never label
+        # that as passed. Project output itself is untrusted, not attestation.
+        if result["exit_code"] == 0 and not positive_unittest_count(result["log"]):
+            store.finish_test_run(key, "interrupted", elapsed())
+            return {"run_id": key, "commit_sha": head, "state": "interrupted",
+                    "reason": "No positive unittest count observed"}
         state = "passed" if result["exit_code"] == 0 else "failed"
         # Limit the stored UTF-8 representation too (replacement characters can expand).
         log = result["log"].encode("utf-8")[:1048576].decode("utf-8", errors="ignore")

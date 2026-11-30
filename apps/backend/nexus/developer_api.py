@@ -32,6 +32,7 @@ class Execution(BaseModel):
     workspace: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
     task: Literal["python-tests", "git-status", "git-branches", "git-log", "git-diff"]
     confirmed: bool = Field(strict=True)
+    model_config = {"extra": "forbid"}
 
 @router.post("/execute")
 def execute(body: Execution, request: Request):

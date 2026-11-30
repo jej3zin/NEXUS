@@ -32,7 +32,7 @@ def review_text(workspace, base, head, diff):
             "Diferenças (caracteres especiais escapados):\n" + escaped), digest
 
 
-def native_confirm(data_root, text, check):
+def native_confirm(data_root, text, check, *, purpose="review"):
     """Run only the fixed system dialog. Fail closed without a graphical session."""
     if not (os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY")):
         raise PermissionError("Graphical approval unavailable")
@@ -43,9 +43,16 @@ def native_confirm(data_root, text, check):
         review.write(text)
         review.flush()
         check()
-        argv = [DIALOG, "--text-info", "--title=NEXUS: revisão humana",
-                "--filename=" + review.name, "--checkbox=Li as diferenças e aprovo esta revisão exata",
-                "--ok-label=Aprovar revisão", "--cancel-label=Cancelar",
+        labels = {
+            "review": ("revisão humana", "Li as diferenças e aprovo esta revisão exata", "Aprovar revisão"),
+            "execution": ("execução humana", "Li os detalhes e autorizo executar estes testes", "Autorizar testes"),
+        }
+        if purpose not in labels:
+            raise ValueError("Unsupported confirmation purpose")
+        title, checkbox, ok = labels[purpose]
+        argv = [DIALOG, "--text-info", "--title=NEXUS: " + title,
+                "--filename=" + review.name, "--checkbox=" + checkbox,
+                "--ok-label=" + ok, "--cancel-label=Cancelar",
                 "--width=900", "--height=650", "--timeout=60"]
         with subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, env=env, cwd=data_root,

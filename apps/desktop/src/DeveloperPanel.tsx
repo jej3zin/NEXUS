@@ -36,7 +36,7 @@ export function DeveloperPanel(){
  {records.map(r=><article key={r.id}><strong>{r.kind}: {r.title}</strong><p>{r.state} — {r.body}</p><button disabled={busy} onClick={()=>void action("history",{key:r.id})}>Histórico</button>{r.state==="draft"&&<button disabled={busy} onClick={()=>void action("change",{key:r.id,action:"open"})}>Abrir</button>}{r.kind==="issue"&&r.state==="open"&&<button disabled={busy} onClick={()=>{if(window.confirm("Fechar issue?"))void action("change",{key:r.id,action:"close",confirmed:true});}}>Fechar</button>}<button disabled={busy} onClick={()=>{const note=window.prompt("Comentário");if(note?.trim())void action("change",{key:r.id,action:"comment",note});}}>Comentar</button></article>)}
  <label>Workspace <input value={workspace} onChange={e=>setWorkspace(e.target.value)}/></label>
  <label>Tarefa <select value={task} onChange={e=>setTask(e.target.value)}>{["git-status","git-branches","git-log","git-diff","python-tests"].map(t=><option key={t}>{t}</option>)}</select></label>
- <button disabled={busy||!workspace.trim()} onClick={()=>{if(window.confirm("Autorizar execução local isolada?"))void action("execute",{workspace,task,confirmed:true});}}>Executar</button>
+ <button disabled={busy||!workspace.trim()} onClick={()=>{if(task==="python-tests"||window.confirm("Autorizar consulta local isolada?"))void action("execute",{workspace,task,confirmed:true});}}>Executar</button>
  <fieldset><legend>Revisão humana nativa</legend>
  <p>Informe os commits exatos. Uma janela do sistema mostrará as diferenças e solicitará confirmação. Não realiza merge.</p>
  <label>Commit base <input value={baseSha} maxLength={40} onChange={e=>setBaseSha(e.target.value)}/></label>
@@ -44,7 +44,7 @@ export function DeveloperPanel(){
  <button disabled={busy||!/^[a-zA-Z0-9_-]{1,64}$/.test(workspace)||!validSha(baseSha)||!validSha(headSha)||baseSha===headSha} onClick={()=>void action("native-review",{workspace,base_sha:baseSha,head_sha:headSha})}>Solicitar revisão nativa</button>
  </fieldset>
  <ConflictEditor key={workspace} workspace={workspace} disabled={busy}/>
- <p>Testes registrados exigem checkout limpo e guardam o log localmente. O código de saída não comprova cobertura ou quantidade de testes.</p>
+ <p>Testes Python exigem confirmação nativa e checkout limpo. Sem contagem positiva de testes, a execução não é marcada como aprovada. Logs não constituem atestado independente de cobertura.</p>
  <button disabled={busy} onClick={()=>void action("runs")}>Histórico de testes</button>
  <label>ID da execução <input maxLength={36} value={runId} onChange={e=>setRunId(e.target.value)}/></label>
  <button disabled={busy||runId.length!==36} onClick={()=>void action("run-detail",{key:runId})}>Consultar log</button>

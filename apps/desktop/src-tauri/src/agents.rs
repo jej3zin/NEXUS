@@ -123,7 +123,7 @@ pub(crate) async fn backend_developer(action: String, payload: serde_json::Value
   "conflict-resolve" => client.post(format!("{base}/conflict-resolve")).json(&payload),
   _ => return Err("Invalid developer action".into())
  };
- let timeout = if matches!(action.as_str(), "native-review" | "conflict-inspect" | "conflict-resolve") { 190 } else { 70 };
+ let timeout = if matches!(action.as_str(), "native-review" | "conflict-inspect" | "conflict-resolve" | "execute") { 190 } else { 70 };
  let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Developer unavailable")?;
  if !response.status().is_success() { return Err("Developer operation denied or unavailable".into()); }
  let mut bytes = Vec::new();

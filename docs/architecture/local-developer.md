@@ -276,3 +276,18 @@ transaction. Review diff options explicitly include submodules and disable
 relative filtering. Fast-forward merges recheck clean status, ancestry and
 the approved review immediately before Git merge; the external-writer race
 between the checks and checkout still requires native validation.
+
+
+## Security review: sandbox admission and resource polling
+
+Python test requests now require a native confirmation displaying the exact
+observed clean commit. A client-supplied confirmed flag alone is insufficient.
+The scoped Guardian grant is consumed before project execution, and source
+identity is checked again after confirmation. Test execution without the
+record store is denied. A zero exit code without a single positive unittest
+count is recorded as interrupted rather than passed; stdout remains untrusted.
+Read-only revocation polling no longer adds a SQLite audit row every 100 ms;
+operation admission and completion still use audited checks. The per-process
+limits additionally disable core dumps and constrain process count (RLIMIT_NPROC
+is UID-dependent, not an aggregate sandbox quota). Native Bubblewrap tests
+remain necessary, including PID namespace cleanup and disk/memory exhaustion.

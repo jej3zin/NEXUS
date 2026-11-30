@@ -695,3 +695,58 @@ def test_review_approval_rejects_rebound_references(tmp_path):
     assert store.list()[0]["state"] == "open"
     store.approve_bound_review(key, "sample", "a"*40, "c"*40, "exact")
     assert store.approved_review(key)["head_sha"] == "c"*40
+
+
+@pytest.mark.parametrize("log,expected", [
+    ("Ran 0 tests in 0.000s\n\nOK\n", False),
+    ("Ran 1 test in 0.001s\n\nOK\n", True),
+    ("Ran 12 tests in 0.025s\n\nOK\n", True),
+    ("OK\n", False),
+    ("Ran 1 test in 0.001s\nRan 2 tests in 0.002s\n", False),
+])
+def test_positive_unittest_count(log, expected):
+    from nexus.developer_sandbox import positive_unittest_count
+    assert positive_unittest_count(log) is expected
+
+
+def test_poll_ticket_does_not_write_audit(tmp_path):
+    from nexus.schema import initialize_schema
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.developer_sandbox import guardian_ticket, poll_ticket
+    path = tmp_path / "foundation.db"
+    initialize_schema(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"})))
+    ticket = guardian_ticket(guardian)
+    before = guardian.audit()
+    for _ in range(20):
+        poll_ticket(guardian, ticket)
+    assert guardian.audit() == before
+
+
+def test_python_tests_require_native_confirmation(tmp_path, monkeypatch):
+    from nexus import developer_sandbox as sandbox
+    from nexus import developer_native_review as native
+    from nexus.schema import initialize_schema
+    from nexus.guardian import RuntimeGuardian, Policy
+    path = tmp_path / "foundation.db"
+    initialize_schema(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"}),
+                                            approval_required=frozenset({"developer.test.run"})))
+    store = DeveloperStore(path)
+    root = tmp_path / "workspaces"
+    root.mkdir(mode=0o700)
+    workspace = root / "sample"
+    workspace.mkdir()
+    def fake_run(workspace, root, argv, guardian, confirmed):
+        if "rev-parse" in argv:
+            return {"exit_code": 0, "log": "a"*40}
+        if "status" in argv:
+            return {"exit_code": 0, "log": ""}
+        pytest.fail("Project code executed before native approval")
+    def deny(*args, **kwargs):
+        raise PermissionError("cancelled")
+    monkeypatch.setattr(sandbox, "run_isolated", fake_run)
+    monkeypatch.setattr(native, "native_confirm", deny)
+    with pytest.raises(PermissionError, match="cancelled"):
+        sandbox.run_task(workspace, root, "python-tests", guardian, True, store=store)
+    assert store.runs() == []
