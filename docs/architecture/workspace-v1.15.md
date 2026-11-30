@@ -66,5 +66,8 @@ A importação só entra na coleção depois de **Salvar nota**.
 Foundation `Vault/NEXUS-managed`, com um nome derivado do identificador da
 nota e do conteúdo. A escrita é autorizada pelo Guardian e arquivos
 existentes são preservados. O app informa o caminho após exportar.
-Vínculos e versões ficam na coleção local. Sincronização automática,
-vínculos a tarefas e tabelas estruturadas continuam pendentes.
+Vínculos e versões ficam na coleção local. Ao escolher um projeto da nota,
+o editor lista as tarefas desse projeto. Trocar de projeto limpa a seleção
+da tarefa antiga. As versões guardam o vínculo e o editor preserva a
+referência se a tarefa estiver indisponível. Sincronização automática,
+vínculos a decisões e tabelas estruturadas continuam pendentes.

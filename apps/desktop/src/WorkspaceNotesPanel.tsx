@@ -1,10 +1,10 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocalCollection } from "./localCollection";
 
-import type { ProjectSummary } from "./ProjectsPanel";
+import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
 
-type NoteContent = { title: string; markdown: string; projectId?: string };
+type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string };
 type Revision = NoteContent & { savedAt: string };
 type Note = NoteContent & { id: string; revisions?: Revision[] };
 const revisionLimit = 3;
@@ -13,7 +13,9 @@ function isContent(value: unknown): value is NoteContent {
   if (!value || typeof value !== "object" || !("title" in value) || !("markdown" in value)) return false;
   return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 100 &&
     typeof value.markdown === "string" && value.markdown.length <= 8000 &&
-    (!("projectId" in value) || (typeof value.projectId === "string" && value.projectId.length <= 64));
+    (!("projectId" in value) || (typeof value.projectId === "string" && value.projectId.length <= 64)) &&
+    (!("taskKey" in value) || (typeof value.taskKey === "string" && value.taskKey.length <= 64 &&
+      (!value.taskKey || Boolean("projectId" in value && value.projectId))));
 }
 
 function isRevision(value: unknown): value is Revision {
@@ -35,6 +37,26 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [draft, setDraft] = useState<Note>({ id: "", title: "", markdown: "" });
+  const projectId = draft.projectId ?? "";
+  const [taskList, setTaskList] = useState<{
+    projectId: string; tasks: { key: string; title: string }[]; failed?: boolean;
+  }>();
+  const currentTasks = taskList?.projectId === projectId ? taskList : undefined;
+  const tasks = currentTasks?.tasks ?? [];
+
+  useEffect(() => {
+    if (!projectId) return;
+    let active = true;
+    setTaskList(undefined);
+    void getWorkspaceProject(projectId).then(project => {
+      if (!active) return;
+      const tasks = project.tasks.map(({ key, definition }) => ({ key, title: definition.title }));
+      setTaskList({ projectId, tasks });
+    }).catch(() => {
+      if (active) setTaskList({ projectId, tasks: [], failed: true });
+    });
+    return () => { active = false; };
+  }, [projectId, projects]);
   const needle = query.trim().toLocaleLowerCase();
   const visible = items.filter(note =>
     (projectFilter === null || (note.projectId ?? "") === projectFilter) &&
@@ -47,12 +69,14 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     const title = content.title.trim();
     if (!title) return;
     const projectId = content.projectId ?? "";
-    if (selected?.title === title && selected.markdown === content.markdown && (selected.projectId ?? "") === projectId) return;
+    const taskKey = projectId ? content.taskKey ?? "" : "";
+    if (selected?.title === title && selected.markdown === content.markdown &&
+        (selected.projectId ?? "") === projectId && (selected.taskKey ?? "") === taskKey) return;
     const revisions = selected
-      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", savedAt: new Date().toISOString() },
+      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", savedAt: new Date().toISOString() },
         ...(selected.revisions ?? [])].slice(0, revisionLimit)
       : [];
-    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, revisions };
+    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, revisions };
     if (save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) setDraft(note);
   }
 
@@ -125,12 +149,23 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     </li>)}</ul>
     <button onClick={() => setDraft({ id: "", title: "", markdown: "" })}>Nova nota</button>
     <label>Título <input maxLength={100} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
-    <label>Projeto da nota <select aria-label="Projeto da nota" value={draft.projectId ?? ""} onChange={event => setDraft({ ...draft, projectId: event.target.value })}>
+    <label>Projeto da nota <select aria-label="Projeto da nota" value={draft.projectId ?? ""} onChange={event => setDraft({ ...draft, projectId: event.target.value, taskKey: "" })}>
       <option value="">Sem projeto</option>
       {draft.projectId && !projects.some(project => project.id === draft.projectId) &&
         <option value={draft.projectId}>Projeto indisponível</option>}
       {projects.map(project => <option key={project.id} value={project.id}>{project.objective}</option>)}
     </select></label>
+    {projectId && <>
+      <label>Tarefa da nota <select aria-label="Tarefa da nota" value={draft.taskKey ?? ""}
+        onChange={event => setDraft({ ...draft, taskKey: event.target.value })}>
+        <option value="">Sem tarefa</option>
+        {draft.taskKey && !tasks.some(task => task.key === draft.taskKey) &&
+          <option value={draft.taskKey}>Tarefa vinculada: {draft.taskKey}</option>}
+        {tasks.map(task => <option key={task.key} value={task.key}>{task.title}</option>)}
+      </select></label>
+      {!currentTasks && <p role="status">Carregando tarefas do projeto…</p>}
+      {currentTasks?.failed && <p role="status">Tarefas indisponíveis. Atualize os projetos para tentar novamente.</p>}
+    </>}
     <label>Texto Markdown <textarea maxLength={8000} value={draft.markdown} onChange={event => setDraft({ ...draft, markdown: event.target.value })}/></label>
     <button disabled={!draft.title.trim()} onClick={() => record(draft)}>Salvar nota</button>
     {selected?.revisions && selected.revisions.length > 0 && <details>
@@ -138,7 +173,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       <ol>{selected.revisions.map((revision, index) => <li key={`${revision.savedAt}-${index}`}>
         <strong>{revision.title}</strong> · <time dateTime={revision.savedAt}>{new Date(revision.savedAt).toLocaleString("pt-BR")}</time>
         <pre>{revision.markdown}</pre>
-        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "" })}>
+        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "" })}>
           Usar esta versão no editor
         </button>
       </li>)}</ol>

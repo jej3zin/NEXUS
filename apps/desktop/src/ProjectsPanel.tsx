@@ -5,6 +5,10 @@ export type ProjectSummary={id:string;objective:string;state:string};
 type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
 type Project=ProjectSummary&{tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
+export function getWorkspaceProject(id: string) {
+ return invoke<Project>("backend_projects", {action:"get",project:id,key:"",payload:{}});
+}
+
 const initialTasks=JSON.stringify([{key:"prepare",title:"Preparar requisitos",acceptance:"Requisitos conferidos",depends_on:[],kind:"manual",arguments:{}},{key:"review",title:"Revisar entrega",acceptance:"Entrega validada",depends_on:["prepare"],kind:"manual",arguments:{}}],null,2);
 
 export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummary[];refreshProjects:()=>Promise<void>}){
@@ -24,7 +28,7 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
   return invoke<T>("backend_projects",{action,project,key,payload});
  }
  async function load(id:string){
-  setSelected(await call<Project>("get",id));setBatchKeys([]);
+  setSelected(await getWorkspaceProject(id));setBatchKeys([]);
   setEvents(await call<Event[]>("audit",id));
  }
  async function run(action:string,id="",key=""){
