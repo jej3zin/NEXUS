@@ -104,40 +104,59 @@ def stop():
     systemctl('stop', DESKTOP, BACKEND)
 
 
+def require_inactive(unit):
+    if unit not in {BACKEND, DESKTOP}:
+        raise ValueError("Unknown managed unit")
+    result = subprocess.run(["/usr/bin/systemctl", "--user", "show", unit,
+        "--property=ActiveState,LoadState,ControlGroup"], capture_output=True,
+        text=True, check=True, timeout=15)
+    fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    if fields.get("LoadState") != "loaded" or fields.get("ActiveState") != "inactive" or fields.get("ControlGroup"):
+        raise RuntimeError("Managed service not conclusively quiescent: " + unit)
+
+
 def start(root, security, *, desktop=True, timeout=30):
     with lifecycle_lock(root):
-        sha, state = selected_state(root)
-        generation = security_generation(security)
-        def check():
-            if security_generation(security) != generation or selected_state(root)[0] != sha:
-                raise PermissionError('Startup authorization revoked')
-        # Never restart already active managed units implicitly.
-        if systemctl('is-active', BACKEND).returncode == 0 or systemctl('is-active', DESKTOP).returncode == 0:
-            raise RuntimeError('Managed services already active; stop them first')
-        try:
-            check()
-            systemctl('start', BACKEND)
-            deadline = time.monotonic() + timeout
-            while True:
-                check()
-                if systemctl('is-active', BACKEND).returncode != 0:
-                    raise RuntimeError('Managed backend exited')
-                if healthy(state, sha):
-                    break
-                if time.monotonic() >= deadline:
-                    raise TimeoutError('Managed backend health check timed out')
-                time.sleep(0.25)
-            check()
-            if desktop:
-                systemctl('start', DESKTOP)
-                if systemctl('is-active', DESKTOP).returncode != 0:
-                    raise RuntimeError('Managed desktop exited')
+        start_locked(root, security, desktop=desktop, timeout=timeout)
+
+
+def start_locked(root, security, *, desktop=True, timeout=30,
+                 expected_generation=None, expected_sha=None):
+    """Trusted caller already owns install.lock."""
+    sha, state = selected_state(root)
+    generation = security_generation(security)
+    if (expected_sha is not None and sha != expected_sha) or (expected_generation is not None and generation != expected_generation):
+        raise PermissionError('Startup authorization revoked')
+    def check():
+        if security_generation(security) != generation or selected_state(root)[0] != sha:
+            raise PermissionError('Startup authorization revoked')
+    # Never restart already active managed units implicitly.
+    if systemctl('is-active', BACKEND).returncode == 0 or systemctl('is-active', DESKTOP).returncode == 0:
+        raise RuntimeError('Managed services already active; stop them first')
+    try:
+        check()
+        systemctl('start', BACKEND)
+        deadline = time.monotonic() + timeout
+        while True:
             check()
             if systemctl('is-active', BACKEND).returncode != 0:
                 raise RuntimeError('Managed backend exited')
-        except BaseException:
-            stop()
-            raise
+            if healthy(state, sha):
+                break
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Managed backend health check timed out')
+            time.sleep(0.25)
+        check()
+        if desktop:
+            systemctl('start', DESKTOP)
+            if systemctl('is-active', DESKTOP).returncode != 0:
+                raise RuntimeError('Managed desktop exited')
+        check()
+        if systemctl('is-active', BACKEND).returncode != 0:
+            raise RuntimeError('Managed backend exited')
+    except BaseException:
+        stop()
+        raise
 
 
 def main():

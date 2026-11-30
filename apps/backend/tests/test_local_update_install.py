@@ -156,3 +156,16 @@ def test_recovery_rejects_malformed_generation(installation):
     with pytest.raises(ValueError, match='Invalid installation transaction'):
         installer.recover_interrupted()
     assert not runtime.calls
+
+
+def test_publication_failure_preserves_committed_state(installation, monkeypatch):
+    installer, runtime, journal = installation
+    def fail(sha):
+        raise RuntimeError('publication failed')
+    monkeypatch.setattr(runtime, 'publish', fail)
+    with pytest.raises(RuntimeError, match='publication failed'):
+        installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.head_sha
+    assert not installer.pending.exists()
+    assert runtime.calls[-1] == ('stop', C.head_sha)
+    assert journal.events == ['backup_created', 'blocked']

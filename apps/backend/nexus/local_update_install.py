@@ -87,10 +87,13 @@ class Installer:
             switch_release(self.root, current, candidate.base_sha)
         # Never restart an application after an emergency stop.
         if not self.guardian.status()['stopped'] and self.guardian.stop_generation() == generation:
-            self.runtime.start(candidate.base_sha)
-            if not self.runtime.healthy(candidate.base_sha):
+            try:
+                self.runtime.start(candidate.base_sha)
+                if not self.runtime.healthy(candidate.base_sha):
+                    raise RuntimeError('Previous release failed health check')
+            except BaseException:
                 self.runtime.stop(candidate.base_sha)
-                raise RuntimeError('Previous release failed health check')
+                raise
             try:
                 self._check(generation)
             except PermissionError:
@@ -138,7 +141,6 @@ class Installer:
                 if not self.runtime.healthy(candidate.head_sha):
                     raise RuntimeError('Candidate failed health check')
                 self._check(generation)
-                self.journal.record(candidate, 'deployed', 'nexus')
                 self._clear()
             except Exception:
                 if self.pending.exists():
@@ -149,8 +151,13 @@ class Installer:
             try:
                 self._check(generation)
                 self.runtime.publish(candidate.head_sha)
-            except Exception:
+                self._check(generation)
+                self.journal.record(candidate, 'deployed', 'nexus')
+            except BaseException:
+                # Publication may have accepted writes. Do not discard the new
+                # state by silently reverting after the commit point.
                 self.runtime.stop(candidate.head_sha)
+                self.journal.record(candidate, 'blocked', 'nexus')
                 raise
 
     def recover_interrupted(self) -> bool:

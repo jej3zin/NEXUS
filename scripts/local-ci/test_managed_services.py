@@ -141,3 +141,17 @@ def test_resume_generation_revokes_startup(layout, service, monkeypatch):
     with pytest.raises(PermissionError, match='revoked'):
         m.start(root, security)
     assert not service[1]
+
+
+def test_locked_start_rejects_stale_generation(layout, service):
+    root, security, _ = layout
+    with m.lifecycle_lock(root), pytest.raises(PermissionError, match='revoked'):
+        m.start_locked(root, security, expected_generation=99)
+    assert not service[0]
+
+
+def test_locked_start_uses_existing_lock(layout, service):
+    root, security, _ = layout
+    with m.lifecycle_lock(root):
+        m.start_locked(root, security, expected_generation=0, expected_sha=SHA)
+    assert service[1] == {m.BACKEND, m.DESKTOP}

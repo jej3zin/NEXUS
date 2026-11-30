@@ -1,0 +1,145 @@
+"""Concrete trusted installer adapter. Never import a candidate on the host."""
+import importlib.util
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import time
+import uuid
+
+import managed_services as services
+from release_integrity import verify_release
+from stage_release import _read_private
+from nexus.local_update_release import selected
+from nexus.local_update_state import inventory, prepare_state, state_root
+
+HERE = Path(__file__).resolve().parent
+
+
+def approved_release(root, sha):
+    import re
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Invalid release identity")
+    release = services.private(services.private(root / "releases", True) / sha, True)
+    if _read_private(release / "approved-release", 64) != (sha + "\n").encode("ascii"):
+        raise PermissionError("Release approval mismatch")
+    if _read_private(release / "release-format", 64) != b"nexus-local-release-v1\n":
+        raise ValueError("Managed installation requires portable release format")
+    expected = _read_private(services.private(root / "approvals", True) / (sha + ".sha256"), 66).decode("ascii").strip()
+    verify_release(release, expected)
+    return release, expected
+
+
+def isolated_probe(root, release, state, sha, check):
+    # Probe the actual restored schema on an independent copy; never mount
+    # the live Guardian, the real state directory, or a user session socket.
+    spec = importlib.util.spec_from_file_location("sandbox_check", HERE / "sandbox-check.py")
+    sandbox = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sandbox)
+    inventory(state)
+    with tempfile.TemporaryDirectory(prefix=".activation-probe-", dir=root) as temp:
+        work = Path(temp)
+        data = work / "data"
+        shutil.copytree(state, data, symlinks=True)
+        inventory(data)
+        (data / "nexus/foundation/api-token").unlink(missing_ok=True)
+        home = work / "home"
+        home.mkdir(mode=0o700)
+        config = sandbox.write_guest_config(work / "etc")
+        command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=home, config_dir=config) + [
+            "--ro-bind", str(release), "/release",
+            "--bind", str(data), "/data",
+            "--ro-bind", str(HERE / "package-health.py"), "/probe.py",
+            "--chdir", "/release", "--", "/usr/bin/python3", "-I", "-B",
+            "/probe.py", sha, "--restored-state",
+        ]
+        unit = "nexus-activation-probe-" + uuid.uuid4().hex + ".service"
+        check()
+        process = None
+        try:
+            process = subprocess.Popen(["/usr/bin/systemd-run", "--user", "--wait", "--pipe",
+                "--unit=" + unit, "--property=Type=exec", "--property=KillMode=control-group",
+                "--property=RuntimeMaxSec=90", "--property=TimeoutStopSec=5s",
+                "--property=MemoryMax=4G", "--property=CPUQuota=200%",
+                "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
+                "--property=LimitCORE=0", "--property=UMask=0077", "--", *command],
+                stdin=subprocess.DEVNULL)
+            deadline = time.monotonic() + 110
+            while process.poll() is None:
+                check()
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Activation probe deadline exceeded")
+                time.sleep(0.2)
+            check()
+            if process.returncode:
+                raise RuntimeError("Isolated restored-state health check failed")
+        finally:
+            # Stop the complete transient service even if the client fails.
+            subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit],
+                           check=True, timeout=20, stdin=subprocess.DEVNULL)
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+
+
+class ManagedRuntime:
+    """Only invoked under Installer's lifecycle lock by the trusted controller."""
+    def __init__(self, root, security, *, config_paths=(), desktop=True):
+        self.root = services.private(Path(root).absolute(), True)
+        self.security = services.private(Path(security).absolute(), True)
+        if (self.root.resolve() != self.root or self.security.resolve() != self.security
+                or self.security.is_relative_to(self.root) or self.root.is_relative_to(self.security)):
+            raise ValueError("Independent canonical managed/security roots required")
+        self.generation = services.security_generation(self.security)
+        self.config_paths = tuple(config_paths)
+        self.desktop = desktop
+        self.checked = None
+
+    def check(self):
+        if services.security_generation(self.security) != self.generation:
+            raise PermissionError("Installation authorization revoked")
+
+    def stop(self, sha):
+        # Stop both published services; never kill an unrelated process or port.
+        self.checked = None
+        services.stop()
+        for unit in (services.BACKEND, services.DESKTOP):
+            services.require_inactive(unit)
+
+    def prepare(self, candidate):
+        self.check()
+        for unit in (services.BACKEND, services.DESKTOP):
+            services.require_inactive(unit)
+        approved_release(self.root, candidate.base_sha)
+        approved_release(self.root, candidate.head_sha)
+        prepare_state(self.root, candidate, config_paths=self.config_paths)
+        self.check()
+
+    def start(self, sha):
+        self.check()
+        if selected(self.root) != sha:
+            raise ValueError("Unexpected probe release")
+        for unit in (services.BACKEND, services.DESKTOP):
+            services.require_inactive(unit)
+        release, digest = approved_release(self.root, sha)
+        isolated_probe(self.root, release, state_root(self.root, sha), sha, self.check)
+        verify_release(release, digest)
+        self.check()
+        self.checked = (sha, digest)
+
+    def healthy(self, sha):
+        self.check()
+        return self.checked is not None and self.checked[0] == sha
+
+    def publish(self, sha):
+        self.check()
+        if selected(self.root) != sha or self.checked is None or self.checked[0] != sha:
+            raise PermissionError("Unverified publication")
+        _, digest = approved_release(self.root, sha)
+        if digest != self.checked[1]:
+            raise PermissionError("Release changed after health check")
+        # Installer already owns the lock. Never recursively acquire it.
+        services.start_locked(self.root, self.security, desktop=self.desktop,
+                              expected_generation=self.generation, expected_sha=sha)
+        self.check()

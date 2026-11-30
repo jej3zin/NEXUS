@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Trusted probe run inside an isolated namespace with a read-only package."""
+from contextlib import nullcontext
 import http.client
 import json
 import os
@@ -13,6 +14,8 @@ import time
 
 def main():
     sha = sys.argv[1]
+    if sys.argv[2:] not in ([], ['--restored-state']):
+        raise ValueError('Invalid health probe arguments')
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Invalid release SHA")
     release = Path("/release")
@@ -24,7 +27,8 @@ def main():
                     "assert sys.version_info[:2] == (3,12); "
                     "assert pathlib.Path(sys.prefix) == pathlib.Path('/release/runtime/python')"],
                    check=True, timeout=15)
-    with tempfile.TemporaryDirectory(prefix="nexus-package-") as directory:
+    data = nullcontext("/data") if sys.argv[2:] else tempfile.TemporaryDirectory(prefix="nexus-package-")
+    with data as directory:
         env = dict(os.environ, XDG_DATA_HOME=directory, NEXUS_MANAGED_RELEASE=sha)
         env.pop("NEXUS_GUARDIAN_ROOT", None)
         process = subprocess.Popen([str(python), "-I", "-B", "-m", "uvicorn",
