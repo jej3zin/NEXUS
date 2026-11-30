@@ -29,6 +29,33 @@ fn model() -> Option<PathBuf> {
         .filter(|path| path.is_absolute() && path.is_file())
 }
 
+fn parse_capture_inputs(pcm: &str) -> Vec<(String, String)> {
+    pcm.lines()
+        .filter_map(|line| {
+            let (address, remainder) = line.split_once(':')?;
+            let mut fields = remainder.split(':');
+            let name = fields.next()?.trim();
+            if !fields.any(|field| field.trim_start().starts_with("capture ")) {
+                return None;
+            }
+            let (card, device) = address.trim().split_once('-')?;
+            let (card, device) = (card.parse::<u16>().ok()?, device.parse::<u16>().ok()?);
+            let label: String = name.chars().take(80).collect();
+            Some((
+                format!("plughw:{card},{device}"),
+                format!("{label} ({card},{device})"),
+            ))
+        })
+        .take(32)
+        .collect()
+}
+
+pub fn capture_inputs() -> Vec<(String, String)> {
+    fs::read_to_string("/proc/asound/pcm")
+        .map(|pcm| parse_capture_inputs(&pcm))
+        .unwrap_or_default()
+}
+
 pub fn dictation_missing() -> Vec<&'static str> {
     let mut missing = Vec::new();
     if program("arecord").is_none() {
@@ -115,13 +142,21 @@ fn wav_header(length: u32) -> Vec<u8> {
     header
 }
 
-pub fn dictate(language: &str, control: &AtomicU8) -> Result<String, &'static str> {
+pub fn dictate(
+    language: &str,
+    input: Option<&str>,
+    control: &AtomicU8,
+) -> Result<String, &'static str> {
     let language = match language {
         "pt-BR" => "pt",
         "en-US" => "en",
         "es-ES" => "es",
         _ => return Err("Idioma de ditado inválido."),
     };
+    let input = input.unwrap_or("default");
+    if input != "default" && !capture_inputs().iter().any(|(id, _)| id == input) {
+        return Err("O microfone selecionado não está mais disponível.");
+    }
     let recorder = program("arecord").ok_or("Instale alsa-utils para usar o microfone.")?;
     let whisper =
         program("whisper-cli").ok_or("Instale whisper-cli para transcrever localmente.")?;
@@ -134,6 +169,8 @@ pub fn dictate(language: &str, control: &AtomicU8) -> Result<String, &'static st
     let child = Command::new(recorder)
         .args([
             "-q",
+            "-D",
+            input,
             "-t",
             "raw",
             "-f",
@@ -283,6 +320,17 @@ mod tests {
         );
         drop(directory);
         assert!(!path.exists());
+    }
+
+    #[test]
+    fn lists_only_capture_devices_with_numeric_addresses() {
+        let inputs = parse_capture_inputs(
+            "00-00: Speakers : playback 1
+01-02: USB Mic : playback 1 : capture 1
+invalid: Other : capture 1
+",
+        );
+        assert_eq!(inputs, vec![("plughw:1,2".into(), "USB Mic (1,2)".into())]);
     }
 
     #[test]

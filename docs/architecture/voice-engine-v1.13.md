@@ -23,7 +23,7 @@ aceita reconhecimento Web Speech apenas se o WebView suportar
 
 ## Uso
 
-- Abra **Microfone**, ao lado de **Enviar**, selecione o idioma e autorize a
+- Abra **Microfone**, ao lado de **Enviar**, para verificar as entradas ALSA disponíveis. A entrada padrão do sistema já vem selecionada. Você pode escolher um dispositivo físico detectado, selecionar o idioma e autorizar a
   captura em **Ativar microfone**. A gravação é iniciada apenas por esse botão.
   O áudio é mono a 16 kHz, com limite de 15 segundos. Use **Concluir ditado**
   para transcrever antes do limite ou **Cancelar ditado** para descartar.

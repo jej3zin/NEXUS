@@ -42,7 +42,7 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
- const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[]}>({dictation:false,synthesis:false});
+ const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[];microphones?:{id:string;label:string}[]}>({dictation:false,synthesis:false});
  const [voiceCheck,setVoiceCheck]=useState<"checking" | "ready" | "error">("checking");
  const voiceCheckInFlight=useRef(false);
  async function checkVoice(){
@@ -218,7 +218,7 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
        event.preventDefault();
        if(!event.repeat)event.currentTarget.form?.requestSubmit();
      }}/>
- <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
+ <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    <button type="submit" className="send-button" aria-label="Enviar mensagem"
      disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>

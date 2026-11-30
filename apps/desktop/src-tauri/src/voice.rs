@@ -14,6 +14,9 @@ pub fn voice_capabilities() -> serde_json::Value {
         serde_json::json!({
             "dictation": missing.is_empty(),
             "dictationMissing": missing,
+            "microphones": crate::voice_linux::capture_inputs().into_iter()
+                .map(|(id, label)| serde_json::json!({ "id": id, "label": label }))
+                .collect::<Vec<_>>(),
             "synthesis": crate::voice_linux::can_speak()
         })
     }
@@ -58,13 +61,14 @@ async fn run<T: Send + 'static>(
 pub async fn voice_transcribe(
     state: tauri::State<'_, VoiceJob>,
     language: String,
+    input: Option<String>,
 ) -> Result<String, String> {
     run(&state, move |control| {
         #[cfg(target_os = "linux")]
-        return crate::voice_linux::dictate(&language, control);
+        return crate::voice_linux::dictate(&language, input.as_deref(), control);
         #[cfg(not(target_os = "linux"))]
         {
-            let _ = (language, control);
+            let _ = (language, input, control);
             Err("Ditado nativo indisponível neste sistema.")
         }
     })

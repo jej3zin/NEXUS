@@ -38,9 +38,10 @@ type Session = {
   transcript: string;
 };
 
-export function LocalDictation({ nativeAvailable, missing, checkStatus, onCheck, disabled, recording, setRecording, onTranscript }: {
+export function LocalDictation({ nativeAvailable, missing, microphones, checkStatus, onCheck, disabled, recording, setRecording, onTranscript }: {
   nativeAvailable: boolean;
   missing?: string[];
+  microphones?: { id: string; label: string }[];
   checkStatus: "checking" | "ready" | "error";
   onCheck: () => void;
   disabled: boolean;
@@ -50,6 +51,8 @@ export function LocalDictation({ nativeAvailable, missing, checkStatus, onCheck,
 }) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
+  const [device, setDevice] = useState("default");
+  const selectedDevice = microphones?.some(item => item.id === device) ? device : "default";
   const [language, setLanguage] = useState("pt-BR");
   const [status, setStatus] = useState("");
   const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
@@ -73,7 +76,7 @@ export function LocalDictation({ nativeAvailable, missing, checkStatus, onCheck,
     nativeSession.current = session;
     setRecording(true);
     setStatus("Microfone em uso. A captura dura até 15 segundos.");
-    void invoke<string>("voice_transcribe", { language }).then(text => {
+    void invoke<string>("voice_transcribe", { language, input: selectedDevice }).then(text => {
       if (!session.canceled) onTranscript(text);
       setStatus(session.canceled ? "Ditado descartado." : "Transcrição inserida. Revise antes de enviar.");
     }).catch(error => {
@@ -165,7 +168,10 @@ export function LocalDictation({ nativeAvailable, missing, checkStatus, onCheck,
   return <>
     <button type="button" className="chat-microphone" aria-label="Microfone"
       title={recording ? "Microfone em uso" : "Ditado local"}
-      aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(previous => recording || !previous)}>
+      aria-expanded={open} aria-controls={panelId} onClick={() => {
+        if (!open) onCheck();
+        if (!recording) setOpen(!open);
+      }}>
       <Mic size={17} aria-hidden="true"/>
     </button>
     <fieldset id={panelId} className="chat-dictation" hidden={!open}>
@@ -178,6 +184,11 @@ export function LocalDictation({ nativeAvailable, missing, checkStatus, onCheck,
     {(supported || nativeAvailable) && <>
     <p>{nativeAvailable ? "Ditado nativo configurado." : "Ditado local do WebView disponível."} Clique em Ativar microfone para testar a captura.</p>
 
+    {nativeAvailable && <label>Microfone <select value={selectedDevice} disabled={recording || disabled || checkStatus === "checking"}
+      onChange={event => setDevice(event.target.value)}>
+      <option value="default">Padrão do sistema</option>
+      {microphones?.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select></label>}
     <label>Idioma do ditado <select value={language} disabled={recording || disabled}
       onChange={event => setLanguage(event.target.value)}>
       <option value="pt-BR">Português (Brasil)</option>
