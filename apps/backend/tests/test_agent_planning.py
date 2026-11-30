@@ -12,13 +12,18 @@ def test_planning(tmp_path, monkeypatch):
     sqlite3.connect(path).close()
     store = AgentTasks(path)
     guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run","models.read","chat.generate","memory.read","guardian.stop"})))
-    task = store.submit("planner","objective")["id"]
+    task = store.submit("planner","Consultar memória e propor testes locais")["id"]
     class Memory:
         def search(self, query, limit):
             return []
     calls = []
     def handler(request):
+        import json
         assert request.url.path == "/api/chat"
+        body = json.loads(request.content)
+        assert "do not replace local tests with online tests" in body["messages"][0]["content"]
+        assert "in the language of the goal" in body["messages"][0]["content"]
+        assert json.loads(body["messages"][1]["content"])["goal"] == "Consultar memória e propor testes locais"
         calls.append(request)
         if len(calls) == 1:
             return httpx.Response(200,json={"message":{"tool_calls":[{"function":{"name":"memory_search","arguments":{"query":"objective"}}}]}})
@@ -99,6 +104,7 @@ def test_bounded_ollama_tool_requests(tmp_path, monkeypatch, mode):
             return httpx.Response(200, json={"message": {"tool_calls": [call("one")]}})
         assert body["tools"] == []
         assert "Tool use is finished" in body["messages"][-1]["content"]
+        assert "preserving its local/offline constraints" in body["messages"][-1]["content"]
         if mode == "late":
             return httpx.Response(200, json={"message": {"tool_calls": [call("four")]}})
         return httpx.Response(200, json={"message": {"content": "Short plan"}})
