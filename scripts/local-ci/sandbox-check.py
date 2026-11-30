@@ -58,12 +58,9 @@ def probe(*, toolchain=False):
             return {"ready": True, "reason": "probe_passed", "returncode": 0}
         command = sandbox_prefix(bwrap) + [
             "/usr/bin/python3", "-I", "-c",
-            "import json,shutil,subprocess,sys; "
-            "missing=[name for name in sys.argv[1:] if not shutil.which(name)]; "
-            "python=shutil.which('python'); "
-            "missing += ['python:selenium'] if python and subprocess.run("
-            "[python,'-I','-c','import selenium'],capture_output=True,timeout=5).returncode else []; "
-            "print(json.dumps(missing))", *SYSTEM_TOOLS,
+            "import json,shutil,sys; "
+            "print(json.dumps([name for name in sys.argv[1:] if not shutil.which(name)]))",
+            *SYSTEM_TOOLS,
         ]
         try:
             result = run_probe(command)
@@ -71,7 +68,7 @@ def probe(*, toolchain=False):
                 raise ValueError("Toolchain probe failed")
             missing = json.loads(result.stdout)
             if (not isinstance(missing, list)
-                    or any(item not in (*SYSTEM_TOOLS, "python:selenium") for item in missing)):
+                    or any(item not in SYSTEM_TOOLS for item in missing)):
                 raise ValueError("Invalid toolchain probe output")
         except (OSError, ValueError, subprocess.SubprocessError):
             return {"ready": False, "reason": "toolchain_probe_failed"}
