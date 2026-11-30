@@ -104,7 +104,8 @@ the target Linux before enabling installation.
 Run `python3 scripts/local-ci/sandbox-check.py --toolchain` as the normal user
 to diagnose the exact minimal sandbox before approving candidate validation.
 It checks network namespace separation, host-home and session socket isolation,
-then the system executables and Selenium import required by the current plan.
+then the system executables required by the current plan. Selenium is resolved
+by the locked backend environment with an offline uv overlay at smoke time.
 It does not execute candidate code, install dependencies, or authorize a merge.
 `system_tools_present` does not certify dependency caches or builds.
 The validator records a blocked preflight instead of launching candidate
@@ -112,8 +113,9 @@ commands when the probe fails.
 
 Use a dedicated private report directory (0700) on persistent storage, not
 a RAM-backed /tmp. The candidate archive and source are staged in an isolated
-temporary subdirectory there and cleaned up; only its source is mounted into
-the candidate sandbox, not the reports or host home. Do not point the report
+temporary subdirectory there and cleaned up; its source and a fresh disposable
+HOME are mounted into the candidate sandbox, not the reports or host home.
+The disposable HOME persists only between checks of that one validation. Do not point the report
 directory at an untrusted or shared location.
 
 The current sandbox does not mount the user's uv/npm/Rust caches, rustup,
@@ -122,3 +124,8 @@ mechanism is still required before complete sandboxed validation can succeed
 on a typical installation. Do not substitute host execution for sandbox
 acceptance, and do not grant broad home access to solve missing dependencies.
 Automatic installation and integration remain unavailable.
+
+The first native preflight on EndeavourOS confirmed isolation and found the
+system executables except tauri-driver. No system Selenium installation is
+required by the corrected plan. Offline overlay resolution, toolchain versions,
+and dependency-cache provisioning still need native verification.
