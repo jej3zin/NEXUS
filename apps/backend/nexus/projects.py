@@ -143,6 +143,30 @@ class ProjectStore:
             g.require("projects.read")
             return self.detail(db,project)
 
+    def collaboration_activity(self,g):
+        """Live claims with accepted cross-specialist dependencies, not inferred concurrency."""
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("projects.read")
+            g.require("agents.read")
+            db.execute("BEGIN")
+            live=[]
+            for row in db.execute("""SELECT t.project_id,t.key,p.objective
+                FROM strategic_tasks t JOIN strategic_projects p ON p.id=t.project_id
+                WHERE t.state='running' AND t.claim IS NOT NULL AND p.state='active'
+                ORDER BY t.project_id,t.key LIMIT 10"""):
+                tasks=self.tasks(db,row["project_id"])
+                task=next((t for t in tasks if t["key"]==row["key"]),None)
+                if not task or task["definition"]["kind"]!="agent":
+                    continue
+                inputs=self.accepted_agent_inputs(task,tasks)
+                if not inputs:
+                    continue
+                live.append({"project_id":row["project_id"],"objective":row["objective"],
+                    "task_key":row["key"],"target":task["definition"]["arguments"]["role"],
+                    "sources":[{"agent":s["agent"],"task_key":s["task_key"]} for s in inputs],
+                    "state":"running","completed":sum(t["state"]=="completed" for t in tasks),"total":len(tasks)})
+            return live
+
     def collaborations(self,g):
         """A read-only projection of real, recorded cross-specialist handoffs."""
         with g.lock,closing(self.connect()) as db,db:
