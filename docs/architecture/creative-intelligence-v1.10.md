@@ -47,3 +47,16 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Roteiro de ideias implementado
+
+A rota autenticada `POST /api/v1/cognition/ideation` e o painel Roteiro de
+Ideias aceitam um objetivo de até 500 caracteres e até cinco restrições
+de 200 caracteres. O Guardian exige `cognition.analyze`. A resposta apresenta
+três perspectivas fixas para exploração humana: simplificar, recombinar
+recursos e inverter uma premissa. Cada perspectiva traz uma pergunta e
+um critério de revisão.
+
+Este recorte organiza a sessão de ideação sem gravar o objetivo, chamar
+modelos ou consultar fontes. Geração de ideias pelo modelo, avaliação de
+novidade e integração com pesquisa e aprendizado continuam pendentes.

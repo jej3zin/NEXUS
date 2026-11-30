@@ -1,0 +1,91 @@
+"""Transactional migrations for the Foundation SQLite database."""
+
+from contextlib import closing
+import os
+import re
+from pathlib import Path
+import sqlite3
+import stat
+
+from nexus.schema_objects import SCHEMA_OBJECTS, create_domain
+
+
+def _migrate_guardian_state(db: sqlite3.Connection) -> None:
+    db.execute("CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)")
+    db.execute("CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)")
+    db.execute("INSERT OR IGNORE INTO guardian_state VALUES (1,0)")
+
+
+def _migrate_persistent_domains(db: sqlite3.Connection) -> None:
+    for domain in SCHEMA_OBJECTS:
+        create_domain(db, domain)
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains}
+SCHEMA_VERSION = 3
+SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
+
+
+def read_schema_version(db: sqlite3.Connection) -> int:
+    rows = db.execute("SELECT version FROM schema_version").fetchall()
+    if len(rows) != 1 or rows[0][0] not in SUPPORTED_SNAPSHOT_VERSIONS:
+        raise ValueError("Unsupported Foundation schema; restore a compatible snapshot")
+    return rows[0][0]
+
+
+def _check_file(path: Path) -> None:
+    meta = path.lstat()
+    if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid():
+        raise ValueError("Unsafe Foundation database")
+
+
+def check_schema(path: Path) -> None:
+    _check_file(path)
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
+        if read_schema_version(db) != SCHEMA_VERSION:
+            raise ValueError("Unsupported Foundation schema; start the backend to apply migrations")
+        check_current_objects(db)
+
+
+def _normalized(sql: str) -> str:
+    return " ".join(sql.split()).replace(" IF NOT EXISTS ", " ", 1)
+
+
+EXPECTED_OBJECTS = {
+    match.group(2): _normalized(statement)
+    for statements in SCHEMA_OBJECTS.values()
+    for statement in statements
+    if (match := re.match(r"CREATE (TABLE|TRIGGER) IF NOT EXISTS (\w+)", statement))
+}
+
+
+def check_current_objects(db: sqlite3.Connection) -> None:
+    objects = dict(db.execute("SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'trigger') AND sql IS NOT NULL"))
+    for name, definition in EXPECTED_OBJECTS.items():
+        if name not in objects or _normalized(objects[name]) != definition:
+            raise ValueError(f"Incompatible Foundation schema object: {name}")
+    if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() not in ((0,), (1,)):
+        raise ValueError("Invalid Foundation Guardian schema")
+
+
+def initialize_schema(path: Path) -> None:
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        created = False
+    else:
+        os.close(fd)
+        created = True
+
+    _check_file(path)
+    with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if created:
+            db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+            db.execute("INSERT INTO schema_version VALUES (1)")
+        version = read_schema_version(db)
+        while version < SCHEMA_VERSION:
+            MIGRATIONS[version](db)
+            version += 1
+            db.execute("UPDATE schema_version SET version=?", (version,))
+        check_current_objects(db)
