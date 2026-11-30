@@ -2,15 +2,17 @@ import {useEffect,useState,useSyncExternalStore,type CSSProperties,type PointerE
 import {Settings2} from "lucide-react";
 import {defaults,environments,evolutionMix,labels,parsePreferences,type Activity,type SpectralPreferences} from "./spectralState";
 import "./spectral.css";
-import {readSpectrum,subscribeSpectrum} from "./audioSpectrum";
+import {readSpectrum,subscribeSpectrum,readVoiceLevel,subscribeVoiceLevel} from "./audioSpectrum";
 
 const key="nexus.spectral.preferences.v1";
 function readPreferences(){try{return parsePreferences(localStorage.getItem(key));}catch{return {...defaults};}}
 const stars=Array.from({length:64},(_,i)=>({x:((i*73+13)%997)/9.97,y:((i*137+53)%991)/9.91,r:.08+(i%4)*.045}));
 type Props={api:boolean|null;activity?:Activity;conversation?:boolean;successfulUpdateAt?:number;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
-export function Home({api,activity="active",conversation=false,successfulUpdateAt,audioBands:providedBands,resourceScale=1,voiceLevel=0}:Props){
+export function Home({api,activity="active",conversation=false,successfulUpdateAt,audioBands:providedBands,resourceScale=1,voiceLevel:providedVoiceLevel}:Props){
  const liveBands=useSyncExternalStore(subscribeSpectrum,readSpectrum,readSpectrum);
  const audioBands=providedBands??liveBands;
+ const liveVoiceLevel=useSyncExternalStore(subscribeVoiceLevel,readVoiceLevel,readVoiceLevel);
+ const voiceLevel=providedVoiceLevel??liveVoiceLevel;
  const [prefs,setPrefs]=useState(readPreferences);
  const [elapsed,setElapsed]=useState(Infinity);
  const [background,setBackground]=useState(()=>{try{const data=localStorage.getItem("nexus.spectral.background.v1")??"";return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)?data:"";}catch{return "";}});
@@ -37,7 +39,7 @@ export function Home({api,activity="active",conversation=false,successfulUpdateA
  const color=`rgb(${mix(161,244)},${mix(91,194)},${mix(244,77)})`;
  const motion=prefs.motion&&!reduced&&visible;
  const ambientMotion=prefs.ambientMotion&&!reduced&&visible&&resourceScale>.25;
- const musicEnergy=activity==="music"&&motion&&prefs.musicVisual!==false&&audioBands.length?audioBands.slice(0,8).reduce((sum,x)=>sum+x,0)/Math.min(8,audioBands.length):0;
+ const musicEnergy=activity==="music"&&motion&&prefs.musicVisual!==false&&audioBands.length?Math.max(0,...audioBands.slice(0,8)):0;
  const settings=(p:Partial<SpectralPreferences>)=>setPrefs(old=>({...old,...p}));
  const style={"--spectral":color,"--orb-size":`${3*prefs.size}px`,"--ambient":(prefs.brightness/100)*(conversation ? .3 : 1),"--orb-light":.4+.6*prefs.brightness/100,"--cycle":`${Math.max(1,8-prefs.speed*.065)}s`} as CSSProperties;
  const count=Math.round(stars.length*prefs.density/100*resourceScale);
@@ -60,7 +62,7 @@ export function Home({api,activity="active",conversation=false,successfulUpdateA
     {activity==="music"&&prefs.musicVisual!==false&&motion&&audioBands.slice(0,64).map((value,i,all)=>{const a=i/all.length*Math.PI*2;const v=Number.isFinite(value)?Math.max(0,Math.min(1,value)):0;return <line key={i} x1={150+90*Math.cos(a)} y1={150+90*Math.sin(a)} x2={150+(90+38*v)*Math.cos(a)} y2={150+(90+38*v)*Math.sin(a)} strokeWidth="2"/>;})}
     {evolving&&motion&&<circle cx="150" cy="150" r={87+42*gold} opacity={gold*.6}/>}
    </g>
-   <circle className="spectral-center" cx="150" cy="150" r={3.3+musicEnergy*.8}/>
+   <circle className="spectral-center" cx="150" cy="150" r={3.3}/>
   </svg>
   <p className="spectral-status" role="status" title={api===false?"Backend local indisponível":api===null?"Backend a verificar":undefined}>{evolving?"Evoluindo":labels[activity]}</p>
   <details className="spectral-settings"><summary aria-label="Personalizar espectro" title="Personalizar espectro"><Settings2 size={17}/></summary>
