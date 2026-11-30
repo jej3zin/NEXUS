@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Explicit operator-only managed update controller; no autonomous installs."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path

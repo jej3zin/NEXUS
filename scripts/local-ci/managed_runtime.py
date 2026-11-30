@@ -84,6 +84,16 @@ def isolated_probe(root, release, state, sha, check):
                 if time.monotonic() >= deadline:
                     raise TimeoutError("Activation probe deadline exceeded")
                 time.sleep(0.2)
+        except BaseException:
+            # Retain bounded diagnostics from the isolated probe, without
+            # dumping data files or credentials.
+            try:
+                subprocess.run(["/usr/bin/journalctl", "--user-unit", unit,
+                                "--no-pager", "-o", "cat", "-n", "40"],
+                               check=False, timeout=10, stdin=subprocess.DEVNULL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+            raise
         finally:
             # The same retained transient-unit pattern as the CI supervisor.
             subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit],

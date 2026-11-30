@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import uuid
 
 HERE = Path(__file__).resolve().parent
@@ -119,6 +120,17 @@ def fixture_services(root, security, scratch):
         if action != "start" or units != (backend,):
             raise AssertionError("Fixture supports backend only")
         inactive(backend)
+        # Wait for --collect to unload the previous transient unit before
+        # reusing its unique test name during activation or rollback.
+        deadline = time.monotonic() + 8
+        while True:
+            status = subprocess.run(["/usr/bin/systemctl", "--user", "show", backend,
+                "--property=LoadState", "--value"], capture_output=True, text=True, timeout=5)
+            if status.stdout.strip() == "not-found":
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Previous fixture unit did not unload")
+            time.sleep(0.2)
         endpoint.unlink(missing_ok=True)
         cwd, argv, env = launcher.launch_plan(root, security, "backend")
         sha = env["NEXUS_MANAGED_RELEASE"]
