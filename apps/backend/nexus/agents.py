@@ -12,6 +12,7 @@ class AgentTasks:
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agents")
             initialize_domain(db, "agent_execution_audit")
+            initialize_domain(db, "specialist_evaluations")
             db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping','pausing')")
 
     def connect(self):
