@@ -89,22 +89,48 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
   setMessage("");setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
+  let complete=false;
+  let terminal=false;
+  let finishDelivery=()=>{};
+  let deliveryTimer: number | undefined;
+  const delivery = new Promise<void>(resolve => { finishDelivery=resolve; });
+  let paintTimer: number | undefined;
+  function cancelPaint(){
+   if(paintTimer!==undefined)window.clearTimeout(paintTimer);
+   paintTimer=undefined;
+  }
   const channel=new Channel<Chunk>();
   channel.onmessage=chunk=>{
+   if(terminal)return;
    if(chunk.effective_context)setContextStatus(`Modelo ${model}; contexto efetivo ${chunk.effective_context} tokens.`);
    if(chunk.memory_excerpts)setExcerpts(chunk.memory_excerpts);
    if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
    else if(chunk.reason==="context_mismatch")setError("O provedor informou contexto diferente do solicitado.");
    else if(chunk.error)setError("Falha na geração local.");
    if(chunk.error)setMessage(user);
-   if(typeof chunk.content==="string"){
-    reply+=chunk.content;
-    setAnswer(reply);
-   }
-   if(chunk.done&&!chunk.error&&reply.trim()){
-    const id=++nextTurnId.current;
-    setHistory(previous=>[...previous,{id,user,assistant:reply}].slice(-3));
-    setAnswer("");
+   if(typeof chunk.content==="string")reply+=chunk.content;
+   if(chunk.done || chunk.error){
+    terminal=true;
+    cancelPaint();
+    if(!chunk.error&&reply.trim()){
+     complete=true;
+     const id=++nextTurnId.current;
+     const assistant=reply;
+     setHistory(previous=>[...previous,{id,user,assistant}].slice(-3));
+     setAnswer("");
+    } else {
+     setAnswer(reply);
+     if(!chunk.error){
+      setMessage(user);
+      setError("O modelo encerrou sem responder.");
+     }
+    }
+    finishDelivery();
+   } else if(typeof chunk.content==="string" && paintTimer===undefined) {
+    paintTimer=window.setTimeout(() => {
+     paintTimer=undefined;
+     setAnswer(reply);
+    }, 80);
    }
   };
   try {
@@ -114,8 +140,22 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
     memoryQuery:useMemory?memoryQuery.trim():null,
     routing:selectedRoute?{digest:selectedRoute.digest,context_tokens:selectedRoute.context_tokens,task:selectedRoute.task,preference:selectedRoute.preference}:null,
    });
+   if(!terminal){
+    await Promise.race([
+     delivery,
+     new Promise<never>((_, reject) => {
+      deliveryTimer=window.setTimeout(() => reject(new Error("Resposta incompleta")), 5000);
+     }),
+    ]);
+   }
   } catch (e) {setMessage(user);setError(String(e).includes("HTTP 409")?"Recomendação indisponível ou recursos alterados. Reavalie o roteador.":"Geração interrompida ou indisponível.");}
-  finally {setGenerating(false);}
+  finally {
+   cancelPaint();
+   if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
+   channel.onmessage=()=>{};
+   if(!complete)setAnswer(reply);
+   setGenerating(false);
+  }
  }
  useEffect(() => { void refresh(true); }, []);
  function clearChat(){
@@ -144,9 +184,10 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
   </div>;
  })}
  </article>)}
- {(generating || answer) && <div className="chat-message assistant" role="status"><span>NEXUS</span><p>{answer || "NEXUS está respondendo…"}</p></div>}
+ {(generating || answer) && <div className="chat-message assistant"><span>NEXUS</span><p>{answer || "NEXUS está respondendo…"}</p></div>}
  </div>}
  {excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
+ {generating && <span role="status">Gerando resposta local…</span>}
  {contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
  <details className="chat-settings"><summary>Prévia de voz</summary>
