@@ -113,11 +113,20 @@ class AvailabilityInput(BaseModel):
     name: str
     enabled: bool = Field(strict=True)
 
+@router.get("/collaborations")
+def collaborations(request: Request):
+    try:
+        return request.app.state.projects.collaborations(request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403, "Collaboration history denied")
+
+
 @router.get("/availability")
 def availability(request: Request):
     authorize(request, "agents.read")
     store = request.app.state.agents
-    return {"areas": store.controls.list(), "running": store.activity()}
+    activity=store.activity()
+    return {"areas": store.controls.list(), "running": [t for t in activity if t["state"] in {"running","stopping","pausing"}], "activity":activity}
 
 @router.put("/availability")
 def change_availability(body: AvailabilityInput, request: Request):
