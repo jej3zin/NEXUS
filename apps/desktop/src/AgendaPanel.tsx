@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { agendaCalendar } from "./agendaCalendar";
 import { useLocalCollection } from "./localCollection";
 
 const firstDate = "2000-01-01";
@@ -166,9 +167,22 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     }
   }
 
+  function downloadCalendar() {
+    const calendar = new Blob([agendaCalendar(sorted, new Date())], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(calendar);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "nexus-agenda.ics";
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  }
+
   return <section aria-busy={saving}>
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
+    <button type="button" disabled={saving || !items.length} onClick={downloadCalendar}>Exportar calendário (.ics)</button>
     {reminders.length > 0 && <div>
       <h3>Lembretes de hoje</h3>
       <ul>{reminders.map(({ item, date }) => <li key={item.id}>

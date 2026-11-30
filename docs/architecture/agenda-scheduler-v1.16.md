@@ -72,6 +72,11 @@ só para aquela ocorrência. Eventos anteriores ao recurso podem receber
 lembretes pelo botão **Ativar lembretes**. O painel não emite avisos do
 sistema nem recupera lembretes de dias anteriores.
 
+**Exportar calendário (.ics)** prepara um arquivo iCalendar com os
+eventos de dia inteiro e suas séries. As datas permanecem civis, sem
+conversão de fuso. Preferências e histórico de lembretes ficam na Agenda.
+O download pelo WebView Linux ainda precisa de validação nativa.
+
 ## Pausa e retomada no aplicativo web
 
 O aplicativo web pausa e retoma lembretes pelo endpoint
