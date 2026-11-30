@@ -4,6 +4,7 @@ import "./agentConstellation.css";
 import {SpecialistProfile} from "./SpecialistProfile";
 import {SpecialistConversation} from "./SpecialistConversation";
 import {SpecialistEvidence} from "./SpecialistEvidence";
+import {parsePreferences} from "./spectralState";
 type Agent={name:string;description:string;enabled:boolean;effective:boolean;implemented:boolean};
 type Area={area:string;enabled:boolean;agents:Agent[]};
 type Activity={id:string;agent:string;state:string;created_at?:string};
@@ -13,7 +14,9 @@ type Handoff={project_id:string;objective:string;project_state:string;target:str
 const labels:Record<string,string>={planning:"Planejamento",memory:"Memória",review:"Revisão",coding:"Programação"};
 const names:Record<string,string>={planner:"Planejador",archivist:"Arquivista",reviewer:"Revisor",developer:"Programador"};
 function nameOf(agent:Agent){return names[agent.name]??agent.name;}
+function readMotion(){try{return parsePreferences(localStorage.getItem("nexus.spectral.preferences.v1")).motion;}catch{return false;}}
 export function AgentControlsPanel({visible=true,model="",onSelect,onGuardian,onKnowledge,onResources}:{visible?:boolean;model?:string;onSelect?:(agent:string)=>void;onGuardian?:()=>void;onKnowledge?:()=>void;onResources?:()=>void}={}){
+ const [motion,setMotion]=useState(readMotion);
  const [data,setData]=useState<Snapshot|null>(null);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
@@ -34,6 +37,7 @@ export function AgentControlsPanel({visible=true,model="",onSelect,onGuardian,on
   finally{lock.current=false;if(active.current)setBusy(false);}
  }
  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
+ useEffect(()=>{const update=()=>setMotion(readMotion());update();window.addEventListener("nexus:spectral-preferences",update);window.addEventListener("storage",update);return()=>{window.removeEventListener("nexus:spectral-preferences",update);window.removeEventListener("storage",update);};},[visible]);
  useEffect(()=>{if(!visible)return;void refresh();const timer=window.setInterval(()=>{if(!document.hidden)void refresh();},15000);return()=>clearInterval(timer);},[visible]);
  useEffect(()=>{
   if(!visible){setLive([]);return;}
@@ -41,7 +45,7 @@ export function AgentControlsPanel({visible=true,model="",onSelect,onGuardian,on
   async function readLive(){
    if(!valid||pending||document.hidden){if(document.hidden)setLive([]);return;}
    pending=true;
-   try{const result=await invoke<LiveHandoff[]>("backend_agents",{action:"collaboration-activity",agent:"",goal:"",task:""});if(valid){setLive(result);setLiveError(false);}}
+   try{const result=await invoke<LiveHandoff[]>("backend_agents",{action:"collaboration-activity",agent:"",goal:"",task:""});if(valid&&!document.hidden){setLive(result);setLiveError(false);}}
    catch{if(valid){setLive([]);setLiveError(true);}}finally{pending=false;}
   }
   void readLive();const timer=window.setInterval(()=>void readLive(),2000);
@@ -69,7 +73,7 @@ export function AgentControlsPanel({visible=true,model="",onSelect,onGuardian,on
  const participants=new Set(chosen?[chosen.target,...chosen.sources.map(x=>x.agent)]:liveParticipants);
  const highlight=!!chosen||liveParticipants.size>0;
  function state(g:Agent){const tasks=data?.running.filter(t=>t.agent===g.name)??[];return !g.implemented?"Integração futura":tasks.some(t=>t.state==="stopping")?"Interrompendo":tasks.some(t=>t.state==="pausing")?"Pausando":tasks.some(t=>t.state==="running")?"Executando":!g.effective?"Desabilitado":data?.activity?.some(t=>t.agent===g.name&&t.state==="paused")?"Tarefa pausada":"Disponível";}
- return <section className="agent-constellation"><header><h2>Constelação de Inteligências</h2><p>Uma identidade, múltiplas especializações. Guardian e núcleo operacional permanecem protegidos.</p></header>
+ return <section className="agent-constellation" data-motion={motion&&visible}><header><h2>Constelação de Inteligências</h2><p>Uma identidade, múltiplas especializações. Guardian e núcleo operacional permanecem protegidos.</p></header>
  <button disabled={busy} onClick={()=>void refresh()}>Atualizar estados</button><p role="status">{error||(!data?"Consultando catálogo local…":"")}</p>
  {data&&<><p>{all.filter(g=>g.effective).length} habilitados · {all.filter(g=>!g.effective).length} desabilitados · {all.filter(g=>!g.implemented).length} integração futura</p>
  <button disabled={busy||!all.length||all.every(g=>g.effective)} onClick={()=>void change("all_optional","optional",true)}>Ativar opcionais</button>
