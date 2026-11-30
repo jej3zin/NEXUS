@@ -1,5 +1,6 @@
 import React, {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {notify} from "./notifications";
 export function GuardianPanel(){
  const [stopped,setStopped]=useState<boolean|null>(null);
  const [audit,setAudit]=useState<{id:number;timestamp:string;action:string;decision:string}[]>([]);
@@ -10,6 +11,8 @@ export function GuardianPanel(){
   try {
    const status=await invoke<{stopped:boolean}>("backend_guardian",{action});
    setStopped(status.stopped);
+   if(action==="stop"&&status.stopped)notify("warning","Guardian bloqueado","Operações protegidas foram bloqueadas.",{source:"guardian",critical:true});
+   if(action==="resume"&&!status.stopped)notify("success","Guardian retomado","Operações permitidas foram retomadas.",{source:"guardian"});
    setAudit(await invoke("backend_guardian",{action:"audit"}));
   } catch {setStopped(null);setError("Guardian indisponível.");}
   finally {setBusy(false);}
