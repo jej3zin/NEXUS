@@ -3,6 +3,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from threading import RLock
 from contextlib import closing
 import sqlite3
+from nexus.schema_objects import initialize_domain
 
 class Manifest(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -19,7 +20,7 @@ class Registry:
         self.path = path
         if path is not None:
             with closing(sqlite3.connect(path)) as db, db:
-                db.execute("CREATE TABLE IF NOT EXISTS integration_manifests (id TEXT PRIMARY KEY, manifest TEXT NOT NULL)")
+                initialize_domain(db, "integrations")
                 for (raw,) in db.execute("SELECT manifest FROM integration_manifests LIMIT 100"):
                     m=Manifest.model_validate_json(raw)
                     if m.id!="memory-search":

@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 
 from nexus.cognition import label, key, probability, evidence_report, simulate, estimate
 from nexus.cognition_logic import abstract, diagnostics
+from nexus.schema_objects import initialize_domain
 
 METHODS={"evidence":evidence_report,"simulate":simulate,"estimate":estimate,"abstract":abstract}
 
@@ -45,13 +46,7 @@ class CognitionStore:
     def __init__(self,path):
         self.path=path
         with closing(self.connect()) as db,db:
-            db.execute("""CREATE TABLE IF NOT EXISTS cognition_cases (
-                id TEXT PRIMARY KEY, method TEXT NOT NULL, payload TEXT NOT NULL,
-                report TEXT NOT NULL, links TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS cognition_forecasts (
-                id TEXT PRIMARY KEY, cohort TEXT NOT NULL, event TEXT NOT NULL, probability REAL NOT NULL,
-                assumption TEXT NOT NULL, outcome INTEGER, outcome_note TEXT, created_at TEXT NOT NULL,
-                resolved_at TEXT)""")
+            initialize_domain(db, "cognition_store")
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)

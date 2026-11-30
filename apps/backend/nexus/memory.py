@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
+from nexus.schema_objects import initialize_domain
 
 def active_clause(db):
     # Standalone legacy stores may not have the additive tables yet.
@@ -18,10 +19,7 @@ class MemoryStore:
     def initialize(self):
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("PRAGMA secure_delete=ON")
-            db.execute("""CREATE TABLE IF NOT EXISTS memories (
-                id TEXT PRIMARY KEY, content TEXT NOT NULL,
-                source TEXT NOT NULL, created_at TEXT NOT NULL
-            )""")
+            initialize_domain(db, "memory")
 
     def search_terms(self, query: str, limit: int = 20) -> list[dict]:
         if not query.strip() or len(query) > 500 or not 1 <= limit <= 100:
