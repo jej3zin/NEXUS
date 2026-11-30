@@ -273,6 +273,15 @@ def main():
         )))
         print("Native Tauri microphone button and local dictation panel available")
 
+        navigate("Câmera e imagens")
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//h2[.='Metadados de imagem']",
+        )))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//p[.='Câmera desligada' or contains(., 'Captura de câmera indisponível')]",
+        )))
+        print("Native Tauri camera page loaded without starting capture")
+
 
 if __name__ == "__main__":
     main()

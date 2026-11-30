@@ -294,3 +294,4 @@ html { scroll-padding-top: 74px; }
 
 .app-shell:has(.chat-dock[data-generating="true"]) .core-stage * { animation-play-state: paused; }
 .chat-shortcut { margin: .4rem .3rem 0; color: #a19bab; font-size: .75rem; }
+.camera-preview { display: block; max-width: 100%; width: 640px; background: #050507; }

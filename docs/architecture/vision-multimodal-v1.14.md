@@ -54,3 +54,14 @@ A seleção explícita de PNG lê apenas os 24 bytes iniciais e mostra nome,
 tamanho e dimensões declaradas. Há limites de tamanho e resolução. O
 arquivo não é decodificado, salvo ou enviado a um modelo. A análise
 multimodal, outros formatos e captura continuam pendentes.
+
+## Prévia de câmera
+
+Em **Câmera e imagens**, o NEXUS consulta as câmeras que o sistema
+disponibiliza ao WebView. A opção inicial usa a câmera padrão. Se o sistema
+ocultar nomes antes da permissão, abra a prévia uma vez para identificá-las.
+
+A prévia pede acesso somente depois de **Ativar câmera**, sem áudio.
+O vídeo fica no WebView, limitado a 640 × 480 e 15 quadros por segundo.
+**Desativar câmera**, sair da página, ocultar a janela ou desconectar a
+câmera encerra a captura. Importar um PNG continua disponível na mesma página.
