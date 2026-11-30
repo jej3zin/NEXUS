@@ -1,6 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ProjectsPanel, type ProjectSummary } from "./ProjectsPanel";
+import { listWorkspaceProjects, ProjectsPanel, type ProjectSummary } from "./ProjectsPanel";
 import { WorkspaceNotesPanel } from "./WorkspaceNotesPanel";
 import { WorkspaceTablesPanel } from "./WorkspaceTablesPanel";
 
@@ -9,12 +8,7 @@ export function WorkspacePanel() {
   const request = useRef(0);
   const refreshProjects = useCallback(async () => {
     const id = ++request.current;
-    const snapshot = await invoke<ProjectSummary[]>("backend_projects", {
-      action: "list", project: "", key: "", payload: {},
-    });
-    if (!Array.isArray(snapshot) || !snapshot.every(item =>
-      typeof item?.id === "string" && typeof item.objective === "string" && typeof item.state === "string"
-    )) throw new Error("Invalid project list");
+    const snapshot = await listWorkspaceProjects();
     if (request.current === id) setProjects(snapshot);
   }, []);
 

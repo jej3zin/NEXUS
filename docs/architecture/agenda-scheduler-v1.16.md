@@ -96,3 +96,8 @@ já cadastrados são ignorados e os novos eventos entram juntos após
 confirmação. A importação usa o fuso do sistema e começa com lembretes
 desativados. Horários, alarmes e outros padrões de recorrência ficam
 fora deste formato de intercâmbio.
+
+Ao criar ou editar um evento, **Projeto do evento** permite associá-lo
+a um projeto existente do Foundation. A lista de eventos pode ser
+filtrada por projeto. O vínculo é local à Agenda, permanece salvo quando
+o backend está indisponível e fica fora dos arquivos iCalendar.

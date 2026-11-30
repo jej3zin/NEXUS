@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
+import { listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
 import { useLocalCollection } from "./localCollection";
 
 const firstDate = "2000-01-01";
@@ -11,6 +12,7 @@ type AgendaItem = {
   title: string;
   date: string;
   timezone: string;
+  projectId?: string;
   calendarUid?: string;
   reminder?: boolean;
   acknowledged?: string[];
@@ -35,6 +37,7 @@ function isAgendaItem(value: unknown): value is AgendaItem {
     value.title.trim().length > 0 && value.title.length <= 100 &&
     typeof value.date === "string" && validDate(value.date) &&
     typeof value.timezone === "string" && value.timezone.length <= 100)) return false;
+  if ("projectId" in value && (typeof value.projectId !== "string" || value.projectId.length > 64)) return false;
   if ("calendarUid" in value && (typeof value.calendarUid !== "string" ||
       !value.calendarUid || value.calendarUid.length > 255 || /[\x00-\x1f\x7f]/.test(value.calendarUid))) return false;
   if ("reminder" in value && typeof value.reminder !== "boolean") return false;
@@ -84,6 +87,21 @@ function reminderDate(item: AgendaItem, now: Date) {
 
 export function AgendaPanel({ visible }: { visible: boolean }) {
   const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
+  const [projectLoadFailed, setProjectLoadFailed] = useState(false);
+  const [projectId, setProjectId] = useState("");
+  const [projectFilter, setProjectFilter] = useState(":all");
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    setProjectLoadFailed(false);
+    void listWorkspaceProjects().then(projects => {
+      if (active) setProjects(projects);
+    }).catch(() => {
+      if (active) setProjectLoadFailed(true);
+    });
+    return () => { active = false; };
+  }, [visible]);
   const [editingId, setEditingId] = useState("");
   const [formStatus, setFormStatus] = useState("");
   const calendarInput = useRef<HTMLInputElement>(null);
@@ -113,6 +131,15 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   const timezoneValid = validTimezone(eventTimezone);
   const sorted = [...items].sort((left, right) => left.date.localeCompare(right.date));
 
+  const projectNames = new Map(projects.map(project => [project.id, project.objective]));
+  const projectOptions = new Map(projectNames);
+  for (const item of items) {
+    if (item.projectId && !projectOptions.has(item.projectId)) {
+      projectOptions.set(item.projectId, `Projeto indisponível (${item.projectId})`);
+    }
+  }
+  const filteredEvents = sorted.filter(item =>
+    projectFilter === ":all" || (item.projectId ?? "") === projectFilter);
   const reminders = visible ? sorted.flatMap(item => {
     const date = reminderDate(item, now);
     return date ? [{ item, date }] : [];
@@ -124,6 +151,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
 
   function resetForm() {
     setEditingId("");
+    setProjectId("");
     setTitle("");
     setDate("");
     setFrequency("once");
@@ -134,6 +162,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   function editEvent(item: AgendaItem) {
     setFormStatus("");
     setEditingId(item.id);
+    setProjectId(item.projectId ?? "");
     setTitle(item.title);
     setDate(item.date);
     setTimezone(item.timezone);
@@ -151,6 +180,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     const item: AgendaItem = {
       id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder,
     };
+    if (projectId) item.projectId = projectId;
     if (existing?.calendarUid) item.calendarUid = existing.calendarUid;
     if (frequency !== "once") item.repeat = { frequency, count: Number(count) };
     if (!isAgendaItem(item)) {
@@ -267,6 +297,13 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
       <label>Data <input type="date" required min={firstDate} max={lastDate} value={date} onChange={event => setDate(event.target.value)}/></label>
       <label>Fuso horário <input required maxLength={100} value={timezone} aria-invalid={!timezoneValid} aria-describedby="agenda-timezone" onChange={event => setTimezone(event.target.value)}/></label>
       <span id="agenda-timezone">{timezoneValid ? "Use um identificador IANA, como America/Sao_Paulo." : "Informe um fuso horário IANA válido."}</span>
+      <label>Projeto do evento <select value={projectId} onChange={event => setProjectId(event.target.value)}>
+        <option value="">Sem projeto</option>
+        {projectId && !projectNames.has(projectId) &&
+          <option value={projectId}>{projectOptions.get(projectId) ?? "Projeto indisponível"}</option>}
+        {projects.map(project => <option key={project.id} value={project.id}>{project.objective}</option>)}
+      </select></label>
+      {projectLoadFailed && <p role="status">Lista de projetos indisponível. Os vínculos salvos continuam na Agenda.</p>}
       <label>Repetição <select value={frequency} onChange={event => setFrequency(event.target.value as Recurrence)}>
         <option value="once">Uma vez</option>
         <option value="daily">Diária</option>
@@ -284,10 +321,19 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     {conflict && <button disabled={saving} onClick={loadCurrentAgenda}>
       {editingId ? "Descartar edição e carregar agenda atual" : "Carregar agenda atual"}
     </button>}
-    <ul>{sorted.map(item => {
+    <label>Filtrar eventos por projeto <select value={projectFilter}
+      onChange={event => setProjectFilter(event.target.value)}>
+      <option value=":all">Todos os projetos</option>
+      <option value="">Sem projeto</option>
+      {projectFilter && projectFilter !== ":all" && !projectOptions.has(projectFilter) &&
+        <option value={projectFilter}>Projeto indisponível</option>}
+      {[...projectOptions].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+    </select></label>
+    <ul>{filteredEvents.map(item => {
       const repeat = item.repeat;
       return <li key={item.id}>
         <time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
+        {item.projectId && <> · {projectOptions.get(item.projectId)}</>}
         {repeat && <details>
           <summary>{repeat.count} ocorrências {repeat.frequency === "daily" ? "diárias" : "semanais"}</summary>
           <ol>{Array.from({ length: repeat.count }, (_, index) => {
