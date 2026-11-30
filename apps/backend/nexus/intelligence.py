@@ -112,7 +112,7 @@ async def chat(body: ChatInput, request: Request):
     if body.attachment is not None and body.attachments:
         raise HTTPException(422, "Use one attachment input")
     attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
-    if sum(len(a.data) for a in attachments) > MAX_ATTACHMENT_BASE64:
+    if sum(len(a.data) for a in attachments) > MAX_ATTACHMENT_BASE64 + 12:
         raise HTTPException(422, "Combined attachments exceed the local limit")
     has_images = any(a.kind in {"png", "jpeg"} for a in attachments)
     has_documents = any(a.kind in {"txt", "pdf"} for a in attachments)
@@ -166,11 +166,13 @@ async def chat(body: ChatInput, request: Request):
                 async with document_extraction:
                     parts = []
                     budget = 12000
+                    remaining_documents = sum(a.kind in {"txt", "pdf"} for a, _ in decoded)
                     for attachment, data in decoded:
                         if attachment.kind not in {"txt", "pdf"}:
                             continue
                         text = await asyncio.to_thread(extract_text, attachment.kind, data)
-                        excerpt = text[:budget]
+                        excerpt = text[:budget // remaining_documents]
+                        remaining_documents -= 1
                         budget -= len(excerpt)
                         if excerpt:
                             parts.append(excerpt)
