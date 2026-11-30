@@ -88,3 +88,16 @@ pub(crate) async fn desktop_notification(title: String, message: String, categor
  #[cfg(not(target_os = "linux"))]
  { let _ = duration; Err("Native notification unavailable".into()) }
 }
+
+#[tauri::command]
+pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String> {
+ let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/home/timeline?limit=200")
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Timeline unavailable")?;
+ if !response.status().is_success() { return Err("Timeline unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Timeline interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 262144 { return Err("Timeline too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid timeline".into())
+}
