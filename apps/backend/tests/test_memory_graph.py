@@ -30,13 +30,16 @@ def test_memory_graph_filters_and_selects_without_writes(tmp_path, monkeypatch):
         assert max(len(node["excerpt"]) for node in snapshot["nodes"]) == 100
         assert len(client.get(graph_path, params={"q": "projeto"}).json()["nodes"]) == 2
         assert client.get(graph_path, params={"q": "isolada"}).json()["nodes"] == [
-            {"id": isolated["id"], "excerpt": isolated["content"]},
+            {"id": isolated["id"], "excerpt": isolated["content"], "source": isolated["source"],
+             "created_at": isolated["created_at"], "pinned": False, "uses": 0},
         ]
 
         detail = client.get(f"{graph_path}/{first['id']}/detail").json()
         assert detail["content"] == first["content"]
         assert detail["source"] == first["source"]
         assert detail["topics"] == ["projeto"]
+        assert detail["revision"] == 0 and not detail["pinned"]
+        assert first["id"] in {node["id"] for node in client.get(graph_path, params={"q": first["created_at"][:10]}).json()["nodes"]}
         assert client.get(f"{graph_path}/{archived['id']}/detail").status_code == 404
         assert len(advanced.graph(guardian, first["id"])["edges"]) == 1
         assert len(store.export()) == 4
