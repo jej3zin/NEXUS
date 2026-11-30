@@ -42,3 +42,20 @@ included in record exports. The full database backup includes run history.
 The history is capped at 100 entries and refuses further recorded tests at
 capacity pending an explicit retention/export workflow. No automatic deletion.
 Compiled builds and artifact attestation are not provided by this test runner.
+
+
+## Fixed offline Python bytecode build
+
+`python -m nexus.developer_controller demo build-python COMMIT_SHA` requires
+the exact current HEAD, terminal confirmation and scoped Guardian approval.
+It archives that revision using sandboxed Git and compiles regular Python
+archive members without extracting or importing project code. The fixed
+compiler runs in the existing sandbox, produces a bounded ZIP of PEP 552
+bytecode, and records the compiler version, bytecode magic, commit and
+SHA-256/size of both files in manifest v1. The completed directory is
+published under private developer-exports; an existing build is not overwritten.
+`verify-build COMMIT_SHA` checks the local manifest and artifact bytes.
+This is integrity checking, not a signature or independent attestation.
+The archive follows Git archive semantics (including export attributes),
+the bytecode is interpreter-specific, and no dependency resolution,
+wheel creation, native compilation or installation is claimed.

@@ -217,3 +217,63 @@ def test_recorded_test_rejects_dirty_workspace(monkeypatch, tmp_path):
     with pytest.raises(ValueError, match="clean workspace"):
         sandbox.recorded_test(tmp_path / "sample", tmp_path, object(), store)
     assert store.runs() == []
+
+
+def test_python_build_manifest_detects_tampering(tmp_path):
+    from nexus.developer_build import build_manifest, verify_build
+    (tmp_path / "source.tar").write_bytes(b"source")
+    (tmp_path / "bytecode.zip").write_bytes(b"bytecode")
+    manifest = build_manifest(tmp_path, "sample", "a"*40, {"python": "3.12.1", "magic": "01020304", "files": 1})
+    assert verify_build(tmp_path, manifest) == manifest
+    (tmp_path / "bytecode.zip").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="manifest mismatch"):
+        verify_build(tmp_path, manifest)
+
+
+def test_python_build_rejects_symlink_artifact(tmp_path):
+    from nexus.developer_build import fingerprint
+    real = tmp_path / "real"
+    real.write_bytes(b"data")
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    with pytest.raises(OSError):
+        fingerprint(link)
+
+
+def test_python_compiler_builds_without_executing_source(tmp_path):
+    import io
+    import json
+    import subprocess
+    import sys
+    import tarfile
+    import zipfile
+    from nexus.developer_build import COMPILE_SCRIPT
+    with tarfile.open(tmp_path / "source.tar", "w") as archive:
+        data = b"raise RuntimeError('must never execute')\n"
+        entry = tarfile.TarInfo("sample.py")
+        entry.size = len(data)
+        archive.addfile(entry, io.BytesIO(data))
+    # Exercise the trusted compiler logic in a synthetic directory, not the sandbox.
+    script = COMPILE_SCRIPT.replace("/out/", str(tmp_path) + "/")
+    result = subprocess.run([sys.executable, "-I", "-S", "-c", script], capture_output=True, check=True, timeout=10)
+    assert json.loads(result.stdout)["files"] == 1
+    with zipfile.ZipFile(tmp_path / "bytecode.zip") as artifact:
+        assert artifact.namelist() == ["sample.pyc"]
+        import importlib.util
+        assert artifact.read("sample.pyc")[:4] == importlib.util.MAGIC_NUMBER
+
+
+def test_python_compiler_rejects_archive_symlinks(tmp_path):
+    import subprocess
+    import sys
+    import tarfile
+    from nexus.developer_build import COMPILE_SCRIPT
+    with tarfile.open(tmp_path / "source.tar", "w") as archive:
+        entry = tarfile.TarInfo("sample.py")
+        entry.type = tarfile.SYMTYPE
+        entry.linkname = "/etc/passwd"
+        archive.addfile(entry)
+    result = subprocess.run([sys.executable, "-I", "-S", "-c",
+                             COMPILE_SCRIPT.replace("/out/", str(tmp_path) + "/")],
+                            capture_output=True, timeout=10)
+    assert result.returncode != 0

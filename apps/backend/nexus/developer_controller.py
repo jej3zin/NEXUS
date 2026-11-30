@@ -6,6 +6,8 @@ import re
 import sys
 import hashlib
 import tempfile
+import json
+from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
 
 from nexus.developer import DeveloperStore
 from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, require_ticket, run_isolated, workspace_lock
@@ -35,7 +37,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "branch", "commit", "review", "merge", "release", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     args = parser.parse_args()
     if not NAME.fullmatch(args.workspace):
@@ -52,7 +54,7 @@ def main():
     if not db.is_file() or db.is_symlink():
         raise ValueError("Initialize Foundation first")
     guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({"developer.git.write", "developer.review.approve"})))
+        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build"})))
     store = DeveloperStore(db)
     def approved(action, scope):
         ticket = guardian_ticket(guardian)
@@ -61,6 +63,7 @@ def main():
         token = guardian.approve(action, scope)
         guardian.require(action, scope=scope, approval=token)
         require_ticket(guardian, ticket)
+        return ticket
     with workspace_lock(root):
         guardian.require("developer.execute")
         if args.action == "backup":
@@ -75,6 +78,26 @@ def main():
             approved("developer.git.write", "Initialize " + args.workspace)
             workspace.mkdir(mode=0o700, exist_ok=False)
             print(git(workspace, root, guardian, "init", "--initial-branch=main", write=True))
+            return
+        if args.action == "verify-build":
+            if not SHA.fullmatch(args.value):
+                raise ValueError("Expected build commit SHA")
+            exports = data / "developer-exports"
+            target = exports / (args.workspace + "-python-" + args.value)
+            if exports.is_symlink() or target.is_symlink() or not target.is_dir():
+                raise ValueError("Build unavailable")
+            fd = os.open(target / "manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            with os.fdopen(fd, "rb") as handle:
+                import stat
+                if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+                    raise ValueError("Invalid manifest file")
+                raw = handle.read(16385)
+            if len(raw) > 16384:
+                raise ValueError("Manifest too large")
+            manifest = json.loads(raw)
+            if manifest.get("workspace") != args.workspace or manifest.get("commit_sha") != args.value:
+                raise ValueError("Manifest identity mismatch")
+            print(json.dumps(verify_build(target, manifest), indent=2))
             return
         if workspace.is_symlink() or not workspace.is_dir() or not (workspace / ".git").is_dir() or (workspace / ".git").is_symlink():
             raise ValueError("Managed Git workspace required")
@@ -103,6 +126,38 @@ def main():
             approved("developer.review.approve", "Approve review " + key + " " + base + " -> " + head)
             store.change(key, "approve", "Human terminal approval", True)
             print("Approved review:", key)
+        elif args.action == "build-python":
+            head = revision(workspace, root, guardian, "HEAD")
+            if args.value != head:
+                raise ValueError("Supply the exact current commit SHA")
+            ticket = approved("developer.build", "Compile Python bytecode from " + args.workspace + " at " + head)
+            exports = data / "developer-exports"
+            exports.mkdir(mode=0o700, exist_ok=True)
+            if exports.is_symlink() or exports.stat().st_uid != os.getuid() or exports.stat().st_mode & 0o077:
+                raise PermissionError("Unsafe export directory")
+            target = exports / (args.workspace + "-python-" + head)
+            if os.path.lexists(target):
+                raise ValueError("Build already exists; verify existing artifact")
+            with tempfile.TemporaryDirectory(prefix=".build-", dir=exports) as staging:
+                out = Path(staging)
+                require_ticket(guardian, ticket)
+                git(workspace, root, guardian, "archive", "--format=tar", "--output=/out/source.tar", head, output_dir=out)
+                require_ticket(guardian, ticket)
+                result = run_isolated(workspace, root, ["/usr/bin/python", "-I", "-S", "-c", COMPILE_SCRIPT],
+                                      guardian, True, output_dir=out)
+                require_ticket(guardian, ticket)
+                if result["exit_code"]:
+                    raise RuntimeError("Python bytecode compilation failed")
+                manifest = build_manifest(out, args.workspace, head, json.loads(result["log"]))
+                (out / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+                verify_build(out, manifest)
+                require_ticket(guardian, ticket)
+                # All files are complete before the directory is published.
+                # Cooperating controllers share the workspace lock.
+                if os.path.lexists(target):
+                    raise ValueError("Build already exists")
+                out.rename(target)
+                print("Build:", target)
         elif args.action == "release":
             if not re.fullmatch(r"v[0-9]+(?:\.[0-9]+){1,3}", args.value):
                 raise ValueError("Version tag required, e.g. v1.0.0")
