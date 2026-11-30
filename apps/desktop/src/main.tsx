@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { Camera, BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Camera, BookOpen, FolderKanban, Globe2, House, ListTodo, MessageCircle, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
@@ -82,6 +82,9 @@ function App() {
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
   const [chatActivity,setChatActivity] = useState({thinking:false,listening:false,conversation:false});
+  const [conversationOpen,setConversationOpen]=useState(false);
+  const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
+  useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
   const [model, setModel] = useState("");
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   const [attachmentError, setAttachmentError] = useState("");
@@ -209,7 +212,8 @@ function App() {
       }
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
     <Header items={[
-      ...pages.map(item=>({...item,selected:page===item.id,action:()=>navigate(item.id)})),
+      ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
+      {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
       {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
       {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
     ]}>
@@ -222,7 +226,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div><Home api={health} activity={resolveActivity(chatActivity)} conversation={chatActivity.conversation}/></div>}
+      {page === "home" && <div><Home api={health} activity={resolveActivity(chatActivity)} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
@@ -233,7 +237,7 @@ function App() {
         </div>
       </div>)}
     </div>
-    <ChatPanel onActivityChange={setChatActivity} attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
