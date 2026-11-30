@@ -12,6 +12,9 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  const [storageError,setStorageError]=useState(false);
  const [lastSound,setLastSound]=useState("");
  const [channelError,setChannelError]=useState("");
+ const [reviewError,setReviewError]=useState("");
+ const [reviewBusy,setReviewBusy]=useState("");
+ const [proposals,setProposals]=useState<{id:string;kind:string;content:string;state:string;source:string}[]>([]);
  useEffect(()=>{const handler=(event:Event)=>{const n=(event as CustomEvent<Notice>).detail;if(!n||typeof n.id!=="string"||!Object.hasOwn(noticeDurations,n.category))return;setNow(Date.now());setList(old=>mergeNotice(old,n,prefs.group));};window.addEventListener(noticeEvent,handler);return()=>window.removeEventListener(noticeEvent,handler);},[prefs.group]);
  useEffect(()=>{try{localStorage.setItem("nexus.notifications.v1",JSON.stringify(list));setStorageError(false);}catch{setStorageError(true);}onUnread(list.filter(n=>!n.read).length);},[list,onUnread]);
  useEffect(()=>{try{localStorage.setItem("nexus.notifications.preferences.v1",JSON.stringify(prefs));}catch{setStorageError(true);}},[prefs]);
@@ -23,13 +26,44 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
   // Local, non-network notification tone. Playback may be blocked until user interaction.
   try{const ctx=new AudioContext();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=n.category==="error"?320:660;g.gain.setValueAtTime(.035,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.15);o.connect(g).connect(ctx.destination);o.onended=()=>void ctx.close();void ctx.resume().then(()=>{o.start();o.stop(ctx.currentTime+.16);}).catch(()=>void ctx.close());}catch{/* audio unavailable */}
  },[list,lastSound,prefs.quiet,prefs.sound,prefs.native,prefs.voice,music,communication]);
+ useEffect(()=>{
+  let alive=true,busy=false;
+  async function refresh(){if(busy||document.hidden)return;busy=true;try{
+   const values=await invoke<typeof proposals>("backend_learning",{action:"list",item:"",payload:{}});
+   if(!alive)return;
+   const rows=values.filter(p=>p&&typeof p.id==="string"&&typeof p.content==="string"&&typeof p.state==="string");
+   setProposals(rows.filter(p=>p.state==="pending"));
+   setList(old=>{
+    let next=old.map(n=>{const id=n.source?.startsWith("learning:")?n.source.slice(9):"";const row=rows.find(p=>p.id===id);return row&&row.state!=="pending"&&!n.resolved?{...n,resolved:row.state,dismissed:true}:n;});
+    for(const p of rows.filter(p=>p.state==="pending")){const id="learning:"+p.id;if(!next.some(n=>n.id===id))next=mergeNotice(next,{id,category:"authorization",title:"Revisão de aprendizado",message:"Uma proposta local aguarda decisão humana.",at:Date.now(),source:id},false);}
+    return next;
+   });
+   setReviewError("");
+  }catch{if(alive)setReviewError("Não foi possível verificar as propostas de aprendizado.");}finally{busy=false;}}
+  void refresh();const timer=window.setInterval(refresh,20000);return()=>{alive=false;clearInterval(timer);};
+ },[]);
+ async function decide(id:string,decision:"approved"|"rejected"){
+  if(reviewBusy)return;
+  const p=proposals.find(x=>x.id===id);if(!p)return;
+  const note=window.prompt((decision==="approved"?"Aprovar e adicionar à memória":"Rejeitar proposta")+"? Informe a justificativa.");if(!note?.trim())return;
+  setReviewBusy(id);setReviewError("");
+  try{
+   await invoke("backend_learning",{action:"review",item:id,payload:{decision,note:note.trim().slice(0,2000)}});
+   const rows=await invoke<typeof proposals>("backend_learning",{action:"list",item:"",payload:{}});
+   const verified=rows.find(row=>row.id===id);
+   if(verified?.state!==decision){setReviewError("Decisão ainda não confirmada pelo backend.");return;}
+   setProposals(rows.filter(p=>p.state==="pending"));
+   setList(old=>old.map(n=>n.source==="learning:"+id?{...n,resolved:decision,dismissed:true,read:true}:n));
+  }catch{setReviewError("Não foi possível confirmar a decisão. Atualize a central antes de tentar novamente.");}
+  finally{setReviewBusy("");}
+ }
  const update=(patch:Partial<NoticePreferences>)=>setPrefs(old=>({...old,...patch}));
  function dismiss(id:string){setList(old=>old.map(n=>n.id===id?{...n,dismissed:true,read:true}:n));}
  function mark(id:string){setList(old=>old.map(n=>n.id===id?{...n,read:true}:n));}
  const visible=list.filter(n=>!n.dismissed&&(pending(n)||(prefs.visual&&!prefs.quiet&&now-n.at<noticeDurations[n.category]))).slice(0,3);
  return <>
   <div className={"notice-stack "+prefs.position} aria-label="Notificações recentes">
-   {visible.map(n=>{const Icon=icons[n.category];return <article key={n.id} className="notice" data-category={n.category} role={pending(n)?"alert":"status"}><Icon size={18}/><div><strong>{n.title}{(n.count??1)>1?" ×"+n.count:""}</strong><p>{n.message}</p>{n.category==="authorization"&&<button type="button" onClick={onGuardian}>Revisar no Guardian</button>}</div><button type="button" aria-label="Fechar aviso" onClick={()=>dismiss(n.id)}><X size={15}/></button></article>;})}
+   {visible.map(n=>{const Icon=icons[n.category];return <article key={n.id} className="notice" data-category={n.category} role={pending(n)?"alert":"status"}><Icon size={18}/><div><strong>{n.title}{(n.count??1)>1?" ×"+n.count:""}</strong><p>{n.message}</p>{n.category==="authorization"&&!n.resolved&&<button type="button" onClick={onGuardian}>Revisar no Guardian</button>}</div><button type="button" aria-label="Fechar aviso" onClick={()=>dismiss(n.id)}><X size={15}/></button></article>;})}
   </div>
   {open&&<aside className="notice-center" aria-label="Central de notificações">
    <header><Bell size={18}/><strong>Notificações</strong><button type="button" onClick={onClose} aria-label="Fechar central"><X size={18}/></button></header>
@@ -40,6 +74,8 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
     <small>Voz e avisos nativos usam exclusivamente serviços locais; avisos comuns não interrompem música ou comunicação.</small>{channelError&&<p role="status">{channelError}</p>}
     <button type="button" onClick={()=>setPrefs({...noticeDefaults})}>Restaurar padrões</button>
    </details>
+   {reviewError&&<p role="status">{reviewError}</p>}
+   {proposals.map(p=><article key={p.id} className="notice-record" data-category="authorization"><strong>Revisão de aprendizado · {p.kind}</strong><p>{p.content}</p><small>Fonte: {p.source}</small><button type="button" disabled={!!reviewBusy} onClick={()=>void decide(p.id,"approved")}>Aprovar</button><button type="button" disabled={!!reviewBusy} onClick={()=>void decide(p.id,"rejected")}>Recusar</button></article>)}
    <button type="button" onClick={()=>setList(old=>old.map(n=>({...n,read:true})))}>Marcar como lidas</button>
    <button type="button" onClick={()=>setList(old=>old.filter(pending))}>Limpar avisos comuns</button>
    <details><summary>Timeline · últimos 7 dias</summary>
@@ -49,7 +85,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
     <small>Histórico visual, não substitui auditoria do Guardian.</small>
    </details>
    {list.length===0&&<p>Nenhum aviso registrado.</p>}
-   {list.map(n=><article key={n.id} data-category={n.category} className="notice-record"><strong>{labels[n.category]} · {n.title}</strong><p>{n.message}</p><small>{new Date(n.at).toLocaleString()} · {n.source??"Interface local"}{pending(n)?" · Revisão necessária":""}</small>{!n.read&&<button type="button" onClick={()=>mark(n.id)}>Marcar lida</button>}{n.category==="authorization"&&<button type="button" onClick={onGuardian}>Abrir Guardian</button>}</article>)}
+   {list.map(n=><article key={n.id} data-category={n.category} className="notice-record"><strong>{labels[n.category]} · {n.title}</strong><p>{n.message}</p><small>{new Date(n.at).toLocaleString()} · {n.source??"Interface local"}{pending(n)?" · Revisão necessária":n.resolved?" · "+n.resolved:""}</small>{!n.read&&<button type="button" onClick={()=>mark(n.id)}>Marcar lida</button>}{n.category==="authorization"&&!n.resolved&&<button type="button" onClick={onGuardian}>Abrir Guardian</button>}</article>)}
   </aside>}
  </>;
 }
