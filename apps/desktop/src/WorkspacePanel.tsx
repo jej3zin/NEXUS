@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ProjectsPanel, type ProjectSummary } from "./ProjectsPanel";
 import { WorkspaceNotesPanel } from "./WorkspaceNotesPanel";
+import { WorkspaceTablesPanel } from "./WorkspaceTablesPanel";
 
 export function WorkspacePanel() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -25,5 +26,6 @@ export function WorkspacePanel() {
   return <>
     <ProjectsPanel projects={projects} refreshProjects={refreshProjects}/>
     <WorkspaceNotesPanel projects={projects}/>
+    <WorkspaceTablesPanel/>
   </>;
 }

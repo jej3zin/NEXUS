@@ -70,4 +70,13 @@ Vínculos e versões ficam na coleção local. Ao escolher um projeto da nota,
 o editor lista as tarefas desse projeto. Trocar de projeto limpa a seleção
 da tarefa antiga. As versões guardam o vínculo e o editor preserva a
 referência se a tarefa estiver indisponível. Sincronização automática,
-vínculos a decisões e tabelas estruturadas continuam pendentes.
+e vínculos a decisões continuam pendentes.
+
+
+## Tabelas locais
+
+Em **Tabelas do workspace**, crie uma tabela com colunas de texto,
+número ou sim/não. Os campos podem ficar em branco. Depois de criar a
+tabela, use **Novo registro** ou **Editar registro** e confirme em
+**Salvar registro**. As alterações são locais ao WebView. O limite é
+de dez tabelas, seis colunas por tabela e trinta registros por tabela.

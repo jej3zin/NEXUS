@@ -333,3 +333,11 @@ html { scroll-padding-top: 74px; }
   border-color: var(--purple-bright);
   background: #191125;
 }
+.workspace-table-scroll { overflow-x: auto; margin: .75rem 0; }
+.workspace-table-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
+.workspace-table-scroll caption { text-align: left; padding: .35rem 0; font-weight: 600; }
+.workspace-table-scroll th, .workspace-table-scroll td {
+  padding: .45rem .6rem;
+  border-bottom: 1px solid var(--line);
+  min-width: 6rem;
+}
