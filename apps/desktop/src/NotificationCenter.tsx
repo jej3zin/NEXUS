@@ -15,7 +15,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  const [reviewError,setReviewError]=useState("");
  const [reviewBusy,setReviewBusy]=useState("");
  const [proposals,setProposals]=useState<{id:string;kind:string;content:string;state:string;source:string}[]>([]);
- useEffect(()=>{const handler=(event:Event)=>{const n=(event as CustomEvent<Notice>).detail;if(!n||typeof n.id!=="string"||!Object.hasOwn(noticeDurations,n.category))return;setNow(Date.now());setList(old=>mergeNotice(old,n,prefs.group));};window.addEventListener(noticeEvent,handler);return()=>window.removeEventListener(noticeEvent,handler);},[prefs.group]);
+ useEffect(()=>{const handler=(event:Event)=>{const n=(event as CustomEvent<Notice>).detail;if(!n||typeof n.id!=="string"||!Object.hasOwn(noticeDurations,n.category))return;setNow(Date.now());setList(old=>{const current=n.source==="guardian"&&n.title==="Guardian retomado"?old.map(x=>x.source==="guardian"&&x.critical?{...x,resolved:"retomado",dismissed:true}:x):old;return mergeNotice(current,n,prefs.group);});};window.addEventListener(noticeEvent,handler);return()=>window.removeEventListener(noticeEvent,handler);},[prefs.group]);
  useEffect(()=>{try{localStorage.setItem("nexus.notifications.v1",JSON.stringify(list));setStorageError(false);}catch{setStorageError(true);}onUnread(list.filter(n=>!n.read).length);},[list,onUnread]);
  useEffect(()=>{try{localStorage.setItem("nexus.notifications.preferences.v1",JSON.stringify(prefs));}catch{setStorageError(true);}},[prefs]);
  useEffect(()=>{const deadline=list.filter(n=>!pending(n)&&!n.dismissed&&n.at+noticeDurations[n.category]>now).map(n=>n.at+noticeDurations[n.category]);if(!deadline.length)return;const timer=window.setTimeout(()=>setNow(Date.now()),Math.max(1,Math.min(...deadline)-Date.now()));return()=>clearTimeout(timer);},[list,now]);
@@ -60,7 +60,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  const update=(patch:Partial<NoticePreferences>)=>setPrefs(old=>({...old,...patch}));
  function dismiss(id:string){setList(old=>old.map(n=>n.id===id?{...n,dismissed:true,read:true}:n));}
  function mark(id:string){setList(old=>old.map(n=>n.id===id?{...n,read:true}:n));}
- const visible=list.filter(n=>!n.dismissed&&(pending(n)||(prefs.visual&&!prefs.quiet&&now-n.at<noticeDurations[n.category]))).slice(0,3);
+ const visible=list.filter(n=>!n.dismissed&&(pending(n)||(prefs.visual&&!prefs.quiet&&now-n.at<noticeDurations[n.category]))).sort((a,b)=>Number(pending(b))-Number(pending(a))||b.at-a.at).slice(0,3);
  return <>
   <div className={"notice-stack "+prefs.position} aria-label="Notificações recentes">
    {visible.map(n=>{const Icon=icons[n.category];return <article key={n.id} className="notice" data-category={n.category} role={pending(n)?"alert":"status"}><Icon size={18}/><div><strong>{n.title}{(n.count??1)>1?" ×"+n.count:""}</strong><p>{n.message}</p>{n.category==="authorization"&&!n.resolved&&<button type="button" onClick={onGuardian}>Revisar no Guardian</button>}</div><button type="button" aria-label="Fechar aviso" onClick={()=>dismiss(n.id)}><X size={15}/></button></article>;})}
