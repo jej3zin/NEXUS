@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
+import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import { Mic } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -38,6 +39,8 @@ type Session = {
   recognition: Recognition;
   timer: number;
   transcript: string;
+  stopWatch:()=>void;
+  observation:InputObservation;
 };
 
 export function LocalDictation({ nativeAvailable, missing, microphones, checkStatus, onCheck, disabled, recording, setRecording, onTranscript }: {
@@ -61,6 +64,9 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
   const [checkingPermission,setCheckingPermission]=useState(false);
   const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
   const active = useRef<Session | null>(null);
+  const starting=useRef(false);
+  const alive=useRef(true);
+  const currentDisabled=useRef(disabled);currentDisabled.current=disabled;
   const nativeSession = useRef<{ timer: number; canceled: boolean } | null>(null);
 
   useEffect(()=>{let alive=true;const sub=listen<{partial?:string;phase?:string}>("nexus-voice-input",e=>{if(alive&&nativeSession.current&&!nativeSession.current.canceled){if(typeof e.payload.partial==="string")setPartial(e.payload.partial.slice(0,4000));if(e.payload.phase==="transcribe")setStatus("Transcrevendo localmente…");}});return()=>{alive=false;void sub.then(unlisten=>unlisten()).catch(()=>{});};},[]);
@@ -98,12 +104,14 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     const session = active.current;
     if (!session) return;
     active.current = null;
+    session.stopWatch();
     setPartial("");
     window.clearTimeout(session.timer);
     try { session.recognition.abort(); } catch { /* The engine may have already stopped. */ }
   }
 
-  useEffect(() => () => {
+  useEffect(() => {alive.current=true;return () => {
+    alive.current=false;
     discard();
     const session = nativeSession.current;
     if (session) {
@@ -111,13 +119,18 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
       window.clearTimeout(session.timer);
       void invoke("voice_control", { finish: false }).catch(() => {});
     }
-  }, []);
+  };}, []);
 
   async function start() {
-    if (disabled || checkingPermission || active.current || nativeSession.current) return;
+    if (disabled || starting.current || active.current || nativeSession.current) return;
     if(!window.confirm("Autorizar o uso do microfone nesta sessão de ditado local?"))return;
-    setCheckingPermission(true);
-    try{await invoke("guardian_check_local_input",{action:"voice.capture"});}catch{setStatus("Microfone bloqueado ou Guardian indisponível.");return;}finally{setCheckingPermission(false);}
+    starting.current=true;setCheckingPermission(true);setRecording(true);
+    let observation:InputObservation;
+    try{observation=await authorizeInput("voice.capture");}
+    catch{if(alive.current){setStatus("Microfone bloqueado ou Guardian indisponível.");setRecording(false);}return;}
+    finally{starting.current=false;if(alive.current)setCheckingPermission(false);}
+    if(!alive.current)return;
+    if(currentDisabled.current){setRecording(false);return;}
     setPartial("");
     if (nativeAvailable) {
       startNative();
@@ -125,14 +138,15 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     }
     const recognition = localRecognizer(window as Window & RecognitionHost);
     if (!recognition) {
-      setStatus("Reconhecimento local indisponível. Digite sua mensagem.");
+      setRecording(false);setStatus("Reconhecimento local indisponível. Digite sua mensagem.");
       return;
     }
 
     recognition.lang = language;
     if("interimResults" in recognition) recognition.interimResults=true;
-    const session = { recognition, timer: 0, transcript: "" };
+    const session:Session = { recognition, timer: 0, transcript: "",stopWatch:()=>{},observation };
     active.current = session;
+    session.stopWatch=watchInput("voice.capture",observation,()=>{if(active.current===session){discard();setRecording(false);setStatus("Ditado interrompido pelo Guardian.");}});
     recognition.addEventListener("result", event => {
       if (active.current !== session) return;
       const results=Array.from((event as ResultEvent).results);
@@ -142,12 +156,14 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
         .map(result => result[0].transcript.trim())
         .filter(Boolean).join(" ").slice(0, 4000);
     });
-    recognition.addEventListener("end", () => {
+    recognition.addEventListener("end", async () => {
       if (active.current !== session) return;
-      active.current = null;
-      setPartial("");
       window.clearTimeout(session.timer);
-      setRecording(false);
+      const allowed=await verifyInput("voice.capture",session.observation);
+      if(active.current!==session)return;
+      active.current = null;session.stopWatch();
+      setPartial("");setRecording(false);
+      if(!allowed){setStatus("Ditado descartado pelo Guardian.");return;}
       if (session.transcript) onTranscript(session.transcript);
       setStatus(session.transcript
         ? "Transcrição inserida. Revise antes de enviar."
@@ -183,7 +199,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
   return <>
     <button type="button" className="chat-microphone" aria-label="Microfone"
       title={recording ? "Concluir ditado" : "Ditado local"}
-      aria-expanded={open} aria-controls={panelId} onClick={() => {
+      aria-expanded={open} aria-controls={panelId} disabled={checkingPermission} onClick={() => {
         if(recording){if(nativeSession.current){controlNative(true);return;}setStatus("Finalizando ditado…");try{active.current?.recognition.stop();}catch{discard();setRecording(false);setStatus("Não foi possível concluir o ditado.");}return;}
         if (!open) onCheck();
         setOpen(!open);
@@ -212,7 +228,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
       <option value="es-ES">Espanhol (Espanha)</option>
     </select></label>
     <button type="button" disabled={disabled || recording || checkingPermission} onClick={()=>void start()}>Ativar microfone</button>
-    <button type="button" disabled={!recording} onClick={() => {
+    <button type="button" disabled={!recording||checkingPermission} onClick={() => {
       if (nativeSession.current) { controlNative(true); return; }
       setStatus("Finalizando ditado…");
       try {
@@ -223,7 +239,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
         setStatus("Não foi possível concluir o ditado.");
       }
     }}>Concluir ditado</button>
-    <button type="button" disabled={!recording} onClick={() => {
+    <button type="button" disabled={!recording||checkingPermission} onClick={() => {
       if (nativeSession.current) { controlNative(false); return; }
       discard();
       setRecording(false);
