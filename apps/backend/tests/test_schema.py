@@ -19,7 +19,7 @@ def test_new_schema_is_private_and_compatible(tmp_path):
     assert path.read_bytes() == before
 
 
-@pytest.mark.parametrize("versions", [[], [2], [1, 2]])
+@pytest.mark.parametrize("versions", [[], [99], [1, 2]])
 def test_unknown_schema_is_not_modified(tmp_path, versions):
     path = tmp_path / "nexus.db"
     with closing(sqlite3.connect(path)) as db, db:
@@ -54,3 +54,33 @@ def test_symlink_and_missing_health_check_are_rejected(tmp_path):
     with pytest.raises(ValueError, match="Unsafe Foundation database"):
         initialize_schema(path)
     assert real.read_bytes() == before
+
+
+def test_migrates_v1_and_rolls_back_incomplete_migration(tmp_path, monkeypatch):
+    from nexus.schema import MIGRATIONS, SCHEMA_VERSION
+
+    path = tmp_path / "nexus.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+        db.execute("INSERT INTO schema_version VALUES (1)")
+        db.execute("CREATE TABLE records (content TEXT)")
+        db.execute("INSERT INTO records VALUES ('keep me')")
+
+    def fail_after_write(db):
+        db.execute("CREATE TABLE partial (value INTEGER)")
+        raise sqlite3.OperationalError("simulated failure")
+
+    with monkeypatch.context() as patch:
+        patch.setitem(MIGRATIONS, 1, fail_after_write)
+        with pytest.raises(sqlite3.OperationalError, match="simulated failure"):
+            initialize_schema(path)
+
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (1,)
+        assert db.execute("SELECT name FROM sqlite_master WHERE name='partial'").fetchone() is None
+
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
+        assert db.execute("SELECT content FROM records").fetchone() == ("keep me",)

@@ -8,9 +8,12 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from time import monotonic
 
+from nexus.schema import read_schema_version
+
 
 def copy_database(source: Path, destination: Path) -> None:
-    source_uri = source.resolve(strict=True).as_uri() + "?mode=ro"
+    source = source.resolve(strict=True)
+    source_uri = source.as_uri() + "?mode=ro"
     if os.path.lexists(destination):
         raise FileExistsError(destination)
 
@@ -31,8 +34,10 @@ def copy_database(source: Path, destination: Path) -> None:
                     copied.execute("PRAGMA journal_mode=DELETE")
                     if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                         raise ValueError("SQLite integrity check failed")
-                    if copied.execute("SELECT version FROM schema_version").fetchall() != [(1,)]:
-                        raise ValueError("Unsupported Foundation schema")
+                    read_schema_version(copied)
+                    if os.path.lexists(source.with_name(source.name + ".guardian-stop")):
+                        with copied:
+                            copied.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
                 except sqlite3.OperationalError as error:
                     if error.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT:
                         raise TimeoutError("SQLite snapshot verification exceeded its time limit") from error
