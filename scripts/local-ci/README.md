@@ -202,3 +202,13 @@ compiling. Guest Fontconfig references only /usr/share/fonts and a disposable
 /tmp cache; /var/lib/xkb is an empty guest directory. Xvfb stderr is exposed
 in the probe and native smoke. No host /etc, X11 session, or network is shared.
 Graphical preflight success is not proof of WebKit or full desktop smoke.
+
+On EndeavourOS with NVIDIA, the graphical probe exposed an Xvfb SIGSEGV in
+libnvidia-egl-gbm/libEGL_nvidia and a missing /tmp/.X11-unix directory.
+The sandbox now creates a private sticky X11 socket directory (1777), selects
+only the Mesa EGL vendor via its standard GLVND manifest under /usr/share,
+selects Mesa GLX and forces llvmpipe with two rendering threads. These settings
+apply only to the isolated validation environment; no GPU device, host X socket,
+real /etc or desktop session is shared. The probe checks the socket directory
+mode and Mesa manifest in addition to fonts and GTK. It still fails closed if
+Mesa or Xvfb cannot initialize. No host driver changes or WebKit sandbox bypass.

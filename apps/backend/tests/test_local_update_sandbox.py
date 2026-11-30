@@ -418,3 +418,24 @@ def test_graphics_probe_requires_actual_gtk_and_font_success(monkeypatch, code, 
     result = probe.graphics_probe()
     assert result["ready"] is expected
     assert result["diagnostic"] == "diagnostic"
+
+
+def test_graphics_is_software_only_with_private_x11_socket_directory():
+    probe = load("sandbox-check")
+    command = probe.sandbox_prefix("/usr/bin/bwrap")
+    env = {command[i+1]: command[i+2] for i, arg in enumerate(command)
+           if arg == "--setenv"}
+    assert env["__EGL_VENDOR_LIBRARY_FILENAMES"] == "/usr/share/glvnd/egl_vendor.d/50_mesa.json"
+    assert env["__GLX_VENDOR_LIBRARY_NAME"] == "mesa"
+    assert env["LIBGL_ALWAYS_SOFTWARE"] == "1"
+    assert env["GALLIUM_DRIVER"] == "llvmpipe"
+    assert env["LP_NUM_THREADS"] == "2"
+    socket_index = command.index("/tmp/.X11-unix")
+    assert command[socket_index-3:socket_index+1] == [
+        "--perms", "1777", "--dir", "/tmp/.X11-unix"]
+    assert command.index("--tmpfs") < socket_index
+    mounts = [command[i+1:i+3] for i, arg in enumerate(command)
+              if arg in {"--bind", "--ro-bind", "--dev-bind"}]
+    assert mounts == [["/usr", "/usr"]]
+    assert "--unshare-all" in command
+    assert "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS" not in env

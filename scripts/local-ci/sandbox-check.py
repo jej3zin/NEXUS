@@ -42,7 +42,14 @@ def sandbox_prefix(bwrap, *, run_home=None, config_dir=None):
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib", "/lib64", "--proc", "/proc",
         "--dev", "/dev", "--tmpfs", "/tmp",
+        "--perms", "1777", "--dir", "/tmp/.X11-unix",
         "--dir", "/var/lib/xkb",
+        # Xvfb must never initialize the host NVIDIA EGL vendor without GPU devices.
+        "--setenv", "__EGL_VENDOR_LIBRARY_FILENAMES", "/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+        "--setenv", "__GLX_VENDOR_LIBRARY_NAME", "mesa",
+        "--setenv", "LIBGL_ALWAYS_SOFTWARE", "1",
+        "--setenv", "GALLIUM_DRIVER", "llvmpipe",
+        "--setenv", "LP_NUM_THREADS", "2",
         "--setenv", "FONTCONFIG_FILE", "/etc/fonts/fonts.conf",
         *(["--dir", "/home"] if run_home is None else ["--bind", str(run_home), "/home"]),
         "--setenv", "PATH", "/home/.local/bin:/usr/bin", "--setenv", "HOME", "/home",
@@ -79,7 +86,9 @@ def graphics_probe():
             "--setenv", "GDK_BACKEND", "x11",
             "--", "xvfb-run", "-a", "-e", "/dev/stderr",
             "/usr/bin/python3", "-I", "-c",
-            "import ctypes, pathlib, subprocess; "
+            "import ctypes, pathlib, subprocess, stat; "
+            "assert stat.S_IMODE(pathlib.Path('/tmp/.X11-unix').stat().st_mode)==0o1777; "
+            "assert pathlib.Path('/usr/share/glvnd/egl_vendor.d/50_mesa.json').is_file(), 'Mesa EGL vendor missing'; "
             "font=subprocess.check_output(['fc-match','-f','%{file}'],text=True).strip(); "
             "assert font and pathlib.Path(font).is_file(), 'No usable font'; "
             "gtk=ctypes.CDLL('libgtk-3.so.0'); "
