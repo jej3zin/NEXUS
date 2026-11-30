@@ -56,8 +56,11 @@ Prever eventos estruturados de conclusão de tarefas e notificações que possam
 
 O painel registra até 100 eventos de dia inteiro no armazenamento local
 do WebView. Exibe datas ordenadas e o fuso IANA registrado para cada evento. O formulário sugere o fuso do sistema e permite escolher outro.
-A data civil não muda ao viajar. Não há agendamento de execução,
-recorrência ou notificações nesta entrega.
+A Agenda fica na área **Tarefas**. A data civil não muda ao viajar.
+Eventos podem ocorrer uma vez ou formar séries diárias e semanais de
+até 52 ocorrências. Abra a série para consultar as datas. A remoção
+da série retira todas as suas ocorrências. O painel desktop ainda
+aguarda integração com notificações e execução agendada.
 
 ## Pausa e retomada no aplicativo web
 

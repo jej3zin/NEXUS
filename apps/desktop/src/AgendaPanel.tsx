@@ -1,14 +1,43 @@
 import { useState } from "react";
 import { useLocalCollection } from "./localCollection";
 
-type AgendaItem = { id: string; title: string; date: string; timezone: string };
+const firstDate = "2000-01-01";
+const lastDate = "2099-12-31";
+const maxOccurrences = 52;
+type Recurrence = "once" | "daily" | "weekly";
+type AgendaItem = {
+  id: string;
+  title: string;
+  date: string;
+  timezone: string;
+  repeat?: { frequency: "daily" | "weekly"; count: number };
+};
+
+function validDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < firstDate || value > lastDate) return false;
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function occurrenceDate(start: string, index: number, frequency: "daily" | "weekly") {
+  const date = new Date(start);
+  date.setUTCDate(date.getUTCDate() + index * (frequency === "weekly" ? 7 : 1));
+  return date.toISOString().slice(0, 10);
+}
 
 function isAgendaItem(value: unknown): value is AgendaItem {
   if (!value || typeof value !== "object" || !("id" in value) || !("title" in value) || !("date" in value) || !("timezone" in value)) return false;
-  return typeof value.id === "string" && typeof value.title === "string" &&
+  if (!(typeof value.id === "string" && typeof value.title === "string" &&
     value.title.trim().length > 0 && value.title.length <= 100 &&
-    typeof value.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.date) &&
-    typeof value.timezone === "string" && value.timezone.length <= 100;
+    typeof value.date === "string" && validDate(value.date) &&
+    typeof value.timezone === "string" && value.timezone.length <= 100)) return false;
+  if (!("repeat" in value)) return true;
+  const repeat = value.repeat;
+  return !!repeat && typeof repeat === "object" && "frequency" in repeat && "count" in repeat &&
+    (repeat.frequency === "daily" || repeat.frequency === "weekly") &&
+    typeof repeat.count === "number" && Number.isInteger(repeat.count) &&
+    repeat.count >= 2 && repeat.count <= maxOccurrences &&
+    occurrenceDate(value.date, repeat.count - 1, repeat.frequency) <= lastDate;
 }
 
 function validTimezone(value: string) {
@@ -21,34 +50,63 @@ function validTimezone(value: string) {
 }
 
 export function AgendaPanel() {
-  const { items, save, error } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
+  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
   const [title, setTitle] = useState("");
   const [date, setDate] = useState("");
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
+  const [frequency, setFrequency] = useState<Recurrence>("once");
+  const [count, setCount] = useState("2");
   const eventTimezone = timezone.trim();
   const timezoneValid = validTimezone(eventTimezone);
   const sorted = [...items].sort((left, right) => left.date.localeCompare(right.date));
 
-  return <section>
+  async function addEvent() {
+    if (!title.trim() || !validDate(date) || !timezoneValid) return;
+    const item: AgendaItem = { id: crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone };
+    if (frequency !== "once") item.repeat = { frequency, count: Number(count) };
+    if (await save([...items, item])) {
+      setTitle("");
+      setDate("");
+      setFrequency("once");
+      setCount("2");
+    }
+  }
+
+  return <section aria-busy={saving}>
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
-    <form onSubmit={event => {
-      event.preventDefault();
-      if (!title.trim() || !date || !timezoneValid) return;
-      if (save([...items, { id: crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone }])) {
-        setTitle("");
-        setDate("");
-      }
-    }}>
+    <form inert={saving} onSubmit={event => { event.preventDefault(); void addEvent(); }}>
       <label>Evento <input maxLength={100} required value={title} onChange={event => setTitle(event.target.value)}/></label>
-      <label>Data <input type="date" required min="2000-01-01" max="2099-12-31" value={date} onChange={event => setDate(event.target.value)}/></label>
+      <label>Data <input type="date" required min={firstDate} max={lastDate} value={date} onChange={event => setDate(event.target.value)}/></label>
       <label>Fuso horário <input required maxLength={100} value={timezone} aria-invalid={!timezoneValid} aria-describedby="agenda-timezone" onChange={event => setTimezone(event.target.value)}/></label>
       <span id="agenda-timezone">{timezoneValid ? "Use um identificador IANA, como America/Sao_Paulo." : "Informe um fuso horário IANA válido."}</span>
-      <button disabled={!title.trim() || !date || !timezoneValid}>Adicionar evento</button>
+      <label>Repetição <select value={frequency} onChange={event => setFrequency(event.target.value as Recurrence)}>
+        <option value="once">Uma vez</option>
+        <option value="daily">Diária</option>
+        <option value="weekly">Semanal</option>
+      </select></label>
+      {frequency !== "once" && <label>Total de ocorrências <input type="number" required min={2} max={maxOccurrences}
+        value={count} onChange={event => setCount(event.target.value)}/></label>}
+      <button disabled={saving || !title.trim() || !date || !timezoneValid}>Adicionar evento</button>
     </form>
     {error && <p role="alert">{error}</p>}
-    <ul>{sorted.map(item => <li key={item.id}><time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
-      <button aria-label={`Remover evento ${item.title}`} onClick={() => save(items.filter(event => event.id !== item.id))}>Remover</button>
-    </li>)}</ul>
+    {conflict && <button disabled={saving} onClick={() => refresh()}>Carregar agenda atual</button>}
+    <ul>{sorted.map(item => {
+      const repeat = item.repeat;
+      return <li key={item.id}>
+        <time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
+        {repeat && <details>
+          <summary>{repeat.count} ocorrências {repeat.frequency === "daily" ? "diárias" : "semanais"}</summary>
+          <ol>{Array.from({ length: repeat.count }, (_, index) => {
+            const date = occurrenceDate(item.date, index, repeat.frequency);
+            return <li key={date}><time dateTime={date}>{date}</time></li>;
+          })}</ol>
+        </details>}
+        <button disabled={saving} aria-label={`Remover ${item.repeat ? "série" : "evento"} ${item.title}`}
+          onClick={() => void save(items.filter(event => event.id !== item.id))}>
+          {item.repeat ? "Remover série" : "Remover"}
+        </button>
+      </li>;
+    })}</ul>
   </section>;
 }
