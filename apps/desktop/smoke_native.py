@@ -36,7 +36,7 @@ def service(command, cwd, environment):
                     process.wait()
 
 
-def wait_for_service(url, process):
+def wait_for_service(url, process, *, headers=None):
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 20
     last_error = None
@@ -46,7 +46,7 @@ def wait_for_service(url, process):
                 f"Service exited with status {process.returncode} before responding at {url}"
             ) from last_error
         try:
-            with opener.open(url, timeout=1) as response:
+            with opener.open(Request(url, headers=headers or {}), timeout=1) as response:
                 if response.status == 200:
                     return
         except OSError as error:
@@ -81,7 +81,8 @@ def main():
                 raise RuntimeError("Foundation backend failed to initialize")
             time.sleep(0.1)
 
-        wait_for_service("http://127.0.0.1:8765/health", api)
+        authorization = {"Authorization": "Bearer " + token_file.read_text().strip()}
+        wait_for_service("http://127.0.0.1:8765/health", api, headers=authorization)
 
         driver = stack.enter_context(service(
             ["tauri-driver", "--port", str(driver_port), "--native-port", str(native_port)],
@@ -225,7 +226,7 @@ def main():
         print("Native Tauri agent availability loaded")
 
         local = build_opener(ProxyHandler({}))
-        headers = {"Authorization": "Bearer " + token_file.read_text().strip(), "Content-Type": "application/json"}
+        headers = {**authorization, "Content-Type": "application/json"}
 
         def seed(path, payload):
             request = Request("http://127.0.0.1:8765/api/v1/" + path,
