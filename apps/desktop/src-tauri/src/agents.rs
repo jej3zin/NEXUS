@@ -120,3 +120,17 @@ pub(crate) async fn backend_agent_profile(agent:String, payload:Option<serde_jso
  if !response.status().is_success(){return Err("Profile operation denied or stale".into());}
  response.json().await.map_err(|_|"Invalid profile response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_specialist_consult(task:String,payload:serde_json::Value)->Result<serde_json::Value,String>{
+ if task.len()!=36||!task.bytes().all(|b|b.is_ascii_hexdigit()||b==b'-')||
+    payload.get("confirmed").and_then(|v|v.as_bool())!=Some(true)||
+    payload.get("conversation").and_then(|v|v.as_bool())!=Some(true){
+    return Err("Invalid consultation".into());
+ }
+ let response=intelligence_client()?.post(format!("http://127.0.0.1:8765/api/v1/agents/tasks/{task}/plan"))
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(125)).json(&payload)
+  .send().await.map_err(|_|"Local consultation unavailable")?;
+ if !response.status().is_success(){return Err("Consultation denied or interrupted".into());}
+ response.json().await.map_err(|_|"Invalid consultation result".into())
+}
