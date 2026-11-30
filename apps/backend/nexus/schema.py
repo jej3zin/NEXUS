@@ -2,9 +2,12 @@
 
 from contextlib import closing
 import os
+import re
 from pathlib import Path
 import sqlite3
 import stat
+
+from nexus.schema_objects import SCHEMA_OBJECTS, create_domain
 
 
 def _migrate_guardian_state(db: sqlite3.Connection) -> None:
@@ -13,8 +16,13 @@ def _migrate_guardian_state(db: sqlite3.Connection) -> None:
     db.execute("INSERT OR IGNORE INTO guardian_state VALUES (1,0)")
 
 
-MIGRATIONS = {1: _migrate_guardian_state}
-SCHEMA_VERSION = 2
+def _migrate_persistent_domains(db: sqlite3.Connection) -> None:
+    for domain in SCHEMA_OBJECTS:
+        create_domain(db, domain)
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains}
+SCHEMA_VERSION = 3
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
@@ -36,11 +44,26 @@ def check_schema(path: Path) -> None:
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True)) as db:
         if read_schema_version(db) != SCHEMA_VERSION:
             raise ValueError("Unsupported Foundation schema; start the backend to apply migrations")
-        _check_current(db)
+        check_current_objects(db)
 
 
-def _check_current(db: sqlite3.Connection) -> None:
-    db.execute("SELECT id, timestamp, action, decision FROM guardian_audit LIMIT 0")
+def _normalized(sql: str) -> str:
+    return " ".join(sql.split()).replace(" IF NOT EXISTS ", " ", 1)
+
+
+EXPECTED_OBJECTS = {
+    match.group(2): _normalized(statement)
+    for statements in SCHEMA_OBJECTS.values()
+    for statement in statements
+    if (match := re.match(r"CREATE (TABLE|TRIGGER) IF NOT EXISTS (\w+)", statement))
+}
+
+
+def check_current_objects(db: sqlite3.Connection) -> None:
+    objects = dict(db.execute("SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'trigger') AND sql IS NOT NULL"))
+    for name, definition in EXPECTED_OBJECTS.items():
+        if name not in objects or _normalized(objects[name]) != definition:
+            raise ValueError(f"Incompatible Foundation schema object: {name}")
     if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() not in ((0,), (1,)):
         raise ValueError("Invalid Foundation Guardian schema")
 
@@ -65,4 +88,4 @@ def initialize_schema(path: Path) -> None:
             MIGRATIONS[version](db)
             version += 1
             db.execute("UPDATE schema_version SET version=?", (version,))
-        _check_current(db)
+        check_current_objects(db)

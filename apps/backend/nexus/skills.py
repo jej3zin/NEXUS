@@ -8,6 +8,7 @@ import re
 import sqlite3
 from time import monotonic
 from uuid import UUID
+from nexus.schema_objects import initialize_domain
 
 SLUG = re.compile(r"[a-z][a-z0-9-]{0,39}\Z")
 CAPABILITIES = {"text.normalize": (), "text.lower": (), "text.upper": (), "text.words": (), "memory.count": ("memory.read",)}
@@ -70,21 +71,7 @@ class SkillStore:
     def __init__(self, path):
         self.path = path
         with closing(self.connect()) as db, db:
-            db.execute("""CREATE TABLE IF NOT EXISTS skill_versions (
-              slug TEXT NOT NULL, version INTEGER NOT NULL, description TEXT NOT NULL,
-              operation TEXT NOT NULL, learning_id TEXT NOT NULL, source_digest TEXT NOT NULL,
-              state TEXT NOT NULL, evaluation TEXT, review_note TEXT, created_at TEXT NOT NULL,
-              PRIMARY KEY(slug, version))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS skill_recipes (
-              slug TEXT NOT NULL, version INTEGER NOT NULL, dependencies TEXT NOT NULL,
-              fixtures TEXT NOT NULL, PRIMARY KEY(slug,version))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS skill_active (
-              slug TEXT PRIMARY KEY, version INTEGER NOT NULL)""")
-            db.execute("CREATE TABLE IF NOT EXISTS skill_generation (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL)")
-            db.execute("INSERT OR IGNORE INTO skill_generation VALUES (1,0)")
-            db.execute("""CREATE TABLE IF NOT EXISTS skill_events (
-              id INTEGER PRIMARY KEY, slug TEXT NOT NULL, version INTEGER NOT NULL,
-              action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
+            initialize_domain(db, "skills")
 
     def connect(self):
         db = sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw", uri=True, timeout=0.5)

@@ -8,7 +8,7 @@ import sqlite3
 from tempfile import TemporaryDirectory
 from time import monotonic
 
-from nexus.schema import read_schema_version
+from nexus.schema import SCHEMA_VERSION, check_current_objects, read_schema_version
 
 
 def copy_database(source: Path, destination: Path) -> None:
@@ -34,7 +34,8 @@ def copy_database(source: Path, destination: Path) -> None:
                     copied.execute("PRAGMA journal_mode=DELETE")
                     if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                         raise ValueError("SQLite integrity check failed")
-                    read_schema_version(copied)
+                    if read_schema_version(copied) == SCHEMA_VERSION:
+                        check_current_objects(copied)
                     if os.path.lexists(source.with_name(source.name + ".guardian-stop")):
                         with copied:
                             copied.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
