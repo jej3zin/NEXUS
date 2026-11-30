@@ -31,17 +31,18 @@ def _digest(root_fd, parts, budget):
             os.close(directory)
             directory = child
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
-        with os.fdopen(fd, "rb") as source:
+        with os.fdopen(fd, "rb", buffering=0) as source:
             before = os.fstat(source.fileno())
             if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
                 raise OSError("Not an independent regular file")
-            limit = min(MAX_FILE_BYTES, budget)
-            if before.st_size > limit:
+            if before.st_size > min(MAX_FILE_BYTES, budget[0]):
                 raise ValueError("Source exceeds inspection budget")
-            data = source.read(limit + 1)
+            # Reserve the requested bytes before reading, even on a failed read.
+            budget[0] -= before.st_size
+            data = source.read(before.st_size)
             after = os.fstat(source.fileno())
-            if len(data) > limit or len(data) != before.st_size or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
-                raise OSError("Source changed or exceeded inspection budget")
+            if len(data) != before.st_size or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+                raise OSError("Source changed during inspection")
             return sha256(data).hexdigest(), len(data)
     finally:
         os.close(directory)
@@ -59,20 +60,28 @@ def inspect_manifest(root, manifest):
             raise ValueError("Invalid SHA-256 digest")
         entries.append((name, parts, expected))
     root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    remaining = MAX_TOTAL_BYTES
+    budget = [MAX_TOTAL_BYTES]
+    checked = 0
     matched, mismatched, unavailable = [], [], []
     try:
         for name, parts, expected in sorted(entries):
             try:
-                actual, size = _digest(root_fd, parts, remaining)
+                actual, size = _digest(root_fd, parts, budget)
             except (OSError, ValueError):
                 unavailable.append(name)
                 continue
-            remaining -= size
+            checked += size
             (matched if actual == expected else mismatched).append(name)
     finally:
         os.close(root_fd)
     return {"matched": matched, "mismatched": mismatched, "unavailable": unavailable,
             "all_listed_files_match": len(matched) == len(entries),
-            "bytes_checked": MAX_TOTAL_BYTES - remaining,
+            "bytes_checked": checked, "bytes_reserved": MAX_TOTAL_BYTES - budget[0],
             "manifest_completeness_verified": False, "runtime_verified": False}
+
+
+def source_integrity_outcome(root, manifest):
+    """Conservatively map partial source evidence to a startup check outcome."""
+    report = inspect_manifest(root, manifest)
+    # Matching a subset is not proof of the integrity of the installed runtime.
+    return "failed" if report["mismatched"] else "unavailable"

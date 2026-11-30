@@ -82,3 +82,41 @@ def test_invalid_digest_and_empty(sources):
     for bad in ({}, {next(iter(manifest)): "invalid"}):
         with pytest.raises(ValueError):
             integrity.inspect_manifest(root, bad)
+
+
+def test_failed_read_retains_reservation(sources, monkeypatch):
+    root, manifest = sources
+    first = next(iter(manifest))
+    size = (root / first).stat().st_size
+    monkeypatch.setattr(integrity, "MAX_TOTAL_BYTES", size)
+    original = integrity.os.fdopen
+
+    class BrokenRead:
+        def __init__(self, fd, *args, **kwargs):
+            self.file = original(fd, *args, **kwargs)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.file.close()
+
+        def fileno(self):
+            return self.file.fileno()
+
+        def read(self, amount):
+            self.file.read(amount)
+            raise OSError("simulated read error after consumption")
+
+    monkeypatch.setattr(integrity.os, "fdopen", BrokenRead)
+    result = integrity.inspect_manifest(root, manifest)
+    assert result["unavailable"] == sorted(manifest)
+    assert result["bytes_reserved"] == size
+    assert result["bytes_checked"] == 0
+
+
+def test_partial_evidence_never_passes(sources):
+    root, manifest = sources
+    assert integrity.source_integrity_outcome(root, manifest) == "unavailable"
+    (root / next(iter(manifest))).write_bytes(b"changed")
+    assert integrity.source_integrity_outcome(root, manifest) == "failed"
