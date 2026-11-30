@@ -93,7 +93,7 @@ function App() {
   const [unread,setUnread]=useState(0);
   const [musicOpen,setMusicOpen]=useState(false);
   const [music,setMusic]=useState<{playing:boolean;bands:readonly number[]}>({playing:false,bands:[]});
-  const onMusic=useCallback((playing:boolean,bands:readonly number[])=>setMusic(old=>!playing&&!old.playing?old:{playing,bands}),[]);
+  const onMusic=useCallback((playing:boolean,bands:readonly number[])=>setMusic(old=>playing===old.playing&&bands.length===old.bands.length&&bands.every((x,i)=>Math.abs(x-old.bands[i])<.015)?old:{playing,bands}),[]);
   const [speaking,setSpeaking]=useState(false);
   const [researching,setResearching]=useState(false);
   const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
