@@ -127,9 +127,13 @@ def main():
             wait.until(interact, message=f"Native click unavailable: {locator!r}")
 
         def navigate(label):
+            click((By.CSS_SELECTOR, ".header-navigation > summary"))
             click((
-                By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
+                By.XPATH, f"//nav[@aria-label='Todas as telas e ações']/button[normalize-space()='{label}']",
             ))
+            wait.until(conditions.invisibility_of_element_located((
+                By.CSS_SELECTOR, ".header-navigation-panel",
+            )))
 
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
