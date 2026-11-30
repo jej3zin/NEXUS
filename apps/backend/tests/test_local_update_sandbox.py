@@ -108,3 +108,102 @@ def test_only_disposable_home_is_mounted(tmp_path):
     assert mounts == [[str(run_home), "/home"]]
     assert "--clearenv" in command and "--unshare-all" in command
     assert str(Path.home()) not in command
+
+
+def make_seed_sources(tmp_path, bundle):
+    inputs = tmp_path / "inputs"
+    inputs.mkdir()
+    sources = {}
+    for name, relative in bundle.LAYOUT.items():
+        path = inputs / name / Path(relative).name
+        path.parent.mkdir()
+        if name == "driver":
+            path.write_bytes(b"reviewed driver")
+            path.chmod(0o700)
+        else:
+            path.mkdir()
+            (path / "package").write_bytes(name.encode())
+        sources[name] = path
+    return sources
+
+
+def test_offline_seed_copy_is_independent_and_tampering_blocks(tmp_path):
+    import os
+    bundle = load("offline-bundle")
+    if os.getuid() == 0:
+        pytest.skip("Provisioning requires the normal user")
+    sources = make_seed_sources(tmp_path, bundle)
+    state = tmp_path / "state"
+    destination = state / "offline-bundle"
+    result = bundle.provision(destination, sources)
+    run_home = tmp_path / "run-home"
+    run_home.mkdir(mode=0o700)
+    manifest = bundle.clone_seed(destination, run_home)
+    assert manifest["sha256"] == result["sha256"]
+    for key, relative in bundle.LAYOUT.items():
+        source = sources[key] if key == "driver" else sources[key] / "package"
+        target = run_home / relative
+        if key != "driver":
+            target /= "package"
+        assert target.read_bytes() == source.read_bytes()
+        assert target.stat().st_ino != source.stat().st_ino
+    (run_home / ".cache/uv/package").write_bytes(b"candidate modification")
+    assert (destination / "home/.cache/uv/package").read_bytes() == b"uv_cache"
+    assert sources["uv_cache"].joinpath("package").read_bytes() == b"uv_cache"
+    (destination / "home/.cache/uv/package").write_bytes(b"tampered")
+    second = tmp_path / "second"
+    second.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="integrity mismatch"):
+        bundle.clone_seed(destination, second)
+    assert not list(second.iterdir())
+
+
+def test_seed_rejects_external_symlinks_and_special_files(tmp_path):
+    import os
+    bundle = load("offline-bundle")
+    source = tmp_path / "cache"
+    source.mkdir()
+    outside = tmp_path / "secret"
+    outside.write_text("not for candidate")
+    link = source / "escape"
+    link.symlink_to(outside)
+    with pytest.raises(ValueError, match="Escaping"):
+        bundle.inventory(source)
+    link.unlink()
+    os.mkfifo(source / "pipe")
+    with pytest.raises(ValueError, match="Special"):
+        bundle.inventory(source)
+
+
+def test_seed_rejects_hardlinks_in_persistent_copy(tmp_path):
+    import os
+    bundle = load("offline-bundle")
+    source = tmp_path / "cache"
+    source.mkdir()
+    original = source / "a"
+    original.write_bytes(b"package")
+    os.link(original, source / "b")
+    with pytest.raises(ValueError, match="hardlinks"):
+        bundle.inventory(source, independent=True)
+
+
+def test_seed_never_accepts_broad_personal_home(tmp_path):
+    import os
+    bundle = load("offline-bundle")
+    if os.getuid() == 0:
+        pytest.skip("Provisioning requires the normal user")
+    sources = make_seed_sources(tmp_path, bundle)
+    sources["uv_cache"] = tmp_path
+    with pytest.raises(ValueError, match="dedicated"):
+        bundle.provision(tmp_path / "state" / "offline-bundle", sources)
+
+
+def test_seeded_preflight_has_disposable_bin_and_no_personal_home(tmp_path):
+    probe = load("sandbox-check")
+    run_home = tmp_path / "run"
+    run_home.mkdir(mode=0o700)
+    command = probe.sandbox_prefix("/usr/bin/bwrap", run_home=run_home)
+    assert "/home/.local/bin:/usr/bin" in command
+    assert "UV_PYTHON" in command and "3.12" in command
+    assert "UV_PYTHON_DOWNLOADS" in command and "never" in command
+    assert str(Path.home()) not in command
