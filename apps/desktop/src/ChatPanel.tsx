@@ -5,6 +5,7 @@ import {ArrowUp, Paperclip, Sparkles} from "lucide-react";
 import React, {useEffect, useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
+import {notify} from "./notifications";
 import {addConversation,branchConversation,newConversation,patchConversation,readConversations,storageKey,switchConversation} from "./conversations";
 import type {ChatRoute} from "./ModelRouterPanel";
 const STYLE_KEY = "nexus.chat.style.v1";
@@ -29,7 +30,7 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting,onActivityChange,showTranscript=true}:{showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,showTranscript=true}:{onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
@@ -41,7 +42,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
  const setHistory=(value:React.SetStateAction<ChatTurn[]>)=>setStore(old=>patchConversation(old,active.id,s=>{const turns=typeof value==="function"?value(s.turns):value;return {...s,turns,title:s.title==="Nova conversa"&&turns.length?turns[0].user.slice(0,70):s.title,updated:Date.now()};}));
  const [answer,setAnswer]=useState("");
- const nextTurnId=useRef(Math.max(Date.now(),...store.sessions.flatMap(s=>s.turns.map(t=>t.id))));
+ const nextTurnId=useRef(store.sessions.reduce((max,s)=>s.turns.reduce((m,t)=>Math.max(m,t.id),max),Date.now()));
  const [historyOpen,setHistoryOpen]=useState(false);
  const [query,setQuery]=useState("");
  const [findText,setFindText]=useState("");
@@ -189,10 +190,11 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
      }),
     ]);
    }
-   if(complete&&attachment)setAttachment(current=>current===attachment?null:current);
+   if(complete){notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});if(attachment)setAttachment(current=>current===attachment?null:current);}
   } catch (e) {
    setMessage(user);
    const failure=String(e);
+   notify("error","Falha na geração","Não foi possível concluir a resposta local.",{source:"chat"});
    if(failure.includes("HTTP 409"))setError("Recomendação indisponível ou recursos alterados. Reavalie o roteador.");
    else if(attachment&&failure.includes("HTTP 415"))setError(
     attachment.kind==="png" || attachment.kind==="jpeg"
@@ -268,7 +270,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  {contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
  <details className="chat-settings"><summary>Prévia de voz</summary>
-   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating}/>
+   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating} onActivity={onSpeaking}/>
  </details>
  {!model && <div className="chat-settings">
    <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
