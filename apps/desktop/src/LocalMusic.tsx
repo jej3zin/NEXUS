@@ -30,7 +30,7 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
   }catch{setError("Não foi possível reproduzir ou analisar este arquivo local.");}
  }
  return <section className="local-music" hidden={!open&&!name} aria-label="Música local">
-  <audio ref={audio} controls={!!name} preload="metadata" onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>{setPlaying(false);setError("Áudio local indisponível.");}}/>
+  <audio ref={audio} controls={!!name} preload="metadata" onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onWaiting={()=>setPlaying(false)} onStalled={()=>setPlaying(false)} onEnded={()=>setPlaying(false)} onError={()=>{setPlaying(false);setError("Áudio local indisponível.");}}/>
   {name&&<span title={name}>{name}</span>}
   <input ref={input} type="file" accept="audio/*,.flac,.opus,.m4a" hidden onChange={e=>{const file=e.target.files?.[0];if(file)void choose(file);e.target.value="";}}/>
   <button type="button" onClick={()=>input.current?.click()}><Music2 size={15}/> {name?"Trocar música":"Abrir música local"}</button>
