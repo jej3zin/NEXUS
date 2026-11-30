@@ -222,3 +222,21 @@ for inspection. These operations use the existing shared workspace lock.
 Receipts are local integrity records, not signatures or independent
 attestation. External same-UID writers remain outside the lock guarantee.
 This is a user-local installation on Linux, not a Pacman-managed package.
+
+
+### Local Arch package profile
+
+`package-arch COMMIT_SHA` generates a restricted x86_64 `.pkg.tar.gz` from
+a verified native build after terminal/Guardian approval of the binary and
+manifest digests. It uses a workspace-specific package name, commit-based
+version, glibc dependency declaration and exactly one binary under usr/bin.
+There are no installation scripts, hooks, automatic dependency downloads,
+sudo or package-manager calls. `verify-arch COMMIT_SHA` regenerates the
+expected uncompressed TAR from the original verified build, compares all
+bytes with the bounded decompressed package, and checks the package receipt.
+The original build is needed for verification. The package is unsigned and
+not independently attested; commit-based versions do not imply chronological
+upgrade ordering. This restricted profile is not a complete makepkg pipeline;
+Pacman/libalpm compatibility, runtime dependencies and install/uninstall
+must be validated on Arch/EndeavourOS before claiming support. Do not relax
+system signature policy or install an unreviewed binary to validate it.

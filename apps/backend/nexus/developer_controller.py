@@ -11,6 +11,7 @@ from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
 from nexus.developer_native_build import package_native, verify_native
 from nexus.developer_multifile import source_set, compiler_argv, stage_sources
 from nexus.developer_install import install_target, source_build, receipt_for, verify_installed, install_native, uninstall_native
+from nexus.developer_arch_package import expected_package, package_target, verify_package, create_package
 from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 from nexus.developer_bundle import read_bundle, validate_checkout_tree
@@ -44,7 +45,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "install-native", "verify-installed", "uninstall-native", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "install-native", "verify-installed", "uninstall-native", "package-arch", "verify-arch", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("--branch", help="Explicit branch for import-bundle")
     args = parser.parse_args()
@@ -155,6 +156,23 @@ def main():
                 target.rename(workspace)
                 print(json.dumps({"workspace": args.workspace, "bundle_sha256": digest,
                                   "branch": args.branch, "commit_sha": head, **evidence}))
+            return
+        if args.action in {"package-arch", "verify-arch"}:
+            if not SHA.fullmatch(args.value):
+                raise ValueError("Expected build commit SHA")
+            receipt, filename, raw = expected_package(data, args.workspace, args.value)
+            require_ticket(guardian, operation_ticket)
+            if args.action == "package-arch":
+                ticket = approved("developer.build", "Generate local Arch package " + filename +
+                                  " binary SHA256 " + receipt["artifact"]["sha256"] +
+                                  " manifest " + receipt["build_manifest_sha256"])
+                result = create_package(data, args.workspace, args.value, receipt,
+                                        lambda: require_ticket(guardian, ticket))
+            else:
+                result = verify_package(package_target(data, args.workspace, args.value),
+                                        receipt, filename, raw)
+                require_ticket(guardian, operation_ticket)
+            print(json.dumps(result, indent=2))
             return
         if args.action in {"install-native", "verify-installed", "uninstall-native"}:
             if not SHA.fullmatch(args.value):
