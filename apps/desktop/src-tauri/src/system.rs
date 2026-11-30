@@ -46,3 +46,19 @@ pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, Str
  if !response.status().is_success() { return Err("Linux diagnostics unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_agenda_import(kind: String, after: String) -> Result<serde_json::Value, String> {
+ let url = match kind.as_str() {
+  "scheduled_jobs" => "http://127.0.0.1:8765/api/v1/agenda/imported/scheduled_jobs",
+  "notifications" => "http://127.0.0.1:8765/api/v1/agenda/imported/notifications",
+  _ => return Err("Invalid agenda collection".into()),
+ };
+ let response = intelligence_client()?.get(url)
+  .query(&[("after", after)])
+  .bearer_auth(local_token()?)
+  .timeout(std::time::Duration::from_secs(5))
+  .send().await.map_err(|_| "Imported agenda unavailable")?;
+ if !response.status().is_success() { return Err("Imported agenda unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}

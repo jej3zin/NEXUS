@@ -39,3 +39,21 @@ Execute `bash scripts/release/build_linux.sh --help` para consultar os requisito
 
 ## Compatibilidade de dados
 A versão da aplicação candidata é 1.0.0; o schema SQLite permanece 1. O backend recusa bancos sem schema ou de versão incompatível antes de inicializar os stores. Não realiza migrações automáticas. Use snapshot compatível em diretório separado; uma migração futura exige script específico, backup e validação.
+
+## Ensaio de importação da Agenda legada
+
+Com o serviço legado encerrado, crie um snapshot SQLite consistente da base
+`data/database/nexus.db` em um arquivo novo e privado. Prepare uma base
+Foundation de teste iniciando o backend com um `XDG_DATA_HOME` isolado e pare
+o backend antes de importar. Em `apps/backend`, execute:
+
+```bash
+uv run --locked python -m nexus.agenda_import /caminho/legado-snapshot.db /caminho/foundation-teste/nexus.db
+```
+
+O comando informa quantos lembretes e notificações foram copiados para a
+tabela de importação. Repetir com o mesmo snapshot retorna zero para ambos
+os tipos. Para consultar os registros, abra a Agenda local no desktop e selecione
+**Carregar agenda importada**. A cópia preserva a pausa e o histórico. O
+disparo de lembretes fica pendente de integração com o scheduler. Eventos de dia inteiro do WebView ficam
+fora dessa importação SQLite.
