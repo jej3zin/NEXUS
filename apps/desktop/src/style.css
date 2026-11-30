@@ -1,4 +1,19 @@
-*{box-sizing:border-box}body{margin:0;background:#10141b;color:#e5eaf0;font:16px system-ui}main{max-width:760px;margin:auto;padding:48px 24px}small{color:#91b6e5;letter-spacing:.15em}section{border:1px solid #384352;border-radius:12px;padding:24px}button{background:#b8d5ff;color:#10141b;border:0;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.6}button:focus-visible{outline:3px solid white;outline-offset:4px}
+/* DA-001 — Foundation official spectral identity (2026-11-30). */
+:root {
+  --nx-bg: #08050e;
+  --nx-surface: #171020;
+  --nx-raised: #1b1327;
+  --nx-spectral: #a15bf4;
+  --nx-ambient: #6b2fa9;
+  --nx-interface: #ad79ec;
+  --nx-action: #7540bc;
+  --nx-text: #eee5fa;
+  --nx-muted: #b4a1ca;
+  --nx-core: #ffffff;
+  --nx-gold: #f4c24d;
+  --nx-line: #39264d;
+}
+*{box-sizing:border-box}body{margin:0;background:var(--nx-bg);color:var(--nx-text);font:16px system-ui}main{max-width:760px;margin:auto;padding:48px 24px}small{color:var(--nx-muted);letter-spacing:.15em}section{border:1px solid var(--nx-line);border-radius:12px;padding:24px}button{background:var(--nx-action);color:var(--nx-core);border:0;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.6}button:focus-visible{outline:3px solid white;outline-offset:4px}
 .nexus-avatar {
   width: 5rem;
   height: 5rem;
@@ -36,11 +51,11 @@
 
 .memory-graph-controls { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
 .memory-graph button[aria-pressed="true"] { outline: 2px solid #c9aaff; outline-offset: 2px; }
-.memory-graph-viewport { max-height: 23rem; overflow: auto; border: 1px solid #525a70; border-radius: .5rem; background: #171320; }
+.memory-graph-viewport { max-height: 23rem; overflow: auto; border: 1px solid #525a70; border-radius: .5rem; background: var(--nx-surface); }
 .memory-graph-stage { position: relative; }
 .memory-edge { position: absolute; transform-origin: left center; border-top: 2px solid #c9aaff; }
 .memory-edge--topic { border-top: 2px dashed #8ebcd8; }
-.memory-node { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; width: 2rem; height: 2rem; padding: 0; background: #9468dc; color: #10141b; }
+.memory-node { position: absolute; transform: translate(-50%, -50%); border-radius: 50%; width: 2rem; height: 2rem; padding: 0; background: #9468dc; color: var(--nx-bg); }
 .memory-node[data-neighbor="true"] { background: #d6c2f5; }
 .memory-graph-legend { display: flex; flex-wrap: wrap; gap: 1rem; }
 .memory-graph-legend span::before { content: ""; display: inline-block; width: 1.4rem; margin-right: .35rem; border-top: 2px solid #c9aaff; vertical-align: middle; }
