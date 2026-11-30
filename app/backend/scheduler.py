@@ -38,6 +38,7 @@ def _connect():
 
 def init_scheduler():
     with _connect() as db:
+        db.execute("BEGIN IMMEDIATE")
         db.execute("""CREATE TABLE IF NOT EXISTS scheduled_jobs(
             id TEXT PRIMARY KEY, title TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
             job_type TEXT NOT NULL, recurrence TEXT NOT NULL DEFAULT 'once',
@@ -52,7 +53,7 @@ def init_scheduler():
             read_at TEXT, severity TEXT NOT NULL DEFAULT 'info'
         )""")
         columns = {row[1] for row in db.execute("PRAGMA table_info(scheduled_jobs)")}
-        for name, definition in (("priority", "INTEGER NOT NULL DEFAULT 3"), ("manual_order", "INTEGER NOT NULL DEFAULT 0"), ("project_id", "TEXT")):
+        for name, definition in (("priority", "INTEGER NOT NULL DEFAULT 3"), ("manual_order", "INTEGER NOT NULL DEFAULT 0"), ("project_id", "TEXT"), ("paused", "INTEGER NOT NULL DEFAULT 0")):
             if name not in columns:
                 db.execute(f"ALTER TABLE scheduled_jobs ADD COLUMN {name} {definition}")
         db.execute("CREATE INDEX IF NOT EXISTS idx_jobs_due ON scheduled_jobs(enabled, next_run_at)")
@@ -107,10 +108,20 @@ def list_jobs(include_disabled=True, limit=100, sort_by="date"):
 
 def cancel_job(job_id):
     with _connect() as db:
-        cursor = db.execute("UPDATE scheduled_jobs SET enabled=0 WHERE id=? AND enabled=1",(job_id,))
+        cursor = db.execute("UPDATE scheduled_jobs SET enabled=0,paused=0 WHERE id=? AND enabled=1",(job_id,))
     if cursor.rowcount == 0:
         return False
     return True
+
+
+def set_job_paused(job_id, paused):
+    """Change the state of an active job without reviving cancelled or completed jobs."""
+    with _connect() as db:
+        cursor = db.execute(
+            "UPDATE scheduled_jobs SET paused=? WHERE id=? AND enabled=1",
+            (int(paused), job_id),
+        )
+    return cursor.rowcount > 0
 
 
 def list_notifications(unread_only=False, limit=100):
@@ -135,7 +146,7 @@ def run_due(now=None):
     emitted = []
     with _connect() as db:
         db.execute("BEGIN IMMEDIATE")
-        rows = db.execute("SELECT * FROM scheduled_jobs WHERE enabled=1 AND next_run_at<=? ORDER BY next_run_at LIMIT 50",
+        rows = db.execute("SELECT * FROM scheduled_jobs WHERE enabled=1 AND paused=0 AND next_run_at<=? ORDER BY next_run_at, id LIMIT 50",
                           (current.isoformat(),)).fetchall()
         for row in rows:
             job = dict(row)
@@ -188,7 +199,7 @@ def _show_desktop_notification(title, message, severity="info"):
         return False
     urgency = "critical" if severity == "warning" else "normal"
     try:
-        result = subprocess.run([executable, "--app-name=NEXUS", f"--urgency={urgency}", title[:160], message[:1000]], capture_output=True, text=True, timeout=5, check=False)
+        result = subprocess.run([executable, "--app-name=NEXUS", f"--urgency={urgency}", "--", title[:160], message[:1000]], capture_output=True, text=True, timeout=5, check=False)
         return result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         logging.getLogger("nexus.scheduler").exception("Desktop notification failed")
@@ -204,7 +215,6 @@ def _loop():
         try:
             run_due()
         except Exception:
-            import logging
             logging.getLogger("nexus.scheduler").exception("Scheduler cycle failed")
 
 

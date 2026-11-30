@@ -209,6 +209,18 @@ function Agenda() {
   const refresh=async()=>{const [nextJobs,nextNotifications,nextProjects]=await Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications(),nexusApi.workspaceProjects()]);setJobs(nextJobs);setNotifications(nextNotifications);setProjects(nextProjects);};
   useEffect(()=>{let alive=true;Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications(),nexusApi.workspaceProjects()]).then(([j,n,p])=>{if(alive){setJobs(j);setNotifications(n);setProjects(p);}}).catch((e:Error)=>{if(alive)setError(e.message);});return()=>{alive=false;};},[sortBy]);
   const submit=async(e:FormEvent)=>{e.preventDefault();if(!title.trim()||!scheduledAt)return;setBusy(true);setError("");setNotice("");try{await nexusApi.createScheduledJob({title,description,scheduled_at:new Date(scheduledAt).toISOString(),recurrence,job_type:jobType,timezone_name:timezone,priority,manual_order:manualOrder,project_id:projectId||null});setTitle("");setDescription("");setScheduledAt("");setNotice("Agendamento salvo. O serviço local cuidará do disparo.");await refresh();}catch(err){setError((err as Error).message);}finally{setBusy(false);}};
+  const togglePause = async (job: ScheduledJob) => {
+    setBusy(true);
+    setError("");
+    try {
+      await nexusApi.setScheduledJobPaused(job.id, !job.paused);
+      await refresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
   const cancel=async(id:string)=>{try{await nexusApi.cancelScheduledJob(id);await refresh();}catch(err){setError((err as Error).message);}};
   const read=async(id:string)=>{try{await nexusApi.markNotificationRead(id);await refresh();}catch(err){setError((err as Error).message);}};
   return <section className="panel-view">
@@ -228,7 +240,7 @@ function Agenda() {
       <p className="settings-footnote">Fuso horário detectado: {timezone}. Rotinas de manutenção apenas geram avisos nesta etapa; não executam comandos nem atualizam o sistema.</p>
       <button className="primary-button" disabled={busy||!title.trim()||!scheduledAt}>{busy?<LoaderCircle size={15} className="spin-icon"/>:<Plus size={15}/>} Salvar agendamento</button>
     </form>
-    <div className="panel-list"><div className="proposal-heading"><h2>Próximos agendamentos</h2><select value={sortBy} onChange={e=>{setSortBy(e.target.value as "date"|"priority"|"manual");}}><option value="date">Ordenar por data</option><option value="priority">Ordenar por prioridade</option><option value="manual">Ordem manual</option></select></div>{jobs.length===0?<p className="api-message">Nenhum agendamento ativo.</p>:jobs.map(job=><article className="developer-proposal" key={job.id}><div className="proposal-heading"><div><strong>{job.title}</strong><small>Prioridade {job.priority} · {new Date(job.next_run_at).toLocaleString()} · {job.recurrence==="once"?"Uma vez":job.recurrence==="daily"?"Diário":"Semanal"}</small></div><button className="icon-button" onClick={()=>void cancel(job.id)} aria-label="Cancelar agendamento"><X size={16}/></button></div>{job.description&&<p>{job.description}</p>}</article>)}</div>
+    <div className="panel-list"><div className="proposal-heading"><h2>Próximos agendamentos</h2><select value={sortBy} onChange={e=>{setSortBy(e.target.value as "date"|"priority"|"manual");}}><option value="date">Ordenar por data</option><option value="priority">Ordenar por prioridade</option><option value="manual">Ordem manual</option></select></div>{jobs.length===0?<p className="api-message">Nenhum agendamento ativo.</p>:jobs.map(job=><article className="developer-proposal" key={job.id}><div className="proposal-heading"><div><strong>{job.title}</strong><small>Prioridade {job.priority} · {new Date(job.next_run_at).toLocaleString()} · {job.recurrence==="once"?"Uma vez":job.recurrence==="daily"?"Diário":"Semanal"}</small></div><div><button className="secondary-button" disabled={busy} onClick={()=>void togglePause(job)}>{job.paused?"Retomar":"Pausar"}</button><button className="icon-button" disabled={busy} onClick={()=>void cancel(job.id)} aria-label="Cancelar agendamento"><X size={16}/></button></div></div>{job.description&&<p>{job.description}</p>}</article>)}</div>
     <div className="panel-list"><h2>Notificações</h2>{notifications.length===0?<p className="api-message">Nenhuma notificação registrada.</p>:notifications.map(item=><article className="developer-proposal" key={item.id}><div className="proposal-heading"><div><strong>{item.title}</strong><small>{new Date(item.created_at).toLocaleString()} · {item.read_at?"Lida":"Não lida"}</small></div>{!item.read_at&&<button className="secondary-button" onClick={()=>void read(item.id)}>Marcar como lida</button>}</div>{item.message&&<p>{item.message}</p>}</article>)}</div>
   </section>;
 }

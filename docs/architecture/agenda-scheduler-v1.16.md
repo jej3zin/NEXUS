@@ -6,6 +6,7 @@ Gerenciar calendário, recorrência, tarefas e notificações contextuais de for
 ## Escopo e checklist
 ### Implementação registrada
 - [x] Proposta de arquitetura e critérios documentados.
+- [x] Eventos locais de dia inteiro com fuso IANA explícito por evento.
 
 ### Implementação prevista
 - [ ] Calendário e agenda com timezone explícito e eventos persistentes
@@ -37,7 +38,7 @@ Gerenciar calendário, recorrência, tarefas e notificações contextuais de for
 - [ ] Smoke test controlado no Linux alvo, quando aplicável.
 - [ ] CI verde no HEAD final, com SHA e links dos resultados.
 
-Nenhum teste funcional executado nesta proposta.
+As validações locais do Foundation cobrem o backend, o frontend e o build web. O smoke nativo e os resultados do GitHub Actions são acompanhados na PR #28.
 
 ## Critérios de aceitação e merge
 - [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
@@ -46,7 +47,7 @@ Nenhum teste funcional executado nesta proposta.
 - [ ] Aprovação para merge.
 
 ## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+Rascunho com implementação parcial. As etapas pendentes estão no checklist.
 
 ## Feedback sonoro de tarefas e notificações
 Prever eventos estruturados de conclusão de tarefas e notificações que possam acionar feedback visual e, quando habilitado, som convencional ou voz do avatar (#25). Evitar reprodução duplicada para o mesmo evento, limitar interrupções, respeitar silêncio e preferências do usuário (#31). O áudio não é condição para concluir tarefas ou receber notificações; evitar expor conteúdo sensível em voz alta por padrão. Requisito registrado; implementação pendente.
@@ -54,6 +55,14 @@ Prever eventos estruturados de conclusão de tarefas e notificações que possam
 ## Agenda local implementada
 
 O painel registra até 100 eventos de dia inteiro no armazenamento local
-do WebView. Exibe datas ordenadas e o fuso registrado para cada evento.
+do WebView. Exibe datas ordenadas e o fuso IANA registrado para cada evento. O formulário sugere o fuso do sistema e permite escolher outro.
 A data civil não muda ao viajar. Não há agendamento de execução,
 recorrência ou notificações nesta entrega.
+
+## Pausa e retomada no aplicativo web
+
+O aplicativo web pausa e retoma lembretes pelo endpoint
+`PUT /scheduler/jobs/{job_id}/pause`, com o campo booleano `paused`.
+A pausa fica no SQLite e permanece após reiniciar o serviço. Um lembrete
+vencido durante a pausa fica elegível no próximo ciclo após a retomada.
+Agendamentos cancelados ou concluídos não podem ser retomados.
