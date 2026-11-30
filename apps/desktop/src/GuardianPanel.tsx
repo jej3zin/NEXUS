@@ -7,6 +7,7 @@ const pageSize = 100;
 
 export function GuardianPanel() {
   const [stopped, setStopped] = useState<boolean | null>(null);
+  const [persistenceUnconfirmed, setPersistenceUnconfirmed] = useState(false);
   const [audit, setAudit] = useState<AuditEvent[]>([]);
   const [next, setNext] = useState<number>();
   const [filters, setFilters] = useState<Filters>({ decision: "", auditAction: "" });
@@ -27,8 +28,10 @@ export function GuardianPanel() {
     setBusy(true);
     setError("");
     try {
-      const status = await invoke<{ stopped: boolean }>("backend_guardian", { action });
+      const status = await invoke<{ stopped: boolean; persistenceUnconfirmed?: boolean }>("backend_guardian", { action });
       setStopped(status.stopped);
+      if (action === "stop") setPersistenceUnconfirmed(status.persistenceUnconfirmed === true);
+      if (!status.stopped) setPersistenceUnconfirmed(false);
     } catch {
       setStopped(null);
       setError("Não foi possível confirmar o estado do Guardian.");
@@ -68,6 +71,10 @@ export function GuardianPanel() {
     <button disabled={busy || stopped !== true} onClick={() => {
       if (window.confirm("Retomar operações permitidas?")) void update("resume");
     }}>Retomar</button>
+    {persistenceUnconfirmed && <p role="alert">
+      O Guardian confirmou o bloqueio nesta sessão. A gravação falhou e o bloqueio após reiniciar é incerto.
+      Use Bloquear operações para tentar gravar novamente.
+    </p>}
     {error && <p role="alert">{error}</p>}
     <h3>Auditoria recente</h3>
     <label>Decisão <select value={filters.decision}

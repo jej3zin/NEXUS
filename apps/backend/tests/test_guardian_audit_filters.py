@@ -1,3 +1,5 @@
+import sqlite3
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -37,3 +39,26 @@ def test_guardian_audit_cursor_excludes_newer_entries(tmp_path, monkeypatch):
         assert older[0]["id"] < newest["id"]
         assert older[0]["action"] == "health.read"
         assert client.get(route, params={"before_id": 0}).status_code == 422
+
+
+
+def test_guardian_stop_reports_unconfirmed_persistence(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        guardian = app.state.core.guardian
+
+        def fail_directory_sync():
+            raise OSError("test directory sync failure")
+
+        def fail_sqlite_persistence(*_args):
+            raise sqlite3.OperationalError("test SQLite failure")
+
+        monkeypatch.setattr(guardian, "_sync_stop_directory", fail_directory_sync)
+        monkeypatch.setattr(guardian, "_persist_state", fail_sqlite_persistence)
+        result = client.post("/api/v1/guardian/stop")
+        assert result.status_code == 503
+        assert result.json()["detail"] == {"code": "stop_persistence_unconfirmed", "stopped": True}
+        assert guardian.status()["stopped"] is True
+        with pytest.raises(PermissionError):
+            guardian.require("resources.read")

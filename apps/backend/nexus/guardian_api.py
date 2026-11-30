@@ -24,7 +24,10 @@ def stop(request: Request):
     try:
         g.set_stopped(True)
     except OSError as error:
-        raise HTTPException(503, "Guardian stopped in memory; could not persist stop") from error
+        raise HTTPException(503, {
+            "code": "stop_persistence_unconfirmed",
+            "stopped": True,
+        }) from error
     finally:
         if g.status()["stopped"]:
             request.app.state.metacognition.clear()

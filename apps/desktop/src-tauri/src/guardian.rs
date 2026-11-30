@@ -16,7 +16,16 @@ pub(crate) async fn backend_guardian(action: String, decision: Option<String>, a
   "stop" | "resume" => client.post(format!("{base}/{action}")),
   _ => return Err("Invalid guardian action".into())
  };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ let response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5))
+  .send().await.map_err(|_| "Backend unavailable")?;
+ if action == "stop" && response.status() == reqwest::StatusCode::SERVICE_UNAVAILABLE {
+  let body: serde_json::Value = response.json().await.map_err(|_| "Guardian unavailable")?;
+  if body["detail"]["code"].as_str() == Some("stop_persistence_unconfirmed")
+   && body["detail"]["stopped"].as_bool() == Some(true) {
+   return Ok(serde_json::json!({"stopped": true, "persistenceUnconfirmed": true}));
+  }
+  return Err("Guardian unavailable".into());
+ }
  if !response.status().is_success() { return Err("Guardian unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }

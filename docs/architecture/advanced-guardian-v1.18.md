@@ -61,3 +61,9 @@ aplicados, em lotes de até 100 registros. A API usa o identificador
 mais antigo já exibido como limite exclusivo, mantendo a ordem mesmo
 quando novos eventos chegam. Uma falha na consulta da auditoria é
 exibida separadamente do estado de bloqueio.
+
+Se a parada bloquear o processo mas o Guardian não conseguir confirmar
+a gravação no SQLite nem no marcador de parada, a API retorna HTTP 503
+com um código específico. O desktop distingue esse estado de uma falha
+de comunicação e mantém o aviso até uma nova parada confirmada ou uma
+retomada confirmada.
