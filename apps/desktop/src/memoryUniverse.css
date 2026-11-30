@@ -1,16 +1,16 @@
-.memory-graph .universe-viewport{max-height: min(58vh,500px);min-height:260px;overflow:auto;cursor:grab;touch-action:pan-x pan-y;background:radial-gradient(ellipse at center,#241237 0,#100a1c 44%,#08050e 85%);border:1px solid #ad79ec44;border-radius:14px;scrollbar-color:#7540bc #100a1c}
+.memory-graph .universe-viewport{max-height: min(58vh,500px);min-height:260px;overflow:auto;cursor:grab;touch-action:pan-x pan-y;background:radial-gradient(ellipse at center,#241237 0,#100a1c 44%,var(--nx-bg) 85%);border:1px solid #ad79ec44;border-radius:14px;scrollbar-color:var(--nx-action) #100a1c}
 .memory-graph .universe-viewport:active{cursor:grabbing}
-.memory-graph .memory-node{background:#ad79ec;color:#eee5fa;border:2px solid #d4afff;box-shadow:0 0 12px #a15bf488;cursor:pointer}
-.memory-graph .memory-node[data-source="learning"],.memory-graph .memory-node[data-source="nexus"]{background:#6b2fa9;border:3px double #eee5fa}
-.memory-graph .memory-node[data-source="unknown"]{background:#241237;border:2px dashed #ad79ec}
-.memory-graph .memory-node[data-neighbor="true"]{box-shadow:0 0 16px #ad79ecdd;background:#a15bf4}
-.memory-graph .memory-node[aria-pressed="true"]{outline:2px solid #eee5fa;outline-offset:4px;box-shadow:0 0 22px #ad79ec}
+.memory-graph .memory-node{background:var(--nx-interface);color:var(--nx-text);border:2px solid #d4afff;box-shadow:0 0 12px #a15bf488;cursor:pointer}
+.memory-graph .memory-node[data-source="learning"],.memory-graph .memory-node[data-source="nexus"]{background:var(--nx-ambient);border:3px double var(--nx-text)}
+.memory-graph .memory-node[data-source="unknown"]{background:#241237;border:2px dashed var(--nx-interface)}
+.memory-graph .memory-node[data-neighbor="true"]{box-shadow:0 0 16px #ad79ecdd;background:var(--nx-spectral)}
+.memory-graph .memory-node[aria-pressed="true"]{outline:2px solid var(--nx-text);outline-offset:4px;box-shadow:0 0 22px var(--nx-interface)}
 .memory-graph .memory-node:focus-visible{outline:2px solid white;outline-offset:4px}
 .memory-graph .memory-edge{border-top:1px solid #ad79ecaa;pointer-events:none}
 .memory-graph .memory-edge--topic{border-top:1px dashed #7540bc99}
 .memory-graph .memory-node[data-recent="true"]{animation:universe-new 1.4s ease-in-out 3}
-@keyframes universe-new{50%{box-shadow:0 0 26px #eee5fa}}
+@keyframes universe-new{50%{box-shadow:0 0 26px var(--nx-text)}}
 @media(prefers-reduced-motion:reduce){.memory-graph .memory-node[data-recent="true"]{animation:none}}
-.universe-node-number{font-size:9px;line-height:1;display:block;color:#08050e;font-weight:700}
-.memory-node[data-source="learning"] .universe-node-number,.memory-node[data-source="nexus"] .universe-node-number,.memory-node[data-source="unknown"] .universe-node-number{color:#eee5fa}
-.universe-origin-legend{font-size:.75rem;color:#b4a1ca}
+.universe-node-number{font-size:9px;line-height:1;display:block;color:var(--nx-bg);font-weight:700}
+.memory-node[data-source="learning"] .universe-node-number,.memory-node[data-source="nexus"] .universe-node-number,.memory-node[data-source="unknown"] .universe-node-number{color:var(--nx-text)}
+.universe-origin-legend{font-size:.75rem;color:var(--nx-muted)}
