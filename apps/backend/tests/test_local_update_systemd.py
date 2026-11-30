@@ -36,7 +36,7 @@ def test_managed_unit_lifecycle(tmp_path, monkeypatch, revoke, status, expected)
         with pytest.raises(PermissionError):
             supervise_unit(guardian, candidate, token, ("/trusted/executor",), on_unit=observed_units.append)
     else:
-        assert supervise_unit(guardian, candidate, token, ("/trusted/executor",)) == expected
+        assert supervise_unit(guardian, candidate, token, ("/trusted/executor",), on_unit=observed_units.append) == expected
     start, stop = calls[0], calls[-1]
     unit = next(arg.split("=", 1)[1] for arg in start if arg.startswith("--unit="))
     assert observed_units == [unit]

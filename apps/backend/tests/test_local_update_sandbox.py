@@ -107,7 +107,11 @@ def test_only_disposable_home_is_mounted(tmp_path):
     mounts = [command[i+1:i+3] for i, arg in enumerate(command) if arg == "--bind"]
     assert mounts == [[str(run_home), "/home"]]
     assert "--clearenv" in command and "--unshare-all" in command
-    assert str(Path.home()) not in command
+    # Check host-side mount sources, not the guest /home destination.
+    sources = [command[i + 1] for i, arg in enumerate(command)
+               if arg in {"--bind", "--ro-bind"}]
+    assert sources == ["/usr", str(run_home)]
+    assert str(Path.home()) not in sources
 
 
 def make_seed_sources(tmp_path, bundle):
@@ -206,7 +210,11 @@ def test_seeded_preflight_has_disposable_bin_and_no_personal_home(tmp_path):
     assert "/home/.local/bin:/usr/bin" in command
     assert "UV_PYTHON" in command and "3.12" in command
     assert "UV_PYTHON_DOWNLOADS" in command and "never" in command
-    assert str(Path.home()) not in command
+    # Check host-side mount sources, not the guest /home destination.
+    sources = [command[i + 1] for i, arg in enumerate(command)
+               if arg in {"--bind", "--ro-bind"}]
+    assert sources == ["/usr", str(run_home)]
+    assert str(Path.home()) not in sources
 
 
 def test_uv_snapshot_omits_cached_venvs_but_preserves_wheels(tmp_path):

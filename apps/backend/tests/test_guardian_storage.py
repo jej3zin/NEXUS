@@ -89,7 +89,9 @@ def test_reject_insecure_locations(paths):
     root, legacy = paths
     with pytest.raises(ValueError, match='outside'):
         open_guardian(legacy.parent / 'security', legacy, POLICY)
-    root.mkdir(mode=0o755)
+    root.mkdir(mode=0o700)
+    root.chmod(0o755)  # Deliberately insecure, independent of process umask.
+    assert root.stat().st_mode & 0o777 == 0o755
     with pytest.raises(PermissionError):
         open_guardian(root, legacy, POLICY)
     root.chmod(0o700)
