@@ -105,7 +105,9 @@ function App() {
   const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
   useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
   const [model, setModel] = useState("");
-  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const attachmentsRef=useRef<Attachment[]>([]);
+  useEffect(()=>{attachmentsRef.current=attachments;},[attachments]);
   const [attachmentError, setAttachmentError] = useState("");
   const [fileDrag, setFileDrag] = useState(false);
   const attachmentRequest = useRef(0);
@@ -176,19 +178,22 @@ function App() {
   function attachSelected(next: Attachment) {
     attachmentRequest.current++;
     setAttachmentError("");
-    setAttachment(next);
+    setAttachments(old=>{if(old.length>=4||old.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){return old;}return [...old,next];});
   }
 
-  async function attachFile(file: File) {
+  async function attachFiles(files: File[]) {
     const request = ++attachmentRequest.current;
     setAttachmentError("");
+    const prior=attachmentsRef.current;
+    if(prior.length+files.length>4||[...prior.map(a=>a.file),...files].reduce((sum,file)=>sum+file.size,0)>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     try {
-      const result = await inspectAttachment(file);
-      if (request === attachmentRequest.current) attachSelected(result.attachment);
+      const inspected=await Promise.all(files.map(inspectAttachment));
+      if(request===attachmentRequest.current)setAttachments(old=>{
+        const next=[...old,...inspected.map(x=>x.attachment)];
+        return next.length<=4&&next.reduce((sum,a)=>sum+a.file.size,0)<=2*1024*1024?next:old;
+      });
     } catch (error) {
-      if (request === attachmentRequest.current) {
-        setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar o arquivo.");
-      }
+      if (request === attachmentRequest.current) setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar os arquivos.");
     }
   }
 
@@ -225,11 +230,7 @@ function App() {
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
       const files = event.dataTransfer.files;
-      if (files.length === 1) void attachFile(files[0]);
-      else if (files.length > 1) {
-        attachmentRequest.current++;
-        setAttachmentError("Solte um arquivo de cada vez.");
-      }
+      if(files.length)void attachFiles(Array.from(files));
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
     <Header items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
@@ -261,7 +262,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={music.playing} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
