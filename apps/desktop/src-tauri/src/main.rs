@@ -22,7 +22,7 @@ mod camera;
 mod voice_linux;
 
 #[cfg(target_os = "linux")]
-fn configure_webkit(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+fn configure_webkit(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     use tauri::Manager;
     use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
 
