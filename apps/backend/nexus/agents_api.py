@@ -136,12 +136,39 @@ class ProfileInput(BaseModel):
     profile: dict
 
 
+class ComparisonInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    baseline: str=Field(min_length=1,max_length=200)
+    candidate: str=Field(min_length=1,max_length=200)
+    confirmed: StrictBool
+
+
+@router.post("/evaluations/{agent}")
+async def evaluate_specialist(agent: str, body: ComparisonInput, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403,"Explicit evaluation required")
+    authorize(request,"agents.run")
+    check_resources(request)
+    from nexus.specialist_benchmark import compare
+    try:
+        return await compare(request.app.state.agents,request.app.state.core.guardian,agent,body.baseline,body.candidate)
+    except PermissionError:
+        raise HTTPException(403,"Evaluation denied or revoked")
+    except ValueError:
+        raise HTTPException(409,"Invalid model selection or generation busy")
+    except (httpx.HTTPError,TimeoutError,KeyError,TypeError,AttributeError,OSError):
+        raise HTTPException(503,"Local comparison failed")
+
+
 @router.get("/evidence/{agent}")
 def evidence(agent: str, request: Request):
     authorize(request,"agents.read")
     try:
         with request.app.state.core.guardian.lock:
-            return request.app.state.agents.execution_evidence(agent)
+            from nexus.specialist_evaluation import history
+            result=request.app.state.agents.execution_evidence(agent)
+            result["comparisons"]=history(request.app.state.agents,agent)
+            return result
     except ValueError:
         raise HTTPException(404,"Unknown specialist")
 
