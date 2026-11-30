@@ -50,3 +50,11 @@ não autoriza ações nem altera as permissões do Guardian.
 O teste nativo automatizado confirma os controles e a degradação para
 texto. Microfone, transcrição com ruído, saída de áudio, negação de
 permissão e cancelamento com dispositivos reais exigem teste no Linux alvo.
+
+## Diagnóstico de redesenho no Linux
+
+Se a janela só atualizar ao minimizar e restaurar, execute o desktop
+com `NEXUS_WEBKIT_SOFTWARE=1`. A opção pede ao WebKitGTK que desative
+a aceleração do WebView. O terminal registra a política retornada pelo
+WebKitGTK. Repita a mesma troca de página e o mesmo envio com e sem essa
+opção para comparar o comportamento. Ela não altera a execução do Ollama.
