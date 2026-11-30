@@ -79,3 +79,27 @@ def run_detail(key: str, request: Request):
         return request.app.state.developer.run_detail(key)
     except ValueError:
         raise HTTPException(404, "Unknown run")
+
+
+class NativeReview(BaseModel):
+    workspace: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")
+    base_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    head_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+
+    model_config = {"extra": "forbid"}
+
+
+@router.post("/native-review")
+def native_review(body: NativeReview, request: Request):
+    # This endpoint requests a real local dialog, never accepts approval from HTTP.
+    from nexus.developer_native_review import request_native_review
+    authorize(request, "developer.write")
+    authorize(request, "developer.execute")
+    try:
+        return request_native_review(request.app.state.db.parent / "workspaces", body.workspace,
+                                     body.base_sha, body.head_sha, request.app.state.core.guardian,
+                                     request.app.state.developer)
+    except PermissionError:
+        raise HTTPException(403, "Native review not approved")
+    except (OSError, ValueError, RuntimeError):
+        raise HTTPException(409, "Native review unavailable or invalid")

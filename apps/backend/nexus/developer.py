@@ -184,3 +184,22 @@ class DeveloperStore:
             if row is None:
                 raise ValueError("Unknown run")
             return dict(row)
+
+
+    def create_native_review(self, workspace, base, head, diff_sha256):
+        """Trusted native controller only; atomically persist exact approved refs."""
+        if (not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", workspace)
+                or not all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head))
+                or base == head or not re.fullmatch(r"[0-9a-f]{64}", diff_sha256)):
+            raise ValueError("Invalid native review identity")
+        key = str(uuid4())
+        evidence = {"workspace": workspace, "base_sha": base, "head_sha": head,
+                    "diff_sha256": diff_sha256, "channel": "native-dialog"}
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)",
+                       (key, "review", "Native review " + workspace, json.dumps(evidence), "approved", self.now()))
+            db.execute("INSERT INTO developer_review_refs VALUES (?,?,?,?)", (key, workspace, base, head))
+            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",
+                       (str(uuid4()), key, json.dumps({"action": "native-approve", **evidence}), self.now()))
+        return {"id": key, "state": "approved", **evidence}

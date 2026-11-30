@@ -522,3 +522,46 @@ def test_resolution_input_rejects_extra_fields():
         resolution_input(json.dumps(dict(data, branch="main")))
     with pytest.raises(ValueError):
         resolution_input(json.dumps(dict(data, candidate="HEAD")))
+
+
+def test_native_review_text_binds_exact_diff_and_escapes_controls():
+    import hashlib
+    from nexus.developer_native_review import review_text
+    diff = "+hello\x1b[31m\n"
+    text, digest = review_text("sample", "a"*40, "b"*40, diff)
+    assert digest == hashlib.sha256(diff.encode()).hexdigest()
+    assert "\x1b" not in text and r"\x1b" in text
+    assert "a"*40 in text and "b"*40 in text
+
+
+@pytest.mark.parametrize("diff", ["", "GIT binary patch", "\ufffd", "x"*(128*1024+1)])
+def test_native_review_rejects_unsupported_diff(diff):
+    from nexus.developer_native_review import review_text
+    with pytest.raises(ValueError):
+        review_text("sample", "a"*40, "b"*40, diff)
+
+
+def test_native_review_persists_bound_refs(tmp_path):
+    path = tmp_path / "developer.db"
+    path.touch()
+    store = DeveloperStore(path)
+    result = store.create_native_review("sample", "a"*40, "b"*40, "c"*64)
+    assert store.approved_review(result["id"]) == {"workspace": "sample", "base_sha": "a"*40, "head_sha": "b"*40}
+    assert "native-approve" in store.history(result["id"])[0]["event"]
+    with pytest.raises(ValueError):
+        store.bind_review(result["id"], "sample", "a"*40, "d"*40)
+
+
+def test_native_confirm_fails_without_display(tmp_path, monkeypatch):
+    from nexus.developer_native_review import native_confirm
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    with pytest.raises(PermissionError):
+        native_confirm(tmp_path, "review", lambda: None)
+
+
+def test_native_review_model_rejects_client_confirmation():
+    from nexus.developer_api import NativeReview
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        NativeReview(workspace="sample", base_sha="a"*40, head_sha="b"*40, confirmed=True)

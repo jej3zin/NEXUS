@@ -118,9 +118,11 @@ pub(crate) async fn backend_developer(action: String, payload: serde_json::Value
   "history" if valid_key => client.get(format!("{base}/records/{key}/history")),
   "change" if valid_key => client.post(format!("{base}/records/{key}/change")).json(&payload),
   "execute" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(format!("{base}/execute")).json(&payload),
+  "native-review" => client.post(format!("{base}/native-review")).json(&payload),
   _ => return Err("Invalid developer action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(70)).send().await.map_err(|_| "Developer unavailable")?;
+ let timeout = if action == "native-review" { 190 } else { 70 };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Developer unavailable")?;
  if !response.status().is_success() { return Err("Developer operation denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Response interrupted")? {

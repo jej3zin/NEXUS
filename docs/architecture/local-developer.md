@@ -141,3 +141,21 @@ requires a clean checkout and fast-forward to that exact approved candidate.
 No automatic merge or conflict resolution is performed. Object writes and
 external Git activity remain subject to the documented resource and concurrency
 limitations.
+
+
+## Native review approval (Linux)
+
+The Developer panel may request a native review for exact base and candidate
+commits. The authenticated endpoint does not accept a confirmation flag or
+an approval token. The backend obtains a bounded textual diff through the
+read-only sandbox and opens the fixed system `/usr/bin/zenity` text dialog
+with an explicit checkbox and cancel option. Only successful human confirmation
+within 60 seconds, an unchanged Guardian/availability ticket and a scoped
+Guardian grant permit an atomic approved review record with SHA-256 of the diff.
+Cancellation, unavailable GUI, timeout, unsupported diff or stopped agent
+do not approve. No code or merge is executed. Other write operations remain
+in the terminal controller. Requires Zenity installed by the operator and a
+backend process with access to the trusted graphical session; there is no
+silent fallback. This is not isolation from a compromised same-UID OS process.
+Native display, actual cancellation, sandbox and end-to-end testing are required
+before production acceptance. 
