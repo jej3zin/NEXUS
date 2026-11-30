@@ -298,6 +298,25 @@ def main():
         )))
         print("Native Tauri chat accepted and removed a simulated file drop")
 
+        navigate("Workspace")
+        notes = "//section[h2='Notas do workspace']"
+        title = wait.until(conditions.element_to_be_clickable((
+            By.XPATH, notes + "//label[starts-with(., 'Título')]/input",
+        )))
+        browser.execute_script("arguments[0].scrollIntoView({block: 'center'});", title)
+        title.send_keys("Verificação do workspace")
+        markdown = browser.find_element(By.XPATH, notes + "//textarea")
+        markdown.send_keys("Nota exportada pelo smoke")
+        click((By.XPATH, notes + "//button[.='Salvar nota']"))
+        click((By.XPATH, notes + "//button[normalize-space()='Exportar nota salva para o vault']"))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, notes + "//p[@role='status']",
+        ), "Nota exportada em"))
+        exports = list((Path(data) / "nexus/foundation/Vault/NEXUS-managed").glob("workspace-*.md"))
+        assert len(exports) == 1
+        assert exports[0].read_text() == "# Verificação do workspace\n\nNota exportada pelo smoke"
+        print("Native Tauri Workspace note saved and exported to the isolated vault")
+
 
 if __name__ == "__main__":
     main()

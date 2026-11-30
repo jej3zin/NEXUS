@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { useRef, useState } from "react";
 import { useLocalCollection } from "./localCollection";
 
 import type { ProjectSummary } from "./ProjectsPanel";
@@ -28,6 +29,9 @@ function isNote(value: unknown): value is Note {
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
   const { items, save, error } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
+  const [transferStatus, setTransferStatus] = useState("");
+  const [transferBusy, setTransferBusy] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [draft, setDraft] = useState<Note>({ id: "", title: "", markdown: "" });
@@ -52,8 +56,61 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     if (save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) setDraft(note);
   }
 
+  async function importFile(file: File) {
+    setTransferStatus("");
+    setTransferBusy(true);
+    try {
+      if (!/\.(md|markdown|txt)$/i.test(file.name) || file.size > 32_512) {
+        throw new Error("Selecione um Markdown ou TXT de até 32.512 bytes.");
+      }
+      const source = new TextDecoder("utf-8", { fatal: true })
+        .decode(await file.arrayBuffer()).replace(/\r\n?/g, "\n");
+      const heading = /^# ([^\n]+)\n?/.exec(source);
+      const title = (heading?.[1] ?? file.name.replace(/\.[^.]+$/, "")).trim().slice(0, 100);
+      const markdown = heading ? source.slice(heading[0].length).replace(/^\n/, "") : source;
+      if (!title || markdown.length > 8000 || markdown.includes("\0")) {
+        throw new Error("A nota precisa de um título e pode ter até 8.000 caracteres de texto.");
+      }
+      setDraft({ id: "", title, markdown, projectId: "" });
+      setTransferStatus("Arquivo carregado no editor. Salve para criar uma nova nota.");
+    } catch (failure) {
+      setTransferStatus(failure instanceof TypeError
+        ? "O arquivo precisa estar em UTF-8."
+        : failure instanceof Error ? failure.message : "Não foi possível importar o arquivo.");
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
+  async function exportSaved(note: Note) {
+    setTransferBusy(true);
+    setTransferStatus("");
+    try {
+      const result = await invoke<{ filename: string; directory: string }>("backend_workspace_export", {
+        id: note.id, title: note.title, markdown: note.markdown, confirmed: true,
+      });
+      setTransferStatus(`Nota exportada em ${result.directory}/${result.filename}`);
+    } catch (error) {
+      setTransferStatus(String(error).includes("HTTP 409")
+        ? "Já existe uma exportação desta versão no vault. O arquivo anterior foi preservado."
+        : "Não foi possível exportar. Confira o backend e o Guardian.");
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
   return <section>
     <h2>Notas do workspace</h2>
+    <input ref={fileInput} type="file" accept=".md,.markdown,.txt" hidden onChange={event => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (file) void importFile(file);
+    }}/>
+    <button disabled={transferBusy} onClick={() => fileInput.current?.click()}>Importar Markdown ou TXT</button>
+    <button disabled={!selected || transferBusy} onClick={() => { if (selected) void exportSaved(selected); }}>
+      Exportar nota salva para o vault
+    </button>
+    {transferStatus && <p role="status">{transferStatus}</p>}
     <label>Buscar notas <input maxLength={100} value={query} onChange={event => setQuery(event.target.value)}/></label>
     <label>Filtrar notas por projeto <select aria-label="Filtrar notas por projeto" value={projectFilter ?? ":all"} onChange={event =>
       setProjectFilter(event.target.value === ":all" ? null : event.target.value)}>
