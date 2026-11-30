@@ -8,7 +8,7 @@ import hashlib
 import tempfile
 
 from nexus.developer import DeveloperStore
-from nexus.developer_sandbox import GIT_PREFIX, run_isolated, workspace_lock
+from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, require_ticket, run_isolated, workspace_lock
 from nexus.guardian import RuntimeGuardian, Policy
 
 NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
@@ -55,9 +55,12 @@ def main():
         approval_required=frozenset({"developer.git.write", "developer.review.approve"})))
     store = DeveloperStore(db)
     def approved(action, scope):
+        ticket = guardian_ticket(guardian)
         confirm(scope)
+        require_ticket(guardian, ticket)
         token = guardian.approve(action, scope)
         guardian.require(action, scope=scope, approval=token)
+        require_ticket(guardian, ticket)
     with workspace_lock(root):
         guardian.require("developer.execute")
         if args.action == "backup":

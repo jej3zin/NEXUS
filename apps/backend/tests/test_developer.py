@@ -127,3 +127,47 @@ def test_run_task_cannot_overlap_controller(monkeypatch, tmp_path):
     assert not calls
     assert developer_sandbox.run_task(workspace, root, "git-status", guardian, True)["exit_code"] == 0
     assert len(calls) == 1
+
+
+def test_developer_guardian_ticket_detects_external_stop_resume(tmp_path):
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.developer_sandbox import guardian_ticket, require_ticket
+    path = tmp_path / "guardian.db"
+    worker = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"})))
+    control = RuntimeGuardian(path, Policy(allowed=frozenset({"guardian.stop", "guardian.resume"})))
+    ticket = guardian_ticket(worker)
+    require_ticket(worker, ticket)
+    control.set_stopped(True)
+    with pytest.raises(PermissionError):
+        require_ticket(worker, ticket)
+    control.set_stopped(False)
+    assert worker.epoch == 0
+    with pytest.raises(PermissionError, match="Guardian changed"):
+        require_ticket(worker, ticket)
+    require_ticket(worker, guardian_ticket(worker))
+
+
+def test_developer_guardian_ticket_denies_marker(tmp_path):
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.developer_sandbox import guardian_ticket
+    path = tmp_path / "guardian.db"
+    worker = RuntimeGuardian(path, Policy(allowed=frozenset({"developer.execute"})))
+    path.with_name(path.name + ".guardian-stop").touch()
+    with pytest.raises(PermissionError):
+        guardian_ticket(worker)
+
+
+def test_developer_schema_migrates_v3_preserving_records(tmp_path):
+    import sqlite3
+    from nexus.schema import initialize_schema, check_schema, SCHEMA_VERSION
+    path = tmp_path / "foundation.db"
+    initialize_schema(path)
+    store = DeveloperStore(path)
+    key = store.create("issue", "Existing", "Preserve")
+    with sqlite3.connect(path) as db:
+        db.execute("UPDATE schema_version SET version=3")
+    initialize_schema(path)
+    check_schema(path)
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
+    assert DeveloperStore(path).list()[0]["id"] == key

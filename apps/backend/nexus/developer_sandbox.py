@@ -2,6 +2,8 @@
 import os
 import fcntl
 import stat
+import sqlite3
+from contextlib import closing
 from contextlib import contextmanager
 import subprocess
 import tempfile
@@ -60,6 +62,34 @@ def run_task(workspace: Path, root: Path, task: str, guardian, confirmed: bool):
         return run_isolated(workspace, root, TASKS[task], guardian, confirmed)
 
 
+def guardian_ticket(guardian):
+    """Read shared stop/resume state, not just the process-local epoch."""
+    path = guardian.path
+    marker = path.with_name(path.name + ".guardian-stop")
+    if guardian.status()["stopped"] or os.path.lexists(marker):
+        raise PermissionError("Guardian stopped")
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db, db:
+        db.execute("BEGIN")
+        state = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()
+        if state != (0,):
+            raise PermissionError("Guardian stopped or state unavailable")
+        revision = db.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM guardian_audit "
+            "WHERE action IN ('guardian.stop', 'guardian.resume') AND decision='allow'"
+        ).fetchone()[0]
+    if guardian.status()["stopped"] or os.path.lexists(marker):
+        raise PermissionError("Guardian stopped")
+    return guardian.epoch, revision
+
+
+def require_ticket(guardian, ticket):
+    if guardian_ticket(guardian) != ticket:
+        raise PermissionError("Guardian changed during operation")
+    guardian.require("developer.execute")
+    if guardian_ticket(guardian) != ticket:
+        raise PermissionError("Guardian changed during operation")
+
+
 def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirmed: bool, *, write=False, output_dir=None):
     if confirmed is not True:
         raise PermissionError("Explicit approval and registered task required")
@@ -83,7 +113,8 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
             raise ValueError("Invalid artifact directory")
         index = command.index("--chdir")
         command[index:index] = ["--bind", str(output_dir.resolve(strict=True)), "/out"]
-    epoch = guardian.epoch
+    ticket = guardian_ticket(guardian)
+    require_ticket(guardian, ticket)
     with tempfile.TemporaryFile() as output:
         with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=output,
                               stderr=subprocess.STDOUT, env={"PATH":"/usr/bin"},
@@ -92,8 +123,8 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
             deadline = time.monotonic() + 60
             try:
                 while process.poll() is None:
-                    guardian.require("developer.execute")
-                    if guardian.epoch != epoch or time.monotonic() >= deadline:
+                    require_ticket(guardian, ticket)
+                    if time.monotonic() >= deadline:
                         raise RuntimeError("Execution interrupted")
                     if os.fstat(output.fileno()).st_size > 1048576:
                         raise RuntimeError("Output limit exceeded")
@@ -103,9 +134,7 @@ def run_isolated(workspace: Path, root: Path, argv: list[str], guardian, confirm
                     import signal
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait()
-            guardian.require("developer.execute")
-            if guardian.epoch != epoch:
-                raise RuntimeError("Execution interrupted")
+            require_ticket(guardian, ticket)
             if os.fstat(output.fileno()).st_size > 1048576:
                 raise RuntimeError("Output limit exceeded")
             output.seek(0)
