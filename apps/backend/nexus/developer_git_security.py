@@ -50,7 +50,7 @@ def create_exact_commit(git, snapshot, message):
     candidate = checked_sha(git(*args, write=True).strip())
     if commit_snapshot(git) != snapshot:
         raise ValueError("Staged tree or branch changed before publication")
-    git("update-ref", "-m", "NEXUS approved commit", branch, candidate, parent, write=True)
+    git("update-ref", "--no-deref", "-m", "NEXUS approved commit", branch, candidate, parent, write=True)
     return candidate
 
 

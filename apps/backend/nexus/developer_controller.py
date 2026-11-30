@@ -303,7 +303,9 @@ def main():
                 return git(workspace, root, guardian, *command, write=write)
             snapshot = commit_snapshot(staged_git)
             branch, parent, tree = snapshot
-            diff = staged_git(*REVIEW_DIFF, "--cached", "--")
+            # Compare immutable trees rather than the mutable index during preview.
+            comparison = "4b825dc642cb6eb9a060e54bf8d69288fbee4904" if parent == "0"*40 else parent
+            diff = staged_git(*REVIEW_DIFF, comparison, tree, "--")
             if not diff or len(diff.encode("utf-8")) > 128 * 1024 or "\ufffd" in diff:
                 raise ValueError("Empty, oversized or undecodable staged diff")
             print(ascii(diff))
