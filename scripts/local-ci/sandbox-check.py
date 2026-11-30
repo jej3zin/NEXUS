@@ -24,6 +24,13 @@ def write_guest_config(directory):
     for name, content in records.items():
         with (directory / name).open("x") as stream:
             stream.write(content)
+    fonts = directory / "fonts"
+    fonts.mkdir(mode=0o700)
+    (fonts / "fonts.conf").write_text(
+        '<?xml version="1.0"?>\n'
+        '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n'
+        '<fontconfig><dir>/usr/share/fonts</dir>'
+        '<cachedir>/tmp/nexus-font-cache</cachedir></fontconfig>\n')
     return directory
 
 
@@ -35,6 +42,8 @@ def sandbox_prefix(bwrap, *, run_home=None, config_dir=None):
         "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
         "--symlink", "usr/lib", "/lib64", "--proc", "/proc",
         "--dev", "/dev", "--tmpfs", "/tmp",
+        "--dir", "/var/lib/xkb",
+        "--setenv", "FONTCONFIG_FILE", "/etc/fonts/fonts.conf",
         *(["--dir", "/home"] if run_home is None else ["--bind", str(run_home), "/home"]),
         "--setenv", "PATH", "/home/.local/bin:/usr/bin", "--setenv", "HOME", "/home",
         "--setenv", "CARGO_NET_OFFLINE", "true",
@@ -54,6 +63,39 @@ def sandbox_prefix(bwrap, *, run_home=None, config_dir=None):
 def run_probe(command):
     return subprocess.run(command, capture_output=True, text=True, timeout=20,
                           stdin=subprocess.DEVNULL)
+
+
+def graphics_probe():
+    """Test the guest X server and GTK before spending time on compilation."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap or os.getuid() == 0:
+        return {"ready": False, "reason": "graphics_sandbox_unavailable"}
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        config = write_guest_config(root / "etc")
+        home = root / "home"
+        home.mkdir(mode=0o700)
+        command = sandbox_prefix(bwrap, run_home=home, config_dir=config) + [
+            "--setenv", "GDK_BACKEND", "x11",
+            "--", "xvfb-run", "-a", "-e", "/dev/stderr",
+            "/usr/bin/python3", "-I", "-c",
+            "import ctypes, pathlib, subprocess; "
+            "font=subprocess.check_output(['fc-match','-f','%{file}'],text=True).strip(); "
+            "assert font and pathlib.Path(font).is_file(), 'No usable font'; "
+            "gtk=ctypes.CDLL('libgtk-3.so.0'); "
+            "gtk.gtk_init_check.argtypes=[ctypes.c_void_p,ctypes.c_void_p]; "
+            "gtk.gtk_init_check.restype=ctypes.c_int; "
+            "assert gtk.gtk_init_check(None,None), 'GTK cannot open guest X display'; "
+            "print('GRAPHICS_PROBE_OK')",
+        ]
+        try:
+            result = run_probe(command)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return {"ready": False, "reason": "graphics_probe_execution_failed",
+                    "diagnostic": str(exc)[-2000:]}
+        ready = result.returncode == 0 and "GRAPHICS_PROBE_OK" in result.stdout.splitlines()
+        return {"ready": ready, "reason": "graphics_probe_passed" if ready else "graphics_probe_failed",
+                "returncode": result.returncode, "diagnostic": result.stderr[-4000:]}
 
 
 def probe(*, toolchain=False, run_home=None):
@@ -119,9 +161,14 @@ def probe(*, toolchain=False, run_home=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--toolchain", action="store_true")
+    parser.add_argument("--graphics", action="store_true")
     parser.add_argument("--bundle", type=Path)
     args = parser.parse_args()
-    if args.bundle is None:
+    if args.graphics:
+        if args.bundle is not None or args.toolchain:
+            parser.error("--graphics is a standalone probe")
+        result = graphics_probe()
+    elif args.bundle is None:
         result = probe(toolchain=args.toolchain)
     else:
         if not args.toolchain:

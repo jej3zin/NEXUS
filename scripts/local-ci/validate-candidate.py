@@ -79,6 +79,12 @@ def validate(repo, base, head, service_unit, report_dir):
             return {"base_sha": base, "head_sha": head, "results": [],
                     "state": "blocked", "preflight": preflight,
                     "integration_allowed": False}
+        graphics = sandbox.graphics_probe()
+        preflight["graphics"] = graphics
+        if not graphics["ready"]:
+            return {"base_sha": base, "head_sha": head, "results": [],
+                    "state": "blocked", "preflight": preflight,
+                    "integration_allowed": False}
         # Archive avoids checking out candidate hooks or copying host credentials.
         archive = root / "candidate.tar"
         with archive.open("wb") as output:

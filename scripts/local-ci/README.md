@@ -194,3 +194,11 @@ a 1800-second deadline and release build 2700 seconds; other checks retain
 900 seconds and the overall supervisor deadline remains at most 7200 seconds.
 These settings bound normal tool concurrency, not arbitrary candidate behavior;
 the systemd service remains the enforcement boundary. Native retest required.
+
+Before any candidate build, a standalone graphical preflight runs Xvfb and
+checks a usable font and gtk_init_check inside a disposable isolated HOME.
+Run sandbox-check.py --graphics to diagnose this without cloning the seed or
+compiling. Guest Fontconfig references only /usr/share/fonts and a disposable
+/tmp cache; /var/lib/xkb is an empty guest directory. Xvfb stderr is exposed
+in the probe and native smoke. No host /etc, X11 session, or network is shared.
+Graphical preflight success is not proof of WebKit or full desktop smoke.

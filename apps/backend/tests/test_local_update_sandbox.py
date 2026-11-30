@@ -99,7 +99,7 @@ def test_native_smoke_uses_locked_backend_python_and_offline_selenium():
     smoke = [check for check in planner.CHECKS if check[0] == "native_smoke"]
     assert smoke == [("native_smoke", "apps/desktop", (
         "uv", "run", "--project", "../backend", "--locked", "--offline",
-        "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "python",
+        "--with", "selenium>=4.30,<5", "xvfb-run", "-a", "-e", "/dev/stderr", "python",
         "smoke_native.py", "src-tauri/target/release/nexus-desktop"))]
 
 
@@ -362,7 +362,10 @@ def test_guest_config_is_synthetic_and_read_only(tmp_path):
     probe = load("sandbox-check")
     config = probe.write_guest_config(tmp_path / "etc")
     assert set(p.name for p in config.iterdir()) == {
-        "hosts", "nsswitch.conf", "passwd", "group"}
+        "hosts", "nsswitch.conf", "passwd", "group", "fonts"}
+    font_config = (config / "fonts/fonts.conf").read_text()
+    assert "<dir>/usr/share/fonts</dir>" in font_config
+    assert "<cachedir>/tmp/nexus-font-cache</cachedir>" in font_config
     assert (config / "hosts").read_text() == "127.0.0.1 localhost\n::1 localhost\n"
     assert (config / "nsswitch.conf").read_text().splitlines() == [
         "hosts: files", "passwd: files", "group: files"]
@@ -393,3 +396,25 @@ def test_cold_build_timeouts_remain_bounded():
     assert validator.check_timeout("release") == 2700
     assert validator.check_timeout("native_smoke") == 900
     assert validator.check_timeout("backend") == 900
+
+
+@pytest.mark.parametrize("code,stdout,expected", [
+    (0, "GRAPHICS_PROBE_OK\n", True),
+    (0, "", False),
+    (1, "", False),
+])
+def test_graphics_probe_requires_actual_gtk_and_font_success(monkeypatch, code, stdout, expected):
+    probe = load("sandbox-check")
+    monkeypatch.setattr(probe.os, "getuid", lambda: 1000)
+    monkeypatch.setattr(probe.shutil, "which", lambda _: "/usr/bin/bwrap")
+    def run(command):
+        assert "--unshare-all" in command
+        assert "/var/lib/xkb" in command
+        assert "/etc/fonts/fonts.conf" in command
+        assert command[command.index("xvfb-run"):command.index("xvfb-run")+5] == [
+            "xvfb-run", "-a", "-e", "/dev/stderr", "/usr/bin/python3"]
+        return SimpleNamespace(returncode=code, stdout=stdout, stderr="diagnostic")
+    monkeypatch.setattr(probe, "run_probe", run)
+    result = probe.graphics_probe()
+    assert result["ready"] is expected
+    assert result["diagnostic"] == "diagnostic"
