@@ -113,8 +113,19 @@ class AgentTasks:
 
     def run(self, task, guardian):
         guardian.require("agents.run")
+        from nexus.resources import snapshot
         epoch=guardian.epoch
-        if not self.transition(task,"queued","running"):
+        item=self.get(task)
+        if item is None:
+            raise ValueError("Unknown task")
+        observed=self.controls.profile(item["agent"])
+        ticket=self.controls.ticket(item["agent"])
+        if ticket!=observed["revision"]:
+            raise PermissionError("Profile changed")
+        ram=snapshot(self.path.parent)["ram"]
+        if ram is None or ram["available"]<observed["profile"]["minimum_available_ram_mib"]*1024*1024:
+            raise PermissionError("Insufficient available RAM for specialist")
+        if not self.transition(task,"queued","running",expected_ticket=ticket):
             raise ValueError("Task not queued")
         try:
             item = self.get(task)
@@ -125,7 +136,8 @@ class AgentTasks:
                 guardian.require("agents.run")
                 if guardian.epoch != epoch:
                     raise PermissionError("Task revoked")
-                self.transition(task,"running","completed",result)
+                if not self.transition(task,"running","completed",result,expected_ticket=ticket):
+                    raise PermissionError("Task state changed")
         except Exception:
             self.transition(task,"running","failed")
             raise
