@@ -59,3 +59,19 @@ This is integrity checking, not a signature or independent attestation.
 The archive follows Git archive semantics (including export attributes),
 the bytecode is interpreter-specific, and no dependency resolution,
 wheel creation, native compilation or installation is claimed.
+
+
+## Local source import
+
+`python -m nexus.developer_controller demo import-tar /absolute/source.tar`
+imports an explicitly chosen uncompressed TAR into a **new** private
+workspace. Approval is scoped to the SHA-256 of the bounded bytes and the
+destination name. The importer rejects absolute/traversal paths, Git metadata,
+links, sparse/special files and duplicates; it limits source size, file count
+and path depth. Only regular file contents and directory structure are copied,
+not ownership, permissions, hooks, remotes or repository history. Guardian
+checks continue during copying and before publishing. Git init runs in the
+existing sandbox with an empty template. No commit, execution, dependency
+install or network access is performed automatically. Failure discards staging.
+The supplied archive should contain only intended project files, including no
+credentials. This is source import, not a full Git history migration.

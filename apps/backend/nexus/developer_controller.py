@@ -8,6 +8,7 @@ import hashlib
 import tempfile
 import json
 from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
+from nexus.developer_import import read_source_archive, unpack_source
 
 from nexus.developer import DeveloperStore
 from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, require_ticket, run_isolated, workspace_lock
@@ -37,7 +38,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     args = parser.parse_args()
     if not NAME.fullmatch(args.workspace):
@@ -54,7 +55,7 @@ def main():
     if not db.is_file() or db.is_symlink():
         raise ValueError("Initialize Foundation first")
     guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build"})))
+        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import"})))
     store = DeveloperStore(db)
     def approved(action, scope):
         ticket = guardian_ticket(guardian)
@@ -78,6 +79,29 @@ def main():
             approved("developer.git.write", "Initialize " + args.workspace)
             workspace.mkdir(mode=0o700, exist_ok=False)
             print(git(workspace, root, guardian, "init", "--initial-branch=main", write=True))
+            return
+        if args.action == "import-tar":
+            if os.path.lexists(workspace):
+                raise ValueError("Workspace already exists")
+            source = Path(args.value).expanduser()
+            if not source.is_absolute():
+                raise ValueError("Use an absolute path to an uncompressed source TAR")
+            data_bytes, digest = read_source_archive(source)
+            # Bind approval to the immutable bytes already read, not a mutable path.
+            ticket = approved("developer.import", "Import source TAR SHA256 " + digest + " into " + args.workspace)
+            def check():
+                require_ticket(guardian, ticket)
+            with tempfile.TemporaryDirectory(prefix=".import-", dir=root) as staging:
+                target = Path(staging)
+                evidence = unpack_source(data_bytes, target, check)
+                check()
+                git(target, root, guardian, "init", "--initial-branch=main", "--template=", write=True)
+                check()
+                if os.path.lexists(workspace):
+                    raise ValueError("Workspace already exists")
+                target.rename(workspace)
+                print(json.dumps({"workspace": args.workspace, "archive_sha256": digest,
+                                  **evidence, "state": "imported-uncommitted"}))
             return
         if args.action == "verify-build":
             if not SHA.fullmatch(args.value):

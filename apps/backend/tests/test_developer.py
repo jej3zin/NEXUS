@@ -277,3 +277,75 @@ def test_python_compiler_rejects_archive_symlinks(tmp_path):
                              COMPILE_SCRIPT.replace("/out/", str(tmp_path) + "/")],
                             capture_output=True, timeout=10)
     assert result.returncode != 0
+
+
+def _source_tar(entries):
+    import io
+    import tarfile
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w") as archive:
+        for name, data in entries:
+            entry = tarfile.TarInfo(name)
+            if isinstance(data, str):
+                entry.type = tarfile.SYMTYPE
+                entry.linkname = data
+                archive.addfile(entry)
+            else:
+                entry.size = len(data)
+                archive.addfile(entry, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def test_source_import_regular_files(tmp_path):
+    from nexus.developer_import import unpack_source
+    dest = tmp_path / "staging"
+    dest.mkdir(mode=0o700)
+    data = _source_tar([("src/main.py", b"print(1)"), ("README.md", b"hello")])
+    assert unpack_source(data, dest, lambda: None) == {"files": 2, "bytes": 13}
+    assert (dest / "src/main.py").read_bytes() == b"print(1)"
+    assert (dest / "README.md").stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize("name", ["../outside", "/absolute", ".git/config", "src/.GIT/hooks/x"])
+def test_source_import_rejects_unsafe_paths(tmp_path, name):
+    from nexus.developer_import import unpack_source
+    dest = tmp_path / "staging"
+    dest.mkdir(mode=0o700)
+    with pytest.raises(ValueError, match="Unsafe source path"):
+        unpack_source(_source_tar([(name, b"x")]), dest, lambda: None)
+    assert not (tmp_path / "outside").exists()
+
+
+def test_source_import_rejects_links_and_duplicates(tmp_path):
+    from nexus.developer_import import unpack_source
+    for index, entries in enumerate([[("link", "/etc/passwd")], [("file", b"a"), ("./file", b"b")]]):
+        dest = tmp_path / str(index)
+        dest.mkdir(mode=0o700)
+        with pytest.raises(ValueError):
+            unpack_source(_source_tar(entries), dest, lambda: None)
+
+
+def test_source_import_rejects_large_file_and_cancellation(tmp_path):
+    from nexus.developer_import import unpack_source, MAX_FILE
+    dest = tmp_path / "staging"
+    dest.mkdir(mode=0o700)
+    with pytest.raises(ValueError):
+        unpack_source(_source_tar([("big", b"x"*(MAX_FILE+1))]), dest, lambda: None)
+    def stop():
+        raise PermissionError("Guardian stopped")
+    with pytest.raises(PermissionError):
+        unpack_source(_source_tar([("file", b"x")]), dest, stop)
+    assert not list(dest.iterdir())
+
+
+def test_source_import_reads_bounded_file_and_hash(tmp_path):
+    import hashlib
+    from nexus.developer_import import read_source_archive
+    path = tmp_path / "source.tar"
+    data = _source_tar([("file", b"x")])
+    path.write_bytes(data)
+    assert read_source_archive(path) == (data, hashlib.sha256(data).hexdigest())
+    link = tmp_path / "link.tar"
+    link.symlink_to(path)
+    with pytest.raises(OSError):
+        read_source_archive(link)
