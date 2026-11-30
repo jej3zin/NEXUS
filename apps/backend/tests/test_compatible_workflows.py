@@ -69,8 +69,9 @@ def test_compatible_chat_with_history(tmp_path, monkeypatch):
         assert len(calls) == 1
 
 
+@pytest.mark.parametrize("provider_id", ["llamacpp", "localai"])
 @pytest.mark.parametrize("invalid",[False,True])
-def test_compatible_agent_tool_roundtrip(tmp_path, monkeypatch, invalid):
+def test_compatible_agent_tool_roundtrip(tmp_path, monkeypatch, invalid, provider_id):
     import sqlite3
     mock_budget(monkeypatch)
     path = tmp_path / "tasks.db"
@@ -78,14 +79,19 @@ def test_compatible_agent_tool_roundtrip(tmp_path, monkeypatch, invalid):
     g = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run","models.read","models.configure",
         "resources.read","chat.generate","memory.read"})))
     tasks = AgentTasks(path)
-    catalog = ModelCatalog(path,"llamacpp")
+    catalog = ModelCatalog(path,provider_id)
     catalog.save(g, profile(), [{"name":"local","digest":"a"*64}],0,True)
-    adapter = provider(tmp_path)
+    adapter = provider(tmp_path, provider_id)
     calls = []
     async def request(method, endpoint, payload=None):
         if endpoint == "/v1/models":
             return {"data":[{"id":"local"}]}
         calls.append(payload)
+        system = payload["messages"][0]["content"]
+        assert "in the language of the goal" in system
+        assert "do not replace local tests with online tests" in system
+        assert "Never infer authorization for external network access" in system
+        assert json.loads(payload["messages"][1]["content"])["goal"] == "Consultar memória e propor testes locais"
         if len(calls) == 1:
             return completion({"tool_calls":[{"id":"call_1","type":"function","function":{
                 "name":"not_offered" if invalid else "memory_search","arguments":json.dumps({"query":"goal"})}}]}, "tool_calls")
@@ -96,7 +102,7 @@ def test_compatible_agent_tool_roundtrip(tmp_path, monkeypatch, invalid):
     class Memory:
         def search(self, query, limit):
             return []
-    item = tasks.submit("planner","goal")
+    item = tasks.submit("planner","Consultar memória e propor testes locais")
     if invalid:
         with pytest.raises(ValueError):
             asyncio.run(agent_planning.execute(tasks,Memory(),g,item["id"],None,
