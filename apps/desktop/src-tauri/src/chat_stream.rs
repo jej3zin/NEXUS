@@ -151,4 +151,59 @@ mod tests {
         });
         send.join().unwrap();
     }
+
+    #[test]
+    fn guardian_stop_preserves_partial_text_and_terminal_reason() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = thread::spawn(move || {
+            let (mut conn, _) = listener.accept().unwrap();
+            conn.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            let mut request = Vec::new();
+            let mut byte = [0; 1];
+            while !request.ends_with(b"\r\n\r\n") {
+                conn.read_exact(&mut byte).unwrap();
+                request.push(byte[0]);
+                assert!(request.len() <= 8192);
+            }
+            let body = concat!(
+                "{\"content\":\"partial\",\"done\":false}\n",
+                "{\"error\":\"Generation stopped\",\"reason\":\"guardian_stop\",\"done\":true}\n"
+            );
+            write!(
+                conn,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            ).unwrap();
+        });
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .unwrap()
+                .get(format!("http://{addr}"))
+                .send()
+                .await
+                .unwrap();
+            let mut output = Vec::new();
+            forward(response, |value| {
+                output.push(value);
+                Ok(())
+            }).await.expect("Guardian stop is a valid terminal frame");
+            assert_eq!(output.len(), 2);
+            assert_eq!(output[0], serde_json::json!({"content": "partial", "done": false}));
+            assert_eq!(output[1], serde_json::json!({
+                "error": "Generation stopped",
+                "reason": "guardian_stop",
+                "done": true
+            }));
+        });
+        server.join().unwrap();
+    }
 }
