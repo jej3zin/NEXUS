@@ -63,3 +63,23 @@ def test_managed_backup_requires_confirmation_and_guardian(tmp_path, monkeypatch
         assert client.post(route, json={"confirmed": True}).status_code == 403
         assert client.get(listing).status_code == 403
         assert list(snapshot.parent.glob("backup-*.db")) == [snapshot]
+
+
+def test_recovery_prepares_separate_copy_with_guardian_stopped(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        backup = client.post("/api/v1/resources/database-backup", json={"confirmed": True})
+        assert backup.status_code == 201
+        filename = backup.json()["filename"]
+        path = f"/api/v1/resources/database-backups/{filename}/recover"
+        assert client.post(path, json={"confirmed": False}).status_code == 403
+        result = client.post(path, json={"confirmed": True})
+        assert result.status_code == 201
+        body = result.json()
+        recovered = Path(body["directory"]) / body["filename"]
+        assert recovered not in (app.state.db, recovered.with_name(filename))
+        with sqlite3.connect(recovered.as_uri() + "?mode=ro", uri=True) as db:
+            assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,)
+        assert not app.state.core.guardian.status()["stopped"]
+        assert client.post(path, json={"confirmed": True}).status_code == 409

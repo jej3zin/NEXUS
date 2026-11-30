@@ -92,7 +92,26 @@ export function DatabaseCheckPanel() {
     }
   }
 
-  const maintenanceBusy = busy || creating || inspecting;
+  const [recovering, setRecovering] = useState(false);
+  async function prepareRecovery(filename: string) {
+    if (!window.confirm("Preparar uma cópia separada para recuperação? O banco em uso permanece intacto.")) return;
+    setRecovering(true);
+    setInspection("");
+    try {
+      const result = await invoke<{ filename: string; directory: string }>("backend_database_recovery", {
+        filename, confirmed: true,
+      });
+      setInspection(`Cópia de recuperação em ${result.directory}/${result.filename}. Siga o guia de recuperação para usá-la.`);
+    } catch (error) {
+      setInspection(String(error).includes("HTTP 409")
+        ? "A cópia já existe, o limite foi atingido ou outra operação está em andamento."
+        : "Não foi possível confirmar a preparação da cópia de recuperação.");
+    } finally {
+      setRecovering(false);
+    }
+  }
+
+  const maintenanceBusy = busy || creating || inspecting || recovering;
 
   return <section>
     <h2>Integridade do banco local</h2>
@@ -115,6 +134,8 @@ export function DatabaseCheckPanel() {
       <code>{snapshot.filename}</code> · {formatMiB(snapshot.bytes)} · {new Date(snapshot.modified_at * 1000).toLocaleString("pt-BR")}{" "}
       <button disabled={maintenanceBusy} onClick={() => void inspectBackup(snapshot.filename)}
         aria-label={`Verificar ${snapshot.filename}`}>Verificar backup</button>
+      <button disabled={maintenanceBusy} onClick={() => void prepareRecovery(snapshot.filename)}
+        aria-label={`Preparar recuperação de ${snapshot.filename}`}>Preparar recuperação</button>
     </li>)}</ul>}
     {inspection && <p role="status">{inspection}</p>}
   </section>;

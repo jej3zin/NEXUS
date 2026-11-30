@@ -82,3 +82,19 @@ pub(crate) async fn backend_database_backups(filename: Option<String>) -> Result
  if !response.status().is_success() { return Err("Backup inspection unavailable".into()); }
  response.json().await.map_err(|_| "Invalid backup inspection response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_database_recovery(filename: String, confirmed: bool) -> Result<serde_json::Value, String> {
+ if !confirmed || filename.len() != 59 ||
+  !filename.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-.".contains(&byte)) {
+  return Err("Invalid recovery request".into());
+ }
+ let url = format!("http://127.0.0.1:8765/api/v1/resources/database-backups/{filename}/recover");
+ let response = intelligence_client()?.post(url)
+  .timeout(std::time::Duration::from_secs(35)).bearer_auth(local_token()?)
+  .json(&serde_json::json!({"confirmed": true})).send().await.map_err(|_| "Recovery unavailable")?;
+ if !response.status().is_success() {
+  return Err(format!("Recovery unavailable (HTTP {})", response.status().as_u16()));
+ }
+ response.json().await.map_err(|_| "Invalid recovery response".into())
+}

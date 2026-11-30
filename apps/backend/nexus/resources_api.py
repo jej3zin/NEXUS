@@ -159,3 +159,53 @@ def database_backup(request: Request, body: BackupRequest):
     finally:
         _backup_lock.release()
     return {"filename": target.name, "directory": str(target.parent)}
+
+
+@router.post("/database-backups/{filename}/recover", status_code=201)
+def prepare_database_recovery(request: Request, filename: str, body: BackupRequest):
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit recovery confirmation required")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "maintenance.backup.recover")
+        epoch = guardian.epoch
+
+    if not _backup_name.fullmatch(filename):
+        raise HTTPException(404, "Managed backup not found")
+    if not _backup_lock.acquire(blocking=False):
+        raise HTTPException(409, "A snapshot operation is already running")
+
+    try:
+        directory = request.app.state.db.parent
+        source = directory / filename
+        target = directory / ("recovery-" + filename.removeprefix("backup-"))
+        before = snapshot_stat(source)
+        if sum(1 for _ in directory.glob("recovery-*.db")) >= _backup_limit:
+            raise HTTPException(409, "Recovery copy limit reached")
+
+        @contextmanager
+        def publication():
+            with guardian.lock:
+                if guardian.epoch != epoch or guardian.status()["stopped"]:
+                    raise PermissionError("Recovery revoked")
+                after = snapshot_stat(source)
+                if (before.st_ino, before.st_dev, before.st_size, before.st_ctime_ns) != (
+                    after.st_ino, after.st_dev, after.st_size, after.st_ctime_ns
+                ):
+                    raise HTTPException(409, "Backup changed during recovery")
+                yield
+
+        copy_database(source, target, publication=publication, recovery_copy=True)
+    except FileNotFoundError as error:
+        raise HTTPException(404, "Managed backup unavailable") from error
+    except FileExistsError as error:
+        raise HTTPException(409, "A recovery copy already exists") from error
+    except PermissionError as error:
+        raise HTTPException(403, "Recovery denied or revoked") from error
+    except TimeoutError as error:
+        raise HTTPException(504, "Recovery timed out") from error
+    except (OSError, sqlite3.Error, ValueError) as error:
+        raise HTTPException(503, "Recovery copy unavailable") from error
+    finally:
+        _backup_lock.release()
+    return {"filename": target.name, "directory": str(target.parent)}

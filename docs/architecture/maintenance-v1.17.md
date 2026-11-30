@@ -75,3 +75,10 @@ instalação e recuperação.
 tamanho e data de modificação. **Verificar backup** reavalia a integridade
 SQLite e a compatibilidade do esquema de uma cópia selecionada. A
 verificação é somente leitura e a restauração continua manual.
+
+**Preparar recuperação** faz uma nova cópia verificada do backup selecionado
+no diretório privado, com o Guardian parado na cópia. O banco ativo é
+preservado e o arquivo de recuperação existente não é sobrescrito.
+A preparação exige confirmação e aceita backups com o esquema atual.
+A ativação continua manual, com os processos encerrados, seguindo o
+[guia de instalação e recuperação](../guides/mvp-installation-recovery.md).

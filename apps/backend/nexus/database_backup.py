@@ -17,6 +17,7 @@ def copy_database(
     destination: Path,
     *,
     publication: Callable[[], AbstractContextManager] = nullcontext,
+    recovery_copy: bool = False,
 ) -> None:
     source = source.resolve(strict=True)
     source_uri = source.as_uri() + "?mode=ro"
@@ -40,9 +41,12 @@ def copy_database(
                     copied.execute("PRAGMA journal_mode=DELETE")
                     if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                         raise ValueError("SQLite integrity check failed")
-                    if read_schema_version(copied) == SCHEMA_VERSION:
+                    version = read_schema_version(copied)
+                    if recovery_copy and version != SCHEMA_VERSION:
+                        raise ValueError("Recovery copy requires the current Foundation schema")
+                    if version == SCHEMA_VERSION:
                         check_current_objects(copied)
-                    if os.path.lexists(source.with_name(source.name + ".guardian-stop")):
+                    if recovery_copy or os.path.lexists(source.with_name(source.name + ".guardian-stop")):
                         with copied:
                             copied.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
                 except sqlite3.OperationalError as error:
