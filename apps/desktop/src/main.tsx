@@ -25,14 +25,12 @@ const ModelRouterPanel = lazy(() => import("./ModelRouterPanel").then(module => 
 const AdvancedMemoryPanel = lazy(() => import("./AdvancedMemoryPanel").then(module => ({ default: module.AdvancedMemoryPanel })));
 const ResearchPanel = lazy(() => import("./ResearchPanel").then(module => ({ default: module.ResearchPanel })));
 const SkillsPanel = lazy(() => import("./SkillsPanel").then(module => ({ default: module.SkillsPanel })));
-const ProjectsPanel = lazy(() => import("./ProjectsPanel").then(module => ({ default: module.ProjectsPanel })));
+const WorkspacePanel = lazy(() => import("./WorkspacePanel").then(module => ({ default: module.WorkspacePanel })));
 const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ default: module.CognitionPanel })));
 const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
 
 const CameraPanel = lazy(() => import("./CameraPanel").then(module => ({ default: module.CameraPanel })));
 const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(module => ({ default: module.FileAttachmentPanel })));
-
-const WorkspaceNotesPanel = lazy(() => import("./WorkspaceNotesPanel").then(module => ({ default: module.WorkspaceNotesPanel })));
 
 const pages = [
   { id: "media", label: "Câmera e arquivos", icon: Camera },
@@ -171,7 +169,7 @@ function App() {
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/></>,
-    workspace: <><ProjectsPanel/><WorkspaceNotesPanel/></>,
+    workspace: <WorkspacePanel/>,
     knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
     research: <><ResearchPanel/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,

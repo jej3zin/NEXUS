@@ -1,13 +1,13 @@
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 
-type Summary={id:string;objective:string;state:string};
+export type ProjectSummary={id:string;objective:string;state:string};
 type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
-type Project=Summary&{tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
+type Project=ProjectSummary&{tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
 const initialTasks=JSON.stringify([{key:"prepare",title:"Preparar requisitos",acceptance:"Requisitos conferidos",depends_on:[],kind:"manual",arguments:{}},{key:"review",title:"Revisar entrega",acceptance:"Entrega validada",depends_on:["prepare"],kind:"manual",arguments:{}}],null,2);
 
-export function ProjectsPanel(){
+export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummary[];refreshProjects:()=>Promise<void>}){
  const [objective,setObjective]=useState("");
  const [definition,setDefinition]=useState(initialTasks);
  const [plan,setPlan]=useState("{}");
@@ -15,7 +15,6 @@ export function ProjectsPanel(){
  const [feedback,setFeedback]=useState("");
  const [cognitionCase,setCognitionCase]=useState("");
  const [batchKeys,setBatchKeys]=useState<string[]>([]);
- const [projects,setProjects]=useState<Summary[]>([]);
  const [selected,setSelected]=useState<Project|null>(null);
  const [events,setEvents]=useState<Event[]>([]);
  const [note,setNote]=useState("");
@@ -45,7 +44,7 @@ export function ProjectsPanel(){
     await load(id);
     if(action==="accept")setNote("");
    }
-   setProjects(await call<Summary[]>("list"));setStatus("Operação concluída.");
+   await refreshProjects();setStatus("Operação concluída.");
   }catch{
    setStatus("Operação indisponível ou negada. Atualize o projeto para verificar o estado real antes de repetir.");
    if(id){try{await load(id);}catch{/* preserve last known state */}}
