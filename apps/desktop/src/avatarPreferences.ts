@@ -35,3 +35,43 @@ export function decodeAvatar(raw: string | null): AvatarPreferences {
     return AVATAR_DEFAULT;
   }
 }
+
+export const DEFAULT_PROFILE = "default";
+const ACTIVE_PROFILE_KEY = "nexus.personalization.active.v1";
+const profileIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+export function isProfileId(value: unknown): value is string {
+  return typeof value === "string" && profileIdPattern.test(value);
+}
+
+export function activeProfile() {
+  try {
+    const id = window.localStorage.getItem(ACTIVE_PROFILE_KEY);
+    return isProfileId(id) ? id : DEFAULT_PROFILE;
+  } catch {
+    return DEFAULT_PROFILE;
+  }
+}
+
+export function setActiveProfile(profileId: string) {
+  if (profileId === DEFAULT_PROFILE) window.localStorage.removeItem(ACTIVE_PROFILE_KEY);
+  else window.localStorage.setItem(ACTIVE_PROFILE_KEY, profileId);
+}
+
+export function profileKey(key: string, profileId: string) {
+  return profileId === DEFAULT_PROFILE ? key : `${key}.profile.${profileId}`;
+}
+
+export function readAvatar(profileId: string): AvatarPreferences {
+  try {
+    return decodeAvatar(window.localStorage.getItem(profileKey(AVATAR_KEY, profileId)));
+  } catch {
+    return AVATAR_DEFAULT;
+  }
+}
+
+export type AvatarContext = { profileId: string; avatar: AvatarPreferences };
+
+export function notifyAvatar(profileId: string, avatar: AvatarPreferences) {
+  window.dispatchEvent(new CustomEvent<AvatarContext>(AVATAR_CHANGED, { detail: { profileId, avatar } }));
+}

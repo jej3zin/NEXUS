@@ -1,21 +1,19 @@
-import { AVATAR_CHANGED, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, isNativeVoice, NATIVE_VOICES, type AvatarPreferences, type AvatarPreset } from "./avatarPreferences";
+import {
+  activeProfile, AVATAR_CHANGED, AVATAR_PRESETS, isNativeVoice, NATIVE_VOICES,
+  profileKey, readAvatar, type AvatarContext, type AvatarPreset,
+} from "./avatarPreferences";
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 
 type VoicePreferences = { voice: string; rate: number; volume: number; announce: boolean };
 
-function readAvatar() {
-  try { return decodeAvatar(window.localStorage.getItem(AVATAR_KEY)); }
-  catch { return decodeAvatar(null); }
-}
-
-function readPreferences(preset: AvatarPreset): VoicePreferences {
+function readPreferences(profileId: string, preset: AvatarPreset): VoicePreferences {
   const defaults = {
     voice: preset === "ana" ? "native:pt-BR+f3" : preset === "arthur" ? "native:pt-BR+m3" : "",
     rate: 1, volume: 100, announce: false,
   };
   try {
-    const saved = JSON.parse(window.localStorage.getItem(`nexus.voice.${preset}`) ?? "null");
+    const saved = JSON.parse(window.localStorage.getItem(profileKey(`nexus.voice.${preset}`, profileId)) ?? "null");
     return {
       voice: typeof saved?.voice === "string" && saved.voice.length <= 500 ? saved.voice : defaults.voice,
       rate: [0.8, 1, 1.2].includes(saved?.rate) ? saved.rate : defaults.rate,
@@ -32,9 +30,12 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
   disabled: boolean;
 }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [avatar, setAvatar] = useState(readAvatar);
+  const [{ profileId, avatar }, setContext] = useState<AvatarContext>(() => {
+    const profileId = activeProfile();
+    return { profileId, avatar: readAvatar(profileId) };
+  });
   const { preset, voice: appearanceVoice } = avatar;
-  const [preferences, setPreferences] = useState(() => readPreferences(preset));
+  const [preferences, setPreferences] = useState(() => readPreferences(profileId, preset));
   const { rate, volume, announce } = preferences;
   const voiceId = appearanceVoice ? `native:${appearanceVoice}` : preferences.voice;
   const [text, setText] = useState("");
@@ -59,19 +60,24 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
 
   useEffect(() => {
     function change(event: Event) {
-      const next = (event as CustomEvent<AvatarPreferences>).detail;
-      if (!next || !Object.hasOwn(AVATAR_PRESETS, next.preset)) return;
-      setAvatar(next);
-      setPreferences(readPreferences(next.preset));
+      const next = (event as CustomEvent<AvatarContext>).detail;
+      if (!next?.avatar || !Object.hasOwn(AVATAR_PRESETS, next.avatar.preset)) return;
+      if (next.profileId !== profileId) {
+        if (current.current || nativeSession.current) stop();
+        setText("");
+        setStatus("");
+      }
+      setContext(next);
+      setPreferences(readPreferences(next.profileId, next.avatar.preset));
     }
     window.addEventListener(AVATAR_CHANGED, change);
     return () => window.removeEventListener(AVATAR_CHANGED, change);
-  }, []);
+  }, [profileId, speech]);
 
   function save(change: Partial<VoicePreferences>) {
     const next = { ...preferences, ...change };
     setPreferences(next);
-    try { window.localStorage.setItem(`nexus.voice.${preset}`, JSON.stringify(next)); }
+    try { window.localStorage.setItem(profileKey(`nexus.voice.${preset}`, profileId), JSON.stringify(next)); }
     catch { /* Preferences still apply in this window. */ }
   }
 

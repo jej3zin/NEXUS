@@ -1,13 +1,66 @@
 import { useState } from "react";
 import { useLocalCollection } from "./localCollection";
-import { AVATAR_CHANGED, AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, isNativeVoice, NATIVE_VOICES, type AvatarPreferences, type AvatarPreset } from "./avatarPreferences";
+import {
+  activeProfile, AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, DEFAULT_PROFILE,
+  isNativeVoice, isProfileId, NATIVE_VOICES, notifyAvatar, profileKey, readAvatar,
+  setActiveProfile, type AvatarPreferences, type AvatarPreset,
+} from "./avatarPreferences";
 
-function storedAvatar(): AvatarPreferences {
-  try {
-    return decodeAvatar(window.localStorage.getItem(AVATAR_KEY));
-  } catch {
-    return AVATAR_DEFAULT;
+type Profile = { id: string; name: string };
+
+function isProfile(value: unknown): value is Profile {
+  if (!value || typeof value !== "object") return false;
+  const { id, name } = value as Partial<Profile>;
+  return isProfileId(id) && typeof name === "string" && Boolean(name.trim()) && name.length <= 40;
+}
+
+export function AvatarPanel() {
+  const { items, save, refresh, conflict, error, saving } =
+    useLocalCollection("nexus.personalization.profiles.v1", 8, isProfile);
+  const [profileId, setProfileId] = useState(activeProfile);
+  const [name, setName] = useState("");
+  const [profileError, setProfileError] = useState("");
+
+  function switchProfile(id: string) {
+    try {
+      setActiveProfile(id);
+    } catch {
+      setProfileError("Não foi possível ativar o perfil no armazenamento local.");
+      return;
+    }
+    setProfileError("");
+    setProfileId(id);
+    notifyAvatar(id, readAvatar(id));
   }
+
+  return <section>
+    <h2>Avatar do NEXUS</h2>
+    <label>Perfil do Armário <select value={profileId} disabled={saving}
+      onChange={event => switchProfile(event.target.value)}>
+      <option value={DEFAULT_PROFILE}>Padrão</option>
+      {profileId !== DEFAULT_PROFILE && !items.some(item => item.id === profileId) &&
+        <option value={profileId}>Perfil indisponível</option>}
+      {items.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+    </select></label>
+    <form onSubmit={async event => {
+      event.preventDefault();
+      const title = name.trim();
+      if (!title) return;
+      const profile = { id: crypto.randomUUID(), name: title };
+      if (await save([...items, profile])) {
+        setName("");
+        switchProfile(profile.id);
+      }
+    }}>
+      <label>Novo perfil <input maxLength={40} value={name} disabled={saving}
+        onChange={event => setName(event.target.value)}/></label>
+      <button disabled={saving || !name.trim() || items.length >= 8}>Criar perfil</button>
+    </form>
+    {conflict && <button disabled={saving} onClick={() => refresh()}>Carregar perfis atuais</button>}
+    {error && <p role="alert">{error}</p>}
+    {profileError && <p role="alert">{profileError}</p>}
+    <AvatarWardrobe key={profileId} profileId={profileId}/>
+  </section>;
 }
 
 type SavedAppearance = AvatarPreferences & { id: string; name: string };
@@ -21,21 +74,22 @@ function isSavedAppearance(value: unknown): value is SavedAppearance {
     typeof nickname === "string" && nickname.length <= 40 && (voice === undefined || isNativeVoice(voice));
 }
 
-export function AvatarPanel() {
-  const [draft, setDraft] = useState(storedAvatar);
+function AvatarWardrobe({ profileId }: { profileId: string }) {
+  const [draft, setDraft] = useState(() => readAvatar(profileId));
   const { items, save, refresh, conflict, error: collectionError, saving } =
-    useLocalCollection("nexus.avatar.wardrobe.v1", 20, isSavedAppearance);
+    useLocalCollection(profileKey("nexus.avatar.wardrobe.v1", profileId), 20, isSavedAppearance);
   const [appearanceId, setAppearanceId] = useState("");
   const [appearanceName, setAppearanceName] = useState("");
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
   function apply(next: AvatarPreferences) {
     setDraft(next);
-    window.dispatchEvent(new CustomEvent(AVATAR_CHANGED, { detail: next }));
+    notifyAvatar(profileId, next);
     setError("");
     try {
-      if (next === AVATAR_DEFAULT) window.localStorage.removeItem(AVATAR_KEY);
-      else window.localStorage.setItem(AVATAR_KEY, JSON.stringify(next));
+      const key = profileKey(AVATAR_KEY, profileId);
+      if (next === AVATAR_DEFAULT) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, JSON.stringify(next));
     } catch {
       setError("A preferência vale nesta sessão. O armazenamento local está indisponível.");
     }
@@ -61,8 +115,7 @@ export function AvatarPanel() {
     }
   }
 
-  return <section aria-busy={saving}>
-    <h2>Avatar do NEXUS</h2>
+  return <div aria-busy={saving}>
     <div className={`nexus-avatar nexus-avatar--${draft.preset}`} aria-hidden="true" />
     <p><strong>Prévia do NEXUS</strong>{draft.nickname.trim() && <> · {draft.nickname.trim()}</>}</p>
     <fieldset disabled={saving}>
@@ -111,5 +164,5 @@ export function AvatarPanel() {
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {collectionError && <p role="alert">{collectionError}</p>}
-  </section>;
+  </div>;
 }

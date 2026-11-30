@@ -92,3 +92,10 @@ Em **Configurações → Aparência**, desmarcar **Animações do aplicativo**
 desativa movimentos e transições da interface. A escolha fica salva no
 WebView. Com a opção marcada, ainda vale a preferência de movimento
 reduzido do sistema. O chat também mantém seu controle específico.
+
+**Perfil do Armário** permite alternar entre o perfil Padrão e até oito
+perfis locais nomeados. Cada perfil tem aparência ativa, Armário e
+preferências de voz próprios. O perfil Padrão usa as chaves anteriores
+do WebView, preservando as escolhas já salvas. Esse isolamento organiza
+preferências no mesmo dispositivo. Conversas, memórias, permissões e
+dados do backend continuam compartilhados neste recorte.
