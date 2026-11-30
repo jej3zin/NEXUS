@@ -11,6 +11,7 @@ class AgentTasks:
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agents")
+            initialize_domain(db, "agent_execution_audit")
             db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping','pausing')")
 
     def connect(self):
@@ -53,6 +54,19 @@ class AgentTasks:
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute(
                 "SELECT id,agent,state,created_at,goal,result FROM agent_tasks WHERE agent=? ORDER BY created_at DESC,id LIMIT 30", (agent,))]
+
+    def execution_evidence(self, agent):
+        from nexus.agent_controls import CATALOG
+        if not any(agent in entries for entries in CATALOG.values()):
+            raise ValueError("Unknown specialist")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN")
+            counts={row["state"]:row["count"] for row in db.execute(
+                "SELECT state,count(*) AS count FROM agent_tasks WHERE agent=? GROUP BY state",(agent,))}
+            events=[dict(row) for row in db.execute(
+                "SELECT id,task_id,state,timestamp FROM agent_execution_events WHERE agent=? ORDER BY id DESC LIMIT 50",(agent,))]
+            return {"states":counts,"events":events,"event_retention_limit":2000,
+                    "model_improvement_verified":False}
 
     def pause(self, task):
         with closing(self.connect()) as db, db:
