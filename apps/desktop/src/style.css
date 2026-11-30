@@ -181,7 +181,7 @@ button:disabled { cursor: default; opacity: .45; }
   cursor: pointer;
 }
 .window-error { margin: .5rem 1rem; color: #e29aa4; }
-.content-area > :first-child:not([hidden], .workspace-view) { width: 100%; display: grid; justify-items: center; }
+.content-area > :first-child:not([hidden], .workspace-view) { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; }
 .home-view { min-height: min(490px, 68vh); }
 .home-status { margin: 0; color: #aaa9b3; gap: 8px; }
 .workspace-view { padding: 28px 32px; }
@@ -264,8 +264,6 @@ button:disabled { cursor: default; opacity: .45; }
 .scale-setting input[type="range"] { accent-color: var(--purple); }
 .scale-setting output { margin-inline: .6rem; }
 
-.chat-input-wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
-.chat-input-wrap > .send-button { grid-area: 1 / 3; }
 .chat-microphone {
   display: grid;
   place-items: center;
@@ -295,3 +293,43 @@ html { scroll-padding-top: 74px; }
 .app-shell:has(.chat-dock[data-generating="true"]) .core-stage * { animation-play-state: paused; }
 .chat-shortcut { margin: .4rem .3rem 0; color: #a19bab; font-size: .75rem; }
 .camera-preview { display: block; max-width: 100%; width: 640px; background: #050507; }
+
+.chat-input-wrap {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 6px 8px;
+  padding: 10px 12px;
+  border-radius: 18px;
+}
+.chat-input-wrap > textarea {
+  grid-column: 1 / -1;
+  width: 100%;
+  min-height: 3.4rem;
+  max-height: 12rem;
+  field-sizing: content;
+  padding: .4rem .35rem;
+}
+.chat-input-wrap > .chat-attach,
+.chat-input-wrap > .chat-model,
+.chat-input-wrap > .chat-microphone,
+.chat-input-wrap > .send-button { grid-row: 2; }
+.chat-attach {
+  grid-column: 1;
+  display: grid;
+  place-items: center;
+  width: 35px;
+  height: 35px;
+  border: 1px solid #3e3056;
+  border-radius: 10px;
+  background: #17121e;
+  color: #d7c4ff;
+  cursor: pointer;
+}
+.chat-input-wrap > .chat-model { grid-column: 2; justify-self: end; max-width: min(100%, 16rem); }
+.chat-input-wrap > .chat-microphone { grid-column: 3; }
+.chat-input-wrap > .send-button { grid-column: 4; }
+.chat-input-wrap > .chat-dictation { grid-row: 3; }
+.app-shell[data-file-drag="true"] .chat-input-wrap {
+  border-color: var(--purple-bright);
+  background: #191125;
+}

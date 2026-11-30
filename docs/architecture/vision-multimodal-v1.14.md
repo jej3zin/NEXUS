@@ -51,8 +51,9 @@ Rascunho com anexos de imagem e texto implementados e validação nativa pendent
 
 ## Inspeção local implementada
 
-Em **Câmera e arquivos**, selecione um arquivo e clique em **Anexar ao chat**.
-Escreva uma pergunta e envie. A seleção por si só não envia o arquivo.
+Arraste um arquivo para a janela ou use **Anexar arquivo** na barra do chat.
+Em **Câmera e arquivos**, também é possível inspecionar um arquivo antes de
+anexá-lo. Escreva uma pergunta e envie. A seleção por si só não envia o arquivo.
 O limite é de 2 MiB por arquivo.
 
 - PNG e JPEG exigem um modelo Ollama instalado que declare visão. O

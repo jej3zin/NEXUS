@@ -1,6 +1,5 @@
 import { useRef, useState } from "react";
-import { attachmentKind, attachmentMaxBytes, type Attachment } from "./attachment";
-import { pngDimensions } from "./pngMetadata";
+import { inspectAttachment, type Attachment } from "./attachment";
 
 export function FileAttachmentPanel({ onAttach }: { onAttach: (attachment: Attachment) => void }) {
   const [selection, setSelection] = useState<{ attachment: Attachment; dimensions?: string }>();
@@ -13,16 +12,8 @@ export function FileAttachmentPanel({ onAttach }: { onAttach: (attachment: Attac
     setError("");
     if (!file) return;
     try {
-      const kind = attachmentKind(file.name);
-      if (!kind) throw new Error("Selecione PNG, JPG, JPEG, TXT, MD ou PDF.");
-      if (file.size === 0 || file.size > attachmentMaxBytes) throw new Error("O arquivo deve ter entre 1 byte e 2 MiB.");
-      let dimensions;
-      if (kind === "png") {
-        const { width, height } = pngDimensions(new Uint8Array(await file.slice(0, 24).arrayBuffer()));
-        if (width > 2048 || height > 2048) throw new Error("A imagem excede 2048 × 2048 px.");
-        dimensions = `${width} × ${height} px`;
-      }
-      if (request === pending.current) setSelection({ attachment: { file, kind }, dimensions });
+      const result = await inspectAttachment(file);
+      if (request === pending.current) setSelection(result);
     } catch (failure) {
       if (request === pending.current) setError(failure instanceof Error ? failure.message : "Arquivo indisponível.");
     }

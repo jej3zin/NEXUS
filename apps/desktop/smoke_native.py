@@ -282,6 +282,22 @@ def main():
         )))
         print("Native Tauri camera page loaded without starting capture")
 
+        browser.execute_script("""
+            const contents = new DataTransfer();
+            contents.items.add(new File(["sample"], "smoke.txt", {type: "text/plain"}));
+            document.querySelector(".chat-input-wrap").dispatchEvent(
+                new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: contents})
+            );
+        """)
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//p[contains(., 'Arquivo anexado: smoke.txt')]",
+        )))
+        click((By.XPATH, "//button[.='Remover arquivo']"))
+        wait.until(conditions.invisibility_of_element_located((
+            By.XPATH, "//p[contains(., 'Arquivo anexado: smoke.txt')]",
+        )))
+        print("Native Tauri chat accepted and removed a simulated file drop")
+
 
 if __name__ == "__main__":
     main()

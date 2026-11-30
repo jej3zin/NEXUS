@@ -1,3 +1,5 @@
+import { pngDimensions } from "./pngMetadata";
+
 export const attachmentMaxBytes = 2 * 1024 * 1024;
 
 export type Attachment = { file: File; kind: "png" | "jpeg" | "txt" | "pdf" };
@@ -12,6 +14,19 @@ export function attachmentKind(name: string): Attachment["kind"] | undefined {
     case "md": return "txt";
     case "pdf": return "pdf";
   }
+}
+
+export async function inspectAttachment(file: File) {
+  const kind = attachmentKind(file.name);
+  if (!kind) throw new Error("Selecione PNG, JPG, JPEG, TXT, MD ou PDF.");
+  if (file.size === 0 || file.size > attachmentMaxBytes) throw new Error("O arquivo deve ter entre 1 byte e 2 MiB.");
+  let dimensions: string | undefined;
+  if (kind === "png") {
+    const { width, height } = pngDimensions(new Uint8Array(await file.slice(0, 24).arrayBuffer()));
+    if (width > 2048 || height > 2048) throw new Error("A imagem excede 2048 × 2048 px.");
+    dimensions = `${width} × ${height} px`;
+  }
+  return { attachment: { file, kind }, dimensions };
 }
 
 export async function encodeAttachment({ file, kind }: Attachment) {
