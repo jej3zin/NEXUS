@@ -88,3 +88,11 @@
 .local-music{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;width:min(82%,960px);margin:0 auto 8px;color:#b4a1ca;font-size:.75rem}
 .local-music audio:not([controls]){display:none}.local-music audio{max-width:100%;height:32px}.local-music>span{max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 @media(max-width:600px){.notice-center{max-height:45vh}.notice-stack{max-height:22vh}.message-actions{opacity:1}}
+
+.spectral-personal-background{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.2;z-index:-2;pointer-events:none}
+.spectral-home[data-depth=true] .spectral-field{transform:translate(var(--depth-x,0),var(--depth-y,0));transition:transform .15s ease-out}
+.spectral-home[data-ambient-motion=true][data-activity=music] .spectral-field{opacity:calc(var(--ambient) * (.8 + var(--audio-energy,0) * .4))}
+.spectral-home[data-ambient-motion=true][data-activity=listening] .spectral-stars{animation:spectral-in var(--cycle) ease-in-out infinite;transform-origin:center}
+.spectral-home[data-ambient-motion=true][data-activity=speaking] .spectral-stars{animation:spectral-out var(--cycle) ease-in-out infinite;transform-origin:center}
+.spectral-home[data-ambient-motion=true][data-activity=researching] .spectral-stars{animation:spectral-drift 5s linear infinite}
+.spectral-home[data-ambient-motion=true][data-activity=thinking] .spectral-stars{animation:spectral-drift 5s ease-in-out infinite}
