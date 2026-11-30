@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState } from "react";
 type Recognition = EventTarget & {
   processLocally: boolean;
   lang: string;
+  interimResults?: boolean;
   start(): void;
   stop(): void;
   abort(): void;
@@ -55,6 +56,8 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
   const selectedDevice = microphones?.some(item => item.id === device) ? device : "default";
   const [language, setLanguage] = useState("pt-BR");
   const [status, setStatus] = useState("");
+  const [partial,setPartial]=useState("");
+  const [checkingPermission,setCheckingPermission]=useState(false);
   const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
   const active = useRef<Session | null>(null);
   const nativeSession = useRef<{ timer: number; canceled: boolean } | null>(null);
@@ -92,6 +95,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     const session = active.current;
     if (!session) return;
     active.current = null;
+    setPartial("");
     window.clearTimeout(session.timer);
     try { session.recognition.abort(); } catch { /* The engine may have already stopped. */ }
   }
@@ -106,8 +110,12 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     }
   }, []);
 
-  function start() {
-    if (disabled || active.current || nativeSession.current) return;
+  async function start() {
+    if (disabled || checkingPermission || active.current || nativeSession.current) return;
+    if(!window.confirm("Autorizar o uso do microfone nesta sessão de ditado local?"))return;
+    setCheckingPermission(true);
+    try{await invoke("guardian_check_local_input",{action:"voice.capture"});}catch{setStatus("Microfone bloqueado ou Guardian indisponível.");return;}finally{setCheckingPermission(false);}
+    setPartial("");
     if (nativeAvailable) {
       startNative();
       return;
@@ -119,11 +127,14 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     }
 
     recognition.lang = language;
+    if("interimResults" in recognition) recognition.interimResults=true;
     const session = { recognition, timer: 0, transcript: "" };
     active.current = session;
     recognition.addEventListener("result", event => {
       if (active.current !== session) return;
-      session.transcript = Array.from((event as ResultEvent).results)
+      const results=Array.from((event as ResultEvent).results);
+      setPartial(results.map(result=>result[0].transcript).join(" ").slice(0,4000));
+      session.transcript = results
         .filter(result => result.isFinal)
         .map(result => result[0].transcript.trim())
         .filter(Boolean).join(" ").slice(0, 4000);
@@ -131,6 +142,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     recognition.addEventListener("end", () => {
       if (active.current !== session) return;
       active.current = null;
+      setPartial("");
       window.clearTimeout(session.timer);
       setRecording(false);
       if (session.transcript) onTranscript(session.transcript);
@@ -196,7 +208,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
       <option value="en-US">Inglês (Estados Unidos)</option>
       <option value="es-ES">Espanhol (Espanha)</option>
     </select></label>
-    <button type="button" disabled={disabled || recording} onClick={start}>Ativar microfone</button>
+    <button type="button" disabled={disabled || recording || checkingPermission} onClick={()=>void start()}>Ativar microfone</button>
     <button type="button" disabled={!recording} onClick={() => {
       if (nativeSession.current) { controlNative(true); return; }
       setStatus("Finalizando ditado…");
@@ -214,6 +226,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
       setRecording(false);
       setStatus("Ditado descartado.");
     }}>Cancelar ditado</button>
+    {partial&&<p aria-live="polite">Transcrição parcial: {partial}</p>}
     <p role="status">{status}</p>
     </>}
     </fieldset>
