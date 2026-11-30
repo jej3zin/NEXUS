@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -27,7 +28,47 @@ def private_directory(path):
         raise PermissionError("Expected private directory: " + str(path))
 
 
-def inventory(root, *, independent=False):
+def uv_cache_filter(root):
+    """Exclude only regenerable UV environment artifacts from a local snapshot."""
+    root = root.resolve(strict=True)
+    excluded = set()
+    for item in root.iterdir():
+        if re.fullmatch(r"(environments|interpreter|builds)-v[0-9]+", item.name):
+            if not stat.S_ISDIR(item.lstat().st_mode):
+                raise ValueError("Invalid UV environment bucket")
+            excluded.add(item)
+    archive = root / "archive-v0"
+    if archive.exists() or archive.is_symlink():
+        if not stat.S_ISDIR(archive.lstat().st_mode):
+            raise ValueError("Invalid UV archive bucket")
+        for item in archive.iterdir():
+            if not stat.S_ISDIR(item.lstat().st_mode):
+                continue
+            marker = item / "pyvenv.cfg"
+            if marker.exists() or marker.is_symlink():
+                meta = marker.lstat()
+                if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid():
+                    raise ValueError("Invalid cached virtual environment marker")
+                excluded.add(item)
+
+    def ignore(directory, names):
+        skipped = set()
+        for name in names:
+            path = Path(directory) / name
+            if path in excluded:
+                skipped.add(name)
+            elif path.is_symlink():
+                # Drop cache references to omitted virtual environments, not
+                # arbitrary external links. Never traverse or copy the target.
+                resolved = path.resolve()
+                if any(resolved.is_relative_to(env) for env in excluded):
+                    skipped.add(name)
+        return skipped
+
+    return ignore, len(excluded)
+
+
+def inventory(root, *, independent=False, ignore=None):
     """Bound traversal, reject special files and escaping symlinks."""
     if not stat.S_ISDIR(root.lstat().st_mode):
         raise ValueError("Expected ordinary directory")
@@ -38,6 +79,10 @@ def inventory(root, *, independent=False):
         raise error
 
     for directory, dirs, files in os.walk(root, followlinks=False, onerror=fail_walk):
+        if ignore is not None:
+            skipped = ignore(directory, dirs + files)
+            dirs[:] = [name for name in dirs if name not in skipped]
+            files = [name for name in files if name not in skipped]
         dirs.sort()
         files.sort()
         for name in sorted(dirs + files):
@@ -100,12 +145,13 @@ def provision(destination, sources):
             or info.st_mode & 0o6000 or not info.st_mode & 0o100
             or info.st_size > 64 * 1024**2):
         raise PermissionError("Invalid reviewed tauri-driver")
+    uv_ignore, omitted_uv_environments = uv_cache_filter(Path(sources["uv_cache"]))
     total = info.st_size
     entries = 1
     for key in LAYOUT:
         if key == "driver":
             continue
-        summary = inventory(Path(sources[key]))
+        summary = inventory(Path(sources[key]), ignore=uv_ignore if key == "uv_cache" else None)
         total += summary["bytes"]
         entries += summary["entries"]
         if total > MAX_BYTES or entries > MAX_ENTRIES:
@@ -124,7 +170,8 @@ def provision(destination, sources):
                 shutil.copy2(driver, target)
                 target.chmod(0o700)
             else:
-                shutil.copytree(Path(sources[key]), target, symlinks=True)
+                shutil.copytree(Path(sources[key]), target, symlinks=True,
+                                ignore=uv_ignore if key == "uv_cache" else None)
         summary = inventory(home, independent=True)
         manifest = staged / "manifest.json"
         with manifest.open("x") as output:
@@ -135,7 +182,7 @@ def provision(destination, sources):
         if destination.exists() or destination.is_symlink():
             raise FileExistsError("Seed already exists")
         staged.rename(destination)
-    return summary
+    return {**summary, "omitted_uv_environment_entries": omitted_uv_environments}
 
 
 def clone_seed(seed, run_home):
