@@ -299,3 +299,14 @@ but never a partially published state directory.
 This primitive does not establish quiescence by itself, launch a candidate
 or authorize deployment. A concrete lifecycle and publication adapter
 must enforce the caller requirements; native tests remain pending.
+
+### Python distribution dependencies
+
+Native acceptance a7d1021 passed all nine build/test checks but export failed
+because the reviewed CPython distribution includes preinstalled site-packages.
+The exporter now skips that exact subtree before copying, rejects alternate
+links into it, and populates site-packages solely from the locked backend
+environment. No persistent seed is altered. The reduced diagnostic uses a
+deliberately nonfunctional desktop placeholder, tests relocation and backend
+health only, discards all output and never generates an acceptance report or
+release approval. Full export acceptance remains mandatory.

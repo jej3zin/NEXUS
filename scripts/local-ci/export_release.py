@@ -43,13 +43,16 @@ def _sync(path):
         os.close(fd)
 
 
-def _copy_tree(source, destination, *, allow_links=False, exclude=()):
+def _copy_tree(source, destination, *, allow_links=False, exclude=(), exclude_paths=()):
     """Copy bounded ordinary data; resolve only internal links when allowed."""
     source = _ordinary_dir(source)
     count = total = 0
+    omitted = tuple(source / relative for relative in exclude_paths)
 
     def visit(path, target, ancestors):
         nonlocal count, total
+        if any(path.is_relative_to(item) for item in omitted):
+            return
         count += 1
         if count > MAX_ENTRIES:
             raise ValueError("Export entry limit exceeded")
@@ -62,6 +65,8 @@ def _copy_tree(source, destination, *, allow_links=False, exclude=()):
             path = path.resolve(strict=True)
             if not path.is_relative_to(source):
                 raise ValueError("Escaping export link")
+            if any(path.is_relative_to(item) for item in omitted):
+                raise ValueError("Link to excluded Python dependency tree")
             meta = path.lstat()
         if meta.st_uid != os.getuid() or meta.st_mode & 0o7000:
             raise PermissionError("Unsafe resolved export input")
@@ -159,19 +164,14 @@ def assemble(source, seed_home, destination):
     destination.mkdir(mode=0o700)
     python = destination / "runtime/python"
     python.parent.mkdir(mode=0o700)
+    # Never read or merge the interpreter distribution's preinstalled
+    # site-packages. Only the environment populated by locked uv sync is used.
     _copy_tree(_python_source(source, seed_home), python, allow_links=True,
-               exclude=("__pycache__",))
+               exclude=("__pycache__",),
+               exclude_paths=("lib/python3.12/site-packages",))
     packages = python / "lib/python3.12/site-packages"
-    if packages.exists():
-        # CPython distributions may ship the standard site-packages README.
-        # Do not merge unknown preinstalled dependencies with locked packages.
-        if not packages.is_dir() or any(
-                child.name != "README.txt" or not child.is_file()
-                for child in packages.iterdir()):
-            raise ValueError("Packaged Python must have no preinstalled dependencies")
-        for child in packages.iterdir():
-            child.unlink()
-        packages.rmdir()
+    if os.path.lexists(packages):
+        raise ValueError("Unexpected dependency directory after interpreter copy")
     _copy_tree(source / "apps/backend/.venv/lib/python3.12/site-packages",
                packages, exclude=("__pycache__",))
     backend = destination / "apps/backend"

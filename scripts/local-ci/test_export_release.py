@@ -122,11 +122,27 @@ def test_standard_site_packages_readme_does_not_block_packaging(build):
     assert result["packaged_health"] is True
 
 
-def test_unreviewed_preinstalled_dependencies_block_packaging(build):
+def test_preinstalled_dependencies_are_excluded(build):
     source, seed, reports, python = build
     packages = python / "lib/python3.12/site-packages"
     packages.mkdir(mode=0o700)
     (packages / "unknown.py").write_text("unreviewed")
-    with pytest.raises(ValueError, match="no preinstalled dependencies"):
+    (packages / "unreviewed.pth").write_text("import unknown")
+    result = exporter.export(source, seed, reports, head=HEAD,
+                             probe=lambda *args: None, digest=tree_digest)
+    copied = reports / "artifacts" / result["name"] / "runtime/python/lib/python3.12/site-packages"
+    assert not (copied / "unknown.py").exists()
+    assert not (copied / "unreviewed.pth").exists()
+    assert (copied / "fastapi/__init__.py").read_bytes() == b"dependency"
+
+
+def test_link_to_excluded_dependency_tree_blocks(build):
+    source, seed, reports, python = build
+    packages = python / "lib/python3.12/site-packages"
+    packages.mkdir(mode=0o700)
+    (packages / "unknown.py").write_text("unreviewed")
+    (python / "bad").symlink_to("lib/python3.12/site-packages/unknown.py")
+    with pytest.raises(ValueError, match="Link to excluded"):
         exporter.export(source, seed, reports, head=HEAD,
                         probe=lambda *args: pytest.fail("unsafe package executed"), digest=tree_digest)
+    assert not list((reports / "artifacts").iterdir())
