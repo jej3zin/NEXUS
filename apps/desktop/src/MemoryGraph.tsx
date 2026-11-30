@@ -19,7 +19,7 @@ function reason(edge: Edge) {
   return edge.kind === "topic" ? `Tema compartilhado: ${edge.reason}` : `Relação registrada: ${relationNames[edge.reason] ?? edge.reason}`;
 }
 
-export function MemoryGraph({ revision,onManage }: { revision: number;onManage?:(id:string)=>void }) {
+export function MemoryGraph({ revision,onManage,visible=true }: { revision: number;onManage?:(id:string)=>void;visible?:boolean }) {
   const [mode, setMode] = useState<"graph" | "list">("graph");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
@@ -32,30 +32,50 @@ export function MemoryGraph({ revision,onManage }: { revision: number;onManage?:
   const [loading, setLoading] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const selectedRequest = useRef(0);
+  const selectedId=useRef<string|undefined>(undefined);
+  const lastFilter=useRef(filter);
+  const lastOffset=useRef(offset);
+  const viewportPosition=useRef({left:0,top:0});
   const drag=useRef<{id:number;x:number;y:number;left:number;top:number}|null>(null);
 
   useEffect(() => {
+    if(!visible){selectedRequest.current++;setDetail(undefined);setGraph(undefined);return;}
     let active = true;
-    selectedRequest.current += 1;
-    setLoading(true);
-    setGraph(undefined);
-    setDetail(undefined);
+    const request=++selectedRequest.current;
+    if(lastFilter.current!==filter||lastOffset.current!==offset){selectedId.current=undefined;viewportPosition.current={left:0,top:0};}
+    lastFilter.current=filter;lastOffset.current=offset;
+    setLoading(true);setDetail(undefined);
     setStatus("Carregando memórias…");
-    invoke<Overview>("backend_advanced_memory", {
-      action: "graph-overview", item: "", payload: { query: filter, offset },
-    }).then(result => {
-      if (!active) return;
+    void (async()=>{
+     try{
+      const result=await invoke<Overview>("backend_advanced_memory",{action:"graph-overview",item:"",payload:{query:filter,offset}});
+      if(!active)return;
       setGraph(result);
-      setStatus(result.nodes.length ? "" : "Nenhuma memória encontrada.");
-    }).catch(() => {
-      if (active) setStatus("Grafo indisponível. Confira o Guardian.");
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
-  }, [filter, offset, revision, refresh]);
+      if(!result.nodes.length&&offset>0){setOffset(Math.max(0,offset-pageSize));return;}
+      setStatus(result.nodes.length?"":"Nenhuma memória encontrada.");
+      if(selectedId.current&&result.nodes.some(n=>n.id===selectedId.current)){
+       const id=selectedId.current;
+       try{const record=await invoke<Detail>("backend_advanced_memory",{action:"graph-detail",item:id,payload:{}});if(active&&selectedRequest.current===request)setDetail(record);}
+       catch{if(active&&selectedRequest.current===request){selectedId.current=undefined;setDetail(undefined);setStatus("Memória selecionada não está mais disponível.");}}
+      }else if(selectedRequest.current===request){selectedId.current=undefined;}
+      requestAnimationFrame(()=>{if(active&&viewport.current)viewport.current.scrollTo(viewportPosition.current.left,viewportPosition.current.top);});
+     }catch{if(active){setGraph(undefined);setDetail(undefined);setStatus("Grafo indisponível. Confira o Guardian.");}}
+     finally{if(active)setLoading(false);}
+    })();
+    return()=>{active=false;selectedRequest.current++;};
+  },[filter,offset,revision,refresh,visible]);
+
+  useEffect(()=>{
+   if(!visible)return;
+   // Refresh external writes only when visible. No continuous animation or network.
+   const refreshNow=()=>{if(!document.hidden)setRefresh(v=>v+1);};
+   const timer=window.setInterval(refreshNow,30000);
+   document.addEventListener("visibilitychange",refreshNow);
+   return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",refreshNow);};
+  },[visible]);
 
   async function open(id: string) {
+    selectedId.current=id;
     const request = ++selectedRequest.current;
     setDetail(undefined);
     setStatus("Carregando memória…");
@@ -71,7 +91,8 @@ export function MemoryGraph({ revision,onManage }: { revision: number;onManage?:
 
   function resetView() {
     setZoom(1);
-    viewport.current?.scrollTo(0, 0);
+    requestAnimationFrame(()=>{const el=viewport.current;if(el)el.scrollTo(Math.max(0,(el.scrollWidth-el.clientWidth)/2),Math.max(0,(el.scrollHeight-el.clientHeight)/2));});
+    selectedId.current=undefined;
     selectedRequest.current += 1;
     setDetail(undefined);
     setStatus("");
@@ -115,7 +136,7 @@ export function MemoryGraph({ revision,onManage }: { revision: number;onManage?:
                 <button aria-label="Mover para baixo" onClick={() => viewport.current?.scrollBy(0, spacing)}>↓</button>
               </div>
               <p className="memory-graph-legend"><span>Relação registrada</span><span>Tema compartilhado</span></p><p className="universe-origin-legend">Círculo sólido: usuário · contorno duplo: aprendizado aprovado/NEXUS · tracejado: origem não classificada. Tamanho: relevância por uso, proteção e conexões, não confiança.</p>
-              <div className="memory-graph-viewport universe-viewport" ref={viewport} tabIndex={0} aria-label="Área rolável do grafo" onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest("button"))return;const el=e.currentTarget;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture(e.pointerId);}} onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;e.currentTarget.scrollLeft=d.left+d.x-e.clientX;e.currentTarget.scrollTop=d.top+d.y-e.clientY;}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
+              <div className="memory-graph-viewport universe-viewport" ref={viewport} tabIndex={0} aria-label="Área rolável do grafo" onScroll={e=>{viewportPosition.current={left:e.currentTarget.scrollLeft,top:e.currentTarget.scrollTop};}} onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest("button"))return;const el=e.currentTarget;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture(e.pointerId);}} onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;e.currentTarget.scrollLeft=d.left+d.x-e.clientX;e.currentTarget.scrollTop=d.top+d.y-e.clientY;}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
                 <div className="memory-graph-stage" style={{ width: layout.width*zoom, height: layout.height*zoom }}>
                   {graph.edges.map((edge, index) => {
                     const left = position(edge.left);
