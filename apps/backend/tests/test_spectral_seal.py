@@ -110,3 +110,18 @@ def test_missing_provider_fails_closed(monkeypatch):
     monkeypatch.setattr(builtins, "__import__", blocked)
     with pytest.raises(VerificationUnavailable):
         verify_seal(canonical_manifest(fields()), b"document", b"x" * 32, b"x" * 64)
+
+
+@pytest.mark.parametrize("field,expected_artifact,expected_fingerprint", [
+    ("sha256", False, True),
+    ("key_sha256", True, False),
+])
+def test_valid_signature_does_not_override_digest_checks(signed, field, expected_artifact, expected_fingerprint):
+    key, public, raw, _ = signed
+    altered = canonical_manifest(parse_manifest(raw) | {field: "0" * 64})
+    result = verify_seal(altered, b"document", public, key.sign(DOMAIN + altered))
+    assert result.signature_valid
+    assert result.artifact_matches is expected_artifact
+    assert result.fingerprint_matches is expected_fingerprint
+    assert not result.integrity_valid
+    assert result.trust == "not_evaluated"
