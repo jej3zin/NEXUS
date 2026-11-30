@@ -21,6 +21,16 @@ const categories: Record<string, string> = {
   guardian: "Segurança e autorizações",
 };
 
+const milestones = [
+  ["2026-11-24", "Nascimento conceitual documentado"],
+  ["2026-11-27", "Início da Foundation v0.1.0"],
+  ["2026-11-29", "Foundation definida como versão oficial"],
+];
+
+function localDay(date: Date) {
+  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
 export function TimelinePanel({events, updates, updateAvailable, error}: {
   events: TimelineEvent[];
   updates: UpdateEvent[];
@@ -29,6 +39,14 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
 }) {
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
+  const [day, setDay] = useState("");
+  const [actor, setActor] = useState("");
+  const [investigated, setInvestigated] = useState("");
+  const today = new Date();
+  const days = Array.from({length: 7}, (_, offset) =>
+    new Date(today.getFullYear(), today.getMonth(), today.getDate() - offset));
+  const dayKeys = new Set(days.map(localDay));
+  const selectedDay = dayKeys.has(day) ? day : "";
   const search = query.trim().toLocaleLowerCase();
   const records = [
     ...events.map(event => ({...event, actor: "", revision: ""})),
@@ -42,23 +60,41 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
       revision: event.head_sha,
     })),
   ].filter(event => {
+    const eventDay = localDay(new Date(event.timestamp));
+    if (!dayKeys.has(eventDay) || (selectedDay && selectedDay !== eventDay)) return false;
+    if (actor && event.actor !== actor) return false;
     if (category && event.category !== category) return false;
     return [categories[event.category], event.action, event.source, event.actor, event.revision]
       .some(value => value?.toLocaleLowerCase().includes(search));
   }).sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp) || left.id.localeCompare(right.id));
 
+  const selectedIndex = records.findIndex(event => event.id === investigated);
+  const selectedEvent = records[selectedIndex];
+
   return <details>
     <summary>Ecos do Tempo · últimos 7 dias</summary>
+    <div className="timeline-toolbar" role="group" aria-label="Dias da timeline">
+      <button type="button" aria-pressed={!selectedDay} onClick={() => setDay("")}>Todos os dias</button>
+      {days.map(date => <button key={localDay(date)} type="button"
+        aria-pressed={selectedDay === localDay(date)} onClick={() => setDay(localDay(date))}>
+        {date.toLocaleDateString("pt-BR", {day: "numeric", month: "short"})}
+      </button>)}
+    </div>
+    <div className="timeline-toolbar">
+    <label>Responsável <select value={actor} onChange={event => setActor(event.target.value)}>
+      <option value="">Todos</option><option>Usuário</option><option>NEXUS</option>
+    </select></label>
     <label>Categoria <select value={category} onChange={event => setCategory(event.target.value)}>
       <option value="">Todas</option>
       {Object.entries(categories).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
     </select></label>
     <label>Pesquisar acontecimentos <input type="search" value={query} onChange={event => setQuery(event.target.value)}/></label>
+    </div>
     {!updateAvailable && <p>Registro de atualizações indisponível.</p>}
     {error && <p role="status">{error}</p>}
     <p role="status">{records.length === 1 ? "1 acontecimento" : `${records.length} acontecimentos`}</p>
     {!records.length && !error && <p>Nenhum acontecimento encontrado.</p>}
-    {records.map(event => <details className="notice-record" key={event.id}>
+    {records.map(event => <details className="timeline-record" data-category={event.category} key={event.id}>
       <summary><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString()}</time>
         {" · "}{categories[event.category] ?? event.category}{" · "}{event.action}</summary>
       <dl>
@@ -66,6 +102,26 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
         <dt>Responsável</dt><dd>{event.actor || "Não registrado"}</dd>
         {event.revision && <><dt>Revisão</dt><dd><code>{event.revision}</code></dd></>}
       </dl>
+      <button type="button" onClick={() => setInvestigated(event.id)}>Investigar acontecimento</button>
     </details>)}
+    {selectedEvent && <section className="timeline-record" aria-label="Ressonância Temporal">
+      <h3>Ressonância Temporal</h3>
+      <p><time dateTime={selectedEvent.timestamp}>{new Date(selectedEvent.timestamp).toLocaleString()}</time>
+        {" · "}{selectedEvent.action}{" · "}{selectedEvent.actor || "Responsável não registrado"}</p>
+      <p>O registro disponível não contém vínculos documentados para este acontecimento.</p>
+      <div className="timeline-toolbar" role="group" aria-label="Navegação cronológica">
+        <button type="button" disabled={selectedIndex >= records.length - 1}
+          onClick={() => setInvestigated(records[selectedIndex + 1].id)}>Acontecimento mais antigo</button>
+        <button type="button" disabled={selectedIndex === 0}
+          onClick={() => setInvestigated(records[selectedIndex - 1].id)}>Acontecimento mais recente</button>
+        <button type="button" onClick={() => setInvestigated("")}>Fechar investigação</button>
+      </div>
+    </section>}
+    <details><summary>Marcos Históricos</summary>
+      <ul>{milestones.map(([date, label]) => <li key={date}><time dateTime={date}>
+        {date.split("-").reverse().join("/")}
+      </time> · {label}</li>)}</ul>
+      <a href="https://chatgpt.com/space/page_25b6816b4a1c8191822854596d11a258">Consultar registro de referência</a>
+    </details>
   </details>;
 }

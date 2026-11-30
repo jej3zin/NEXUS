@@ -1,8 +1,9 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
-import { Camera, Bell, BookOpen, ChevronUp, ChevronDown, History, Plus, Search, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { Camera, Bell, BookOpen, Fingerprint, GitPullRequest, Palette, ChevronUp, ChevronDown, History, Plus, Search, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
+import {ControlAtlas,SpectralOverview} from "./SpectralViews";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
 import {LocalMusic} from "./LocalMusic";
@@ -42,14 +43,18 @@ const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(modu
 
 const pages = [
   { id: "media", label: "Câmera e arquivos", icon: Camera },
-  { id: "tasks", label: "Tarefas", icon: ListTodo },
+  { id: "tasks", label: "Órbita Operacional", icon: ListTodo },
   { id: "workspace", label: "Workspace", icon: FolderKanban },
   { id: "home", label: "Início", icon: House },
   { id: "knowledge", label: "Conhecimento", icon: BookOpen },
   { id: "research", label: "Pesquisa", icon: Globe2 },
-  { id: "cognition", label: "Cognição", icon: Sparkles },
+  { id: "cognition", label: "Núcleo Evolutivo", icon: Sparkles },
   { id: "guardian", label: "Guardian", icon: Shield },
-  { id: "monitor", label: "Monitor", icon: Monitor },
+  { id: "monitor", label: "Pulso Vital", icon: Monitor },
+  { id: "identity", label: "Estúdio de Identidade", icon: Palette },
+  { id: "forge", label: "Forja Evolutiva", icon: GitPullRequest },
+  { id: "portal", label: "Portal Espectral", icon: Globe2 },
+  { id: "seal", label: "Impressão Espectral", icon: Fingerprint },
 ] as const;
 
 type Page = (typeof pages)[number]["id"] | "settings";
@@ -244,16 +249,60 @@ function App() {
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
-    cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
+    cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">
+      <p>Backend local · {status}</p>
+      <p>Geração NX e evidências de promoção indisponíveis.</p>
+    </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
     monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
-    settings: <><section className="scale-setting"><h2>Aparência</h2>
-      <label>Escala da interface <input aria-label="Escala da interface" type="range" min={80} max={130}
-        step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
-      <output>{scale}%</output><button onClick={() => setScale(100)}>Padrão</button>
-    </section><button type="button" onClick={()=>setNoticesOpen(true)}>Central de notificações</button><AvatarPanel/><section><h2>Backend local</h2><p role="status">{status}</p>
-      <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button>
-    </section><IntegrationPanel/><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/></>,
+    identity: <AvatarPanel/>,
+    forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
+      <dl className="spectral-metrics">
+        <div><dt>Ambiente operacional</dt><dd>{status}</dd></div>
+        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda não verificado.</dd></div>
+      </dl>
+    </SpectralOverview><section><h2>Registro de atualizações</h2>
+      {!updateAvailable && <p role="status">Registro local indisponível.</p>}
+      {updateAvailable && !updateEvents.length && <p>Nenhuma atualização registrada na última semana.</p>}
+      {updateEvents.map(event=><details key={event.id} className="timeline-record" data-category="update">
+        <summary><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString("pt-BR")}</time> · {event.event}</summary>
+        <p>{event.actor === "user" ? "Usuário" : "NEXUS"} · <code>{event.head_sha}</code></p>
+      </details>)}
+    </section></>,
+    portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
+      <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
+      <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
+    </SpectralOverview><IntegrationPanel/></>,
+    seal: <SpectralOverview kind="seal" title="Selo de Origem">
+      <dl className="spectral-metrics">
+        <div><dt>Identidade pública</dt><dd>Indisponível nesta instalação.</dd></div>
+        <div><dt>Linhagem espectral</dt><dd>Nenhum vínculo verificado.</dd></div>
+      </dl>
+      <p>A verificação do selo ainda não está disponível no desktop.</p>
+    </SpectralOverview>,
+    settings: <ControlAtlas groups={[
+      {id:"general",label:"Geral",content:<section><h2>Backend local</h2><p role="status">{status}</p>
+        <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button></section>},
+      {id:"appearance",label:"Aparência",content:<section><h2>Identidade e sons</h2>
+        <button type="button" onClick={()=>navigate("identity")}>Abrir Estúdio de Identidade</button>
+        <button type="button" onClick={()=>setNoticesOpen(true)}>Central de notificações</button></section>},
+      {id:"autonomy",label:"Autonomia",content:<section><h2>Propostas de autonomia</h2>
+        <button type="button" onClick={()=>navigate("tasks")}>Abrir Órbita Operacional</button></section>},
+      {id:"privacy",label:"Privacidade",content:<section><h2>Permissões e integrações</h2>
+        <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
+        <button type="button" onClick={()=>navigate("portal")}>Abrir Portal Espectral</button></section>},
+      {id:"storage",label:"Armazenamento",content:<section><h2>Armazenamento local</h2>
+        <p>SQLite · nexus/foundation/nexus.db</p>
+        <p>O desktop ainda não oferece agendamento de backups.</p></section>},
+      {id:"startup",label:"Inicialização",content:<section><h2>Inicialização</h2>
+        <p>A inicialização automática não é configurável pelo Foundation.</p></section>},
+      {id:"maintenance",label:"Manutenção",content:<section><h2>Diagnóstico local</h2>
+        <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>},
+      {id:"accessibility",label:"Acessibilidade",content:<section className="scale-setting"><h2>Escala da interface</h2>
+        <label>Escala <input aria-label="Escala da interface" type="range" min={80} max={130}
+          step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
+        <output>{scale}%</output><button onClick={() => setScale(100)}>Padrão</button></section>},
+    ]}/>,
   };
 
   return <main className="app-shell" data-home={page === "home"} data-file-drag={fileDrag}
@@ -298,7 +347,7 @@ function App() {
       {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
-        <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
+        <div className="page-title-row"><h1>{id === "settings" ? "Atlas de Controle" : pages.find(item => item.id === id)?.label}</h1></div>
         <div className="foundation-panels">
           <PanelBoundary onHome={() => navigate("home")}>
             <Suspense fallback={<p role="status">Carregando painel…</p>}>{views[id]}</Suspense>
