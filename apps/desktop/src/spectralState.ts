@@ -12,12 +12,12 @@ export function evolutionMix(elapsed:number):number {
 }
 export const environments=["Nebulosa","Constelação","Aurora","Horizonte","Minimalista"] as const;
 export type Environment=typeof environments[number];
-export type SpectralPreferences={environment:Environment;size:number;brightness:number;density:number;speed:number;motion:boolean;ambientMotion:boolean};
-export const defaults:SpectralPreferences={environment:"Nebulosa",size:100,brightness:45,density:45,speed:50,motion:true,ambientMotion:true};
+export type SpectralPreferences={environment:Environment;size:number;brightness:number;density:number;speed:number;motion:boolean;ambientMotion:boolean;depth?:boolean;musicVisual?:boolean};
+export const defaults:SpectralPreferences={environment:"Nebulosa",size:100,brightness:45,density:45,speed:50,motion:true,ambientMotion:true,depth:false,musicVisual:true};
 export function parsePreferences(raw:string|null):SpectralPreferences {
  try {
   const p=JSON.parse(raw??"null"); if(!p||typeof p!=="object")return {...defaults};
   const limit=(v:unknown,lo:number,hi:number,d:number)=>typeof v==="number"&&Number.isFinite(v)?Math.max(lo,Math.min(hi,v)):d;
-  return {environment:environments.includes(p.environment)?p.environment:defaults.environment,size:limit(p.size,65,130,100),brightness:limit(p.brightness,0,100,45),density:limit(p.density,0,100,45),speed:limit(p.speed,10,100,50),motion:typeof p.motion==="boolean"?p.motion:true,ambientMotion:typeof p.ambientMotion==="boolean"?p.ambientMotion:true};
+  return {environment:environments.includes(p.environment)?p.environment:defaults.environment,size:limit(p.size,65,130,100),brightness:limit(p.brightness,0,100,45),density:limit(p.density,0,100,45),speed:limit(p.speed,10,100,50),motion:typeof p.motion==="boolean"?p.motion:true,ambientMotion:typeof p.ambientMotion==="boolean"?p.ambientMotion:true,depth:p.depth===true,musicVisual:p.musicVisual!==false};
  } catch{return {...defaults};}
 }
