@@ -19,6 +19,7 @@ TRUSTED = (
     "scripts/local-ci/offline-bundle.py",
     "apps/backend/nexus/__init__.py",
     "apps/backend/nexus/guardian.py",
+    "apps/backend/nexus/schema_objects.py",
     "apps/backend/nexus/local_update_guardian.py",
     "apps/backend/nexus/local_update_policy.py",
     "apps/backend/nexus/local_update_supervisor.py",

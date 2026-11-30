@@ -64,3 +64,24 @@ def test_supervisor_detects_stop_resume_in_other_instance(tmp_path, monkeypatch)
                 child.wait()
     assert resumed.is_set()
     assert children[0].returncode != 0
+
+
+def test_marker_only_stop_resume_revokes_other_instance_grant(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    path = tmp_path / "guardian.db"
+    issuer = RuntimeGuardian(path, POLICY)
+    other = RuntimeGuardian(path, POLICY)
+    token = issuer.approve(ACTION, scope(CANDIDATE))
+    generation = issuer.stop_generation()
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        other.set_stopped(True)
+        assert issuer.status()["stopped"]
+        assert writer.execute("SELECT stopped FROM guardian_state").fetchone() == (0,)
+        writer.rollback()
+    other.set_stopped(False)
+    assert issuer.stop_generation() > generation
+    with pytest.raises(PermissionError):
+        require_validation(issuer, CANDIDATE, token)
+    require_validation(issuer, CANDIDATE, issuer.approve(ACTION, scope(CANDIDATE)))

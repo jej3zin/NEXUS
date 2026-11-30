@@ -61,6 +61,12 @@ def _initialize(path: Path, legacy: Path, fresh: bool):
             stopped = int(not fresh)
             if stopped:
                 RuntimeGuardian._audit(dst, 'guardian.stop', 'allow')
+        # Schema migrations can create Guardian tables in restored data.
+        # Existing data without independent security state cannot prove that
+        # current permission to run was granted. Preserve historical audits.
+        if not stopped and (not fresh or os.path.lexists(legacy.with_name(legacy.name + '.guardian-stop'))):
+            stopped = 1
+            RuntimeGuardian._audit(dst, 'guardian.stop', 'allow')
         dst.execute('INSERT INTO guardian_state VALUES (1,?)', (stopped,))
 
 

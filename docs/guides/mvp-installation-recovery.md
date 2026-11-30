@@ -27,7 +27,7 @@ Não substitua `--locked` ou `npm ci` por resolução livre para contornar uma f
 Terminal 1, em apps/backend: `uv run uvicorn nexus.main:app --host 127.0.0.1 --port 8765`. Terminal 2, em apps/desktop: iniciar o binário compilado em src-tauri/target/release/nexus-desktop. Inicie Ollama localmente para chat; não exponha portas à rede. O token local é criado pelo backend: nunca copie para logs ou repositório.
 
 ## Backup, atualização e rollback
-Encerre processos NEXUS antes da troca de versão. Mantenha a revisão anterior e um snapshot consistente em diretório privado (modo 0700). O SQLite padrão está em `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation/nexus.db`. Na base Beta atual, a ferramenta `uv run python -m nexus.database_backup ORIGEM DESTINO` cria um snapshot verificado em um arquivo novo, sem sobrescrever existentes. Teste a restauração em um diretório XDG separado antes de promover uma atualização. Preserve também vault e configurações necessários separadamente; não inclua credenciais em artefatos de distribuição. A ferramenta atual não é backup integral nem migração entre schemas diferentes.
+Encerre processos NEXUS antes da troca de versão. Mantenha a revisão anterior e um snapshot consistente em diretório privado (modo 0700). O SQLite padrão está em `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation/nexus.db`. Na base Beta atual, a ferramenta `uv run python -m nexus.database_backup ORIGEM DESTINO` cria um snapshot verificado em um arquivo novo, sem sobrescrever existentes. Teste a restauração em um diretório XDG separado antes de promover uma atualização. Preserve também vault e configurações necessários separadamente; não inclua credenciais em artefatos de distribuição. A cópia preserva a versão do snapshot. A migração é executada ao iniciar uma versão compatível do backend.
 
 Para rollback, pare backend e desktop, conserve a base atual para diagnóstico e restaure o snapshot compatível em diretório novo. Inicie a revisão anterior usando o XDG_DATA_HOME de recuperação, confira integridade e dados antes de voltar a operar. Nunca sobrescreva a base original nem use uma migração destrutiva não validada. Nenhuma atualização automática é habilitada.
 
@@ -38,7 +38,7 @@ Plugin de terceiros e isolamento devem satisfazer os gates da #10; recuperação
 Execute `bash scripts/release/build_linux.sh --help` para consultar os requisitos. O script exige Linux, usuário sem root, Node 22, ferramentas de build e lockfiles versionados sem alterações locais. Por padrão usa caches dos gerenciadores de pacotes; `--allow-network` permite baixar dependências explicitamente. A opção offline configura os gerenciadores, não é uma barreira de rede para scripts de dependências; para isolamento real utilize ambiente de build sem rede. Não instala pacotes do sistema, não inicia processos NEXUS nem publica release. Valida testes e build e recusa alterações nos locks. O build completo ainda requer validação Linux.
 
 ## Compatibilidade de dados
-A versão da aplicação candidata é 1.0.0; o schema SQLite permanece 1. O backend recusa bancos sem schema ou de versão incompatível antes de inicializar os stores. Não realiza migrações automáticas. Use snapshot compatível em diretório separado; uma migração futura exige script específico, backup e validação.
+O backend migra bancos Foundation dos esquemas SQLite 1 e 2 para o 3 em uma transação. O esquema 3 reúne os objetos persistentes dos módulos e verifica suas definições antes de aceitar o banco. Bancos sem versão, de versão desconhecida ou com objetos incompatíveis são recusados. Guarde um snapshot da versão em uso antes de atualizar. Para voltar à versão anterior do aplicativo, restaure o snapshot anterior em um diretório XDG separado. Se o Guardian foi parado depois do snapshot, mantenha a parada ao retomar o ambiente.
 
 
 ## Estado de segurança independente (PR #63)
@@ -59,3 +59,6 @@ atual. A instalação gerenciada com um caminho de segurança estável entre ver
 ainda precisa de integração e validação; a atualização automática continua
 bloqueada. Se o Guardian não puder ser aberto, interrompa a inicialização e
 investigue a causa; não apague arquivos para contornar a falha.
+
+
+Na primeira abertura de dados existentes sem banco de segurança independente, o Guardian permanece parado até retomada explícita, inclusive após migração de schema 1/2 para 3. O histórico legado é preservado; o marcador de parada legado não é ignorado. A retomada também invalida autorizações anteriores de outros processos.

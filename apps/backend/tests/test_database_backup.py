@@ -86,7 +86,7 @@ def test_snapshot_rejects_newer_schema_and_cleans_up(tmp_path):
     destination = tmp_path / "backup.db"
     with closing(sqlite3.connect(source)) as database, database:
         database.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
-        database.execute("INSERT INTO schema_version VALUES (2)")
+        database.execute("INSERT INTO schema_version VALUES (99)")
     with pytest.raises(ValueError, match="Unsupported Foundation schema"):
         copy_database(source, destination)
     assert set(tmp_path.iterdir()) == {source}
@@ -130,10 +130,27 @@ def test_foundation_starts_with_restored_database(tmp_path, monkeypatch):
     with TestClient(app, base_url="http://127.0.0.1") as restored:
         restored.headers["Authorization"] = "Bearer " + app.state.token
         assert restored.get("/health").json()["database"] == "ok"
-        # A restored data-only snapshot must not silently recreate an active Guardian.
+        # Restored Foundation data is not independent Guardian authorization.
         assert restored.get("/api/v1/guardian/status").json() == {"stopped": True}
         assert restored.get("/api/v1/memories/export").status_code == 403
         assert restored.post("/api/v1/guardian/resume").json() == {"stopped": False}
         response = restored.get("/api/v1/memories/export")
         assert response.status_code == 200
         assert [item["content"] for item in response.json()] == ["Persisted before backup"]
+
+
+def test_snapshot_preserves_guardian_stop_marker(tmp_path):
+    from nexus.guardian import Policy, RuntimeGuardian
+    from nexus.schema import initialize_schema
+
+    path = tmp_path / "nexus.db"
+    snapshot = tmp_path / "snapshot.db"
+    initialize_schema(path)
+    policy = Policy(frozenset({"guardian.stop"}))
+    guardian = RuntimeGuardian(path, policy)
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        guardian.set_stopped(True)
+        writer.rollback()
+    copy_database(path, snapshot)
+    assert RuntimeGuardian(snapshot, policy).status() == {"stopped": True}
