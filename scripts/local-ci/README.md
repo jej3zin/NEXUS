@@ -164,3 +164,9 @@ and references to those omitted entries. Package archives and wheel references
 remain available; any other escaping symlink still blocks provisioning. The
 original cache is never modified or pruned. The seed report counts omitted
 entries; offline dependency completeness must still be demonstrated by builds.
+
+Managed UV Python minor-version aliases (for example cpython-3.12-linux-x86_64-gnu)
+are recreated as relative links only when they resolve to a matching, owned,
+versioned installation directory directly inside the reviewed Python source.
+External, mismatched and other absolute links are rejected. The original
+Python installation is not changed. The seed report counts relocated aliases.
