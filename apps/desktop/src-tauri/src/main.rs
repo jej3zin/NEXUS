@@ -11,6 +11,7 @@ fn intelligence_client() -> Result<reqwest::Client, String> {
  reqwest::Client::builder().no_proxy().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(190)).build().map_err(|_| "Client unavailable".into())
 }
 mod chat;
+mod chat_stream;
 mod guardian;
 mod agents;
 mod system;
