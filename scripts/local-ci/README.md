@@ -119,9 +119,9 @@ The disposable HOME persists only between checks of that one validation. Do not 
 directory at an untrusted or shared location.
 
 The current sandbox does not mount the user's uv/npm/Rust caches, rustup,
-credentials, or user-local toolchain. A reviewed offline dependency provisioning
-mechanism is still required before complete sandboxed validation can succeed
-on a typical installation. Do not substitute host execution for sandbox
+credentials, or user-local toolchain. The reviewed offline dependency seed described below supplies copies instead of
+mounting personal caches. Native verification of dependency completeness is
+still required. Do not substitute host execution for sandbox
 acceptance, and do not grant broad home access to solve missing dependencies.
 Automatic installation and integration remain unavailable.
 
@@ -129,3 +129,31 @@ The first native preflight on EndeavourOS confirmed isolation and found the
 system executables except tauri-driver. No system Selenium installation is
 required by the corrected plan. Offline overlay resolution, toolchain versions,
 and dependency-cache provisioning still need native verification.
+
+
+## Explicit offline dependency seed
+
+The trusted operator can provision a private `offline-bundle` directory alongside
+the private reports directory. The helper `offline-bundle.py` is executed outside
+candidate code and only with explicit, reviewed local sources. Its arguments
+are `--destination`, `--driver`, `--uv-cache`, `--npm-cache` (the _cacache
+subdirectory only), `--cargo-registry`, `--uv-python` and
+`--confirm-reviewed-cache`. Do not pass caches containing private packages,
+credentials or other confidential content: candidates can read the copied
+packages. Do not run during cache mutations. The helper does not download
+anything or execute package code. It refuses broad paths, overlapping paths,
+escaping links and special files; the persistent copy has independent inodes
+and a SHA-256 inventory. It will not replace an existing seed.
+
+For each candidate the trusted executor verifies the manifest and copies the
+seed into that validation's disposable HOME before the toolchain probe. The
+driver is located in the disposable HOME's .local/bin; UV uses Python 3.12
+without downloads and copies packages rather than linking to the seed.
+The persistent seed, host HOME and report directory are never mounted into
+candidate commands. Only the disposable HOME and staged source are writable
+by those commands. Missing tools or an invalid seed block execution.
+The inventory is not signed provenance or protection against a concurrent
+same-user attacker. A copied cache can be incomplete, incompatible with the
+candidate's lockfiles, or contain stale package metadata. A seed inventory
+and toolchain preflight are not proof that any build passed.
+Automatic installation and integration remain unavailable.
