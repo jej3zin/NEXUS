@@ -97,3 +97,28 @@ def test_read_only_does_not_initialize(setup):
     with pytest.raises(sqlite3.OperationalError):
         service.recent_results()
     assert service.database.stat().st_size == 0
+
+
+@pytest.mark.parametrize("changed,expected", [(False, "incomplete"), (True, "failed")])
+def test_validate_sources_real_files(setup, tmp_path, changed, expected):
+    from hashlib import sha256
+    service, _, _ = setup
+    root = tmp_path / "source"
+    target = root / "apps/backend/nexus/main.py"
+    target.parent.mkdir(parents=True)
+    original = b"raise RuntimeError('must not execute')"
+    target.write_bytes(b"modified" if changed else original)
+    result = service.validate_sources(str(uuid4()), REV, root=root,
+                                      manifest={"apps/backend/nexus/main.py": sha256(original).hexdigest()})
+    assert result["state"] == expected
+    assert result["checks"]["integrity"] == ("failed" if changed else "unavailable")
+    assert all(result["checks"][key] == "unavailable" for key in CHECKS if key != "integrity")
+    assert service.recent_results() == [result]
+
+
+def test_source_validation_denied(setup, tmp_path):
+    service, guardian, _ = setup
+    guardian.policy = Policy()
+    with pytest.raises(PermissionError):
+        service.validate_sources(str(uuid4()), REV, root=tmp_path, manifest={})
+    assert service.database.stat().st_size == 0

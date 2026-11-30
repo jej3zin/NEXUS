@@ -15,6 +15,7 @@ from nexus.selfdev_inventory import ACTION as INVENTORY_ACTION, inspect_sources
 from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
 from nexus.selfdev_recovery import inspect_history
 from nexus.selfdev_retention import ACTION as CATALOG_ACTION, retention_report
+from nexus.selfdev_startup_service import StartupService
 
 READ_ACTION = "selfdev.proposal.read"
 ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION})
@@ -116,3 +117,17 @@ class MaintenanceController:
             self.require(ARCHIVE_ACTION)
             stored = store_snapshot(self, self._storage / "recovery", data, archive_id)
         return {**result, **stored, "recovery_copy_prepared": True}
+
+
+    def _startup_service(self):
+        self._check_boundary()
+        return StartupService(self._guardian, storage=self._storage,
+                              check_boundary=self._check_boundary)
+
+    def validate_startup_sources(self, session, revision, *, root, manifest, cancelled=lambda: False):
+        """Run bounded source inspection under the trusted maintenance policy."""
+        return self._startup_service().validate_sources(session, revision, root=root,
+                                                        manifest=manifest, cancelled=cancelled)
+
+    def startup_results(self, limit=20):
+        return self._startup_service().recent_results(limit)

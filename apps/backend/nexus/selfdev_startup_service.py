@@ -4,6 +4,7 @@ import os
 import stat
 
 from nexus.selfdev_startup import StartupJournal
+from nexus.selfdev_startup_integrity import source_integrity_outcome
 from nexus.selfdev_startup_runner import ACTION, run_startup
 
 READ_ACTION = "selfdev.startup.read"
@@ -50,6 +51,13 @@ class StartupService:
         return run_startup(StartupJournal(self.database), RunGuard(), session,
                            revision, checks, cancelled=cancelled,
                            before_write=self._check_storage)
+
+    def validate_sources(self, session, revision, *, root, manifest, cancelled=lambda: False):
+        """Trusted source inspection only; other check categories stay unavailable."""
+        snapshot = dict(manifest) if isinstance(manifest, dict) else manifest
+        return self.validate(session, revision,
+                             {"integrity": lambda: source_integrity_outcome(root, snapshot)},
+                             cancelled=cancelled)
 
     def recent_results(self, limit=20):
         self.require(READ_ACTION)
