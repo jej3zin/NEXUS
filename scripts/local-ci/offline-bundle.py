@@ -68,6 +68,32 @@ def uv_cache_filter(root):
     return ignore, len(excluded)
 
 
+def uv_python_aliases(root):
+    """Relocate only verified minor-version aliases to local CPython installs."""
+    root = root.resolve(strict=True)
+    aliases = {}
+    for item in sorted(root.iterdir()):
+        if not item.is_symlink():
+            continue
+        match = re.fullmatch(r"cpython-([0-9]+\.[0-9]+)-([a-z0-9_-]+)", item.name)
+        if match is None:
+            continue
+        if item.lstat().st_uid != os.getuid():
+            raise PermissionError("Invalid managed Python alias owner")
+        target = item.resolve(strict=True)
+        if (target.parent != root or not stat.S_ISDIR(target.lstat().st_mode)
+                or target.stat().st_uid != os.getuid()
+                or not re.fullmatch(r"cpython-" + re.escape(match[1]) +
+                                    r"\.[0-9]+-" + re.escape(match[2]), target.name)):
+            raise ValueError("Managed Python alias target is not a matching local installation: " + item.name)
+        aliases[item.name] = target.name
+
+    def ignore(directory, names):
+        return set(aliases).intersection(names) if Path(directory) == root else set()
+
+    return ignore, aliases
+
+
 def inventory(root, *, independent=False, ignore=None):
     """Bound traversal, reject special files and escaping symlinks."""
     if not stat.S_ISDIR(root.lstat().st_mode):
@@ -146,12 +172,14 @@ def provision(destination, sources):
             or info.st_size > 64 * 1024**2):
         raise PermissionError("Invalid reviewed tauri-driver")
     uv_ignore, omitted_uv_environments = uv_cache_filter(Path(sources["uv_cache"]))
+    python_ignore, python_aliases = uv_python_aliases(Path(sources["uv_python"]))
+    filters = {"uv_cache": uv_ignore, "uv_python": python_ignore}
     total = info.st_size
     entries = 1
     for key in LAYOUT:
         if key == "driver":
             continue
-        summary = inventory(Path(sources[key]), ignore=uv_ignore if key == "uv_cache" else None)
+        summary = inventory(Path(sources[key]), ignore=filters.get(key))
         total += summary["bytes"]
         entries += summary["entries"]
         if total > MAX_BYTES or entries > MAX_ENTRIES:
@@ -172,6 +200,8 @@ def provision(destination, sources):
             else:
                 shutil.copytree(Path(sources[key]).resolve(strict=True), target, symlinks=True,
                                 ignore=uv_ignore if key == "uv_cache" else None)
+        for alias, target in python_aliases.items():
+            (home / LAYOUT["uv_python"] / alias).symlink_to(target, target_is_directory=True)
         summary = inventory(home, independent=True)
         manifest = staged / "manifest.json"
         with manifest.open("x") as output:
@@ -182,7 +212,8 @@ def provision(destination, sources):
         if destination.exists() or destination.is_symlink():
             raise FileExistsError("Seed already exists")
         staged.rename(destination)
-    return {**summary, "omitted_uv_environment_entries": omitted_uv_environments}
+    return {**summary, "omitted_uv_environment_entries": omitted_uv_environments,
+            "relocated_python_aliases": len(python_aliases)}
 
 
 def clone_seed(seed, run_home):
