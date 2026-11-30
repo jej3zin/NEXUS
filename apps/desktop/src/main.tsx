@@ -1,5 +1,5 @@
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Camera, Bell, BookOpen, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { Camera, Bell, BookOpen, ChevronUp, ChevronDown, History, Plus, Search, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
@@ -86,6 +86,9 @@ function App() {
   );
   const [chatActivity,setChatActivity] = useState({thinking:false,listening:false,conversation:false});
   const [conversationOpen,setConversationOpen]=useState(false);
+  const [chatCommand,setChatCommand]=useState<{action:"history"|"new"|"first"|"last"|"search";seq:number}>();
+  const chatSeq=useRef(0);
+  function chatAction(action:"history"|"new"|"first"|"last"|"search"){navigate("home");setConversationOpen(true);setChatCommand({action,seq:++chatSeq.current});}
   const [noticesOpen,setNoticesOpen]=useState(false);
   const [unread,setUnread]=useState(0);
   const [musicOpen,setMusicOpen]=useState(false);
@@ -257,6 +260,11 @@ function App() {
     <Header items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
+      {id:"history",label:"Histórico",icon:History,action:()=>chatAction("history")},
+      {id:"new-chat",label:"Nova conversa",icon:Plus,action:()=>chatAction("new")},
+      {id:"first-message",label:"Primeira mensagem",icon:ChevronUp,action:()=>chatAction("first")},
+      {id:"last-message",label:"Última mensagem",icon:ChevronDown,action:()=>chatAction("last")},
+      {id:"find-message",label:"Buscar na conversa",icon:Search,action:()=>chatAction("search")},
       {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
       {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,badge:unread,action:()=>setNoticesOpen(v=>!v)},
       {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
@@ -284,7 +292,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={music.playing} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
