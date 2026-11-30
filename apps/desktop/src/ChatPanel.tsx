@@ -1,5 +1,7 @@
-import React, {useState} from "react";
+import {ArrowUp, Sparkles} from "lucide-react";
+import React, {useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
+import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
 import type {ChatRoute} from "./ModelRouterPanel";
 const STYLE_KEY = "nexus.chat.style.v1";
 type ChatStyle = "standard" | "concise" | "step_by_step";
@@ -14,7 +16,13 @@ function readStyle(): ChatStyle {
  return "standard";
 }
 
-type ChatTurn = {user: string; assistant: string};
+const MOTION_KEY = "nexus.chat.motion.v1";
+const messageSides: MessageSide[] = ["user", "assistant"];
+
+function readMotion(): boolean {
+ try { return window.localStorage.getItem(MOTION_KEY) !== "off"; }
+ catch { return true; }
+}
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
 export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
@@ -23,6 +31,8 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  const [message,setMessage]=useState("");
  const [answer,setAnswer]=useState("");
  const [history,setHistory]=useState<ChatTurn[]>([]);
+ const nextTurnId=useRef(0);
+ const [motion,setMotion]=useState(readMotion);
  const [useMemory,setUseMemory]=useState(false);
  const [memoryQuery,setMemoryQuery]=useState("");
  const [excerpts,setExcerpts]=useState<MemoryExcerpt[]>([]);
@@ -37,6 +47,15 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
    else window.localStorage.setItem(STYLE_KEY, next);
   } catch {
    // Changing style still works for this session.
+  }
+ }
+ function changeMotion(enabled: boolean){
+  setMotion(enabled);
+  try {
+   if (enabled) window.localStorage.removeItem(MOTION_KEY);
+   else window.localStorage.setItem(MOTION_KEY, "off");
+  } catch {
+   // The choice still applies in this session.
   }
  }
  async function refresh(){
@@ -70,7 +89,8 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
     setAnswer(reply);
    }
    if(chunk.done&&!chunk.error&&reply.trim()){
-    setHistory(previous=>[...previous,{user,assistant:reply}].slice(-3));
+    const id=++nextTurnId.current;
+    setHistory(previous=>[...previous,{id,user,assistant:reply}].slice(-3));
     setAnswer("");
    }
   };
@@ -87,5 +107,41 @@ export function ChatPanel({model,setModel,routing,clearRouting}:{model:string;se
  function clearChat(){
   setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
  }
- return <section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating} onClick={clearChat}>Nova conversa</button>{history.map((turn,index)=><article key={index}><p><strong>Você:</strong> {turn.user}</p><p><strong>NEXUS:</strong> {turn.assistant}</p></article>)}<p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}{excerpts.length>0&&<details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}<label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()||(useMemory&&!memoryQuery.trim())} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="status">{contextStatus}</p><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section>;
+ return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local">
+ <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
+ <details className="chat-settings"><summary>Configurações do chat</summary>
+ <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Selecione um modelo</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select></label>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
+ {(history.length > 0 || generating || answer) && <div className="chat-transcript" aria-label="Conversa">
+ {history.map((turn,index)=><article key={turn.id} className="chat-turn">
+ {messageSides.map(side=>{
+  const author=side==="user"?"Você":"NEXUS";
+  return <div key={side} className={`chat-message ${side}`}>
+   <span>{author}</span><p>{turn[side]}</p>
+   <label> Sua reação
+    <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
+     const selected=reactions.find(item=>item.emoji===event.target.value);
+     setHistory(previous=>setReaction(previous,turn.id,side,selected?.emoji));
+    }}>
+     <option value="">Sem reação</option>
+     {reactions.map(item=><option key={item.emoji} value={item.emoji}>{item.emoji} {item.label}</option>)}
+    </select>
+   </label>
+   {turn.reactions?.[side]&&<span key={turn.reactions[side]} className="chat-reaction" aria-hidden="true"> {turn.reactions[side]}</span>}
+  </div>;
+ })}
+ </article>)}
+ {(generating || answer) && <div className="chat-message assistant" role="status"><span>NEXUS</span><p>{answer || "NEXUS está respondendo…"}</p></div>}
+ </div>}
+ {excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
+ {contextStatus && <p role="status">{contextStatus}</p>}
+ {error && <p className="chat-error" role="alert">{error}</p>}
+ <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
+   <textarea aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={1}
+     value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}/>
+   <button type="submit" className="send-button" aria-label="Enviar mensagem"
+     disabled={generating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
+     <ArrowUp size={17} aria-hidden="true"/>
+   </button>
+ </form>
+ </section>;
 }

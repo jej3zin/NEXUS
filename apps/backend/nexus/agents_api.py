@@ -21,6 +21,8 @@ def submit(body: TaskInput, request: Request):
     authorize(request,"agents.write")
     try:
         return request.app.state.agents.submit(body.agent,body.goal)
+    except PermissionError:
+        raise HTTPException(409,"Agent or area disabled")
     except ValueError:
         raise HTTPException(422,"Invalid task or queue full")
 
@@ -66,3 +68,27 @@ async def plan(task: UUID, body: PlanInput, request: Request):
         raise HTTPException(409,"Task or model unavailable")
     except (httpx.HTTPError, TimeoutError, KeyError, TypeError):
         raise HTTPException(503,"Local planning failed")
+
+
+class AvailabilityInput(BaseModel):
+    kind: str
+    name: str
+    enabled: bool = Field(strict=True)
+
+@router.get("/availability")
+def availability(request: Request):
+    authorize(request, "agents.read")
+    store = request.app.state.agents
+    return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] in {"running", "stopping"}]}
+
+@router.put("/availability")
+def change_availability(body: AvailabilityInput, request: Request):
+    store = request.app.state.agents
+    try:
+        with request.app.state.core.guardian.lock:
+            authorize(request, "agents.read")
+            authorize(request, "agents.write")
+            store.controls.set(body.kind, body.name, body.enabled)
+            return availability(request)
+    except ValueError:
+        raise HTTPException(422, "Invalid availability preference")
