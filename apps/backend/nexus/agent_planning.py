@@ -48,7 +48,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             check()
             if model not in await models():
                 raise ValueError("Model not installed")
-            if conversation and not await supports_local_attachment(model,image=False):
+            if not await supports_local_attachment(model,image=False):
                 raise PermissionError("Remote provider denied")
             check()
             item = store.get(task)
