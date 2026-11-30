@@ -20,9 +20,11 @@ def sandbox_prefix(bwrap, *, run_home=None):
         "--symlink", "usr/lib", "/lib64", "--proc", "/proc",
         "--dev", "/dev", "--tmpfs", "/tmp",
         *(["--dir", "/home"] if run_home is None else ["--bind", str(run_home), "/home"]),
-        "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/home",
+        "--setenv", "PATH", "/home/.local/bin:/usr/bin", "--setenv", "HOME", "/home",
         "--setenv", "CARGO_NET_OFFLINE", "true",
         "--setenv", "UV_OFFLINE", "1", "--setenv", "npm_config_offline", "true",
+        "--setenv", "UV_PYTHON", "3.12", "--setenv", "UV_PYTHON_DOWNLOADS", "never",
+        "--setenv", "UV_LINK_MODE", "copy",
     ]
 
 
@@ -31,7 +33,7 @@ def run_probe(command):
                           stdin=subprocess.DEVNULL)
 
 
-def probe(*, toolchain=False):
+def probe(*, toolchain=False, run_home=None):
     bwrap = shutil.which("bwrap")
     if not bwrap:
         return {"ready": False, "reason": "bubblewrap_missing"}
@@ -57,7 +59,7 @@ def probe(*, toolchain=False):
                     "returncode": result.returncode, "diagnostic": result.stderr[-2000:]}
         if not toolchain:
             return {"ready": True, "reason": "probe_passed", "returncode": 0}
-        command = sandbox_prefix(bwrap) + [
+        command = sandbox_prefix(bwrap, run_home=run_home) + [
             "/usr/bin/python3", "-I", "-c",
             "import json,shutil,sys; "
             "print(json.dumps([name for name in sys.argv[1:] if not shutil.which(name)]))",
