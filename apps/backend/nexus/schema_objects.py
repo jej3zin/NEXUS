@@ -55,6 +55,9 @@ SCHEMA_OBJECTS = {
             DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
         END""",
     ),
+    "specialist_evaluations": (
+        """CREATE TABLE IF NOT EXISTS specialist_evaluations (id TEXT PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, report TEXT NOT NULL)""",
+    ),
     "integrations": (
         """CREATE TABLE IF NOT EXISTS integration_manifests (id TEXT PRIMARY KEY, manifest TEXT NOT NULL)""",
     ),
