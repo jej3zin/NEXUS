@@ -8,6 +8,7 @@ import hashlib
 import tempfile
 import json
 from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
+from nexus.developer_native_build import CC, source_bytes, package_native, verify_native
 from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 from nexus.developer_bundle import read_bundle, validate_checkout_tree
@@ -41,7 +42,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("--branch", help="Explicit branch for import-bundle")
     args = parser.parse_args()
@@ -153,11 +154,12 @@ def main():
                 print(json.dumps({"workspace": args.workspace, "bundle_sha256": digest,
                                   "branch": args.branch, "commit_sha": head, **evidence}))
             return
-        if args.action == "verify-build":
+        if args.action in {"verify-build", "verify-native"}:
             if not SHA.fullmatch(args.value):
                 raise ValueError("Expected build commit SHA")
             exports = data / "developer-exports"
-            target = exports / (args.workspace + "-python-" + args.value)
+            kind = "-native-" if args.action == "verify-native" else "-python-"
+            target = exports / (args.workspace + kind + args.value)
             if exports.is_symlink() or target.is_symlink() or not target.is_dir():
                 raise ValueError("Build unavailable")
             fd = os.open(target / "manifest.json", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -171,7 +173,8 @@ def main():
             manifest = json.loads(raw)
             if manifest.get("workspace") != args.workspace or manifest.get("commit_sha") != args.value:
                 raise ValueError("Manifest identity mismatch")
-            print(json.dumps(verify_build(target, manifest), indent=2))
+            verify = verify_native if args.action == "verify-native" else verify_build
+            print(json.dumps(verify(target, manifest), indent=2))
             return
         if workspace.is_symlink() or not workspace.is_dir() or not (workspace / ".git").is_dir() or (workspace / ".git").is_symlink():
             raise ValueError("Managed Git workspace required")
@@ -289,6 +292,55 @@ def main():
             require_ticket(guardian, operation_ticket)
             store.change(key, "approve", "Human terminal approval", True)
             print("Approved review:", key)
+        elif args.action == "build-native":
+            head = revision(workspace, root, guardian, "HEAD")
+            if args.value != head:
+                raise ValueError("Supply the exact current commit SHA")
+            entry = git(workspace, root, guardian, "ls-tree", head, "--", "main.c")
+            match = re.fullmatch(r"100644 blob ([0-9a-f]{40})\tmain\.c", entry)
+            if not match:
+                raise ValueError("A regular committed main.c is required")
+            blob = match[1]
+            size = git(workspace, root, guardian, "cat-file", "-s", blob)
+            if not size.isdecimal() or not 0 < int(size) <= 262144:
+                raise ValueError("Source size limit exceeded")
+            result = run_isolated(workspace, root, [*GIT_PREFIX, "cat-file", "blob", blob],
+                                  guardian, True, operation_ticket=operation_ticket)
+            if result["exit_code"]:
+                raise ValueError("Cannot read source blob")
+            source = source_bytes(result["log"], blob, int(size))
+            ticket = approved("developer.build", "Compile native C main.c at " + head +
+                              " blob " + blob + " in " + args.workspace)
+            exports = data / "developer-exports"
+            exports.mkdir(mode=0o700, exist_ok=True)
+            if exports.is_symlink() or exports.stat().st_uid != os.getuid() or exports.stat().st_mode & 0o077:
+                raise PermissionError("Unsafe export directory")
+            target = exports / (args.workspace + "-native-" + head)
+            if os.path.lexists(target):
+                raise ValueError("Build already exists; verify existing artifact")
+            # Empty input workspace prevents mutable project headers and scripts
+            # from participating in compilation. Only exact source bytes enter stdin.
+            with tempfile.TemporaryDirectory(prefix=".native-input-", dir=root) as empty, \
+                 tempfile.TemporaryDirectory(prefix=".native-output-", dir=exports) as staging:
+                out = Path(staging)
+                require_ticket(guardian, ticket)
+                version = run_isolated(Path(empty), root, ["/usr/bin/cc", "--version"], guardian,
+                                       True, operation_ticket=ticket)
+                if version["exit_code"]:
+                    raise RuntimeError("Native compiler unavailable")
+                result = run_isolated(Path(empty), root, list(CC), guardian, True,
+                                      input_bytes=source, output_dir=out, operation_ticket=ticket)
+                require_ticket(guardian, ticket)
+                if result["exit_code"]:
+                    raise RuntimeError("Native compilation failed: " + repr(result["log"][:4096]))
+                manifest = package_native(out, args.workspace, head, blob, version["log"].splitlines()[0],
+                                          result["log"])
+                verify_native(out, manifest)
+                require_ticket(guardian, ticket)
+                if os.path.lexists(target):
+                    raise ValueError("Build already exists")
+                out.rename(target)
+                print("Native build:", target)
         elif args.action == "build-python":
             head = revision(workspace, root, guardian, "HEAD")
             if args.value != head:

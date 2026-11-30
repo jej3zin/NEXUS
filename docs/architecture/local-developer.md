@@ -173,3 +173,19 @@ the worktree or create a commit. Binary, missing-stage, executable and
 oversized conflicts are unsupported. Review the index and worktree before
 finishing the merge manually. External Git writers and interrupted writes
 remain a limitation. Native E2E and cancellation tests are required.
+
+
+## Portable native Linux build
+
+`build-native COMMIT_SHA` builds a committed root `main.c` using the fixed
+system C compiler, with the exact source blob verified before approval.
+Only those source bytes are passed into an empty read-only sandbox workspace;
+no project build scripts, custom flags, mutable local headers, dependency
+downloads or generated program execution. The output is a 64-bit native ELF
+(x86_64 or aarch64), a portable TAR with bin/program, a build log and a
+versioned manifest binding the source and commit, compiler, architecture and
+artifact SHA-256 hashes. `verify-native COMMIT_SHA` checks those files and
+the archived executable. The binary may require compatible system libraries.
+No package-manager installation, Tauri bundle or native multi-file project
+build is provided by this profile. The system compiler must already exist.
+Compilation in the actual Bubblewrap environment still requires validation.

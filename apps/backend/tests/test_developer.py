@@ -591,3 +591,45 @@ def test_conflict_editor_preview_exact_bytes():
     for bad in ("\0", "\ufffd", "x"*16385):
         with pytest.raises(ValueError):
             text_bytes(bad)
+
+
+def test_native_source_identity():
+    import hashlib
+    from nexus.developer_native_build import source_bytes
+    source = b"int main(void) { return 0; }\n"
+    blob = hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest()
+    assert source_bytes(source.decode(), blob, len(source)) == source
+    with pytest.raises(ValueError):
+        source_bytes(source.decode(), "a"*40, len(source))
+
+
+def test_native_package_with_real_compiler(tmp_path):
+    import hashlib
+    import shutil
+    import subprocess
+    import tarfile
+    import platform
+    from nexus.developer_native_build import CC, package_native, verify_native, elf_arch
+    if not shutil.which("cc") or platform.machine() not in {"x86_64", "aarch64"}:
+        pytest.skip("Native C compiler unavailable")
+    source = b"int main(void) { return 0; }\n"
+    blob = hashlib.sha1(b"blob " + str(len(source)).encode() + b"\0" + source).hexdigest()
+    argv = [str(tmp_path / "program") if x == "/out/program" else x for x in CC]
+    result = subprocess.run(argv, input=source, capture_output=True, check=True, timeout=10, cwd=tmp_path)
+    version = subprocess.check_output(["/usr/bin/cc", "--version"], text=True).splitlines()[0]
+    manifest = package_native(tmp_path, "sample", "a"*40, blob, version, result.stderr.decode())
+    assert verify_native(tmp_path, manifest) == manifest
+    assert manifest["architecture"] == elf_arch(tmp_path / "program")
+    with tarfile.open(tmp_path / "package.tar") as archive:
+        assert archive.getnames() == ["bin/program"]
+    (tmp_path / "build.log").write_text("changed")
+    with pytest.raises(ValueError):
+        verify_native(tmp_path, manifest)
+
+
+def test_native_package_rejects_non_elf(tmp_path):
+    from nexus.developer_native_build import elf_arch
+    path = tmp_path / "program"
+    path.write_bytes(b"not elf")
+    with pytest.raises(ValueError):
+        elf_arch(path)
