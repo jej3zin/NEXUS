@@ -43,7 +43,7 @@ def supervise(guardian, candidate: Candidate, approval: str, argv: tuple[str, ..
 
 
 def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[str, ...],
-                   *, timeout: int = 7200) -> int:
+                   *, timeout: int = 7200, on_unit=None) -> int:
     """Run the entire trusted executor under one named transient user service."""
     from uuid import uuid4
 
@@ -58,6 +58,8 @@ def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[st
             raise PermissionError("Guardian authorization revoked")
 
     unit = f"nexus-validation-{uuid4().hex}.service"
+    if on_unit is not None:
+        on_unit(unit)
     check()
     deadline = time.monotonic() + timeout
     try:
