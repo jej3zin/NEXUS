@@ -80,6 +80,17 @@ def provision(destination, sources):
     private_directory(destination.parent)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError("Seed already exists; choose a new destination")
+    # Reject broad personal directories and accidental recursive copies.
+    for key, relative in LAYOUT.items():
+        source = Path(sources[key]).absolute()
+        if source.name != Path(relative).name:
+            raise ValueError("Expected a dedicated " + key + " source")
+        resolved = source.resolve(strict=True)
+        if (destination.resolve().is_relative_to(resolved)
+                or resolved.is_relative_to(destination.resolve())):
+            raise ValueError("Overlapping source and destination")
+        if source.is_symlink():
+            raise ValueError("Dependency source must not be a symlink")
     driver = Path(sources["driver"])
     info = driver.lstat()
     if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
