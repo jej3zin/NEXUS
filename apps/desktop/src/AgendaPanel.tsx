@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ImportedAgenda } from "./ImportedAgenda";
 import { useLocalCollection } from "./localCollection";
 
 type AgendaItem = { id: string; title: string; date: string; timezone: string };
@@ -50,5 +51,6 @@ export function AgendaPanel() {
     <ul>{sorted.map(item => <li key={item.id}><time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
       <button aria-label={`Remover evento ${item.title}`} onClick={() => save(items.filter(event => event.id !== item.id))}>Remover</button>
     </li>)}</ul>
+    <ImportedAgenda />
   </section>;
 }

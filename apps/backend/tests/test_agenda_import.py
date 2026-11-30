@@ -61,3 +61,32 @@ def test_incompatible_history_rolls_back_reminder_import(databases):
         assert db.execute(
             "SELECT name FROM sqlite_master WHERE name = 'agenda_legacy_import'"
         ).fetchone() is None
+
+
+def test_desktop_api_requires_authorization_and_paginates(databases, tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "profile"))
+    source, _ = databases
+    with closing(sqlite3.connect(source)) as db, db:
+        db.executemany(
+            """INSERT INTO notifications
+            SELECT ?, job_id, title, message, created_at, read_at, severity
+            FROM notifications WHERE id='notice-1'""",
+            [(f"extra-{i:02}",) for i in range(50)],
+        )
+    base = "/api/v1/agenda/imported"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.get(f"{base}/scheduled_jobs").status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        assert client.get(f"{base}/scheduled_jobs").json() == {"items": [], "next": None}
+        import_agenda(source, app.state.db)
+        assert client.get(f"{base}/scheduled_jobs").json()["items"][0]["paused"] == 1
+        first = client.get(f"{base}/notifications").json()
+        assert len(first["items"]) == 50
+        second = client.get(f"{base}/notifications", params={"after": first["next"]}).json()
+        assert [item["id"] for item in second["items"]] == ["notice-1"]
+        assert second["next"] is None
+        app.state.core.guardian.set_stopped(True)
+        assert client.get(f"{base}/notifications").status_code == 403

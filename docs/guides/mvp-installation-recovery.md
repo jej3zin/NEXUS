@@ -53,6 +53,7 @@ uv run --locked python -m nexus.agenda_import /caminho/legado-snapshot.db /camin
 
 O comando informa quantos lembretes e notificações foram copiados para a
 tabela de importação. Repetir com o mesmo snapshot retorna zero para ambos
-os tipos. A cópia preserva a pausa e o histórico e fica pendente de integração
-com o scheduler e a interface. Eventos de dia inteiro do WebView ficam
+os tipos. Para consultar os registros, abra a Agenda local no desktop e selecione
+**Carregar agenda importada**. A cópia preserva a pausa e o histórico. O
+disparo de lembretes fica pendente de integração com o scheduler. Eventos de dia inteiro do WebView ficam
 fora dessa importação SQLite.

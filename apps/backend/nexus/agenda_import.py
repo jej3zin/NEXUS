@@ -31,7 +31,7 @@ def _read_rows(db, table, required, defaults):
     for row in db.execute(f"SELECT {', '.join(selected)} FROM {table}"):
         values = defaults | dict(row)
         ident = values["id"]
-        if not isinstance(ident, str) or not ident.strip():
+        if not isinstance(ident, str) or not ident.strip() or len(ident) > 200:
             raise ValueError(f"Invalid identifier in {table}")
         yield ident, json.dumps(values, ensure_ascii=False, allow_nan=False)
 
