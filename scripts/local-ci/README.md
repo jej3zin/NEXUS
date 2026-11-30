@@ -277,3 +277,25 @@ stage_release.py now requires this report-bound digest and package format;
 older acceptance reports cannot authorize staging. The graphical smoke still
 runs on the compiled desktop before export, not on the final packaged tree.
 Native relocation/health and export are not yet validated.
+
+
+## Per-release state preparation
+
+The trusted backend primitive local_update_state.prepare_state runs under
+the installation lock, after all state writers are stopped. It inventories
+private release-specific XDG data, refuses symlinks, hardlinks, special
+files, security databases and unknown files, and requires the operator to
+review every non-transient file (including vault notes and configuration).
+An explicitly empty allowlist is supported for database-only installations.
+The original database is snapshotted and verified; SQLite WAL/SHM are handled
+by the backup operation, not copied as files. The API token is not carried
+forward. The verified backup and its digest receipt remain independent of
+both releases. Recovery publishes a NEW per-release data directory with
+the recovered database, reviewed files and empty directories, never
+overwriting existing state or changing current. Guardian state is not
+copied or reverted. Failed preparation may leave a diagnostic backup,
+but never a partially published state directory.
+
+This primitive does not establish quiescence by itself, launch a candidate
+or authorize deployment. A concrete lifecycle and publication adapter
+must enforce the caller requirements; native tests remain pending.

@@ -104,17 +104,22 @@ def _copy_tree(source, destination, *, allow_links=False, exclude=()):
 
 
 def _python_source(source, seed_home):
-    cfg = source / "apps/backend/.venv/pyvenv.cfg"
+    cfg = _ordinary_dir(source / "apps/backend/.venv") / "pyvenv.cfg"
     if not stat.S_ISREG(cfg.lstat().st_mode) or cfg.stat().st_size > 4096:
         raise ValueError("Invalid virtual environment config")
     homes = [line.partition("=")[2].strip() for line in cfg.read_text().splitlines()
              if line.partition("=")[0].strip() == "home"]
     if len(homes) != 1:
         raise ValueError("Missing managed Python home")
-    match = re.fullmatch(r"/home/\.local/share/uv/python/(cpython-3\.12\.[0-9]+-linux-[a-z0-9_-]+)/bin", homes[0])
+    match = re.fullmatch(r"/home/\.local/share/uv/python/(cpython-3\.12(?:\.[0-9]+)?-linux-[a-z0-9_-]+)/bin", homes[0])
     if not match:
         raise ValueError("Expected seed-backed Python 3.12 installation")
-    return _ordinary_dir(seed_home / ".local/share/uv/python" / match.group(1))
+    installations = _ordinary_dir(seed_home / ".local/share/uv/python")
+    python = (installations / match.group(1)).resolve(strict=True)
+    if (python.parent != installations
+            or not re.fullmatch(r"cpython-3\.12\.[0-9]+-linux-[a-z0-9_-]+", python.name)):
+        raise ValueError("Managed Python alias escapes or mismatches seed")
+    return _ordinary_dir(python)
 
 
 def _copy_executable(source, target):

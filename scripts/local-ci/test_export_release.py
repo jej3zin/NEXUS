@@ -99,3 +99,14 @@ def test_rejects_nonseed_python_home(build):
     with pytest.raises(ValueError, match="seed-backed"):
         exporter.export(source, seed, reports, head=HEAD,
                         probe=lambda *args: pytest.fail("unsafe package executed"), digest=tree_digest)
+
+
+def test_seed_minor_alias_resolves_inside_installations(build):
+    source, seed, reports, python = build
+    alias = python.parent / "cpython-3.12-linux-x86_64-gnu"
+    alias.symlink_to(python.name, target_is_directory=True)
+    (source / "apps/backend/.venv/pyvenv.cfg").write_text(
+        "home = /home/.local/share/uv/python/" + alias.name + "/bin\n")
+    result = exporter.export(source, seed, reports, head=HEAD,
+                             probe=lambda *args: None, digest=tree_digest)
+    assert result["packaged_health"] is True

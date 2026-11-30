@@ -87,7 +87,7 @@ def _digest(data: bytes) -> str:
 def snapshot_config(source: Path, destination: Path, paths: tuple[str, ...]) -> str:
     source = _root(source)
     names = tuple(_name(name) for name in paths)
-    if not 1 <= len(names) <= MAX_FILES or len(set(names)) != len(names):
+    if not 0 <= len(names) <= MAX_FILES or len(set(names)) != len(names):
         raise ValueError('Invalid configuration allowlist')
     destination = _root(destination.parent) / destination.name
     if destination.is_relative_to(source):
@@ -116,7 +116,7 @@ def recover_config(snapshot: Path, destination: Path, expected_sha256: str) -> N
     if not hmac.compare_digest(_digest(manifest), expected_sha256):
         raise ValueError('Configuration manifest digest mismatch')
     doc = json.loads(manifest)
-    if doc.get('version') != 1 or not isinstance(doc.get('files'), list) or not 1 <= len(doc['files']) <= MAX_FILES:
+    if doc.get('version') != 1 or not isinstance(doc.get('files'), list) or not 0 <= len(doc['files']) <= MAX_FILES:
         raise ValueError('Invalid configuration manifest')
     destination = _root(destination.parent) / destination.name
     if destination.is_relative_to(snapshot):
