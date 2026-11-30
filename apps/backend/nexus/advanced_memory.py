@@ -6,6 +6,7 @@ import sqlite3
 import re
 from uuid import UUID
 from nexus import memory_graph
+from nexus.schema_objects import initialize_domain
 
 LAYERS=("episodic","semantic","personal","operational","procedural","archived")
 RELATIONS=("supports","contradicts","relates","duplicates")
@@ -37,52 +38,7 @@ class AdvancedMemory:
     def __init__(self,path):
         self.path=path
         with closing(self.connect()) as db,db:
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_metadata (
-                memory_id TEXT PRIMARY KEY, layer TEXT NOT NULL, revision INTEGER NOT NULL,
-                pinned INTEGER NOT NULL, review_after TEXT, updated_at TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_links (
-                left_id TEXT NOT NULL, right_id TEXT NOT NULL, relation TEXT NOT NULL,
-                provenance TEXT NOT NULL, created_at TEXT NOT NULL,
-                PRIMARY KEY(left_id,right_id,relation))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_usage (
-                memory_id TEXT PRIMARY KEY, last_used TEXT NOT NULL, uses INTEGER NOT NULL)""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_usage_cleanup AFTER DELETE ON memories
-                BEGIN DELETE FROM memory_usage WHERE memory_id=OLD.id; END""")
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_history (
-                memory_id TEXT NOT NULL, revision INTEGER NOT NULL, content TEXT NOT NULL,
-                digest TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL,
-                PRIMARY KEY(memory_id,revision))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_vectors (
-                memory_id TEXT PRIMARY KEY, digest TEXT NOT NULL, model TEXT NOT NULL,
-                vector TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_entities (
-                memory_id TEXT NOT NULL, name TEXT NOT NULL, provenance TEXT NOT NULL,
-                PRIMARY KEY(memory_id,name))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS memory_exports (
-                memory_id TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(memory_id,digest))""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_protected_delete BEFORE DELETE ON memories
-                WHEN OLD.source LIKE 'learning:%' OR EXISTS(SELECT 1 FROM memory_metadata WHERE memory_id=OLD.id AND pinned=1)
-                OR EXISTS(SELECT 1 FROM memory_exports WHERE memory_id=OLD.id)
-                BEGIN SELECT RAISE(ABORT,'protected memory'); END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_protected_update BEFORE UPDATE OF content ON memories
-                WHEN OLD.source LIKE 'learning:%' OR EXISTS(SELECT 1 FROM memory_metadata WHERE memory_id=OLD.id AND pinned=1)
-                BEGIN SELECT RAISE(ABORT,'protected memory'); END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_invalidate AFTER UPDATE OF content ON memories
-                BEGIN DELETE FROM memory_vectors WHERE memory_id=OLD.id; END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_archive_insert AFTER INSERT ON memory_metadata
-                WHEN NEW.layer='archived' BEGIN DELETE FROM memory_vectors WHERE memory_id=NEW.memory_id; END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_vector_archive_update AFTER UPDATE OF layer ON memory_metadata
-                WHEN NEW.layer='archived' BEGIN DELETE FROM memory_vectors WHERE memory_id=NEW.memory_id; END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS memory_extended_cleanup AFTER DELETE ON memories BEGIN
-                DELETE FROM memory_history WHERE memory_id=OLD.id;
-                DELETE FROM memory_vectors WHERE memory_id=OLD.id;
-                DELETE FROM memory_entities WHERE memory_id=OLD.id;
-                END""")
-            db.execute("""CREATE TRIGGER IF NOT EXISTS advanced_memory_cleanup
-                AFTER DELETE ON memories BEGIN
-                DELETE FROM memory_metadata WHERE memory_id=OLD.id;
-                DELETE FROM memory_links WHERE left_id=OLD.id OR right_id=OLD.id;
-                END""")
+            initialize_domain(db, "advanced_memory")
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)

@@ -84,3 +84,41 @@ def test_migrates_v1_and_rolls_back_incomplete_migration(tmp_path, monkeypatch):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
         assert db.execute("SELECT content FROM records").fetchone() == ("keep me",)
+
+
+def test_v2_preserves_existing_records_and_provisions_unused_domains(tmp_path):
+    from nexus.schema import EXPECTED_OBJECTS, SCHEMA_VERSION
+
+    path = tmp_path / "nexus.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+        db.execute("INSERT INTO schema_version VALUES (2)")
+        db.execute("CREATE TABLE autonomy_reviews (revision INTEGER PRIMARY KEY, proposal TEXT NOT NULL)")
+        db.execute("INSERT INTO autonomy_reviews VALUES (1, '{}')")
+
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
+        assert db.execute("SELECT * FROM autonomy_reviews").fetchall() == [(1, "{}")]
+        names = {row[0] for row in db.execute("SELECT name FROM sqlite_schema")}
+        assert EXPECTED_OBJECTS.keys() <= names
+        db.execute("DROP TRIGGER memory_protected_delete")
+
+    with pytest.raises(ValueError, match="memory_protected_delete"):
+        check_schema(path)
+    with pytest.raises(ValueError, match="memory_protected_delete"):
+        initialize_schema(path)
+
+
+def test_incompatible_v2_table_rolls_back_entire_migration(tmp_path):
+    path = tmp_path / "nexus.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+        db.execute("INSERT INTO schema_version VALUES (2)")
+        db.execute("CREATE TABLE autonomy_reviews (revision INTEGER PRIMARY KEY)")
+
+    with pytest.raises(ValueError, match="autonomy_reviews"):
+        initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (2,)
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name='guardian_state'").fetchone() is None

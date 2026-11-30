@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
+from nexus.schema_objects import initialize_domain
 
 class Decision(str, Enum):
     ALLOW = "allow"
@@ -47,9 +48,7 @@ class RuntimeGuardian:
         self._stop_path = path.with_name(path.name + ".guardian-stop")
         self.epoch = 0
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)")
-            db.execute("INSERT OR IGNORE INTO guardian_state VALUES (1,0)")
+            initialize_domain(db, "guardian")
             if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0] or os.path.lexists(self._stop_path):
                 self._stopped.set()
 

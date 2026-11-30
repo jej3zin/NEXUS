@@ -3,6 +3,7 @@ from nexus.memory import active_clause
 from datetime import datetime, timezone
 import sqlite3
 from uuid import uuid4
+from nexus.schema_objects import initialize_domain
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -11,7 +12,7 @@ class LearningStore:
     def __init__(self,path):
         self.path = path
         with closing(self.connect()) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS learning_proposals (id TEXT PRIMARY KEY, kind TEXT NOT NULL, content TEXT NOT NULL, source TEXT NOT NULL, confidence REAL NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, reviewed_at TEXT, review_note TEXT)")
+            initialize_domain(db, "learning")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)
