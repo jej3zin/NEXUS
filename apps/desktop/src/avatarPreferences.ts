@@ -1,3 +1,4 @@
+export const AVATAR_CHANGED = "nexus-avatar-changed";
 export const AVATAR_KEY = "nexus.avatar.v1";
 export const AVATAR_DEFAULT = { preset: "spectral", nickname: "" } as const;
 export const AVATAR_PRESETS = { spectral: "Espectral", ana: "Ana", arthur: "Arthur" } as const;

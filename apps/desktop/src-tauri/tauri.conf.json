@@ -12,6 +12,9 @@
     "windows": [
       {
         "title": "NEXUS",
+        "fullscreen": true,
+        "dragDropEnabled": false,
+        "backgroundColor": "#050507",
         "width": 900,
         "height": 650
       }
