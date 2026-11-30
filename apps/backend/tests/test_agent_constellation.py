@@ -76,3 +76,46 @@ def test_project_handoff_is_real_and_requires_accepted_dependency(tmp_path):
     assert any(e["action"]=="agent_handoff" for e in projects.audit(guardian,project))
     projects.finish(guardian,project,"review","Accepted",True)
     assert projects.collaborations(guardian)[0]["project_state"]=="completed"
+
+
+def test_individual_profile_persistence_and_revocation(tmp_path):
+    from nexus.agents import AgentTasks
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    store=AgentTasks(path)
+    controls=store.controls
+    original=controls.profile("planner")
+    reviewer=controls.profile("reviewer")
+    task=store.submit("planner","Plan")
+    assert store.transition(task["id"],"queued","running")
+    profile=dict(original["profile"],tools=["memory_search"],max_tool_calls=1,timeout_seconds=10)
+    updated=controls.configure("planner",profile,original["revision"])
+    assert updated["revision"]>original["revision"]
+    assert store.get(task["id"])["state"]=="stopping"
+    assert controls.profile("reviewer")==reviewer
+    assert AgentControls(path).profile("planner")==updated
+    assert controls.profile_history("planner")[0]["revision"]==updated["revision"]
+    with pytest.raises(ValueError):
+        controls.configure("planner",profile,original["revision"])
+    with pytest.raises(ValueError):
+        controls.configure("planner",dict(profile,tools=["network.fetch"]),updated["revision"])
+    with pytest.raises(ValueError):
+        controls.configure("planner",dict(profile,cpu_threads=100),updated["revision"])
+
+
+def test_schema_v3_upgrades_preserving_agent_preferences(tmp_path):
+    import sqlite3
+    from nexus.schema import SCHEMA_VERSION
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    controls=AgentControls(path)
+    controls.set("agent","planner",False)
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE agent_profile_events")
+        db.execute("DROP TABLE agent_profiles")
+        db.execute("UPDATE schema_version SET version=3")
+    initialize_schema(path)
+    assert not AgentControls(path).enabled("planner")
+    assert AgentControls(path).profile("planner")["profile"]["max_tool_calls"]==3
+    with sqlite3.connect(path) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone()[0]==SCHEMA_VERSION
