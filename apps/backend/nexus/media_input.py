@@ -1,6 +1,7 @@
 """Bounded offline media decoding; fail closed without a local sandbox."""
 from pathlib import Path
 import os
+import stat
 import subprocess
 from tempfile import TemporaryDirectory
 from nexus.vision_input import validate_jpeg
@@ -22,7 +23,7 @@ def _run(args, directory, *, model=None, timeout=20):
     if model is not None:
         command += ["--ro-bind", str(model), "/model.bin"]
     command += ["--", "/usr/bin/prlimit", "--fsize=4194304", "--cpu=120",
-                "--nofile=64", "--", *args]
+                "--nofile=64", "--as=" + ("3221225472" if model else "1073741824"), "--", *args]
     try:
         subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=timeout, check=True)
@@ -30,6 +31,17 @@ def _run(args, directory, *, model=None, timeout=20):
         raise RuntimeError("Local media operation timed out") from error
     except subprocess.CalledProcessError as error:
         raise ValueError("Media decoding or local sandbox failed") from error
+
+
+def _read_output(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError("Invalid media output")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("Media output exceeds limit")
+    return data
 
 
 def analyze_media(kind: str, data: bytes):
@@ -47,9 +59,7 @@ def analyze_media(kind: str, data: bytes):
         if kind in VIDEO_KINDS:
             _run(base + ["-an", "-frames:v", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease",
                          "-c:v", "mjpeg", "/work/frame.jpg"], root)
-            frame = (root / "frame.jpg").read_bytes()
-            if len(frame) > 524288:
-                raise ValueError("Video frame exceeds limit")
+            frame = _read_output(root / "frame.jpg", 524288)
             validate_jpeg(frame)
         try:
             _run(base + ["-vn", "-t", "15", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
@@ -65,11 +75,8 @@ def analyze_media(kind: str, data: bytes):
                 return "Primeiro quadro do vídeo; transcrição local indisponível.", frame
             raise RuntimeError("Local Whisper model or whisper-cli unavailable")
         _run([whisper, "-m", "/model.bin", "-f", "/work/audio.wav", "-l", "auto", "-t", "2",
-              "--no-gpu", "-otxt", "-of", "/work/transcript"], root, model=model.resolve(), timeout=120)
-        with (root / "transcript.txt").open("rb") as stream:
-            text = stream.read(16001)
-        if len(text) > 16000:
-            raise ValueError("Transcription exceeds limit")
+              "--no-gpu", "-otxt", "-of", "/work/transcript"], root, model=model.resolve(), timeout=60)
+        text = _read_output(root / "transcript.txt", 16000)
         prefix = "Amostra dos primeiros 15 segundos de áudio; "
         if frame is not None:
             prefix += "primeiro quadro do vídeo; "
