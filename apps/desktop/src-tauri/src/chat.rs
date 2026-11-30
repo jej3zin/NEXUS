@@ -28,7 +28,7 @@ pub(crate) async fn backend_chat(
     let data = item.get("data").and_then(|v| v.as_str()).ok_or("Invalid attachment")?;
     total = total.saturating_add(data.len());
  }
- if total > 2_796_204 { return Err("Combined attachments too large".into()); }
+ if total > 2_796_216 { return Err("Combined attachments too large".into()); }
  if request_id.as_ref().is_some_and(|id| !valid_request_id(id)) { return Err("Invalid request identifier".into()); }
  if model.is_empty() || model.len() > 800 || message.is_empty() || message.len() > 64000 { return Err("Invalid input".into()); }
  let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/chat").bearer_auth(local_token()?).json(&serde_json::json!({"model": model, "message": message, "history": history.unwrap_or_default(), "memory_query": memory_query, "attachment": attachment, "attachments": attachments, "request_id": request_id, "routing": routing, "style": style.as_deref().unwrap_or("standard")})).send().await.map_err(|_| "Backend unavailable")?;
