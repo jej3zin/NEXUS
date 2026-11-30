@@ -64,7 +64,9 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
     setWebPlaying(false);
     if (nativeSession.current) {
       nativeSession.current.canceled = true;
+      setStatus("Interrupção solicitada…");
       void invoke("voice_control", { finish: false }).catch(() => setStatus("Controle de voz indisponível."));
+      return;
     }
     setStatus("Reprodução interrompida.");
   }
@@ -99,8 +101,10 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
     };
   }, [speech]);
 
-  function speak(message: string) {
+  async function speak(message: string) {
     if (disabled || volume === 0 || nativeSession.current || !message.trim()) return;
+    try{await invoke("guardian_check_local_input",{action:"voice.speak"});}catch{setStatus("Voz bloqueada ou Guardian indisponível.");return;}
+    if(nativeSession.current)return;
     if (isNative) {
       const session = { canceled: false };
       nativeSession.current = session;
@@ -109,8 +113,8 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
       setNativePlaying(true);
       setStatus("Reproduzindo…");
       void invoke("voice_speak", { voice: voiceId.slice(7), rate: Math.round(rate * 100), volume, text: message.trim() })
-        .then(() => { if (!session.canceled) setStatus("Reprodução concluída."); })
-        .catch(error => { if (!session.canceled) setStatus(String(error)); })
+        .then(() => { setStatus(session.canceled ? "Reprodução encerrada." : "Reprodução concluída."); })
+        .catch(error => { setStatus(String(error)); })
         .finally(() => { nativeSession.current = null; setNativePlaying(false); });
       return;
     }
