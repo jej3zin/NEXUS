@@ -34,7 +34,7 @@ def resume(request: Request):
     request.app.state.core.guardian.set_stopped(False)
     return {"stopped": False}
 
-LocalAction = Literal["voice.capture", "voice.speak", "screen.capture", "folder.select"]
+LocalAction = Literal["voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview"]
 _INSTANCE = token_hex(16)
 
 
