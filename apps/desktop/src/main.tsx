@@ -15,6 +15,7 @@ import {isHealthy} from "./health";
 import "./style.css";
 import {ChatPanel} from "./ChatPanel";
 import {readConversations} from "./conversations";
+import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTotalBytes,type SessionAttachments} from "./sessionAttachments";
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
@@ -136,13 +137,13 @@ function App() {
   const [model, setModel] = useState("");
   const [initialConversations]=useState(readConversations);
   const [activeSession,setActiveSession]=useState(initialConversations.active);
-  const [sessionFiles,setSessionFiles]=useState<Record<string,Attachment[]>>({});
+  const [sessionFiles,setSessionFiles]=useState<SessionAttachments>({});
   const [sessionErrors,setSessionErrors]=useState<Record<string,string>>({});
   const attachments=sessionFiles[activeSession]??[];
   const attachmentError=sessionErrors[activeSession]??"";
-  const setAttachments=(value:SetStateAction<Attachment[]>)=>setSessionFiles(old=>({...old,[activeSession]:typeof value==="function"?value(old[activeSession]??[]):value}));
+  const setAttachments=(value:SetStateAction<Attachment[]>)=>setSessionFiles(old=>replaceSessionAttachments(old,activeSession,value));
   const setAttachmentError=(value:string)=>setSessionErrors(old=>({...old,[activeSession]:value}));
-  const removeSessionFiles=useCallback((id:string)=>{attachmentRequest.current[id]=(attachmentRequest.current[id]??0)+1;setSessionFiles(old=>{const next={...old};delete next[id];return next;});setSessionErrors(old=>{const next={...old};delete next[id];return next;});},[]);
+  const removeSessionFiles=useCallback((id:string)=>{attachmentRequest.current[id]=(attachmentRequest.current[id]??0)+1;setSessionFiles(old=>removeSessionAttachments(old,id));setSessionErrors(old=>{const next={...old};delete next[id];return next;});},[]);
   const [fileDrag, setFileDrag] = useState(false);
   const attachmentRequest = useRef<Record<string,number>>({});
   const [routing, setRouting] = useState<ChatRoute | null>(null);
@@ -213,6 +214,7 @@ function App() {
     if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
     attachmentRequest.current[activeSession]=(attachmentRequest.current[activeSession]??0)+1;
     setAttachmentError("");
+    if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+next.file.size>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
     if(attachments.length>=4||attachments.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     setAttachments(old=>old.length<4&&old.reduce((n,a)=>n+a.file.size,0)+next.file.size<=2*1024*1024?[...old,next]:old);
   }
@@ -223,6 +225,7 @@ function App() {
     setAttachmentError("");
     if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
     const prior=attachments;
+    if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+files.reduce((n,f)=>n+f.size,0)>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
     if(prior.length+files.length>4||[...prior.map(a=>a.file),...files].reduce((sum,file)=>sum+file.size,0)>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     try {
       const inspected=await Promise.all(files.map(inspectAttachment));
