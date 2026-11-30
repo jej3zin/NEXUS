@@ -259,3 +259,20 @@ edits. No token, private repository access, remote mutation, background sync,
 or HTTP/agent approval endpoint is added. The workspace argument is required
 by the existing controller but imported records remain profile-wide.
 Network access and the import workflow require integration validation.
+
+
+## Security review: commit and review identities
+
+Ordinary commits now snapshot the staged tree and named local branch, display
+the staged diff and bind approval to the tree and parent. Git commit-tree
+creates the exact approved tree, then update-ref uses the expected old parent
+as compare-and-swap. Initial commits are supported; merge/rebase/cherry-pick
+operations must be completed separately. This path intentionally does not
+run hooks or normal git commit cleanup. An interrupted operation may leave
+unreferenced Git objects. External writers can still change the index or
+checkout outside the cooperative lock; inspect repository state after an error.
+Terminal review approval compares the exact bound refs in the same SQLite
+transaction. Review diff options explicitly include submodules and disable
+relative filtering. Fast-forward merges recheck clean status, ancestry and
+the approved review immediately before Git merge; the external-writer race
+between the checks and checkout still requires native validation.

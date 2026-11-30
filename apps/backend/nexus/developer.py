@@ -87,6 +87,25 @@ class DeveloperStore:
             db.execute("INSERT INTO developer_review_refs VALUES (?,?,?,?) ON CONFLICT(record_id) DO UPDATE SET workspace=excluded.workspace,base_sha=excluded.base_sha,head_sha=excluded.head_sha", (key,workspace,base_sha,head_sha))
             db.execute("INSERT INTO developer_events VALUES (?,?,?,?)", (str(uuid4()),key,json.dumps({"action":"bind","workspace":workspace,"base":base_sha,"head":head_sha}),self.now()))
 
+    def approve_bound_review(self, key, workspace, base, head, note):
+        """Compare the reviewed refs and approve within the same write transaction."""
+        if not isinstance(note, str) or len(note) > 16000:
+            raise ValueError("Invalid approval note")
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT d.kind,d.state,r.workspace,r.base_sha,r.head_sha "
+                "FROM developer_records d JOIN developer_review_refs r ON r.record_id=d.id WHERE d.id=?",
+                (key,)).fetchone()
+            if row is None or tuple(row) != ("review", "open", workspace, base, head):
+                raise PermissionError("Reviewed references or state changed")
+            db.execute("UPDATE developer_records SET state='approved' WHERE id=?", (key,))
+            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",
+                       (str(uuid4()), key, json.dumps({"action":"approve", "before":"open",
+                                                     "after":"approved", "note":note,
+                                                     "base_sha":base, "head_sha":head}), self.now()))
+        return {"id": key, "state": "approved"}
+
     def approved_review(self, key):
         with closing(self.connect()) as db:
             row = db.execute("SELECT r.workspace,r.base_sha,r.head_sha FROM developer_review_refs r JOIN developer_records d ON d.id=r.record_id WHERE d.id=? AND d.state='approved'", (key,)).fetchone()

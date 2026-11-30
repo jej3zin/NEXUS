@@ -680,3 +680,18 @@ def test_multifile_staging_compiles_exact_blobs(tmp_path):
     manifest["argv"].append("-shared")
     with pytest.raises(ValueError):
         verify_native(out, manifest)
+
+
+def test_review_approval_rejects_rebound_references(tmp_path):
+    path = tmp_path / "developer.db"
+    path.touch()
+    store = DeveloperStore(path)
+    key = store.create("review", "Review", "Local change")
+    store.bind_review(key, "sample", "a"*40, "b"*40)
+    store.change(key, "open", "")
+    store.bind_review(key, "sample", "a"*40, "c"*40)
+    with pytest.raises(PermissionError):
+        store.approve_bound_review(key, "sample", "a"*40, "b"*40, "stale")
+    assert store.list()[0]["state"] == "open"
+    store.approve_bound_review(key, "sample", "a"*40, "c"*40, "exact")
+    assert store.approved_review(key)["head_sha"] == "c"*40

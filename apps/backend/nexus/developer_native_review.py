@@ -7,6 +7,7 @@ import tempfile
 import time
 
 from nexus.developer_sandbox import GIT_PREFIX, operation_scope, require_ticket, run_isolated, workspace_lock
+from nexus.developer_git_security import REVIEW_DIFF
 
 SHA = re.compile(r"[0-9a-f]{40}")
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -85,8 +86,7 @@ def request_native_review(root, workspace_name, base, head, guardian, store):
             return result["log"]
         if git("rev-parse", base + "^{commit}", head + "^{commit}").split() != [base, head]:
             raise ValueError("Review commit mismatch")
-        diff = git("diff", "--no-ext-diff", "--no-textconv", "--no-color", "--no-renames",
-                   "--binary", base, head, "--")
+        diff = git(*REVIEW_DIFF, base, head, "--")
         text, digest = review_text(workspace_name, base, head, diff)
         native_confirm(root.parent, text, check)
         check()

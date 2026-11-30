@@ -17,6 +17,8 @@ from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 from nexus.developer_bundle import read_bundle, validate_checkout_tree
 from nexus.developer_conflicts import parse_merge_preview, review_resolution, resolution_input
+from nexus.developer_git_security import REVIEW_DIFF, commit_snapshot, create_exact_commit, validate_merge
+from nexus.developer_native_review import review_text
 from nexus.developer_github import endpoint_for, fetch_record
 
 from nexus.developer import DeveloperStore
@@ -294,11 +296,23 @@ def main():
         elif args.action == "commit":
             if not args.value.strip() or len(args.value)>200:
                 raise ValueError("Commit message required")
-            print(git(workspace, root, guardian, "status", "--short"))
-            print(git(workspace, root, guardian, "diff", "--no-ext-diff", "--no-textconv"))
-            print(git(workspace, root, guardian, "diff", "--cached", "--no-ext-diff", "--no-textconv"))
-            approved("developer.git.write", "Commit staged files in " + args.workspace + ": " + args.value)
-            print(git(workspace, root, guardian, "commit", "-m", args.value, write=True))
+            for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
+                if os.path.lexists(workspace / ".git" / marker):
+                    raise ValueError("Complete the existing Git operation separately")
+            def staged_git(*command, write=False):
+                return git(workspace, root, guardian, *command, write=write)
+            snapshot = commit_snapshot(staged_git)
+            branch, parent, tree = snapshot
+            diff = staged_git(*REVIEW_DIFF, "--cached", "--")
+            if not diff or len(diff.encode("utf-8")) > 128 * 1024 or "\ufffd" in diff:
+                raise ValueError("Empty, oversized or undecodable staged diff")
+            print(ascii(diff))
+            approved("developer.git.write", "Commit " + args.workspace + " " + branch + " parent " +
+                     parent + " tree " + tree + ": " + ascii(args.value))
+            for marker in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer"):
+                if os.path.lexists(workspace / ".git" / marker):
+                    raise ValueError("Git operation started after approval")
+            print("Committed:", create_exact_commit(staged_git, snapshot, args.value))
         elif args.action == "conflict-preview":
             if not SHA.fullmatch(args.value):
                 raise ValueError("Expected exact other commit SHA")
@@ -328,7 +342,11 @@ def main():
             # Show both parent comparisons, with terminal-safe escaping.
             for parent in (refs["base"], refs["other"]):
                 print("Diff against", parent)
-                print(repr(read("diff", "--no-ext-diff", "--no-textconv", parent, refs["candidate"])))
+                diff = read(*REVIEW_DIFF, parent, refs["candidate"], "--")
+                if diff:
+                    print(review_text(args.workspace, parent, refs["candidate"], diff)[0])
+                else:
+                    print("No tree differences from this parent")
             key = store.create("review", "Conflict resolution " + args.workspace, json.dumps(evidence))
             store.bind_review(key, args.workspace, refs["base"], refs["candidate"])
             store.change(key, "open", "")
@@ -337,20 +355,22 @@ def main():
             require_ticket(guardian, operation_ticket)
             if review_resolution(read, **refs) != evidence:
                 raise ValueError("Resolution changed")
-            store.change(key, "approve", "Human approved exact two-parent resolution", True)
+            store.approve_bound_review(key, args.workspace, refs["base"], refs["candidate"],
+                                       "Human approved exact two-parent resolution")
             print("Approved resolution:", key)
         elif args.action == "review":
             if not NAME.fullmatch(args.value) or args.value.startswith("-"):
                 raise ValueError("Base branch required")
             base = revision(workspace, root, guardian, "refs/heads/" + args.value)
             head = revision(workspace, root, guardian, "HEAD")
-            print(git(workspace, root, guardian, "diff", "--no-ext-diff", "--no-textconv", base, head))
+            diff = git(workspace, root, guardian, *REVIEW_DIFF, base, head, "--")
+            print(review_text(args.workspace, base, head, diff)[0])
             key = store.create("review", "Review " + args.workspace, "Base " + base + " / head " + head)
             store.bind_review(key, args.workspace, base, head)
             store.change(key, "open", "")
             approved("developer.review.approve", "Approve review " + key + " " + base + " -> " + head)
             require_ticket(guardian, operation_ticket)
-            store.change(key, "approve", "Human terminal approval", True)
+            store.approve_bound_review(key, args.workspace, base, head, "Human terminal approval")
             print("Approved review:", key)
         elif args.action == "build-native":
             head = revision(workspace, root, guardian, "HEAD")
@@ -456,14 +476,14 @@ def main():
                     raise
         elif args.action == "merge":
             review = store.approved_review(args.value)
-            if review["workspace"] != args.workspace or revision(workspace, root, guardian, "HEAD") != review["base_sha"]:
-                raise ValueError("Review does not match current base")
-            if git(workspace, root, guardian, "status", "--porcelain"):
-                raise ValueError("Workspace must be clean")
-            head = revision(workspace, root, guardian, review["head_sha"])
-            approved("developer.git.write", "Fast-forward " + args.workspace + " to " + head)
-            if revision(workspace, root, guardian, "HEAD") != review["base_sha"]:
-                raise ValueError("Base changed after confirmation")
+            if review["workspace"] != args.workspace:
+                raise ValueError("Review does not match workspace")
+            def read(*command):
+                return git(workspace, root, guardian, *command)
+            head = validate_merge(read, review)
+            approved("developer.git.write", "Fast-forward " + args.workspace + " from " + review["base_sha"] + " to " + head)
+            if store.approved_review(args.value) != review or validate_merge(read, review) != head:
+                raise ValueError("Approved merge changed")
             print(git(workspace, root, guardian, "merge", "--ff-only", head, write=True))
             store.change(args.value, "comment", "Merged exact approved commit " + head)
 
