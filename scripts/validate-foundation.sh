@@ -5,6 +5,7 @@ usage() {
     printf 'Usage: %s [--native]\n' "$0"
     printf 'Run the Foundation backend tests and desktop frontend checks locally.\n'
     printf 'Use --native to also build and smoke-test the Tauri application on Linux.\n'
+    printf 'Set CARGO_TARGET_DIR to choose where the native build is stored.\n'
 }
 
 native=false
@@ -60,6 +61,10 @@ printf '\n== Desktop frontend ==\n'
 )
 
 if "$native"; then
+    cargo_target="${CARGO_TARGET_DIR:-$desktop/src-tauri/target}"
+    if [[ "$cargo_target" != /* ]]; then
+        cargo_target="$PWD/$cargo_target"
+    fi
     printf '\n== Native Tauri smoke test ==\n'
     (
         cd "$desktop"
@@ -68,8 +73,8 @@ if "$native"; then
         if [[ -f src-tauri/Cargo.lock ]]; then
             build_flags+=(-- --locked)
         fi
-        CARGO_TARGET_DIR="$desktop/src-tauri/target" npm run tauri -- build "${build_flags[@]}"
-        xvfb-run -a "$backend_python" smoke_native.py src-tauri/target/release/nexus-desktop
+        CARGO_TARGET_DIR="$cargo_target" npm run tauri -- build "${build_flags[@]}"
+        xvfb-run -a "$backend_python" smoke_native.py "$cargo_target/release/nexus-desktop"
     )
 else
     printf '\nNative Tauri smoke test: not run (use --native).\n'

@@ -52,6 +52,33 @@ Rascunho — proposta pós-MVP; implementação pendente.
 
 O painel de integridade consulta o banco Foundation em modo somente
 leitura. A API local autenticada exige `resources.read`, impõe um limite à
-consulta e descarta resultados revogados pelo Guardian. O resultado é um
-diagnóstico do quick_check. Agendamento, reparos e atualizações não fazem
-parte deste recorte.
+consulta e descarta resultados revogados pelo Guardian. Em **Monitor → Integridade do banco local**, o relatório separa a
+verificação rápida do SQLite da compatibilidade da versão, dos objetos
+e do registro de estado do Guardian esperados pelo Foundation. As
+checagens usam a mesma leitura do banco e dividem o limite de tempo.
+Agendamento, reparos e atualizações seguem pendentes.
+
+A **Prévia de backup** estima o tamanho de uma cópia SQLite a partir
+da contagem e do tamanho das páginas. Ela compara esse valor com o
+espaço livre no volume do banco. A estimativa cobre o SQLite e depende
+do estado do volume no momento da consulta. Vault, configurações e
+espaço disponível em outros destinos devem ser avaliados separadamente.
+
+Em **Criar backup SQLite**, confirme a criação de uma cópia no diretório
+privado do Foundation. O backend verifica a integridade antes de publicar
+um arquivo novo com permissões privadas. O Guardian pode revogar a
+publicação durante a cópia. O painel permite uma operação por vez e até
+20 cópias gerenciadas. A restauração continua manual pelo guia de
+instalação e recuperação.
+
+**Listar backups** mostra as cópias gerenciadas no diretório privado, com
+tamanho e data de modificação. **Verificar backup** reavalia a integridade
+SQLite e a compatibilidade do esquema de uma cópia selecionada. A
+verificação é somente leitura e a restauração continua manual.
+
+**Preparar recuperação** faz uma nova cópia verificada do backup selecionado
+no diretório privado, com o Guardian parado na cópia. O banco ativo é
+preservado e o arquivo de recuperação existente não é sobrescrito.
+A preparação exige confirmação e aceita backups com o esquema atual.
+A ativação continua manual, com os processos encerrados, seguindo o
+[guia de instalação e recuperação](../guides/mvp-installation-recovery.md).

@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import Enum
+from nexus.schema_objects import initialize_domain
 
 class Decision(str, Enum):
     ALLOW = "allow"
@@ -25,10 +26,16 @@ class Policy:
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
+import logging
+import os
 import sqlite3
-from threading import RLock
+from threading import Event, Lock, RLock
 from time import monotonic
 from secrets import token_urlsafe
+
+logger = logging.getLogger(__name__)
+STOP_EXEMPT = frozenset({"health.read", "guardian.read", "guardian.stop", "guardian.resume"})
+
 
 class RuntimeGuardian:
     def __init__(self, path: Path, policy: Policy):
@@ -36,24 +43,30 @@ class RuntimeGuardian:
         self.policy = policy
         self.lock = RLock()
         self.approvals = {}
+        self._control_lock = Lock()
+        self._stopped = Event()
+        self._stop_path = path.with_name(path.name + ".guardian-stop")
         self.epoch = 0
         with closing(sqlite3.connect(path)) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)")
-            db.execute("INSERT OR IGNORE INTO guardian_state VALUES (1,0)")
+            initialize_domain(db, "guardian")
+            if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0] or os.path.lexists(self._stop_path):
+                self._stopped.set()
 
     def require(self, action: str, *, scope: str = "", approval: str | None = None) -> None:
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
-            stopped = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0]
+            epoch = self.epoch
+            stopped = self._stopped.is_set()
             decision = self.policy.evaluate(action)
-            if stopped and action not in {"health.read", "guardian.read", "guardian.stop", "guardian.resume"}:
+            if stopped and action not in STOP_EXEMPT:
                 decision = Decision.DENY
             if decision == Decision.APPROVAL_REQUIRED and approval:
                 grant = self.approvals.pop(approval, None)
-                if grant and grant[:2] == (action, scope) and grant[2] > monotonic():
+                if grant and grant[:2] == (action, scope) and grant[2] > monotonic() and grant[3] == self.epoch:
                     decision = Decision.ALLOW
             self._audit(db, action, decision.value)
-        if decision != Decision.ALLOW:
+        if decision != Decision.ALLOW or (
+            action not in STOP_EXEMPT and (self._stopped.is_set() or self.epoch != epoch)
+        ):
             raise PermissionError(action)
 
     @staticmethod
@@ -62,18 +75,55 @@ class RuntimeGuardian:
                    (datetime.now(timezone.utc).isoformat(), action[:200], decision))
 
     def set_stopped(self, stopped: bool):
-        with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
-            action = "guardian.stop" if stopped else "guardian.resume"
-            self.policy.require(action)
+        action = "guardian.stop" if stopped else "guardian.resume"
+        self.policy.require(action)
+        if stopped:
+            with self._control_lock:
+                self._stopped.set()
+                self.epoch += 1
+                marker_error = None
+                try:
+                    fd = os.open(self._stop_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                except FileExistsError:
+                    fd = None
+                except OSError as error:
+                    fd = None
+                    marker_error = error
+                if marker_error is None:
+                    try:
+                        if fd is not None:
+                            os.close(fd)
+                        self._sync_stop_directory()
+                    except OSError as error:
+                        marker_error = error
+                try:
+                    self._persist_state(action, True)
+                except sqlite3.Error:
+                    if marker_error is not None:
+                        raise marker_error
+                    logger.warning("Guardian stopped; could not persist SQLite audit")
+            return
+
+        with self.lock, self._control_lock:
+            self._persist_state(action, False)
+            self._stop_path.unlink(missing_ok=True)
+            self._sync_stop_directory()
+            self._stopped.clear()
+
+    def _sync_stop_directory(self):
+        descriptor = os.open(self._stop_path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
+
+    def _persist_state(self, action, stopped):
+        with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True, timeout=0.15)) as db, db:
             db.execute("UPDATE guardian_state SET stopped=? WHERE id=1", (int(stopped),))
             self._audit(db, action, "allow")
-            if stopped:
-                self.approvals.clear()
-                self.epoch += 1
 
     def status(self):
-        with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
-            return {"stopped": bool(db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0])}
+        return {"stopped": self._stopped.is_set()}
 
     def audit(self, limit: int = 100, *, decision: str | None = None, action: str | None = None):
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
@@ -92,10 +142,13 @@ class RuntimeGuardian:
                 raise PermissionError(action)
             if not scope or len(scope) > 2048:
                 raise ValueError("Invalid scope")
-            self.approvals = {k:v for k,v in self.approvals.items() if v[2] > monotonic()}
+            self.approvals = {k:v for k,v in self.approvals.items() if v[2] > monotonic() and v[3] == self.epoch}
             if len(self.approvals) >= 100:
                 raise PermissionError("Approval capacity")
             token = token_urlsafe(32)
+            epoch = self.epoch
+            if self._stopped.is_set():
+                raise PermissionError(action)
             self._audit(db, action, "approved")
-            self.approvals[token] = (action, scope, monotonic()+60)
+            self.approvals[token] = (action, scope, monotonic()+60, epoch)
             return token

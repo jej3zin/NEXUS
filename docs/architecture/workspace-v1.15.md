@@ -50,7 +50,80 @@ Rascunho — proposta pós-MVP; implementação pendente.
 
 ## Notas locais implementadas
 
-Criação, edição e pesquisa de até 50 notas Markdown no armazenamento do
+Criação, edição e pesquisa de até 50 notas Markdown ativas no armazenamento do
 WebView. A edição trabalha com texto Markdown. A primeira versão não
 renderiza HTML, sincroniza vaults ou compartilha notas entre instalações.
-Versionamento, vínculos com projetos e exportação permanecem pendentes.
+Cada nota conserva até três versões anteriores. Use **Versões anteriores** para carregar uma versão no editor e **Salvar nota** para confirmá-la. Notas criadas antes desse recurso são aceitas sem histórico. Notas podem ser vinculadas a projetos locais e filtradas pelo vínculo. Se o backend estiver indisponível, o identificador do projeto é preservado e a nota continua editável. Cada versão anterior também guarda o vínculo da época. O intercâmbio de arquivos é manual.
+
+Cada nota aceita até oito etiquetas de até 28 caracteres, separadas por
+vírgulas. A busca inclui as etiquetas e o filtro por etiqueta pode ser
+combinado com o filtro de projeto. As etiquetas ficam no Workspace e
+acompanham as versões locais da nota.
+
+Use **Arquivar nota salva** para liberar uma vaga na lista ativa. Em
+**Notas arquivadas**, você pode consultar o texto ou restaurar a nota com
+seus vínculos e versões. O arquivo comporta até 50 notas e compartilha a
+cota de armazenamento do WebView com as notas ativas.
+
+Em **Vínculo com memória**, busque uma memória existente do Foundation
+e selecione o resultado antes de salvar a nota. O Workspace armazena
+apenas o identificador da memória junto à nota e às suas revisões. O
+vínculo continua editável se o backend estiver indisponível. Remover o
+vínculo preserva a memória original.
+
+
+## Importação e exportação Markdown
+
+**Importar Markdown ou TXT** lê UTF-8 e preenche o editor com uma nova
+nota. O primeiro título Markdown, quando presente, vira o título da nota.
+A importação só entra na coleção depois de **Salvar nota**.
+
+**Exportar nota salva para o vault** grava uma cópia Markdown na pasta
+Foundation `Vault/NEXUS-managed`, com um nome derivado do identificador da
+nota e do conteúdo. A escrita é autorizada pelo Guardian e arquivos
+existentes são preservados. O app informa o caminho após exportar.
+Vínculos e versões ficam na coleção local. Ao escolher um projeto da nota,
+o editor lista as tarefas desse projeto. Trocar de projeto limpa a seleção
+da tarefa antiga. As versões guardam o vínculo e o editor preserva a
+referência se a tarefa estiver indisponível.
+
+Para trazer alterações do Obsidian, edite o arquivo exportado mantendo
+o título Markdown e a linha em branco que o separa do corpo. De volta ao
+Workspace, abra a mesma versão salva e use **Revisar alterações do vault**.
+A prévia carrega o arquivo correspondente ao conteúdo exportado. Use
+**Carregar versão do vault no editor** e **Salvar nota** para confirmar.
+Os vínculos locais são preservados e a versão anterior fica no histórico.
+O fluxo é manual e vinculado à versão que foi exportada. Se a nota local
+já mudou, abra **Versões anteriores** e use **Revisar exportação desta
+versão no vault**. Quando houver alterações dos dois lados, compare o
+texto original, o atual e o do vault. Você pode levar o texto do vault ao
+editor para conciliar as mudanças ou preparar uma nova nota a partir dele.
+A consulta a versões anteriores depende do histórico local disponível.
+
+Em **Decisões do workspace**, registre uma decisão e seu motivo. O editor
+permite vincular uma decisão a cada nota. Ao salvar uma nova versão, o
+vínculo anterior fica no histórico e pode ser recuperado junto com o texto.
+O registro comporta até 50 decisões locais.
+
+
+## Tabelas locais
+
+Em **Tabelas do workspace**, crie uma tabela com colunas de texto,
+número ou sim/não. Os campos podem ficar em branco. Depois de criar a
+tabela, use **Novo registro** ou **Editar registro** e confirme em
+**Salvar registro**. As alterações são locais ao WebView. O limite é
+de dez tabelas, seis colunas por tabela e trinta registros por tabela.
+
+## Conflitos de edição local
+
+Antes de salvar uma nota, decisão ou tabela, o Workspace verifica se a
+coleção mudou desde a leitura. Se mudou, o salvamento é interrompido.
+Para notas, carregue a versão atual ou mantenha o rascunho como nova nota.
+Para decisões, atualizar a lista mantém o formulário aberto. Para tabelas,
+carregar a versão atual encerra a edição do registro aberto.
+
+Quando o WebView oferece a API Web Locks, as janelas da mesma origem
+executam a comparação e a gravação sob um bloqueio exclusivo por coleção.
+Em runtimes sem essa API, a comparação ainda detecta alterações já gravadas,
+mas duas gravações simultâneas podem concorrer. Conflitos com arquivos
+externos ao app são revisados pelo fluxo manual do vault descrito acima.

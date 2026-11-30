@@ -1,6 +1,20 @@
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+from threading import Lock
+from uuid import uuid4
+
 from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, StrictBool
+
+from nexus.database_backup import copy_database
 from nexus.intelligence import authorize
 from nexus.linux_diagnostics import inventory
+from nexus.maintenance_check import database_report
 from nexus.resources import snapshot, gpu_snapshot
 
 router = APIRouter(prefix="/api/v1/resources")
@@ -33,15 +47,165 @@ def linux_diagnostics(request: Request):
 
 @router.get("/database-check")
 def database_check(request: Request):
-    from nexus.maintenance_check import quick_check
-
     guardian = request.app.state.core.guardian
     with guardian.lock:
         authorize(request, "resources.read")
         epoch = guardian.epoch
 
-    result = quick_check(request.app.state.db)
+    result = database_report(request.app.state.db)
     with guardian.lock:
         if guardian.epoch != epoch or guardian.status()["stopped"]:
             raise HTTPException(403, "Database check revoked")
-    return {"status": result}
+    return result
+
+
+_backup_lock = Lock()
+_backup_name = re.compile(r"backup-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.db")
+_backup_limit = 20
+
+
+def snapshot_stat(path: Path) -> os.stat_result:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600):
+        raise FileNotFoundError(path.name)
+    return info
+
+
+@contextmanager
+def backup_read(request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "resources.read")
+        epoch = guardian.epoch
+    yield request.app.state.db.parent
+    with guardian.lock:
+        if guardian.epoch != epoch or guardian.status()["stopped"]:
+            raise HTTPException(403, "Backup inspection revoked")
+
+
+@router.get("/database-backups")
+def list_database_backups(request: Request):
+    with backup_read(request) as directory:
+        items = []
+        for path in sorted(directory.glob("backup-*.db"), reverse=True):
+            if not _backup_name.fullmatch(path.name):
+                continue
+            try:
+                info = snapshot_stat(path)
+            except FileNotFoundError:
+                continue
+            items.append({"filename": path.name, "bytes": info.st_size, "modified_at": info.st_mtime})
+            if len(items) == _backup_limit:
+                break
+    return {"items": items}
+
+
+@router.get("/database-backups/{filename}/check")
+def check_database_backup(request: Request, filename: str):
+    with backup_read(request) as directory:
+        if not _backup_name.fullmatch(filename):
+            raise HTTPException(404, "Managed backup not found")
+        path = directory / filename
+        try:
+            before = snapshot_stat(path)
+            report = database_report(path, snapshot=True)
+            after = snapshot_stat(path)
+        except FileNotFoundError as error:
+            raise HTTPException(404, "Managed backup not found") from error
+        if (before.st_ino, before.st_dev, before.st_size, before.st_ctime_ns) != (
+            after.st_ino, after.st_dev, after.st_size, after.st_ctime_ns
+        ):
+            raise HTTPException(409, "Backup changed during inspection")
+    return report
+
+
+class BackupRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+
+
+@router.post("/database-backup", status_code=201)
+def database_backup(request: Request, body: BackupRequest):
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit backup confirmation required")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "maintenance.backup.create")
+        epoch = guardian.epoch
+
+    @contextmanager
+    def publication():
+        with guardian.lock:
+            if guardian.epoch != epoch or guardian.status()["stopped"]:
+                raise PermissionError("Backup revoked")
+            yield
+
+    if not _backup_lock.acquire(blocking=False):
+        raise HTTPException(409, "A backup is already running")
+    try:
+        source = request.app.state.db
+        if sum(1 for path in source.parent.glob("backup-*.db") if _backup_name.fullmatch(path.name)) >= _backup_limit:
+            raise HTTPException(409, "Managed backup limit reached")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        target = source.with_name(f"backup-{stamp}-{uuid4().hex}.db")
+        copy_database(source, target, publication=publication)
+    except PermissionError as error:
+        raise HTTPException(403, "Backup denied or revoked") from error
+    except TimeoutError as error:
+        raise HTTPException(504, "Backup timed out") from error
+    except (OSError, sqlite3.Error, ValueError) as error:
+        raise HTTPException(503, "Backup unavailable") from error
+    finally:
+        _backup_lock.release()
+    return {"filename": target.name, "directory": str(target.parent)}
+
+
+@router.post("/database-backups/{filename}/recover", status_code=201)
+def prepare_database_recovery(request: Request, filename: str, body: BackupRequest):
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit recovery confirmation required")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "maintenance.backup.recover")
+        epoch = guardian.epoch
+
+    if not _backup_name.fullmatch(filename):
+        raise HTTPException(404, "Managed backup not found")
+    if not _backup_lock.acquire(blocking=False):
+        raise HTTPException(409, "A snapshot operation is already running")
+
+    try:
+        directory = request.app.state.db.parent
+        source = directory / filename
+        target = directory / ("recovery-" + filename.removeprefix("backup-"))
+        before = snapshot_stat(source)
+        if sum(1 for _ in directory.glob("recovery-*.db")) >= _backup_limit:
+            raise HTTPException(409, "Recovery copy limit reached")
+
+        @contextmanager
+        def publication():
+            with guardian.lock:
+                if guardian.epoch != epoch or guardian.status()["stopped"]:
+                    raise PermissionError("Recovery revoked")
+                after = snapshot_stat(source)
+                if (before.st_ino, before.st_dev, before.st_size, before.st_ctime_ns) != (
+                    after.st_ino, after.st_dev, after.st_size, after.st_ctime_ns
+                ):
+                    raise HTTPException(409, "Backup changed during recovery")
+                yield
+
+        copy_database(source, target, publication=publication, recovery_copy=True)
+    except FileNotFoundError as error:
+        raise HTTPException(404, "Managed backup unavailable") from error
+    except FileExistsError as error:
+        raise HTTPException(409, "A recovery copy already exists") from error
+    except PermissionError as error:
+        raise HTTPException(403, "Recovery denied or revoked") from error
+    except TimeoutError as error:
+        raise HTTPException(504, "Recovery timed out") from error
+    except (OSError, sqlite3.Error, ValueError) as error:
+        raise HTTPException(503, "Recovery copy unavailable") from error
+    finally:
+        _backup_lock.release()
+    return {"filename": target.name, "directory": str(target.parent)}
