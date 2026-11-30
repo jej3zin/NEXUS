@@ -378,6 +378,11 @@ class ProjectStore:
                 if agents is None:
                     raise ValueError("Agent store unavailable")
                 ticket = agents.controls.ticket(args["role"], db)
+                from nexus.resources import snapshot
+                profile=agents.controls.profile(args["role"],db)["profile"]
+                ram=snapshot(self.path.parent)["ram"]
+                if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
+                    raise PermissionError("Insufficient available RAM for specialist")
                 if expected_agent_ticket is not None and ticket != expected_agent_ticket:
                     raise PermissionError("Batch agent availability changed")
             if sum(t["attempts"] for t in tasks)>=self.metadata(db,project)["max_attempts"]:
