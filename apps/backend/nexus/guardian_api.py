@@ -13,9 +13,10 @@ def status(request: Request):
 @router.get("/audit")
 def audit(request: Request, limit: int = Query(100, ge=1, le=100),
           decision: Literal["allow", "deny", "approval_required", "approved"] | None = None,
-          action: str | None = Query(None, min_length=1, max_length=80)):
+          action: str | None = Query(None, min_length=1, max_length=80),
+          before_id: int | None = Query(None, ge=1, le=9_223_372_036_854_775_807)):
     authorize(request, "guardian.read")
-    return request.app.state.core.guardian.audit(limit, decision=decision, action=action)
+    return request.app.state.core.guardian.audit(limit, decision=decision, action=action, before_id=before_id)
 
 @router.post("/stop")
 def stop(request: Request):

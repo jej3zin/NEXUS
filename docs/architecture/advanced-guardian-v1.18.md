@@ -55,3 +55,9 @@ local continua exigindo autenticação e `guardian.read`. Os filtros são
 aplicados antes do limite, para localizar decisões antigas mesmo entre
 eventos recentes de outros tipos. As políticas e permissões não mudam.
 Criptografia, rotação de chaves e políticas granulares seguem pendentes.
+
+**Carregar eventos anteriores** percorre a auditoria com os filtros
+aplicados, em lotes de até 100 registros. A API usa o identificador
+mais antigo já exibido como limite exclusivo, mantendo a ordem mesmo
+quando novos eventos chegam. Uma falha na consulta da auditoria é
+exibida separadamente do estado de bloqueio.

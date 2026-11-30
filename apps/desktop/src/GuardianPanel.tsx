@@ -1,20 +1,88 @@
-import React, {useState} from "react";
-import {invoke} from "@tauri-apps/api/core";
-export function GuardianPanel(){
- const [stopped,setStopped]=useState<boolean|null>(null);
- const [audit,setAudit]=useState<{id:number;timestamp:string;action:string;decision:string}[]>([]);
- const [error,setError]=useState("");
- const [busy,setBusy]=useState(false);
- const [decision,setDecision]=useState("");
- const [auditAction,setAuditAction]=useState("");
- async function run(action:string){
-  setBusy(true);setError("");
-  try {
-   const status=await invoke<{stopped:boolean}>("backend_guardian",{action});
-   setStopped(status.stopped);
-   setAudit(await invoke("backend_guardian",{action:"audit",decision:decision||null,auditAction:auditAction.trim()||null}));
-  } catch {setAudit([]);setStopped(null);setError("Guardian indisponível.");}
-  finally {setBusy(false);}
- }
- return <section><h2>Guardian — Segurança</h2><p role="status">{stopped===null?"Não verificado":stopped?"Bloqueado":"Ativo"}</p><button disabled={busy} onClick={()=>run("status")}>Atualizar</button><button disabled={busy} onClick={()=>run("stop")}>Bloquear operações</button><button disabled={busy||stopped!==true} onClick={()=>{if(window.confirm("Retomar operações permitidas?"))run("resume");}}>Retomar</button><p role="alert">{error}</p><h3>Auditoria recente</h3><label>Decisão <select value={decision} onChange={event=>setDecision(event.target.value)}><option value="">Todas</option><option value="allow">Permitida</option><option value="deny">Negada</option><option value="approval_required">Exige aprovação</option><option value="approved">Aprovada</option></select></label><label>Ação exata <input maxLength={80} value={auditAction} onChange={event=>setAuditAction(event.target.value)}/></label><button disabled={busy} onClick={()=>run("status")}>Aplicar filtros</button>{audit.map(a=><p key={a.id}>{a.timestamp} — {a.action}: {a.decision}</p>)}</section>;
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+
+type AuditEvent = { id: number; timestamp: string; action: string; decision: string };
+type Filters = { decision: string; auditAction: string };
+const pageSize = 100;
+
+export function GuardianPanel() {
+  const [stopped, setStopped] = useState<boolean | null>(null);
+  const [audit, setAudit] = useState<AuditEvent[]>([]);
+  const [next, setNext] = useState<number>();
+  const [filters, setFilters] = useState<Filters>({ decision: "", auditAction: "" });
+  const [applied, setApplied] = useState<Filters>(filters);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function readAudit(filter: Filters, beforeId?: number) {
+    const events = await invoke<AuditEvent[]>("backend_guardian", {
+      action: "audit", decision: filter.decision || null,
+      auditAction: filter.auditAction.trim() || null, beforeId,
+    });
+    setAudit(previous => beforeId === undefined ? events : [...previous, ...events]);
+    setNext(events.length === pageSize ? events.at(-1)?.id : undefined);
+  }
+
+  async function update(action: "status" | "stop" | "resume") {
+    setBusy(true);
+    setError("");
+    try {
+      const status = await invoke<{ stopped: boolean }>("backend_guardian", { action });
+      setStopped(status.stopped);
+    } catch {
+      setStopped(null);
+      setError("Não foi possível confirmar o estado do Guardian.");
+      setBusy(false);
+      return;
+    }
+    try {
+      await readAudit(filters);
+      setApplied(filters);
+    } catch {
+      setAudit([]);
+      setNext(undefined);
+      setError("Não foi possível carregar a auditoria do Guardian.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function loadOlder() {
+    if (next === undefined) return;
+    setBusy(true);
+    setError("");
+    try {
+      await readAudit(applied, next);
+    } catch {
+      setError("Não foi possível carregar os eventos anteriores.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section>
+    <h2>Guardian — Segurança</h2>
+    <p role="status">{stopped === null ? "Não verificado" : stopped ? "Bloqueado" : "Ativo"}</p>
+    <button disabled={busy} onClick={() => void update("status")}>Atualizar</button>
+    <button disabled={busy} onClick={() => void update("stop")}>Bloquear operações</button>
+    <button disabled={busy || stopped !== true} onClick={() => {
+      if (window.confirm("Retomar operações permitidas?")) void update("resume");
+    }}>Retomar</button>
+    {error && <p role="alert">{error}</p>}
+    <h3>Auditoria recente</h3>
+    <label>Decisão <select value={filters.decision}
+      onChange={event => setFilters({ ...filters, decision: event.target.value })}>
+      <option value="">Todas</option>
+      <option value="allow">Permitida</option>
+      <option value="deny">Negada</option>
+      <option value="approval_required">Exige aprovação</option>
+      <option value="approved">Aprovada</option>
+    </select></label>
+    <label>Ação exata <input maxLength={80} value={filters.auditAction}
+      onChange={event => setFilters({ ...filters, auditAction: event.target.value })}/></label>
+    <button disabled={busy} onClick={() => void update("status")}>Aplicar filtros</button>
+    {audit.map(event => <p key={event.id}>{event.timestamp} — {event.action}: {event.decision}</p>)}
+    {next !== undefined &&
+      <button disabled={busy} onClick={() => void loadOlder()}>Carregar eventos anteriores</button>}
+  </section>;
 }
