@@ -200,6 +200,7 @@ function App() {
   }
 
   function attachSelected(next: Attachment) {
+    if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
     attachmentRequest.current++;
     setAttachmentError("");
     if(attachmentsRef.current.length>=4||attachmentsRef.current.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
@@ -209,6 +210,7 @@ function App() {
   async function attachFiles(files: File[]) {
     const request = ++attachmentRequest.current;
     setAttachmentError("");
+    if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
     const prior=attachmentsRef.current;
     if(prior.length+files.length>4||[...prior.map(a=>a.file),...files].reduce((sum,file)=>sum+file.size,0)>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     try {
