@@ -2,6 +2,7 @@ import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode 
 import { Camera, BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
+import { Header } from "./Header";
 import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
@@ -207,30 +208,18 @@ function App() {
         setAttachmentError("Solte um arquivo de cada vez.");
       }
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
-    <header className="topbar">
-      <button className={page === "settings" ? "settings-trigger selected" : "settings-trigger"}
-        aria-label="Configurações" data-tooltip="Configurações"
-        aria-current={page === "settings" ? "page" : undefined} onClick={() => navigate("settings")}>
-        <Settings2 size={19} aria-hidden="true"/>
-      </button>
-      <nav className="main-nav" aria-label="Navegação principal">
-        {pages.map(({id, label, icon: Icon}) => <button key={id}
-          className={page === id ? "selected" : undefined} aria-label={label} data-tooltip={label}
-          aria-current={page === id ? "page" : undefined} onClick={() => navigate(id)}>
-          <Icon size={19} aria-hidden="true"/>
-        </button>)}
-      </nav>
-      <div className="topbar-right">
-        <button className="fullscreen-trigger" aria-label="Alternar tela cheia" title="Alternar tela cheia"
-          onClick={toggleFullscreen}><Maximize2 size={16} aria-hidden="true"/></button>
-        <span className="connection"><span className={"status-dot " + (health === true ? "online" : health === false ? "offline" : "checking")}/>
-          API {health === true ? "ONLINE" : health === false ? "OFFLINE" : "…"}
-        </span>
-        <span className="network-status" role="img" aria-label={networkOnline ? "Rede disponível" : "Sem rede"}>
-          {networkOnline ? <Wifi size={16} aria-hidden="true"/> : <WifiOff size={16} aria-hidden="true"/>}
-        </span>
-      </div>
-    </header>
+    <Header items={[
+      ...pages.map(item=>({...item,selected:page===item.id,action:()=>navigate(item.id)})),
+      {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
+      {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
+    ]}>
+      <span className="connection" title={status}><span className={"status-dot " + (health === true ? "online" : health === false ? "offline" : "checking")}/>
+        API {health === true ? "ONLINE" : health === false ? "OFFLINE" : "…"}
+      </span>
+      <span className="network-status" role="img" aria-label={networkOnline ? "Rede disponível" : "Sem rede"}>
+        {networkOnline ? <Wifi size={16} aria-hidden="true"/> : <WifiOff size={16} aria-hidden="true"/>}
+      </span>
+    </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
       {page === "home" && <div><Home api={health} activity={resolveActivity(chatActivity)} conversation={chatActivity.conversation}/></div>}
