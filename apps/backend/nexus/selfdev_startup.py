@@ -1,0 +1,97 @@
+"""Local startup validation journal for a trusted maintenance controller.
+
+No execution, approval, agent API, or notification delivery is granted here.
+"""
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+import json
+import re
+import sqlite3
+from uuid import UUID
+
+CHECKS = ("integrity", "backend", "frontend", "desktop", "integration", "security")
+OUTCOMES = frozenset({"passed", "failed", "unavailable"})
+TERMINAL = frozenset({"passed", "failed", "incomplete", "blocked", "cancelled"})
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _session(value):
+    if not isinstance(value, str) or str(UUID(value)) != value:
+        raise ValueError("Invalid startup session")
+    return value
+
+
+class StartupJournal:
+    """One run per session, one active run per journal, durable terminal results."""
+
+    def __init__(self, database: Path):
+        self.database = Path(database)
+        with closing(sqlite3.connect(self.database)) as db, db:
+            db.execute("""CREATE TABLE IF NOT EXISTS selfdev_startup (
+                session TEXT PRIMARY KEY, revision TEXT NOT NULL,
+                state TEXT NOT NULL, started TEXT NOT NULL,
+                ended TEXT, checks TEXT NOT NULL DEFAULT '{}')""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS selfdev_startup_single_run
+                ON selfdev_startup(state) WHERE state = 'running'""")
+
+    def _connect(self):
+        db = sqlite3.connect(self.database.resolve().as_uri() + "?mode=rw", uri=True)
+        db.row_factory = sqlite3.Row
+        return db
+
+    @staticmethod
+    def _record(db, session):
+        row = db.execute("SELECT * FROM selfdev_startup WHERE session=?", (session,)).fetchone()
+        if row is None:
+            raise KeyError(session)
+        result = dict(row)
+        result["checks"] = json.loads(result["checks"])
+        return result
+
+    def start(self, session, revision):
+        session = _session(session)
+        if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
+            raise ValueError("Expected full revision digest")
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT revision FROM selfdev_startup WHERE session=?", (session,)).fetchone()
+            if existing is not None:
+                if existing["revision"] != revision:
+                    raise ValueError("Session revision changed")
+                return False
+            if db.execute("SELECT 1 FROM selfdev_startup WHERE state='running'").fetchone():
+                return False
+            db.execute("INSERT INTO selfdev_startup(session,revision,state,started) VALUES(?,?,?,?)",
+                       (session, revision, "running", _now()))
+            return True
+
+    def finish(self, session, checks, *, interruption=None):
+        session = _session(session)
+        if not isinstance(checks, dict) or any(k not in CHECKS or not isinstance(v, str) or v not in OUTCOMES
+                                               for k, v in checks.items()):
+            raise ValueError("Invalid check results")
+        if interruption not in (None, "blocked", "cancelled"):
+            raise ValueError("Invalid interruption")
+        if "failed" in checks.values():
+            state = "failed"
+        elif interruption:
+            state = interruption
+        elif all(checks.get(k) == "passed" for k in CHECKS):
+            state = "passed"
+        else:
+            state = "incomplete"
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            result = db.execute("UPDATE selfdev_startup SET state=?,ended=?,checks=? WHERE session=? AND state='running'",
+                                (state, _now(), json.dumps(checks, sort_keys=True), session))
+            if result.rowcount != 1:
+                raise ValueError("Session not running")
+            return self._record(db, session)
+
+    def get(self, session):
+        with closing(self._connect()) as db:
+            return self._record(db, _session(session))
