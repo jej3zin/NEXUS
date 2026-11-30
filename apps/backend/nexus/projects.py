@@ -9,7 +9,6 @@ from time import monotonic
 from threading import Lock
 from uuid import uuid4
 
-from nexus.skills import SLUG, validate_input
 from nexus.schema_objects import initialize_domain
 
 MAX_PROJECTS = 50
@@ -47,6 +46,7 @@ def validate_graph(tasks):
             if args != {}:
                 raise ValueError("Manual task takes no arguments")
         elif task["kind"] == "skill":
+            from nexus.skills import SLUG, validate_input
             if not isinstance(args,dict) or set(args)!={"slug","version","text"}:
                 raise ValueError("Invalid skill arguments")
             if not isinstance(args["slug"],str) or not SLUG.fullmatch(args["slug"]) or type(args["version"]) is not int or not 1<=args["version"]<=100:
@@ -401,6 +401,15 @@ class ProjectStore:
             deadline=monotonic()+5
             if kind=="skill":
                 result=skills.run(g,**args)
+            else:
+                # The fixed advisory engine is side-effect-free. Keep the claim visible
+                # and permit controls while it runs; commit only after revalidation.
+                inputs=self.accepted_agent_inputs(task,tasks)
+                result=agents.advisory(args["role"], args["goal"])
+                if inputs:
+                    result["accepted_inputs"]=inputs
+                    result["result"] += "\nReferências de tarefas anteriores aceitas para revisão:\n" + "\n".join(
+                        source["agent"]+" / "+source["task_key"]+": "+source["excerpt"] for source in inputs)
             with g.lock,closing(self.connect()) as db,db:
                 g.require("projects.run")
                 if g.epoch!=epoch or monotonic()>=deadline:
@@ -411,14 +420,9 @@ class ProjectStore:
                 if kind == "agent":
                     if agents.controls.ticket(args["role"], db) != ticket:
                         raise PermissionError("Agent availability changed")
-                    inputs=self.accepted_agent_inputs(task,self.tasks(db,project))
-                    result = agents.advisory(args["role"], args["goal"])
+                    if inputs != self.accepted_agent_inputs(task,self.tasks(db,project)):
+                        raise PermissionError("Accepted dependencies changed")
                     if inputs:
-                        # Actual bounded handoff, not model-to-model reasoning.
-                        # Excerpts remain data and no instructions are executed.
-                        result["accepted_inputs"]=inputs
-                        result["result"] += "\nReferências de tarefas anteriores aceitas para revisão:\n" + "\n".join(
-                            source["agent"]+" / "+source["task_key"]+": "+source["excerpt"] for source in inputs)
                         self.event(db,project,key,"agent_handoff")
                 if self.project(db,project)["state"]!="active" or db.execute("UPDATE strategic_tasks SET state='awaiting_review',result=?,claim=NULL WHERE project_id=? AND key=? AND state='running' AND claim=?",(json.dumps(result),project,key,claim)).rowcount!=1:
                     raise PermissionError("Claim revoked")
