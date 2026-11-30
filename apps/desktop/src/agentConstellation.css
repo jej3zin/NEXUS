@@ -4,3 +4,6 @@
 .agent-constellation .agent-point[data-participant="true"]{outline:2px solid #ad79ec;outline-offset:3px}
 @keyframes synergy-flow{to{stroke-dashoffset:-28}}
 @media(prefers-reduced-motion:reduce){.agent-orbit .synergy-live-edge{animation:none;stroke-dasharray:none}}
+
+.agent-constellation[data-motion="false"] .agent-point,.agent-constellation[data-motion="false"] .agent-individual,.agent-constellation[data-motion="false"] .synergy-live-edge{animation:none!important}
+.agent-constellation[data-motion="false"] .synergy-live-edge{stroke-dasharray:none}
