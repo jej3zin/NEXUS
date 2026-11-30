@@ -1,1 +1,16 @@
-*{box-sizing:border-box}body{margin:0;background:#10141b;color:#e5eaf0;font:16px system-ui}main{max-width:760px;margin:auto;padding:48px 24px}small{color:#91b6e5;letter-spacing:.15em}section{border:1px solid #384352;border-radius:12px;padding:24px}button{background:#b8d5ff;color:#10141b;border:0;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.6}button:focus-visible{outline:3px solid white;outline-offset:4px}
+/* DA-001 — Foundation official spectral identity (2026-11-30). */
+:root {
+  --nx-bg: #08050e;
+  --nx-surface: #171020;
+  --nx-raised: #1b1327;
+  --nx-spectral: #a15bf4;
+  --nx-ambient: #6b2fa9;
+  --nx-interface: #ad79ec;
+  --nx-action: #7540bc;
+  --nx-text: #eee5fa;
+  --nx-muted: #b4a1ca;
+  --nx-core: #ffffff;
+  --nx-gold: #f4c24d;
+  --nx-line: #39264d;
+}
+*{box-sizing:border-box}body{margin:0;background:var(--nx-bg);color:var(--nx-text);font:16px system-ui}main{max-width:760px;margin:auto;padding:48px 24px}small{color:var(--nx-muted);letter-spacing:.15em}section{border:1px solid var(--nx-line);border-radius:12px;padding:24px}button{background:var(--nx-action);color:var(--nx-core);border:0;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.6}button:focus-visible{outline:3px solid white;outline-offset:4px}
