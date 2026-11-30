@@ -2,13 +2,18 @@ import {encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
 import {ArrowUp, Paperclip, Sparkles, Square} from "lucide-react";
-import React, {useEffect, useRef, useState} from "react";
+import React, {useEffect, useRef, useState, type CSSProperties} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
 import {notify} from "./notifications";
 import {addConversation,branchConversation,newConversation,patchConversation,readConversations,storageKey,switchConversation} from "./conversations";
 import type {ChatRoute} from "./ModelRouterPanel";
 const STYLE_KEY = "nexus.chat.style.v1";
+type BarPreferences={width:number;transparency:number;preview:boolean};
+const barDefaults:BarPreferences={width:82,transparency:30,preview:true};
+function readBar():BarPreferences{try{const p=JSON.parse(localStorage.getItem("nexus.chat.bar.v1")??"null");return {width:typeof p?.width==="number"&&Number.isFinite(p.width)?Math.min(100,Math.max(40,p.width)):82,transparency:typeof p?.transparency==="number"&&Number.isFinite(p.transparency)?Math.min(90,Math.max(0,p.transparency)):30,preview:p?.preview!==false};}catch{return {...barDefaults};}}
+function AttachmentPreview({file}:{file:File}){const [url,setUrl]=useState("");useEffect(()=>{const next=URL.createObjectURL(file);setUrl(next);return()=>URL.revokeObjectURL(next);},[file]);return url?<img className="attachment-preview" src={url} alt={"Prévia de "+file.name}/>:null;}
+
 type ChatStyle = "standard" | "concise" | "step_by_step";
 
 function readStyle(): ChatStyle {
@@ -32,6 +37,10 @@ type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
 export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,showTranscript=true}:{onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
+ const [bar,setBar]=useState(readBar);
+ const [attachMenu,setAttachMenu]=useState(false);
+ const [unsupported,setUnsupported]=useState("");
+ useEffect(()=>{try{localStorage.setItem("nexus.chat.bar.v1",JSON.stringify(bar));}catch{}},[bar]);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
  const [store,setStore]=useState(readConversations);
@@ -225,7 +234,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
  function clearChat(){
   if(generating||dictating||attachment)return;setStore(old=>addConversation(old,newConversation()));setExcerpts([]);setAnswer("");setError("");setMemoryQuery("");setContextStatus("");
  }
- return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" data-generating={generating}>
+ return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" data-generating={generating} style={{"--chat-width":bar.width+"%","--chat-opacity":Math.max(.3,1-bar.transparency/100)} as CSSProperties}>
  {storageError&&<p role="alert" className="chat-error">{storageError}</p>}
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
  <div className="conversation-tools" hidden={!showTranscript}>
@@ -247,7 +256,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   {attachment&&<p>Remova ou envie o anexo antes de trocar de conversa.</p>}
  </section>}
  <details className="chat-settings"><summary>Configurações do chat</summary>
- <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating || !!attachment} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
+ <div className="chat-settings-fields"><label>Largura da barra <input type="range" min={40} max={100} value={bar.width} onChange={e=>setBar(p=>({...p,width:Number(e.target.value)}))}/></label><label>Transparência <input type="range" min={0} max={90} value={bar.transparency} onChange={e=>setBar(p=>({...p,transparency:Number(e.target.value)}))}/></label><label><input type="checkbox" checked={bar.preview} onChange={e=>setBar(p=>({...p,preview:e.target.checked}))}/>Prévia dos anexos</label><button type="button" onClick={()=>setBar({...barDefaults})}>Restaurar barra</button><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating || !!attachment} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
  {(history.length > 0 || generating || answer) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);setStore(old=>patchConversation(old,active.id,s=>s.scroll===el.scrollTop?s:{...s,scroll:el.scrollTop}));}}>
  {history.length>limit&&!findText&&<button type="button" onClick={()=>setLimit(x=>x+50)}>Carregar mensagens anteriores</button>}
  {(findText?history.filter(t=>(t.user+" "+t.assistant).toLocaleLowerCase().includes(findText.toLocaleLowerCase())):history.slice(-limit)).map((turn,index)=><article key={turn.id} className="chat-turn">
@@ -286,7 +295,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
- {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados">{attachments.map((a,i)=><p key={i} role="status">{a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>setAttachments(old=>old.filter((_,n)=>n!==i))}>Remover</button></p>)}</div>}
+ {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados">{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>setAttachments(old=>old.filter((_,n)=>n!==i))}>Remover</button></p>)}</div>}
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea ref={textareaRef} aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
      aria-describedby="chat-send-shortcut"
@@ -304,7 +313,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
        event.target.value="";
      }}/>
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
-     disabled={generating} onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true"/></button>
+     disabled={generating} aria-expanded={attachMenu} onClick={() => setAttachMenu(v=>!v)}><Paperclip size={19} aria-hidden="true"/></button>
    <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
@@ -313,6 +322,14 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
+ {attachMenu&&<section className="attachment-menu" aria-label="Tipos de anexos">
+  <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código TXT/MD</button>
+  <button type="button" onClick={()=>setUnsupported("Áudio e vídeo como anexos ainda não são suportados pelo modelo local de chat.")}>Áudio ou vídeo</button>
+  <button type="button" onClick={()=>setUnsupported("Pastas exigem escopo autorizado pelo Guardian; acesso recursivo não está habilitado.")}>Pasta local</button>
+  <button type="button" onClick={()=>setUnsupported("A captura de tela exige integração nativa autorizada ainda indisponível.")}>Captura de tela</button>
+  <button type="button" onClick={()=>{setAttachMenu(false);setUnsupported("");}}>Fechar</button>
+  {unsupported&&<p role="status">{unsupported}</p>}
+ </section>}
  <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha · Arraste arquivos para anexar</p>
  </section>;
 }
