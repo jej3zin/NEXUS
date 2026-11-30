@@ -1,5 +1,5 @@
-import { Component, lazy, Suspense, useEffect, useState, type ReactNode } from "react";
-import { BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { Camera, BookOpen, FolderKanban, Globe2, House, ListTodo, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import {createRoot} from "react-dom/client";
@@ -7,6 +7,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
 import "./style.css";
 import {ChatPanel} from "./ChatPanel";
+import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
@@ -29,7 +30,11 @@ const ProjectsPanel = lazy(() => import("./ProjectsPanel").then(module => ({ def
 const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ default: module.CognitionPanel })));
 const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
 
+const CameraPanel = lazy(() => import("./CameraPanel").then(module => ({ default: module.CameraPanel })));
+const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(module => ({ default: module.FileAttachmentPanel })));
+
 const pages = [
+  { id: "media", label: "Câmera e arquivos", icon: Camera },
   { id: "tasks", label: "Tarefas", icon: ListTodo },
   { id: "workspace", label: "Workspace", icon: FolderKanban },
   { id: "home", label: "Início", icon: House },
@@ -76,6 +81,10 @@ function App() {
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
   const [model, setModel] = useState("");
+  const [attachment, setAttachment] = useState<Attachment | null>(null);
+  const [attachmentError, setAttachmentError] = useState("");
+  const [fileDrag, setFileDrag] = useState(false);
+  const attachmentRequest = useRef(0);
   const [routing, setRouting] = useState<ChatRoute | null>(null);
   const [health, setHealth] = useState<boolean | null>(null);
   const [status, setStatus] = useState("Não verificado");
@@ -139,7 +148,27 @@ function App() {
     }
   }
 
+  function attachSelected(next: Attachment) {
+    attachmentRequest.current++;
+    setAttachmentError("");
+    setAttachment(next);
+  }
+
+  async function attachFile(file: File) {
+    const request = ++attachmentRequest.current;
+    setAttachmentError("");
+    try {
+      const result = await inspectAttachment(file);
+      if (request === attachmentRequest.current) attachSelected(result.attachment);
+    } catch (error) {
+      if (request === attachmentRequest.current) {
+        setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar o arquivo.");
+      }
+    }
+  }
+
   const views = {
+    media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/></>,
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
@@ -156,7 +185,27 @@ function App() {
     </section><IntegrationPanel/><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/></>,
   };
 
-  return <main className="app-shell" style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
+  return <main className="app-shell" data-file-drag={fileDrag}
+    onDragOver={event => {
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setFileDrag(true);
+    }}
+    onDragLeave={event => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFileDrag(false);
+    }}
+    onDrop={event => {
+      setFileDrag(false);
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      const files = event.dataTransfer.files;
+      if (files.length === 1) void attachFile(files[0]);
+      else if (files.length > 1) {
+        attachmentRequest.current++;
+        setAttachmentError("Solte um arquivo de cada vez.");
+      }
+    }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
     <header className="topbar">
       <button className={page === "settings" ? "settings-trigger selected" : "settings-trigger"}
         aria-label="Configurações" data-tooltip="Configurações"
@@ -194,7 +243,7 @@ function App() {
         </div>
       </div>)}
     </div>
-    <ChatPanel model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel attachment={attachment} setAttachment={setAttachment} attachmentError={attachmentError} onAttachFile={attachFile} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
