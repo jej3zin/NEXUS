@@ -120,7 +120,7 @@ function App() {
   },[]);
   useEffect(()=>{
     let alive=true,busy=false;
-    async function poll(){if(!alive||busy||document.hidden)return;busy=true;try{const r=await invoke<{cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null}>("backend_resources");if(!alive)return;const cpu=r.cpu.logical&&r.cpu.load?r.cpu.load[0]/r.cpu.logical:0;const memory=r.ram?.total?r.ram.available/r.ram.total:1;setResourceScale(cpu>.9||memory<.1?.25:cpu>.65||memory<.2?.5:1);}catch{if(alive)setResourceScale(.5);}finally{busy=false;}}
+    async function poll(){if(!alive||busy||document.hidden)return;busy=true;try{const r=await invoke<{cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null}>("backend_resources");if(!alive)return;const cpu=r.cpu.logical&&r.cpu.load?r.cpu.load[0]/r.cpu.logical:0;const memory=r.ram?.total?r.ram.available/r.ram.total:1;setResourceScale((cpu>.9||memory<.1) ? .25 : (cpu>.65||memory<.2) ? .5 : 1);}catch{if(alive)setResourceScale(.5);}finally{busy=false;}}
     void poll();const timer=window.setInterval(poll,15000);return()=>{alive=false;clearInterval(timer);};
   },[]);
   const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
@@ -199,7 +199,8 @@ function App() {
   function attachSelected(next: Attachment) {
     attachmentRequest.current++;
     setAttachmentError("");
-    setAttachments(old=>{if(old.length>=4||old.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){return old;}return [...old,next];});
+    if(attachmentsRef.current.length>=4||attachmentsRef.current.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
+    setAttachments(old=>[...old,next]);
   }
 
   async function attachFiles(files: File[]) {
@@ -257,7 +258,7 @@ function App() {
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
       {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
-      {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,action:()=>setNoticesOpen(v=>!v)},
+      {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,badge:unread,action:()=>setNoticesOpen(v=>!v)},
       {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
       {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
     ]}>
