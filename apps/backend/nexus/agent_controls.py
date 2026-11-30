@@ -59,15 +59,15 @@ class AgentControls:
 
     @staticmethod
     def _set(db, kind, name, enabled):
-            existing = db.execute("SELECT enabled FROM agent_availability WHERE kind=? AND name=?", (kind, name)).fetchone()
-            if bool(existing[0] if existing else True) == enabled:
-                return
-            db.execute("INSERT INTO agent_availability VALUES (?,?,?) ON CONFLICT(kind,name) DO UPDATE SET enabled=excluded.enabled", (kind,name,int(enabled)))
-            if not enabled:
-                names = list(CATALOG[name]) if kind == "area" else [name]
-                for agent in names:
-                    db.execute("INSERT INTO agent_availability_epoch VALUES (?,1) ON CONFLICT(agent) DO UPDATE SET revision=revision+1", (agent,))
-                    db.execute("UPDATE agent_tasks SET state=CASE WHEN state='running' THEN 'stopping' ELSE 'interrupted' END WHERE agent=? AND state IN ('queued','running')", (agent,))
+        existing = db.execute("SELECT enabled FROM agent_availability WHERE kind=? AND name=?", (kind, name)).fetchone()
+        if bool(existing[0] if existing else True) == enabled:
+            return
+        db.execute("INSERT INTO agent_availability VALUES (?,?,?) ON CONFLICT(kind,name) DO UPDATE SET enabled=excluded.enabled", (kind,name,int(enabled)))
+        if not enabled:
+            names = list(CATALOG[name]) if kind == "area" else [name]
+            for agent in names:
+                db.execute("INSERT INTO agent_availability_epoch VALUES (?,1) ON CONFLICT(agent) DO UPDATE SET revision=revision+1", (agent,))
+                db.execute("UPDATE agent_tasks SET state=CASE WHEN state='running' THEN 'stopping' ELSE 'interrupted' END WHERE agent=? AND state IN ('queued','running')", (agent,))
 
     def list(self):
         with closing(self.connect()) as db:
