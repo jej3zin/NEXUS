@@ -1,3 +1,4 @@
+from pathlib import Path
 import sqlite3
 
 from fastapi.testclient import TestClient
@@ -35,3 +36,23 @@ def test_database_report_distinguishes_sqlite_health_from_foundation_schema(tmp_
     with sqlite3.connect(path) as database:
         database.execute("CREATE TABLE other (id INTEGER PRIMARY KEY)")
     assert database_report(path) == {"status": "ok", "schema": "needs_review"}
+
+
+def test_managed_backup_requires_confirmation_and_guardian(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    route = "/api/v1/resources/database-backup"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert client.post(route, json={"confirmed": True}).status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        assert client.post(route, json={"confirmed": False}).status_code == 403
+        response = client.post(route, json={"confirmed": True})
+        assert response.status_code == 201
+        result = response.json()
+        snapshot = Path(result["directory"]) / result["filename"]
+        assert snapshot.parent == app.state.db.parent
+        assert snapshot != app.state.db
+        assert snapshot.stat().st_mode & 0o777 == 0o600
+        assert database_report(snapshot)["schema"] == "ok"
+        assert client.post("/api/v1/guardian/stop").status_code == 200
+        assert client.post(route, json={"confirmed": True}).status_code == 403
+        assert list(snapshot.parent.glob("backup-*.db")) == [snapshot]

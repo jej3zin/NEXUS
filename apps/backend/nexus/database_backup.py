@@ -1,7 +1,8 @@
 """Create or restore a verified Foundation SQLite snapshot to a new file."""
 
 import argparse
-from contextlib import closing
+from contextlib import AbstractContextManager, closing, nullcontext
+from collections.abc import Callable
 import os
 from pathlib import Path
 import sqlite3
@@ -11,7 +12,12 @@ from time import monotonic
 from nexus.schema import SCHEMA_VERSION, check_current_objects, read_schema_version
 
 
-def copy_database(source: Path, destination: Path) -> None:
+def copy_database(
+    source: Path,
+    destination: Path,
+    *,
+    publication: Callable[[], AbstractContextManager] = nullcontext,
+) -> None:
     source = source.resolve(strict=True)
     source_uri = source.as_uri() + "?mode=ro"
     if os.path.lexists(destination):
@@ -48,7 +54,9 @@ def copy_database(source: Path, destination: Path) -> None:
         snapshot.chmod(0o600)
         with snapshot.open("rb") as handle:
             os.fsync(handle.fileno())
-        os.link(snapshot, destination)
+        with publication():
+            check_deadline()
+            os.link(snapshot, destination)
 
 
 def main() -> None:

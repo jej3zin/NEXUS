@@ -63,3 +63,10 @@ da contagem e do tamanho das páginas. Ela compara esse valor com o
 espaço livre no volume do banco. A estimativa cobre o SQLite e depende
 do estado do volume no momento da consulta. Vault, configurações e
 espaço disponível em outros destinos devem ser avaliados separadamente.
+
+Em **Criar backup SQLite**, confirme a criação de uma cópia no diretório
+privado do Foundation. O backend verifica a integridade antes de publicar
+um arquivo novo com permissões privadas. O Guardian pode revogar a
+publicação durante a cópia. O painel permite uma operação por vez e até
+20 cópias gerenciadas. A restauração continua manual pelo guia de
+instalação e recuperação.

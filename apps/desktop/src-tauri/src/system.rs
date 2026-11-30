@@ -54,3 +54,15 @@ pub(crate) async fn backend_database_check() -> Result<serde_json::Value, String
  if !response.status().is_success() { return Err("Database check unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_database_backup(confirmed: bool) -> Result<serde_json::Value, String> {
+ if !confirmed { return Err("Backup requires confirmation".into()); }
+ let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/resources/database-backup")
+  .timeout(std::time::Duration::from_secs(35)).bearer_auth(local_token()?)
+  .json(&serde_json::json!({"confirmed": true})).send().await.map_err(|_| "Backup unavailable")?;
+ if !response.status().is_success() {
+  return Err(format!("Backup unavailable (HTTP {})", response.status().as_u16()));
+ }
+ response.json().await.map_err(|_| "Invalid backup response".into())
+}

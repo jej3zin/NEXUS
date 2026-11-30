@@ -25,6 +25,8 @@ function formatMiB(bytes: number) {
 export function DatabaseCheckPanel() {
   const [status, setStatus] = useState("");
   const [backup, setBackup] = useState<BackupEstimate>();
+  const [backupStatus, setBackupStatus] = useState("");
+  const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   async function check() {
     setBusy(true);
@@ -43,9 +45,25 @@ export function DatabaseCheckPanel() {
     }
   }
 
+  async function createBackup() {
+    if (!window.confirm("Criar uma cópia verificada do banco SQLite no diretório privado do Foundation?")) return;
+    setCreating(true);
+    setBackupStatus("");
+    try {
+      const result = await invoke<{ filename: string; directory: string }>("backend_database_backup", { confirmed: true });
+      setBackupStatus(`Backup verificado em ${result.directory}/${result.filename}`);
+    } catch (error) {
+      setBackupStatus(String(error).includes("HTTP 409")
+        ? "Já existe um backup em andamento ou o limite de 20 cópias foi atingido."
+        : "Não foi possível confirmar a criação do backup. Confira o espaço em disco e o Guardian.");
+    } finally {
+      setCreating(false);
+    }
+  }
+
   return <section>
     <h2>Integridade do banco local</h2>
-    <button disabled={busy} onClick={() => void check()}>{busy ? "Verificando…" : "Verificar SQLite"}</button>
+    <button disabled={busy || creating} onClick={() => void check()}>{busy ? "Verificando…" : "Verificar SQLite"}</button>
     {status && <p role="status">{status}</p>}
     {backup && <div>
       <h3>Prévia de backup</h3>
@@ -54,5 +72,9 @@ export function DatabaseCheckPanel() {
       {backup.estimated_bytes > backup.volume_free_bytes &&
         <p role="alert">O espaço livre neste volume é inferior ao tamanho estimado da cópia.</p>}
     </div>}
+    <button disabled={busy || creating} onClick={() => void createBackup()}>
+      {creating ? "Criando backup…" : "Criar backup SQLite"}
+    </button>
+    {backupStatus && <p role="status">{backupStatus}</p>}
   </section>;
 }
