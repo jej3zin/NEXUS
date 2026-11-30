@@ -202,3 +202,23 @@ selected C translation units, with root/include search paths. No Makefiles,
 custom flags, project scripts or dependency fetching are used. The manifest
 records the source set and command; verification remains compatible with
 v1 packages. This is a portable profile, not a Pacman or Tauri installer.
+
+
+### Private per-user installation
+
+`install-native COMMIT_SHA` verifies an existing native build and binds a
+separate terminal/Guardian approval to the workspace, exact commit, binary
+SHA-256 and manifest digest. It copies the verified binary into private
+Foundation storage (`developer-installed/WORKSPACE-COMMIT/program`) with
+a versioned receipt and owner-only execution permissions. No sudo, system
+directory, PATH modification, dependency resolution or program execution.
+The staged installation is published after verification, without replacing
+another cooperating installation. `verify-installed COMMIT_SHA` verifies
+the local receipt and binary. `uninstall-native COMMIT_SHA` requires separate
+approval and removes only the verified installed binary and receipt; the
+original build and workspace are retained. Unexpected files prevent removal;
+an interruption after moving the installation leaves a private quarantine
+for inspection. These operations use the existing shared workspace lock.
+Receipts are local integrity records, not signatures or independent
+attestation. External same-UID writers remain outside the lock guarantee.
+This is a user-local installation on Linux, not a Pacman-managed package.

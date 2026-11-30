@@ -10,6 +10,7 @@ import json
 from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
 from nexus.developer_native_build import package_native, verify_native
 from nexus.developer_multifile import source_set, compiler_argv, stage_sources
+from nexus.developer_install import install_target, source_build, receipt_for, verify_installed, install_native, uninstall_native
 from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 from nexus.developer_bundle import read_bundle, validate_checkout_tree
@@ -43,7 +44,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "install-native", "verify-installed", "uninstall-native", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("--branch", help="Explicit branch for import-bundle")
     args = parser.parse_args()
@@ -63,7 +64,7 @@ def main():
     if not db.is_file() or db.is_symlink():
         raise ValueError("Initialize Foundation first")
     guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import", "developer.patch"})))
+        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import", "developer.patch", "developer.install"})))
     store = DeveloperStore(db)
     def approved(action, scope):
         ticket = guardian_ticket(guardian)
@@ -154,6 +155,30 @@ def main():
                 target.rename(workspace)
                 print(json.dumps({"workspace": args.workspace, "bundle_sha256": digest,
                                   "branch": args.branch, "commit_sha": head, **evidence}))
+            return
+        if args.action in {"install-native", "verify-installed", "uninstall-native"}:
+            if not SHA.fullmatch(args.value):
+                raise ValueError("Expected build commit SHA")
+            head = args.value
+            if args.action == "install-native":
+                _, manifest = source_build(data, args.workspace, head)
+                receipt = receipt_for(args.workspace, head, manifest)
+                ticket = approved("developer.install", "Install private native executable " + args.workspace +
+                                  " " + head + " SHA256 " + receipt["artifact"]["sha256"] +
+                                  " manifest " + receipt["build_manifest_sha256"])
+                result = install_native(data, args.workspace, head, receipt,
+                                        lambda: require_ticket(guardian, ticket))
+            else:
+                target = install_target(data, args.workspace, head)
+                receipt = verify_installed(target, args.workspace, head)
+                require_ticket(guardian, operation_ticket)
+                result = receipt
+                if args.action == "uninstall-native":
+                    ticket = approved("developer.install", "Remove private native executable " + args.workspace +
+                                      " " + head + " SHA256 " + receipt["artifact"]["sha256"])
+                    result = uninstall_native(data, args.workspace, head, receipt,
+                                              lambda: require_ticket(guardian, ticket))
+            print(json.dumps(result, indent=2))
             return
         if args.action in {"verify-build", "verify-native"}:
             if not SHA.fullmatch(args.value):
