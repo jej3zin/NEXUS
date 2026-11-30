@@ -52,6 +52,8 @@ Rascunho — proposta pós-MVP; implementação pendente.
 
 O painel de integridade consulta o banco Foundation em modo somente
 leitura. A API local autenticada exige `resources.read`, impõe um limite à
-consulta e descarta resultados revogados pelo Guardian. O resultado é um
-diagnóstico do quick_check. Agendamento, reparos e atualizações não fazem
-parte deste recorte.
+consulta e descarta resultados revogados pelo Guardian. Em **Monitor → Integridade do banco local**, o relatório separa a
+verificação rápida do SQLite da compatibilidade da versão, dos objetos
+e do registro de estado do Guardian esperados pelo Foundation. As
+checagens usam a mesma leitura do banco e dividem o limite de tempo.
+Agendamento, reparos e atualizações seguem pendentes.

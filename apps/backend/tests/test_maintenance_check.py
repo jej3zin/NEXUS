@@ -1,16 +1,18 @@
+import sqlite3
+
 from fastapi.testclient import TestClient
 
 from nexus.main import app
-from nexus.maintenance_check import quick_check
+from nexus.maintenance_check import database_report
 
 
 def test_quick_check_handles_invalid_and_missing_files(tmp_path):
     missing = tmp_path / "missing.db"
-    assert quick_check(missing) == "unavailable"
+    assert database_report(missing) == {"status": "unavailable", "schema": "not_checked"}
     assert not missing.exists()
     broken = tmp_path / "broken.db"
     broken.write_bytes(b"invalid database")
-    assert quick_check(broken) == "needs_review"
+    assert database_report(broken) == {"status": "needs_review", "schema": "not_checked"}
     assert broken.read_bytes() == b"invalid database"
 
 
@@ -20,6 +22,13 @@ def test_database_check_requires_authentication_and_guardian(tmp_path, monkeypat
     with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get(route).status_code == 401
         client.headers["Authorization"] = "Bearer " + app.state.token
-        assert client.get(route).json() == {"status": "ok"}
+        assert client.get(route).json() == {"status": "ok", "schema": "ok"}
         assert client.post("/api/v1/guardian/stop").status_code == 200
         assert client.get(route).status_code == 403
+
+
+def test_database_report_distinguishes_sqlite_health_from_foundation_schema(tmp_path):
+    path = tmp_path / "foreign.db"
+    with sqlite3.connect(path) as database:
+        database.execute("CREATE TABLE other (id INTEGER PRIMARY KEY)")
+    assert database_report(path) == {"status": "ok", "schema": "needs_review"}

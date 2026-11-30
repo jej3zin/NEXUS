@@ -33,15 +33,15 @@ def linux_diagnostics(request: Request):
 
 @router.get("/database-check")
 def database_check(request: Request):
-    from nexus.maintenance_check import quick_check
+    from nexus.maintenance_check import database_report
 
     guardian = request.app.state.core.guardian
     with guardian.lock:
         authorize(request, "resources.read")
         epoch = guardian.epoch
 
-    result = quick_check(request.app.state.db)
+    result = database_report(request.app.state.db)
     with guardian.lock:
         if guardian.epoch != epoch or guardian.status()["stopped"]:
             raise HTTPException(403, "Database check revoked")
-    return {"status": result}
+    return result
