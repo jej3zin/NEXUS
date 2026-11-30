@@ -149,7 +149,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   finally {setLoading(false);}
  }
  async function send(){
-  if(generating||dictating||!message.trim())return;
+  if(requestId.current||generating||dictating||!message.trim())return;
   if(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim())){onOpenMusic();setMessage("");return;}
   if(!model||(useMemory&&!memoryQuery.trim()))return;
   if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
@@ -160,7 +160,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
   setJobSession(active.id);requestId.current=id;setCancelRequested(false);setCancelStatus("");
-  setMessage("");setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
+  setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   let complete=false;
   let terminal=false;
@@ -223,7 +223,7 @@ export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFi
      }),
     ]);
    }
-   if(complete){notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});setAttachments(current=>current.filter(a=>!attachments.includes(a)));}
+   if(complete){setMessage("");notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});setAttachments(current=>current.filter(a=>!attachments.includes(a)));}
   } catch (e) {
    setMessage(user);
    const failure=String(e);
