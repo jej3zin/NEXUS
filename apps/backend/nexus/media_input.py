@@ -1,0 +1,79 @@
+"""Bounded offline media decoding; fail closed without a local sandbox."""
+from pathlib import Path
+import os
+import subprocess
+from tempfile import TemporaryDirectory
+from nexus.vision_input import validate_jpeg
+
+MEDIA_KINDS = frozenset({"wav", "mp3", "ogg", "flac", "mp4", "webm"})
+VIDEO_KINDS = frozenset({"mp4", "webm"})
+FORMATS = {"wav": "wav", "mp3": "mp3", "ogg": "ogg", "flac": "flac", "mp4": "mov", "webm": "matroska"}
+
+
+def _run(args, directory, *, model=None, timeout=20):
+    # Only the isolated temporary directory and runtime libraries are visible.
+    # No home, network, shell, device access, or user-supplied flags.
+    command = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent", "--new-session",
+               "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
+               "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
+               "--bind", str(directory), "/work", "--chdir", "/work", "--clearenv",
+               "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/work",
+               "--setenv", "LC_ALL", "C.UTF-8"]
+    if model is not None:
+        command += ["--ro-bind", str(model), "/model.bin"]
+    command += ["--", "/usr/bin/prlimit", "--fsize=4194304", "--cpu=120",
+                "--nofile=64", "--", *args]
+    try:
+        subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=timeout, check=True)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("Local media operation timed out") from error
+    except subprocess.CalledProcessError as error:
+        raise ValueError("Media decoding or local sandbox failed") from error
+
+
+def analyze_media(kind: str, data: bytes):
+    if kind not in MEDIA_KINDS:
+        raise ValueError("Unsupported media")
+    if not all(Path(p).is_file() for p in ("/usr/bin/bwrap", "/usr/bin/prlimit", "/usr/bin/ffmpeg")):
+        raise RuntimeError("Install bubblewrap, util-linux and FFmpeg locally")
+    with TemporaryDirectory(prefix="nexus-media-") as temp:
+        root = Path(temp)
+        (root / "input").write_bytes(data)
+        base = ["/usr/bin/ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
+                "-threads", "1", "-filter_threads", "1", "-protocol_whitelist", "file,pipe",
+                "-f", FORMATS[kind], "-i", "/work/input"]
+        frame = None
+        if kind in VIDEO_KINDS:
+            _run(base + ["-an", "-frames:v", "1", "-vf", "scale=640:640:force_original_aspect_ratio=decrease",
+                         "-c:v", "mjpeg", "/work/frame.jpg"], root)
+            frame = (root / "frame.jpg").read_bytes()
+            if len(frame) > 524288:
+                raise ValueError("Video frame exceeds limit")
+            validate_jpeg(frame)
+        try:
+            _run(base + ["-vn", "-t", "15", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                         "/work/audio.wav"], root)
+        except ValueError:
+            if frame is not None:
+                return "Apenas o primeiro quadro do vídeo foi extraído; áudio não disponível ou não decodificado.", frame
+            raise
+        model = Path(os.environ.get("NEXUS_WHISPER_MODEL", ""))
+        whisper = next((p for p in ("/usr/bin/whisper-cli", "/usr/local/bin/whisper-cli") if Path(p).is_file()), None)
+        if not whisper or not model.is_absolute() or not model.is_file():
+            if frame is not None:
+                return "Primeiro quadro do vídeo; transcrição local indisponível.", frame
+            raise RuntimeError("Local Whisper model or whisper-cli unavailable")
+        _run([whisper, "-m", "/model.bin", "-f", "/work/audio.wav", "-l", "auto", "-t", "2",
+              "--no-gpu", "-otxt", "-of", "/work/transcript"], root, model=model.resolve(), timeout=120)
+        with (root / "transcript.txt").open("rb") as stream:
+            text = stream.read(16001)
+        if len(text) > 16000:
+            raise ValueError("Transcription exceeds limit")
+        prefix = "Amostra dos primeiros 15 segundos de áudio; "
+        if frame is not None:
+            prefix += "primeiro quadro do vídeo; "
+        transcript = text.decode("utf-8").strip()
+        if not transcript and frame is None:
+            raise ValueError("No readable speech")
+        return prefix + "transcrição: " + (transcript[:4000] or "nenhuma fala reconhecida"), frame
