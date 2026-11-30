@@ -9,7 +9,7 @@ pub(crate) async fn backend_guardian(action: String) -> Result<serde_json::Value
   "stop" | "resume" => client.post(format!("{base}/{action}")),
   _ => return Err("Invalid guardian action".into())
  };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ let response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(4)).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err("Guardian unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
