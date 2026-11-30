@@ -21,8 +21,12 @@ def _migrate_persistent_domains(db: sqlite3.Connection) -> None:
         create_domain(db, domain)
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains}
-SCHEMA_VERSION = 3
+def _migrate_agent_profiles(db: sqlite3.Connection) -> None:
+    create_domain(db, "agent_profiles")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles}
+SCHEMA_VERSION = 4
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
