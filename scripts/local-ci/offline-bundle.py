@@ -34,7 +34,10 @@ def inventory(root, *, independent=False):
     root = root.resolve(strict=True)
     digest = hashlib.sha256()
     count = size = 0
-    for directory, dirs, files in os.walk(root, followlinks=False):
+    def fail_walk(error):
+        raise error
+
+    for directory, dirs, files in os.walk(root, followlinks=False, onerror=fail_walk):
         dirs.sort()
         files.sort()
         for name in sorted(dirs + files):
