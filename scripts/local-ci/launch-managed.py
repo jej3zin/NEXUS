@@ -56,7 +56,14 @@ def launch_plan(root, security, component):
     private_dir(private_dir(state / "nexus") / "foundation")
     if component == "backend":
         cwd = release / "apps/backend"
-        executable = cwd / ".venv/bin/python"
+        marker = release / "release-format"
+        if os.path.lexists(marker):
+            if private_file(marker).read_bytes() != b"nexus-local-release-v1\n":
+                raise ValueError("Unsupported release format")
+            executable = release / "runtime/python/bin/python3.12"
+        else:
+            # Compatibility for previously reviewed manually provisioned releases.
+            executable = cwd / ".venv/bin/python"
         argv = [str(executable), "-I", "-B", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(cwd), "--host", "127.0.0.1", "--port", "8765"]
     elif component == "desktop":
         cwd = release / "apps/desktop"

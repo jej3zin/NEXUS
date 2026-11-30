@@ -252,3 +252,28 @@ stop/resume generation as well as the SQLite state. Rollback clears its
 durable pending marker before publishing the recovered version, and stops
 the version if publication fails. This is transaction logic, not evidence
 of real deployment or rollback. Autonomous installation remains disabled.
+
+
+## Export from the successful validation run
+
+The explicit acceptance flag --export-release requests a local package after
+all nine checks pass. The trusted executor copies only the backend package,
+installed backend dependencies, the matching managed CPython 3.12 distribution
+from the unchanged reviewed seed, and the compiled desktop executable. Internal
+Python-distribution links are materialized as independent ordinary files;
+escaping links, special files, cycles and oversized trees fail closed. The
+package uses runtime/python/bin/python3.12 rather than a venv whose pyvenv.cfg
+points at the sandbox HOME. It is portable between paths on the compatible
+Linux host, not across arbitrary Linux distributions or CPU architectures.
+
+A separate sandbox mounts the assembled package read-only at /release with
+a fresh HOME, no dependency cache, and disposable application data. It verifies
+Python prefix, imports and authenticated backend health/release identity.
+The trusted executor verifies the package digest before and after this probe.
+A successful export is published under acceptance-reports/artifacts with a
+unique name and its exact digest in the report. Export failure blocks an
+export-requested acceptance. No approval marker or activation is produced.
+stage_release.py now requires this report-bound digest and package format;
+older acceptance reports cannot authorize staging. The graphical smoke still
+runs on the compiled desktop before export, not on the final packaged tree.
+Native relocation/health and export are not yet validated.

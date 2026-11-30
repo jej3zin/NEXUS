@@ -17,6 +17,9 @@ TRUSTED = (
     "scripts/local-ci/validation-plan.py",
     "scripts/local-ci/sandbox-check.py",
     "scripts/local-ci/offline-bundle.py",
+    "scripts/local-ci/export_release.py",
+    "scripts/local-ci/package-health.py",
+    "scripts/local-ci/release_integrity.py",
     "apps/backend/nexus/__init__.py",
     "apps/backend/nexus/guardian.py",
     "apps/backend/nexus/schema_objects.py",
@@ -47,6 +50,7 @@ def main():
     parser.add_argument("--head", required=True)
     parser.add_argument("--state", type=Path, required=True)
     parser.add_argument("--confirm-test", action="store_true")
+    parser.add_argument("--export-release", action="store_true")
     args = parser.parse_args()
     if not args.confirm_test or os.getuid() == 0:
         parser.error("Explicit normal-user test confirmation required")
@@ -93,6 +97,8 @@ def main():
         command = (sys.executable, str(ROOT / "scripts/local-ci/validate-candidate.py"),
                    "--repo", str(repo), "--base", args.base, "--head", args.head,
                    "--report-dir", str(reports))
+        if args.export_release:
+            command += ("--export-release",)
         try:
             code = supervise_unit(guardian, candidate, approval, command,
                                   on_unit=remember_unit)
@@ -126,6 +132,18 @@ def main():
                 and report.get("state") == "checks_completed"
                 and report.get("results") == expected
                 and report.get("integration_allowed") is False)
+    if accepted and args.export_release:
+        artifact = report.get("artifact")
+        accepted = (isinstance(artifact, dict) and artifact.get("format") == "nexus-local-release-v1"
+                    and artifact.get("packaged_health") is True
+                    and isinstance(artifact.get("name"), str)
+                    and re.fullmatch(args.head + r"-[0-9a-f]{32}", artifact["name"]) is not None
+                    and isinstance(artifact.get("sha256"), str))
+        if accepted:
+            spec = spec_from_file_location("release_integrity", ROOT / "scripts/local-ci/release_integrity.py")
+            integrity = module_from_spec(spec)
+            spec.loader.exec_module(integrity)
+            integrity.verify_release(reports / "artifacts" / artifact["name"], artifact["sha256"])
     print("LOCAL CI ACCEPTANCE:", "PASS" if accepted else "BLOCKED", flush=True)
     return 0 if accepted else 1
 

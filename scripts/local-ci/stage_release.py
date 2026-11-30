@@ -22,7 +22,7 @@ from release_integrity import tree_digest, verify_release
 
 MAX_REPORT = 128 * 1024
 COMPONENTS = (
-    "apps/backend/.venv/bin/python",
+    "runtime/python/bin/python3.12",
     "apps/desktop/src-tauri/target/release/nexus-desktop",
 )
 
@@ -58,12 +58,12 @@ def _checks():
             for name, _, argv in module.CHECKS]
 
 
-def verify_report(path, *, base, head, report_sha256, executor_sha256, seed_sha256):
+def verify_report(path, *, base, head, report_sha256, executor_sha256, seed_sha256, artifact_sha256):
     for sha in (base, head):
         _hex(sha, 40)
     if base == head:
         raise ValueError("Candidate must differ from base")
-    for digest in (report_sha256, executor_sha256, seed_sha256):
+    for digest in (report_sha256, executor_sha256, seed_sha256, artifact_sha256):
         _hex(digest, 64)
     raw = _read_private(path, MAX_REPORT)
     if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), report_sha256):
@@ -77,6 +77,7 @@ def verify_report(path, *, base, head, report_sha256, executor_sha256, seed_sha2
     results = doc.get("results")
     graphics = preflight.get("graphics")
     seed = preflight.get("dependency_seed")
+    artifact = doc.get("artifact")
     if (doc.get("base_sha") != base or doc.get("head_sha") != head
             or doc.get("executor_sha256") != executor_sha256
             or doc.get("state") != "checks_completed"
@@ -86,7 +87,11 @@ def verify_report(path, *, base, head, report_sha256, executor_sha256, seed_sha2
             or preflight.get("ready") is not True or preflight.get("missing") != []
             or not isinstance(graphics, dict) or graphics.get("ready") is not True
             or type(graphics.get("returncode")) is not int or graphics["returncode"] != 0
-            or not isinstance(seed, dict) or seed.get("sha256") != seed_sha256):
+            or not isinstance(seed, dict) or seed.get("sha256") != seed_sha256
+            or not isinstance(artifact, dict) or artifact.get("format") != "nexus-local-release-v1"
+            or artifact.get("packaged_health") is not True or artifact.get("sha256") != artifact_sha256
+            or not isinstance(artifact.get("name"), str)
+            or re.fullmatch(head + r"-[0-9a-f]{32}", artifact["name"]) is None):
         raise PermissionError("Acceptance evidence incomplete or mismatched")
     return {"base_sha": base, "head_sha": head, "report_sha256": report_sha256,
             "executor_sha256": executor_sha256, "seed_sha256": seed_sha256}
@@ -134,7 +139,7 @@ def stage_release(root, source, report, *, base, head, artifact_sha256,
     _hex(artifact_sha256, 64)
     evidence = verify_report(Path(report), base=base, head=head,
                              report_sha256=report_sha256, executor_sha256=executor_sha256,
-                             seed_sha256=seed_sha256)
+                             seed_sha256=seed_sha256, artifact_sha256=artifact_sha256)
     with lifecycle_lock(root):
         if os.path.lexists(root / "pending-install.json"):
             raise RuntimeError("Installation recovery required")
@@ -151,6 +156,8 @@ def stage_release(root, source, report, *, base, head, artifact_sha256,
         if os.path.lexists(source / "approved-release"):
             raise ValueError("Source must not contain an approval marker")
         verify_release(source, artifact_sha256)
+        if _read_private(source / "release-format", 64) != b"nexus-local-release-v1\n":
+            raise ValueError("Unsupported release format")
         for component in COMPONENTS:
             executable = source / component
             if not executable.is_file() or not executable.stat().st_mode & stat.S_IXUSR:

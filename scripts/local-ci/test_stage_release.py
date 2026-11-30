@@ -24,12 +24,16 @@ def reviewed(tmp_path, monkeypatch):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("reviewed fixture")
         path.chmod(0o700)
+    (source / "release-format").write_text("nexus-local-release-v1\n")
+    (source / "release-format").chmod(0o600)
     report = tmp_path / "report.json"
     doc = {"base_sha": BASE, "head_sha": HEAD, "state": "checks_completed",
            "integration_allowed": False, "executor_sha256": EXECUTOR,
            "results": stage._checks(), "preflight": {"ready": True, "missing": [],
                "graphics": {"ready": True, "returncode": 0},
                "dependency_seed": {"sha256": SEED}}}
+    doc["artifact"] = {"format": "nexus-local-release-v1", "name": HEAD + "-" + "a"*32,
+                       "sha256": tree_digest(source), "packaged_health": True}
     def write():
         report.write_text(json.dumps(doc))
         report.chmod(0o600)
@@ -107,6 +111,18 @@ def test_rejects_candidate_approval_marker(reviewed):
     root, source, report, options, _, _ = reviewed
     (source / "approved-release").write_text(HEAD + "\n")
     options["artifact_sha256"] = tree_digest(source)
+    doc = reviewed[4]
+    doc["artifact"]["sha256"] = options["artifact_sha256"]
+    options["report_sha256"] = reviewed[5]()
     with pytest.raises(ValueError, match="approval marker"):
         stage.stage_release(root, source, report, **options)
     assert not (root / "releases" / HEAD).exists()
+
+
+def test_report_must_bind_exact_exported_bytes(reviewed):
+    root, source, report, options, doc, write = reviewed
+    doc["artifact"]["sha256"] = "f" * 64
+    options["report_sha256"] = write()
+    with pytest.raises(PermissionError, match="evidence"):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases").exists()

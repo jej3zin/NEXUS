@@ -26,6 +26,26 @@ seed = importlib.util.module_from_spec(seed_spec)
 seed_spec.loader.exec_module(seed)
 
 
+def trusted_module(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), HERE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def package_probe(package, head, config_dir, root):
+    home = root / "package-probe-home"
+    home.mkdir(mode=0o700)
+    command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=home,
+                                     config_dir=config_dir) + [
+        "--ro-bind", str(package), "/release",
+        "--ro-bind", str(HERE / "package-health.py"), "/probe.py",
+        "--chdir", "/release", "--", "/usr/bin/python3", "-I", "-B", "/probe.py", head,
+    ]
+    subprocess.run(command, check=True, timeout=90, stdin=subprocess.DEVNULL,
+                   preexec_fn=limits)
+
+
 def check_timeout(name):
     # Bounded extra time for cold Rust builds under a two-CPU quota.
     return {"rust": 1800, "release": 2700}.get(name, 900)
@@ -45,7 +65,7 @@ def private_report_dir(path):
     return path
 
 
-def validate(repo, base, head, service_unit, report_dir):
+def validate(repo, base, head, service_unit, report_dir, *, export_release=False):
     if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
         raise PermissionError("Managed validation unit required")
     groups = Path("/proc/self/cgroup").read_text().splitlines()
@@ -54,6 +74,8 @@ def validate(repo, base, head, service_unit, report_dir):
     plan = planner.plan(repo, base, head)
     report_dir = private_report_dir(report_dir)
     results = []
+    artifact = None
+    export_error = None
     # Stage under the trusted private report directory instead of host /tmp.
     # Only the candidate source subtree is mounted inside its sandbox.
     with tempfile.TemporaryDirectory(prefix=".validation-", dir=report_dir) as temp:
@@ -117,9 +139,22 @@ def validate(repo, base, head, service_unit, report_dir):
             results.append({"name": check["name"], "argv": check["argv"], "exit_code": code})
             if code:
                 break
+        if export_release and len(results) == len(plan["checks"]) and all(r["exit_code"] == 0 for r in results):
+            try:
+                if bundle_info is None or bundle_info != {"version": 1, **seed.inventory(bundle / "home", independent=True)}:
+                    raise PermissionError("Export requires unchanged reviewed dependency seed")
+                exporter = trusted_module("export_release")
+                integrity = trusted_module("release_integrity")
+                artifact = exporter.export(source, bundle / "home", report_dir, head=head,
+                    probe=lambda package, sha: package_probe(package, sha, config_dir, root),
+                    digest=integrity.tree_digest)
+            except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
+                export_error = type(exc).__name__
+                print("PACKAGE EXPORT BLOCKED:", str(exc)[:500], flush=True)
     return {"base_sha": base, "head_sha": head, "results": results, "preflight": preflight,
             "state": "checks_completed" if len(results) == len(plan["checks"]) and
-            all(r["exit_code"] == 0 for r in results) else "blocked",
+            all(r["exit_code"] == 0 for r in results) and (not export_release or artifact is not None) else "blocked",
+            "artifact": artifact, "export_error": export_error,
             "integration_allowed": False}
 
 
@@ -130,8 +165,9 @@ if __name__ == "__main__":
     parser.add_argument("--head", required=True)
     parser.add_argument("--report-dir", required=True, type=Path)
     parser.add_argument("--service-unit", required=True)
+    parser.add_argument("--export-release", action="store_true")
     args = parser.parse_args()
-    result = validate(args.repo.resolve(strict=True), args.base, args.head, args.service_unit, args.report_dir)
+    result = validate(args.repo.resolve(strict=True), args.base, args.head, args.service_unit, args.report_dir, export_release=args.export_release)
     result["checked_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["executor_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     private_report_dir(args.report_dir)
