@@ -65,4 +65,12 @@ def detail(db, memory_id):
     topics = [topic[0] for topic in db.execute(
         "SELECT name FROM memory_entities WHERE memory_id=? ORDER BY name LIMIT 20", (memory_id,)
     )]
-    return dict(row, topics=topics, pinned=bool(row["pinned"]))
+    confidence = None
+    if row["source"].startswith("learning:"):
+        proposal = db.execute(
+            "SELECT confidence FROM learning_proposals WHERE id=? AND state='approved'",
+            (row["source"][len("learning:"):],)
+        ).fetchone()
+        if proposal is not None:
+            confidence = proposal["confidence"]
+    return dict(row, topics=topics, pinned=bool(row["pinned"]), declared_confidence=confidence)
