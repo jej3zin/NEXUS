@@ -91,6 +91,14 @@ class SchedulerTests(unittest.TestCase):
         self.assertFalse(scheduler.set_job_paused(job["id"], False))
         self.assertEqual(scheduler.run_due(), [])
 
+    def test_history_only_reminder_skips_desktop_notification(self):
+        now = datetime.now(timezone.utc)
+        job = scheduler.create_job("Privado", "", now.isoformat(), desktop_notification=False)
+        with patch.object(scheduler, "_show_desktop_notification") as show:
+            scheduler.run_due(now)
+        show.assert_not_called()
+        self.assertEqual(scheduler.list_notifications()[0]["job_id"], job["id"])
+
 
 if __name__ == "__main__":
     unittest.main()

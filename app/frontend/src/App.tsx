@@ -198,6 +198,7 @@ function Agenda() {
   const [title,setTitle]=useState("");
   const [description,setDescription]=useState("");
   const [scheduledAt,setScheduledAt]=useState("");
+  const [desktopNotification, setDesktopNotification] = useState(false);
   const [recurrence,setRecurrence]=useState<"once"|"daily"|"weekly">("once");
   const [jobType,setJobType]=useState<"reminder"|"maintenance_check">("reminder");
   const [priority,setPriority]=useState(3);
@@ -208,7 +209,7 @@ function Agenda() {
   const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   const refresh=async()=>{const [nextJobs,nextNotifications,nextProjects]=await Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications(),nexusApi.workspaceProjects()]);setJobs(nextJobs);setNotifications(nextNotifications);setProjects(nextProjects);};
   useEffect(()=>{let alive=true;Promise.all([nexusApi.scheduledJobs(sortBy),nexusApi.notifications(),nexusApi.workspaceProjects()]).then(([j,n,p])=>{if(alive){setJobs(j);setNotifications(n);setProjects(p);}}).catch((e:Error)=>{if(alive)setError(e.message);});return()=>{alive=false;};},[sortBy]);
-  const submit=async(e:FormEvent)=>{e.preventDefault();if(!title.trim()||!scheduledAt)return;setBusy(true);setError("");setNotice("");try{await nexusApi.createScheduledJob({title,description,scheduled_at:new Date(scheduledAt).toISOString(),recurrence,job_type:jobType,timezone_name:timezone,priority,manual_order:manualOrder,project_id:projectId||null});setTitle("");setDescription("");setScheduledAt("");setNotice("Agendamento salvo. O serviço local cuidará do disparo.");await refresh();}catch(err){setError((err as Error).message);}finally{setBusy(false);}};
+  const submit=async(e:FormEvent)=>{e.preventDefault();if(!title.trim()||!scheduledAt)return;setBusy(true);setError("");setNotice("");try{await nexusApi.createScheduledJob({title,description,scheduled_at:new Date(scheduledAt).toISOString(),recurrence,job_type:jobType,timezone_name:timezone,priority,manual_order:manualOrder,project_id:projectId||null,desktop_notification:desktopNotification});setTitle("");setDescription("");setScheduledAt("");setNotice("Agendamento salvo. O serviço local cuidará do disparo.");await refresh();}catch(err){setError((err as Error).message);}finally{setBusy(false);}};
   const togglePause = async (job: ScheduledJob) => {
     setBusy(true);
     setError("");
@@ -238,6 +239,7 @@ function Agenda() {
       <label>Projeto relacionado<select value={projectId} onChange={e=>setProjectId(e.target.value)}><option value="">Sem projeto</option>{projects.map(p=><option key={p.id} value={p.id}>{p.title}</option>)}</select></label>
       <label>Ordem manual<input type="number" min={0} max={1000000} value={manualOrder} onChange={e=>setManualOrder(Number(e.target.value))}/></label>\n      <label>Categoria<select value={jobType} onChange={e=>setJobType(e.target.value as "reminder"|"maintenance_check")}><option value="reminder">Lembrete</option><option value="maintenance_check">Verificação de manutenção (aviso)</option></select></label>
       <p className="settings-footnote">Fuso horário detectado: {timezone}. Rotinas de manutenção apenas geram avisos nesta etapa; não executam comandos nem atualizam o sistema.</p>
+      <label><input type="checkbox" checked={desktopNotification} onChange={event=>setDesktopNotification(event.target.checked)}/> Mostrar aviso no desktop</label>
       <button className="primary-button" disabled={busy||!title.trim()||!scheduledAt}>{busy?<LoaderCircle size={15} className="spin-icon"/>:<Plus size={15}/>} Salvar agendamento</button>
     </form>
     <div className="panel-list"><div className="proposal-heading"><h2>Próximos agendamentos</h2><select value={sortBy} onChange={e=>{setSortBy(e.target.value as "date"|"priority"|"manual");}}><option value="date">Ordenar por data</option><option value="priority">Ordenar por prioridade</option><option value="manual">Ordem manual</option></select></div>{jobs.length===0?<p className="api-message">Nenhum agendamento ativo.</p>:jobs.map(job=><article className="developer-proposal" key={job.id}><div className="proposal-heading"><div><strong>{job.title}</strong><small>Prioridade {job.priority} · {new Date(job.next_run_at).toLocaleString()} · {job.recurrence==="once"?"Uma vez":job.recurrence==="daily"?"Diário":"Semanal"}</small></div><div><button className="secondary-button" disabled={busy} onClick={()=>void togglePause(job)}>{job.paused?"Retomar":"Pausar"}</button><button className="icon-button" disabled={busy} onClick={()=>void cancel(job.id)} aria-label="Cancelar agendamento"><X size={16}/></button></div></div>{job.description&&<p>{job.description}</p>}</article>)}</div>

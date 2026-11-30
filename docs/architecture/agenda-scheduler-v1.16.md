@@ -66,3 +66,7 @@ O aplicativo web pausa e retoma lembretes pelo endpoint
 A pausa fica no SQLite e permanece após reiniciar o serviço. Um lembrete
 vencido durante a pausa fica elegível no próximo ciclo após a retomada.
 Agendamentos cancelados ou concluídos não podem ser retomados.
+
+O aplicativo web grava cada lembrete no histórico. O aviso no desktop é
+opcional na criação e fica desmarcado por padrão no formulário. A API
+preserva o comportamento anterior quando o cliente omite a preferência.

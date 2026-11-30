@@ -157,4 +157,4 @@ export type WorkspacePage = {id:string;project_id:string|null;title:string;conte
 
 export type WebSearchResult = {query:string;provider:string;searched_at:string;results:{title:string;url:string;snippet:string}[]};
 
-export type ScheduledJobInput = {title:string;description:string;scheduled_at:string;recurrence:"once"|"daily"|"weekly";job_type:"reminder"|"maintenance_check";timezone_name:string;priority:number;manual_order:number;project_id:string|null};
+export type ScheduledJobInput = {title:string;description:string;scheduled_at:string;recurrence:"once"|"daily"|"weekly";job_type:"reminder"|"maintenance_check";timezone_name:string;priority:number;manual_order:number;project_id:string|null;desktop_notification?:boolean};

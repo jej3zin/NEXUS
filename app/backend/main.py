@@ -375,6 +375,7 @@ class ScheduleCreateRequest(BaseModel):
     priority: int = Field(default=3, ge=1, le=5)
     manual_order: int = Field(default=0, ge=0, le=1000000)
     project_id: str | None = None
+    desktop_notification: bool = True
 
 
 @app.get("/monitor/overview")
@@ -519,7 +520,7 @@ def post_scheduler_job(request: ScheduleCreateRequest):
     try:
         return create_job(request.title, request.description, request.scheduled_at,
                           request.recurrence, request.job_type, request.timezone_name,
-                          request.priority, request.manual_order, request.project_id)
+                          request.priority, request.manual_order, request.project_id, request.desktop_notification)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
