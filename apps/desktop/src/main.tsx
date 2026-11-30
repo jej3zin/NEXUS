@@ -94,13 +94,34 @@ function App() {
   const [speaking,setSpeaking]=useState(false);
   const [researching,setResearching]=useState(false);
   const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
+  const [updateEvents,setUpdateEvents]=useState<{id:number;timestamp:string;actor:string;event:string;base_sha:string;head_sha:string}[]>([]);
+  const [updateAvailable,setUpdateAvailable]=useState(false);
+  const [resourceScale,setResourceScale]=useState(1);
   useEffect(()=>{
-    const seen=new Set<string>();
-    const event=(e:Event)=>{const detail=(e as CustomEvent<{id:string;successful:boolean}>).detail;if(detail?.successful===true&&typeof detail.id==="string"&&!seen.has(detail.id)){seen.add(detail.id);setEvolutionAt(performance.now());notify("evolution","Atualização concluída","Uma atualização confirmada foi recebida.",{source:"update"});}};
-    // This event is only dispatched by the trusted native update integration once available.
-    // No fabricated events or user-facing simulation.
-    window.addEventListener("nexus:confirmed-update",event);
-    return()=>window.removeEventListener("nexus:confirmed-update",event);
+    let alive=true,busy=false;
+    let last=0;try{last=Number(localStorage.getItem("nexus.update.last-seen.v1"))||0;}catch{}
+    async function poll(){
+      if(!alive||busy||document.hidden)return;busy=true;
+      try{
+        const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline");
+        if(!alive)return;
+        const events=data.events.filter(e=>Number.isSafeInteger(e.id)&&typeof e.event==="string"&&Number.isFinite(Date.parse(e.timestamp))&&["user","nexus"].includes(e.actor)&&/^[0-9a-f]{40}$/.test(e.head_sha));
+        setUpdateEvents(events);setUpdateAvailable(true);
+        const latest=events.filter(e=>e.event==="deployed"&&e.id>last&&Date.now()-Date.parse(e.timestamp)<600000&&Date.now()>=Date.parse(e.timestamp)&&!events.some(x=>x.id>e.id&&x.event==="rolled_back"&&x.head_sha===e.head_sha)).sort((a,b)=>b.id-a.id)[0];
+        if(latest){setEvolutionAt(performance.now());notify("evolution","Atualização concluída",latest.actor==="user"?"Atualização manual registrada.":"Atualização do NEXUS registrada.",{source:"local-update:"+latest.id});}
+        last=events.reduce((max,e)=>Math.max(max,e.id),last);
+        try{localStorage.setItem("nexus.update.last-seen.v1",String(last));}catch{}
+      }catch{if(alive)setUpdateAvailable(false);}
+      finally{busy=false;}
+    }
+    void poll();const timer=window.setInterval(poll,5000);
+    document.addEventListener("visibilitychange",poll);
+    return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
+  },[]);
+  useEffect(()=>{
+    let alive=true,busy=false;
+    async function poll(){if(!alive||busy||document.hidden)return;busy=true;try{const r=await invoke<{cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null}>("backend_resources");if(!alive)return;const cpu=r.cpu.logical&&r.cpu.load?r.cpu.load[0]/r.cpu.logical:0;const memory=r.ram?.total?r.ram.available/r.ram.total:1;setResourceScale(cpu>.9||memory<.1?.25:cpu>.65||memory<.2?.5:1);}catch{if(alive)setResourceScale(.5);}finally{busy=false;}}
+    void poll();const timer=window.setInterval(poll,15000);return()=>{alive=false;clearInterval(timer);};
   },[]);
   const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
   useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
@@ -249,7 +270,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:music.playing})} audioBands={music.bands} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
+      {page === "home" && <div><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:music.playing})} audioBands={music.bands} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
@@ -261,7 +282,7 @@ function App() {
       </div>)}
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
-    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={music.playing} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={music.playing} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
     <ChatPanel onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
