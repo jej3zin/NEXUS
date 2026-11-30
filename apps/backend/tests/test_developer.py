@@ -633,3 +633,50 @@ def test_native_package_rejects_non_elf(tmp_path):
     path.write_bytes(b"not elf")
     with pytest.raises(ValueError):
         elf_arch(path)
+
+
+def test_multifile_source_set_rejects_unsafe_or_missing_main():
+    from nexus.developer_multifile import source_set
+    main = "100644 blob " + "a"*40 + " 10\tmain.c\0"
+    helper = "100644 blob " + "b"*40 + " 8\tsrc/helper.c\0"
+    assert [e["path"] for e in source_set(helper+main)] == ["main.c", "src/helper.c"]
+    for bad in (helper, main+main, main+helper.replace("100644", "120000"),
+                main+helper.replace("src/helper.c", "src/../bad.c")):
+        with pytest.raises(ValueError):
+            source_set(bad)
+
+
+def test_multifile_staging_compiles_exact_blobs(tmp_path):
+    import hashlib
+    import subprocess
+    import shutil
+    import platform
+    from nexus.developer_multifile import stage_sources, compiler_argv
+    from nexus.developer_native_build import package_native, verify_native
+    if not shutil.which("cc") or platform.machine() not in {"x86_64", "aarch64"}:
+        pytest.skip("Native C compiler unavailable")
+    source = tmp_path / "source"
+    source.mkdir()
+    out = tmp_path / "out"
+    out.mkdir()
+    data = {"main.c": '#include "helper.h"\nint main(void){return helper();}\n',
+            "src/helper.c": '#include "helper.h"\nint helper(void){return 0;}\n',
+            "include/helper.h": "int helper(void);\n"}
+    blobs = {}
+    entries = []
+    for name, value in data.items():
+        raw = value.encode()
+        sha = hashlib.sha1(b"blob " + str(len(raw)).encode() + b"\0" + raw).hexdigest()
+        blobs[sha] = value
+        entries.append({"path": name, "blob": sha, "bytes": len(raw)})
+    stage_sources(source, entries, blobs.__getitem__, lambda: None)
+    argv = [arg.replace("/workspace", str(source)).replace("/out/program", str(out/"program"))
+            for arg in compiler_argv(entries)]
+    result = subprocess.run(argv, cwd=source, capture_output=True, check=True, timeout=10)
+    main = next(e["blob"] for e in entries if e["path"] == "main.c")
+    manifest = package_native(out, "sample", "a"*40, main, "test cc", result.stderr.decode(), sources=entries)
+    assert manifest["version"] == 2
+    assert verify_native(out, manifest) == manifest
+    manifest["argv"].append("-shared")
+    with pytest.raises(ValueError):
+        verify_native(out, manifest)

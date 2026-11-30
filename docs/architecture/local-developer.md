@@ -189,3 +189,16 @@ the archived executable. The binary may require compatible system libraries.
 No package-manager installation, Tauri bundle or native multi-file project
 build is provided by this profile. The system compiler must already exist.
 Compilation in the actual Bubblewrap environment still requires validation.
+
+
+### Multi-file C profile (manifest v2)
+
+The native build now snapshots exact committed regular UTF-8 C/H blobs in
+the repository root, src/ and include/, with a required root main.c.
+At most 32 source/header files, 256 KiB each and 2 MiB total are accepted.
+Each Git blob is verified before compilation; the private snapshot is
+read-only inside the sandbox. A fixed C17 compiler command compiles all
+selected C translation units, with root/include search paths. No Makefiles,
+custom flags, project scripts or dependency fetching are used. The manifest
+records the source set and command; verification remains compatible with
+v1 packages. This is a portable profile, not a Pacman or Tauri installer.

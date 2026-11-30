@@ -38,7 +38,7 @@ def elf_arch(path):
     return arch
 
 
-def package_native(directory, workspace, head, blob, compiler, log):
+def package_native(directory, workspace, head, blob, compiler, log, *, sources=None):
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", workspace) or not all(re.fullmatch(r"[0-9a-f]{40}", v) for v in (head, blob)):
         raise ValueError("Invalid build identity")
     if not isinstance(compiler, str) or not compiler.strip() or len(compiler.encode()) > 4096:
@@ -57,14 +57,26 @@ def package_native(directory, workspace, head, blob, compiler, log):
                 "commit_sha": head, "source_blob": blob, "architecture": arch,
                 "compiler": compiler, "argv": list(CC), "network": "disabled",
                 "artifacts": {name: fingerprint(directory / name) for name in ("program", "package.tar", "build.log")}}
+    if sources is not None:
+        from nexus.developer_multifile import compiler_argv
+        manifest.update(version=2, sources=sources, argv=compiler_argv(sources))
+        if next(entry["blob"] for entry in sources if entry["path"] == "main.c") != blob:
+            raise ValueError("Main source identity mismatch")
     (directory / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return manifest
 
 
 def verify_native(directory, manifest):
-    if not isinstance(manifest, dict) or manifest.get("version") != 1 or manifest.get("kind") != "linux-c-portable":
+    if not isinstance(manifest, dict) or manifest.get("version") not in {1, 2} or manifest.get("kind") != "linux-c-portable":
         raise ValueError("Unsupported manifest")
-    if manifest.get("architecture") != elf_arch(directory / "program") or manifest.get("argv") != list(CC):
+    expected_argv = list(CC)
+    if manifest["version"] == 2:
+        from nexus.developer_multifile import compiler_argv
+        sources = manifest.get("sources")
+        expected_argv = compiler_argv(sources)
+        if next(entry["blob"] for entry in sources if entry["path"] == "main.c") != manifest.get("source_blob"):
+            raise ValueError("Main source identity mismatch")
+    if manifest.get("architecture") != elf_arch(directory / "program") or manifest.get("argv") != expected_argv:
         raise ValueError("Native build metadata mismatch")
     actual = {name: fingerprint(directory / name) for name in ("program", "package.tar", "build.log")}
     if manifest.get("artifacts") != actual:
