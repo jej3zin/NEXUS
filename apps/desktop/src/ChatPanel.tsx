@@ -44,7 +44,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,attachme
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
  const [store,setStore]=useState(initialStore);
- useEffect(()=>onSessionChange(store.active),[store.active,onSessionChange]);
+ React.useLayoutEffect(()=>onSessionChange(store.active),[store.active,onSessionChange]);
  const active=store.sessions.find(s=>s.id===store.active)!;
  const history=active.turns,message=active.draft;
  const attachment=attachments[0]??null;
