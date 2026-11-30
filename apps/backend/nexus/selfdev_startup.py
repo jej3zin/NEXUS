@@ -28,8 +28,10 @@ def _session(value):
 class StartupJournal:
     """One run per session, one active run per journal, durable terminal results."""
 
-    def __init__(self, database: Path):
+    def __init__(self, database: Path, *, initialize=True):
         self.database = Path(database)
+        if not initialize:
+            return
         with closing(sqlite3.connect(self.database)) as db, db:
             db.execute("""CREATE TABLE IF NOT EXISTS selfdev_startup (
                 session TEXT PRIMARY KEY, revision TEXT NOT NULL,
@@ -38,8 +40,9 @@ class StartupJournal:
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS selfdev_startup_single_run
                 ON selfdev_startup(state) WHERE state = 'running'""")
 
-    def _connect(self):
-        db = sqlite3.connect(self.database.resolve().as_uri() + "?mode=rw", uri=True)
+    def _connect(self, *, readonly=False):
+        mode = "ro" if readonly else "rw"
+        db = sqlite3.connect(self.database.resolve().as_uri() + "?mode=" + mode, uri=True)
         db.row_factory = sqlite3.Row
         return db
 
@@ -122,7 +125,7 @@ class StartupJournal:
         """Durable notification source; consumers deduplicate by session UUID."""
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError("Invalid result limit")
-        with closing(self._connect()) as db:
+        with closing(self._connect(readonly=True)) as db:
             db.execute("BEGIN")
             rows = db.execute("SELECT session FROM selfdev_startup WHERE ended IS NOT NULL "
                               "ORDER BY ended DESC, session DESC LIMIT ?", (limit,)).fetchall()
