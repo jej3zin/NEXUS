@@ -95,7 +95,7 @@ pub(crate) async fn backend_agent_controls(kind: String, name: String, enabled: 
  let url = "http://127.0.0.1:8765/api/v1/agents/availability";
  let req = match enabled {
   None => client.get(url),
-  Some(value) if (kind == "area" || kind == "agent") && name.len() <= 64 => client.put(url).json(&serde_json::json!({"kind":kind,"name":name,"enabled":value})),
+  Some(value) if ((kind == "area" || kind == "agent") && name.len() <= 64) || (kind == "all_optional" && name == "optional") => client.put(url).json(&serde_json::json!({"kind":kind,"name":name,"enabled":value})),
   _ => return Err("Invalid availability preference".into())
  };
  let response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Backend unavailable")?;
