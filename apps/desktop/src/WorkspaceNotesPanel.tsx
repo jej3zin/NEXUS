@@ -7,8 +7,10 @@ import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
 
 type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string; decisionId?: string; memoryId?: string; tags?: string };
 type Revision = NoteContent & { savedAt: string };
-type Note = NoteContent & { id: string; revisions?: Revision[] };
+type Note = NoteContent & { id: string; revisions?: Revision[]; archived?: boolean };
 const revisionLimit = 3;
+const activeNoteLimit = 50;
+const archivedNoteLimit = 50;
 const maxTagInputLength = 240;
 const maxTags = 8;
 const maxTagLength = 28;
@@ -45,12 +47,13 @@ function isRevision(value: unknown): value is Revision {
 
 function isNote(value: unknown): value is Note {
   if (!isContent(value) || !("id" in value) || typeof value.id !== "string") return false;
+  if ("archived" in value && typeof value.archived !== "boolean") return false;
   if (!("revisions" in value)) return true;
   return Array.isArray(value.revisions) && value.revisions.length <= revisionLimit && value.revisions.every(isRevision);
 }
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
-  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
+  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.notes.v1", activeNoteLimit + archivedNoteLimit, isNote);
   const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [vaultPreview, setVaultPreview] = useState<{ note: Note; base: NoteContent; title: string; markdown: string }>();
@@ -59,6 +62,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
   const fileInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [noteStatus, setNoteStatus] = useState("");
   const [tagError, setTagError] = useState("");
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [draft, setDraft] = useState<Note>({ id: "", title: "", markdown: "" });
@@ -83,19 +87,26 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     return () => { active = false; };
   }, [projectId, projects]);
   const needle = query.trim().toLocaleLowerCase();
-  const tags = [...new Set(items.flatMap(note => splitTags(note.tags ?? "")))].sort((a, b) => a.localeCompare(b));
+  const activeNotes = items.filter(note => !note.archived);
+  const archivedNotes = items.filter(note => note.archived);
+  const tags = [...new Set(activeNotes.flatMap(note => splitTags(note.tags ?? "")))].sort((a, b) => a.localeCompare(b));
   const activeTag = tags.includes(tagFilter) ? tagFilter : "";
-  const visible = items.filter(note =>
+  const visible = activeNotes.filter(note =>
     (projectFilter === null || (note.projectId ?? "") === projectFilter) &&
     (!activeTag || splitTags(note.tags ?? "").includes(activeTag)) &&
     [note.title, note.markdown, note.tags ?? ""].join("\n").toLocaleLowerCase().includes(needle)
   );
 
-  const selected = items.find(item => item.id === draft.id);
+  const selected = activeNotes.find(item => item.id === draft.id);
 
   async function record(content: NoteContent) {
     const title = content.title.trim();
     if (!title) return;
+    setNoteStatus("");
+    if (!selected && activeNotes.length >= activeNoteLimit) {
+      setNoteStatus("O limite de 50 notas ativas foi atingido. Arquive uma nota antes de criar outra.");
+      return;
+    }
     const projectId = content.projectId ?? "";
     const taskKey = projectId ? content.taskKey ?? "" : "";
     const decisionId = content.decisionId ?? "";
@@ -118,6 +129,22 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, memoryId, tags, revisions };
     if (await save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) {
       setDraft(current => current === content ? note : current);
+    }
+  }
+
+  async function updateArchive(note: Note, archived: boolean) {
+    setNoteStatus("");
+    if (archived && archivedNotes.length >= archivedNoteLimit) {
+      setNoteStatus("O arquivo já contém 50 notas.");
+      return;
+    }
+    if (!archived && activeNotes.length >= activeNoteLimit) {
+      setNoteStatus("O limite de 50 notas ativas foi atingido. Arquive uma nota antes de restaurar outra.");
+      return;
+    }
+    if (await save(items.map(item => item.id === note.id ? { ...item, archived } : item))) {
+      if (archived) setDraft(current => current === note ? { id: "", title: "", markdown: "" } : current);
+      setNoteStatus(archived ? "Nota arquivada." : "Nota restaurada.");
     }
   }
 
@@ -277,6 +304,19 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     {tagError && <p role="alert">{tagError}</p>}
     <label>Texto Markdown <textarea maxLength={8000} value={draft.markdown} onChange={event => setDraft({ ...draft, markdown: event.target.value })}/></label>
     <button disabled={saving || !draft.title.trim()} onClick={() => void record(draft)}>Salvar nota</button>
+    {selected && <button type="button" disabled={draft !== selected || transferBusy}
+      onClick={() => void updateArchive(selected, true)}>Arquivar nota salva</button>}
+    {noteStatus && <p role="status">{noteStatus}</p>}
+    {archivedNotes.length > 0 && <details>
+      <summary>Notas arquivadas ({archivedNotes.length})</summary>
+      <ul>{archivedNotes.map(note => <li key={note.id}>
+        <details>
+          <summary>{note.title}</summary>
+          <pre>{note.markdown}</pre>
+          <button type="button" onClick={() => void updateArchive(note, false)}>Restaurar nota</button>
+        </details>
+      </li>)}</ul>
+    </details>}
     {selected?.revisions && selected.revisions.length > 0 && <details>
       <summary>Versões anteriores</summary>
       <ol>{selected.revisions.map((revision, index) => <li key={`${revision.savedAt}-${index}`}>
@@ -319,7 +359,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     {conflict && <div>
       <button type="button" onClick={() => {
         const current = refresh();
-        if (current) setDraft(current.find(note => note.id === draft.id) ?? { id: "", title: "", markdown: "" });
+        if (current) setDraft(current.find(note => note.id === draft.id && !note.archived) ?? { id: "", title: "", markdown: "" });
       }}>Descartar rascunho e carregar notas atuais</button>
       <button type="button" onClick={() => {
         if (refresh()) setDraft({ ...draft, id: "", revisions: [] });
