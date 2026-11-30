@@ -10,6 +10,7 @@ import json
 from nexus.developer_build import COMPILE_SCRIPT, build_manifest, verify_build
 from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
+from nexus.developer_bundle import read_bundle, validate_checkout_tree
 
 from nexus.developer import DeveloperStore
 from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, operation_scope, require_ticket, run_isolated, workspace_lock
@@ -39,9 +40,12 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "stage-patch", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "merge", "release", "build-python", "verify-build", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
+    parser.add_argument("--branch", help="Explicit branch for import-bundle")
     args = parser.parse_args()
+    if args.action != "import-bundle" and args.branch is not None:
+        parser.error("--branch is only for import-bundle")
     if not NAME.fullmatch(args.workspace):
         parser.error("Invalid workspace")
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home()/".local/share") / "nexus" / "foundation"
@@ -106,6 +110,47 @@ def main():
                 target.rename(workspace)
                 print(json.dumps({"workspace": args.workspace, "archive_sha256": digest,
                                   **evidence, "state": "imported-uncommitted"}))
+            return
+        if args.action == "import-bundle":
+            if os.path.lexists(workspace):
+                raise ValueError("Workspace already exists")
+            source = Path(args.value).expanduser()
+            if not source.is_absolute() or not args.branch:
+                raise ValueError("Use an absolute bundle path and explicit --branch")
+            payload, digest, head = read_bundle(source, args.branch)
+            ticket = approved("developer.import", "Import Git bundle SHA256 " + digest +
+                              " branch " + args.branch + " at " + head + " into " + args.workspace)
+            with tempfile.TemporaryDirectory(prefix=".bundle-", dir=root) as staging:
+                target = Path(staging)
+                require_ticket(guardian, ticket)
+                git(target, root, guardian, "init", "--initial-branch=" + args.branch,
+                    "--object-format=sha1", "--template=", write=True)
+                bundle = target / ".git" / "nexus-import.bundle"
+                with bundle.open("xb") as handle:
+                    handle.write(payload)
+                require_ticket(guardian, ticket)
+                git(target, root, guardian, "bundle", "verify", ".git/nexus-import.bundle")
+                # Unbundle writes objects only. Never clone source configuration or use a transport.
+                git(target, root, guardian, "bundle", "unbundle", ".git/nexus-import.bundle", write=True)
+                bundle.unlink()
+                if revision(target, root, guardian, head) != head:
+                    raise ValueError("Bundle branch commit mismatch")
+                git(target, root, guardian, "fsck", "--strict", "--no-reflogs", head)
+                tree = git(target, root, guardian, "ls-tree", "-r", "-l", "-z", head)
+                evidence = validate_checkout_tree(tree)
+                require_ticket(guardian, ticket)
+                git(target, root, guardian, "update-ref", "refs/heads/" + args.branch, head, write=True)
+                git(target, root, guardian, "read-tree", "--reset", "-u", head, write=True)
+                if revision(target, root, guardian, "HEAD") != head:
+                    raise ValueError("Imported HEAD mismatch")
+                if git(target, root, guardian, "status", "--porcelain", "--untracked-files=all"):
+                    raise ValueError("Imported checkout is not clean")
+                require_ticket(guardian, ticket)
+                if os.path.lexists(workspace):
+                    raise ValueError("Workspace already exists")
+                target.rename(workspace)
+                print(json.dumps({"workspace": args.workspace, "bundle_sha256": digest,
+                                  "branch": args.branch, "commit_sha": head, **evidence}))
             return
         if args.action == "verify-build":
             if not SHA.fullmatch(args.value):

@@ -442,3 +442,49 @@ def test_developer_availability_does_not_grant_guardian_permission(tmp_path):
     with pytest.raises(PermissionError):
         with operation_scope(RuntimeGuardian(path, Policy())):
             pytest.fail("Guardian permission bypassed")
+
+
+def test_bundle_header_requires_selected_standalone_branch():
+    from nexus.developer_bundle import bundle_head
+    head = "a"*40
+    data = ("# v2 git bundle\n" + head + " refs/heads/main\n\nPACK").encode()
+    assert bundle_head(data, "main") == head
+    for invalid in (data.replace(b"v2", b"v3"), data.replace(b"refs/heads/main", b"refs/heads/other"),
+                    data.replace(head.encode(), b"-" + head.encode()),
+                    data.replace(b"PACK", b"FAIL")):
+        with pytest.raises(ValueError):
+            bundle_head(invalid, "main")
+    with pytest.raises(ValueError):
+        bundle_head(data, "../main")
+
+
+def test_bundle_checkout_tree_limits():
+    from nexus.developer_bundle import validate_checkout_tree
+    entry = "100644 blob " + "a"*40 + " 5\tfile.py\0"
+    assert validate_checkout_tree(entry) == {"files": 1, "bytes": 5}
+    for invalid in (entry.replace("100644", "120000"), entry.replace("100644", "160000"),
+                    entry.replace("file.py", ".git/config"), entry.replace("file.py", "../escape"),
+                    entry.replace(" 5\t", " 1048577\t"), entry*2):
+        with pytest.raises(ValueError):
+            validate_checkout_tree(invalid)
+
+
+def test_bundle_header_from_real_git(tmp_path):
+    import subprocess
+    from nexus.developer_bundle import read_bundle
+    repo = tmp_path / "source"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
+                                        "-C", str(repo), *args], stderr=subprocess.STDOUT).decode().strip()
+    git("init", "--initial-branch=main", "--object-format=sha1")
+    (repo / "file.py").write_text("print(1)\n")
+    git("add", "file.py")
+    git("commit", "-m", "first")
+    (repo / "file.py").write_text("print(2)\n")
+    git("commit", "-am", "second")
+    bundle = tmp_path / "history.bundle"
+    git("bundle", "create", "--version=2", str(bundle), "main")
+    _, digest, head = read_bundle(bundle, "main")
+    assert head == git("rev-parse", "HEAD")
+    assert len(digest) == 64

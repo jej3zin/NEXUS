@@ -105,3 +105,20 @@ permissions; disabling an agent is not a grant of authority. Developer tasks
 are not submitted to the general advisory queue, and that queue does not
 count local Developer subprocesses. Cancellation is cooperative at checkpoints;
 already completed writes are not rolled back.
+
+
+## Local Git history import
+
+`python -m nexus.developer_controller demo import-bundle /absolute/history.bundle --branch main`
+imports a bounded standalone SHA-1 Git bundle v2 into a new workspace. The
+operator explicitly selects a branch; approval binds the bundle SHA-256,
+branch, commit and target. A fresh repository with an empty template receives
+objects using isolated Git bundle verify/unbundle; no original configuration,
+hooks, remotes or credentials are copied. Git fsck verifies objects and the
+selected tree is checked for safe regular paths, file modes and size limits
+before checkout. Only the selected branch is recreated (not all refs or tags).
+The selected branch's reachable history is preserved. Other objects may be
+present in the pack. Source history can contain secrets or hostile content:
+review it before running any code. No project code is automatically executed.
+Only the selected checkout is bounded by aggregate logical file size; aggregate
+pack expansion and disk use still require stronger resource isolation.
