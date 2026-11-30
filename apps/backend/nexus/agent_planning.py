@@ -3,12 +3,27 @@ import json
 import httpx
 from nexus.intelligence import client, models, generation
 from nexus.agent_tools import dispatch
+from nexus.resources import snapshot
 
 async def execute(store, memory, guardian, task, model, skills=None, advanced=None):
     guardian.require("agents.run")
     guardian.require("models.read")
     guardian.require("chat.generate")
     epoch = guardian.epoch
+    item=store.get(task)
+    if item is None:
+        raise ValueError("Unknown task")
+    agent=item["agent"]
+    observed=store.controls.profile(agent)
+    profile=observed["profile"]
+    ticket=store.controls.ticket(agent)
+    if ticket!=observed["revision"]:
+        raise PermissionError("Profile changed")
+    if profile["model"] is not None and model!=profile["model"]:
+        raise PermissionError("Model not allowed by specialist profile")
+    ram=snapshot(store.path.parent)["ram"]
+    if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
+        raise PermissionError("Insufficient available RAM for specialist")
     if model.endswith((":cloud", "-cloud")):
         raise ValueError("Remote models unavailable")
     if generation.locked():
@@ -17,6 +32,8 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise ValueError("Task not queued")
 
     def check():
+        if store.controls.ticket(agent)!=ticket:
+            raise PermissionError("Specialist profile changed")
         store.require_enabled(task)
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.get(task)["state"] != "running":
             raise PermissionError("Task stopped")
@@ -46,14 +63,16 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                     "parameters": {"type": "object", "properties": {"slug": {"type": "string"},
                         "version": {"type": "integer"}, "text": {"type": "string", "maxLength": 200}},
                         "required": ["slug", "version", "text"], "additionalProperties": False}}})
+            tools=[tool for tool in tools if tool["function"]["name"] in profile["tools"]]
+            budget=profile["max_tool_calls"]
             async with client() as c:
-                for step in range(4):
+                for step in range(budget+1):
                     check()
                     guardian.require("chat.generate")
                     response = await c.post("/api/chat", json={
                         "model": model, "stream": False, "keep_alive": 0,
-                        "options": {"num_predict": 512, "num_ctx": 4096},
-                        "messages": messages, "tools": tools if step < 3 else []
+                        "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":profile["cpu_threads"]},
+                        "messages": messages, "tools": tools if step < budget else []
                     })
                     check()
                     response.raise_for_status()
@@ -64,11 +83,13 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         if not isinstance(result, str) or not result.strip() or len(result)>16000:
                             raise ValueError("Invalid plan")
                         break
-                    if step == 3 or not isinstance(calls, list) or len(calls) != 1:
+                    if step == budget or not isinstance(calls, list) or len(calls) != 1:
                         raise ValueError("Tool budget exceeded")
                     call = calls[0]["function"]
                     with guardian.lock:
                         check()
+                        if call["name"] not in {tool["function"]["name"] for tool in tools}:
+                            raise PermissionError("Tool denied by specialist profile")
                         records = dispatch(call["name"], call["arguments"], memory, guardian, skills, advanced) if advanced is not None else dispatch(call["name"], call["arguments"], memory, guardian, skills)
                     messages.append({"role": "assistant", "content": "", "tool_calls": calls})
                     messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(records, ensure_ascii=False)[:4000]})
@@ -81,7 +102,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
 
     pending = asyncio.create_task(workflow())
     try:
-        async with asyncio.timeout(120):
+        async with asyncio.timeout(profile["timeout_seconds"]):
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.1)
                 if not pending.done():
