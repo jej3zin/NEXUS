@@ -5,6 +5,7 @@ import {ArrowUp, Paperclip, Sparkles} from "lucide-react";
 import React, {useEffect, useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
+import {addConversation,branchConversation,newConversation,patchConversation,readConversations,storageKey,switchConversation} from "./conversations";
 import type {ChatRoute} from "./ModelRouterPanel";
 const STYLE_KEY = "nexus.chat.style.v1";
 type ChatStyle = "standard" | "concise" | "step_by_step";
@@ -32,11 +33,33 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
- const [message,setMessage]=useState(()=>{try{return (localStorage.getItem("nexus.chat.draft.v1")??"").slice(0,16000);}catch{return "";}});
- useEffect(()=>{try{localStorage.setItem("nexus.chat.draft.v1",message);}catch{/* session-only */}},[message]);
+ const [store,setStore]=useState(readConversations);
+ const active=store.sessions.find(s=>s.id===store.active)!;
+ const history=active.turns,message=active.draft;
+ const [storageError,setStorageError]=useState("");
+ useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(store));setStorageError("");}catch{setStorageError("Não foi possível salvar as conversas localmente. Exporte seus dados antes de fechar.");}},[store]);
+ const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
+ const setHistory=(value:React.SetStateAction<ChatTurn[]>)=>setStore(old=>patchConversation(old,active.id,s=>{const turns=typeof value==="function"?value(s.turns):value;return {...s,turns,title:s.title==="Nova conversa"&&turns.length?turns[0].user.slice(0,70):s.title,updated:Date.now()};}));
  const [answer,setAnswer]=useState("");
- const [history,setHistory]=useState<ChatTurn[]>([]);
- const nextTurnId=useRef(0);
+ const nextTurnId=useRef(Math.max(Date.now(),...store.sessions.flatMap(s=>s.turns.map(t=>t.id))));
+ const [historyOpen,setHistoryOpen]=useState(false);
+ const [query,setQuery]=useState("");
+ const [findText,setFindText]=useState("");
+ const [limit,setLimit]=useState(50);
+ const [newBelow,setNewBelow]=useState(false);
+ const [pendingUser,setPendingUser]=useState("");
+ const scrollRef=useRef<HTMLDivElement>(null);
+ const follow=useRef(true);
+ const position=useRef(active.scroll);
+ useEffect(()=>{setLimit(50);position.current=active.scroll;follow.current=false;setNewBelow(false);setFindText("");},[active.id]);
+ useEffect(()=>{if(!showTranscript)return;const el=scrollRef.current;if(el){el.scrollTop=position.current;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;}},[active.id,showTranscript]);
+ useEffect(()=>{if(!showTranscript)return;const el=scrollRef.current;if(!el)return;if(follow.current)el.scrollTop=el.scrollHeight;else setNewBelow(true);},[history.length,answer,showTranscript]);
+ function goEnd(){setFindText("");setLimit(50);follow.current=true;setNewBelow(false);requestAnimationFrame(()=>{if(scrollRef.current)scrollRef.current.scrollTop=scrollRef.current.scrollHeight;});}
+ function goStart(){setFindText("");setLimit(history.length||50);follow.current=false;setNewBelow(false);requestAnimationFrame(()=>{if(scrollRef.current)scrollRef.current.scrollTop=0;});}
+ function exportChat(){const url=URL.createObjectURL(new Blob([JSON.stringify(active,null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="nexus-conversa-"+active.id+".json";a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+ function selectSession(id:string){if(generating||dictating||attachment)return;setStore(old=>switchConversation(old,id));setAnswer("");setError("");setExcerpts([]);setContextStatus("");}
+ function fork(turn:ChatTurn,edit:boolean){if(generating||dictating||attachment)return;setStore(old=>branchConversation(old,active.id,turn.id,turn.user));setAnswer("");setError("");setExcerpts([]);if(edit)requestAnimationFrame(()=>textareaRef.current?.focus());}
+
  const fileInput=useRef<HTMLInputElement>(null);
  const textareaRef=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
@@ -104,7 +127,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
   const selectedRoute=routing;
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
-  setMessage("");setGenerating(true);setAnswer("");setError("");setExcerpts([]);
+  setMessage("");setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   let complete=false;
   let terminal=false;
@@ -185,23 +208,44 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
    channel.onmessage=()=>{};
    if(!complete)setAnswer(reply);
-   setGenerating(false);
+   setGenerating(false);setPendingUser("");
   }
  }
  useEffect(() => { void refresh(true); }, []);
  function clearChat(){
-  setAttachment(null);setHistory([]);setExcerpts([]);setMessage("");setAnswer("");setError("");setMemoryQuery("");
+  if(generating||dictating||attachment)return;setStore(old=>addConversation(old,newConversation()));setExcerpts([]);setAnswer("");setError("");setMemoryQuery("");setContextStatus("");
  }
  return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" data-generating={generating}>
+ {storageError&&<p role="alert" className="chat-error">{storageError}</p>}
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
+ <div className="conversation-tools" hidden={!showTranscript}>
+  <button type="button" onClick={()=>setHistoryOpen(v=>!v)}>Histórico</button><button type="button" disabled={generating||dictating||!!attachment} onClick={clearChat}>Nova conversa</button>
+  <button type="button" onClick={goStart}>Primeira</button><button type="button" onClick={goEnd}>Última</button>
+  <input aria-label="Buscar na conversa" placeholder="Buscar na conversa" value={findText} onChange={e=>setFindText(e.target.value)}/>
+ </div>
+ {historyOpen&&<section className="conversation-history" aria-label="Histórico de conversas">
+  <button type="button" onClick={()=>setHistoryOpen(false)}>Fechar histórico</button>
+  <input aria-label="Pesquisar histórico" placeholder="Pesquisar histórico" value={query} onChange={e=>setQuery(e.target.value)}/>
+  {[...store.sessions].filter(s=>(s.title+" "+s.turns.map(t=>t.user+" "+t.assistant).join(" ")).toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated).map(s=><article key={s.id}>
+   <button type="button" disabled={generating||dictating||!!attachment||s.archived} onClick={()=>selectSession(s.id)} aria-current={s.id===active.id?"true":undefined}>{s.title}{s.archived?" (arquivada)":""}</button>
+   <button type="button" onClick={()=>{const title=window.prompt("Renomear conversa",s.title)?.trim();if(title)setStore(old=>patchConversation(old,s.id,x=>({...x,title:title.slice(0,120)})));}}>Renomear</button>
+   <button type="button" onClick={()=>setStore(old=>patchConversation(old,s.id,x=>({...x,pinned:!x.pinned})))}>{s.pinned?"Desafixar":"Fixar"}</button>
+   <button type="button" disabled={s.id===active.id} onClick={()=>setStore(old=>patchConversation(old,s.id,x=>({...x,archived:!x.archived})))}>{s.archived?"Restaurar":"Arquivar"}</button>
+   <button type="button" disabled={s.id===active.id} onClick={()=>{if(window.confirm("Excluir permanentemente esta conversa local?"))setStore(old=>({...old,sessions:old.sessions.filter(x=>x.id!==s.id)}));}}>Excluir</button>
+  </article>)}
+  <button type="button" onClick={exportChat}>Exportar conversa atual</button>
+  {attachment&&<p>Remova ou envie o anexo antes de trocar de conversa.</p>}
+ </section>}
  <details className="chat-settings"><summary>Configurações do chat</summary>
- <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
- {(history.length > 0 || generating || answer) && <div className="chat-transcript" hidden={!showTranscript} aria-label="Conversa">
- {history.map((turn,index)=><article key={turn.id} className="chat-turn">
+ <div className="chat-settings-fields"><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={generating || dictating || !!attachment} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div></details>
+ {(history.length > 0 || generating || answer) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);setStore(old=>patchConversation(old,active.id,s=>s.scroll===el.scrollTop?s:{...s,scroll:el.scrollTop}));}}>
+ {history.length>limit&&!findText&&<button type="button" onClick={()=>setLimit(x=>x+50)}>Carregar mensagens anteriores</button>}
+ {(findText?history.filter(t=>(t.user+" "+t.assistant).toLocaleLowerCase().includes(findText.toLocaleLowerCase())):history.slice(-limit)).map((turn,index)=><article key={turn.id} className="chat-turn">
  {messageSides.map(side=>{
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
    <span>{author}</span><p>{turn[side]}</p>
+   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button>{side==="user"&&<button type="button" disabled={generating||dictating||!!attachment} onClick={()=>fork(turn,true)}>Editar em ramificação</button>}{side==="assistant"&&<button type="button" disabled={generating||dictating||!!attachment} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
    <label> Sua reação
     <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
@@ -215,8 +259,10 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
   </div>;
  })}
  </article>)}
+ {generating&&pendingUser&&<div className="chat-message user"><span>Você</span><p>{pendingUser}</p></div>}
  {(generating || answer) && <div className="chat-message assistant"><span>NEXUS</span><p>{answer || "NEXUS está respondendo…"}</p></div>}
  </div>}
+ {showTranscript&&newBelow&&<button type="button" onClick={goEnd}>Novas mensagens ↓</button>}
  {excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
  {generating && <span role="status">Gerando resposta local…</span>}
  {contextStatus && <p role="status">{contextStatus}</p>}
