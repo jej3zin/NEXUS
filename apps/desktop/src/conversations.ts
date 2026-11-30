@@ -17,7 +17,9 @@ export function readConversations():ConversationStore{
  const first=newConversation(draft);return {active:first.id,sessions:[first]};
 }
 export function patchConversation(store:ConversationStore,id:string,patch:(s:Conversation)=>Conversation):ConversationStore {
- return {...store,sessions:store.sessions.map(s=>s.id===id?patch(s):s)};
+ const index=store.sessions.findIndex(s=>s.id===id);if(index<0)return store;
+ const next=patch(store.sessions[index]);if(next===store.sessions[index])return store;
+ const sessions=[...store.sessions];sessions[index]=next;return {...store,sessions};
 }
 export function switchConversation(store:ConversationStore,id:string):ConversationStore {
  return store.sessions.some(s=>s.id===id&&!s.archived)?{...store,active:id}:store;
