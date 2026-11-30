@@ -4,10 +4,17 @@ import { useLocalCollection } from "./localCollection";
 
 import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
 
-type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string; decisionId?: string };
+type NoteContent = { title: string; markdown: string; projectId?: string; taskKey?: string; decisionId?: string; tags?: string };
 type Revision = NoteContent & { savedAt: string };
 type Note = NoteContent & { id: string; revisions?: Revision[] };
 const revisionLimit = 3;
+const maxTagInputLength = 240;
+const maxTags = 8;
+const maxTagLength = 28;
+
+function splitTags(value: string) {
+  return value.split(",").map(tag => tag.trim().normalize("NFC").toLocaleLowerCase()).filter(Boolean);
+}
 type Decision = { id: string; title: string; rationale: string };
 
 function isDecision(value: unknown): value is Decision {
@@ -22,6 +29,7 @@ function isContent(value: unknown): value is NoteContent {
   if (!value || typeof value !== "object" || !("title" in value) || !("markdown" in value)) return false;
   return typeof value.title === "string" && value.title.trim().length > 0 && value.title.length <= 100 &&
     typeof value.markdown === "string" && value.markdown.length <= 8000 &&
+    (!("tags" in value) || (typeof value.tags === "string" && value.tags.length <= maxTagInputLength)) &&
     (!("projectId" in value) || (typeof value.projectId === "string" && value.projectId.length <= 64)) &&
     (!("decisionId" in value) || (typeof value.decisionId === "string" && value.decisionId.length <= 64)) &&
     (!("taskKey" in value) || (typeof value.taskKey === "string" && value.taskKey.length <= 64 &&
@@ -48,6 +56,8 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
   const [transferBusy, setTransferBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
+  const [tagFilter, setTagFilter] = useState("");
+  const [tagError, setTagError] = useState("");
   const [projectFilter, setProjectFilter] = useState<string | null>(null);
   const [draft, setDraft] = useState<Note>({ id: "", title: "", markdown: "" });
   const projectId = draft.projectId ?? "";
@@ -71,9 +81,12 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     return () => { active = false; };
   }, [projectId, projects]);
   const needle = query.trim().toLocaleLowerCase();
+  const tags = [...new Set(items.flatMap(note => splitTags(note.tags ?? "")))].sort((a, b) => a.localeCompare(b));
+  const activeTag = tags.includes(tagFilter) ? tagFilter : "";
   const visible = items.filter(note =>
     (projectFilter === null || (note.projectId ?? "") === projectFilter) &&
-    (note.title + "\n" + note.markdown).toLocaleLowerCase().includes(needle)
+    (!activeTag || splitTags(note.tags ?? "").includes(activeTag)) &&
+    [note.title, note.markdown, note.tags ?? ""].join("\n").toLocaleLowerCase().includes(needle)
   );
 
   const selected = items.find(item => item.id === draft.id);
@@ -84,14 +97,21 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     const projectId = content.projectId ?? "";
     const taskKey = projectId ? content.taskKey ?? "" : "";
     const decisionId = content.decisionId ?? "";
+    const uniqueTags = [...new Set(splitTags(content.tags ?? ""))];
+    const tags = uniqueTags.join(", ");
+    if (uniqueTags.length > maxTags || uniqueTags.some(tag => tag.length > maxTagLength) || tags.length > maxTagInputLength) {
+      setTagError("Use até oito etiquetas, com até 28 caracteres cada.");
+      return;
+    }
+    setTagError("");
     if (selected?.title === title && selected.markdown === content.markdown &&
         (selected.projectId ?? "") === projectId && (selected.taskKey ?? "") === taskKey &&
-        (selected.decisionId ?? "") === decisionId) return;
+        (selected.decisionId ?? "") === decisionId && (selected.tags ?? "") === tags) return;
     const revisions = selected
-      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", decisionId: selected.decisionId ?? "", savedAt: new Date().toISOString() },
+      ? [{ title: selected.title, markdown: selected.markdown, projectId: selected.projectId ?? "", taskKey: selected.taskKey ?? "", decisionId: selected.decisionId ?? "", tags: selected.tags ?? "", savedAt: new Date().toISOString() },
         ...(selected.revisions ?? [])].slice(0, revisionLimit)
       : [];
-    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, revisions };
+    const note = { id: selected?.id ?? crypto.randomUUID(), title, markdown: content.markdown, projectId, taskKey, decisionId, tags, revisions };
     if (await save(selected ? items.map(item => item.id === selected.id ? note : item) : [note, ...items])) {
       setDraft(current => current === content ? note : current);
     }
@@ -112,6 +132,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       if (!title || markdown.length > 8000 || markdown.includes("\0")) {
         throw new Error("A nota precisa de um título e pode ter até 8.000 caracteres de texto.");
       }
+      setTagError("");
       setDraft({ id: "", title, markdown, projectId: "" });
       setTransferStatus("Arquivo carregado no editor. Salve para criar uma nova nota.");
     } catch (failure) {
@@ -208,10 +229,15 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         <option value={projectFilter}>Projeto indisponível</option>}
       {projects.map(project => <option key={project.id} value={project.id}>{project.objective}</option>)}
     </select></label>
-    <ul>{visible.map(note => <li key={note.id}><button onClick={() => setDraft(note)}>{note.title}</button>
+    <label>Filtrar por etiqueta <select value={activeTag} onChange={event => setTagFilter(event.target.value)}>
+      <option value="">Todas as etiquetas</option>
+      {tags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
+    </select></label>
+    <ul>{visible.map(note => <li key={note.id}><button onClick={() => { setTagError(""); setDraft(note); }}>{note.title}</button>
       {note.projectId && <> · {projects.find(project => project.id === note.projectId)?.objective ?? "Projeto indisponível"}</>}
+      {note.tags && <> · {note.tags}</>}
     </li>)}</ul>
-    <button onClick={() => setDraft({ id: "", title: "", markdown: "" })}>Nova nota</button>
+    <button onClick={() => { setTagError(""); setDraft({ id: "", title: "", markdown: "" }); }}>Nova nota</button>
     <label>Título <input maxLength={100} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })}/></label>
     <label>Projeto da nota <select aria-label="Projeto da nota" value={draft.projectId ?? ""} onChange={event => setDraft({ ...draft, projectId: event.target.value, taskKey: "" })}>
       <option value="">Sem projeto</option>
@@ -237,6 +263,12 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         <option value={draft.decisionId}>Decisão indisponível</option>}
       {decisions.items.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
     </select></label>
+    <label>Etiquetas separadas por vírgula <input maxLength={maxTagInputLength} value={draft.tags ?? ""}
+      onChange={event => {
+        setTagError("");
+        setDraft({ ...draft, tags: event.target.value });
+      }}/></label>
+    {tagError && <p role="alert">{tagError}</p>}
     <label>Texto Markdown <textarea maxLength={8000} value={draft.markdown} onChange={event => setDraft({ ...draft, markdown: event.target.value })}/></label>
     <button disabled={saving || !draft.title.trim()} onClick={() => void record(draft)}>Salvar nota</button>
     {selected?.revisions && selected.revisions.length > 0 && <details>
@@ -247,7 +279,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
         <button disabled={draft !== selected || transferBusy} onClick={() => void previewVault(selected, revision)}>
           Revisar exportação desta versão no vault
         </button>
-        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "", decisionId: revision.decisionId ?? "" })}>
+        <button onClick={() => setDraft({ ...selected, title: revision.title, markdown: revision.markdown, projectId: revision.projectId ?? "", taskKey: revision.taskKey ?? "", decisionId: revision.decisionId ?? "", tags: revision.tags ?? "" })}>
           Usar esta versão no editor
         </button>
       </li>)}</ol>

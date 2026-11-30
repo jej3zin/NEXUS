@@ -55,6 +55,11 @@ WebView. A edição trabalha com texto Markdown. A primeira versão não
 renderiza HTML, sincroniza vaults ou compartilha notas entre instalações.
 Cada nota conserva até três versões anteriores. Use **Versões anteriores** para carregar uma versão no editor e **Salvar nota** para confirmá-la. Notas criadas antes desse recurso são aceitas sem histórico. Notas podem ser vinculadas a projetos locais e filtradas pelo vínculo. Se o backend estiver indisponível, o identificador do projeto é preservado e a nota continua editável. Cada versão anterior também guarda o vínculo da época. O intercâmbio de arquivos é manual.
 
+Cada nota aceita até oito etiquetas de até 28 caracteres, separadas por
+vírgulas. A busca inclui as etiquetas e o filtro por etiqueta pode ser
+combinado com o filtro de projeto. As etiquetas ficam no Workspace e
+acompanham as versões locais da nota.
+
 
 ## Importação e exportação Markdown
 
