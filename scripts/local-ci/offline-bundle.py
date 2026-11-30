@@ -199,7 +199,7 @@ def provision(destination, sources):
                 target.chmod(0o700)
             else:
                 shutil.copytree(Path(sources[key]).resolve(strict=True), target, symlinks=True,
-                                ignore=uv_ignore if key == "uv_cache" else None)
+                                ignore=filters.get(key))
         for alias, target in python_aliases.items():
             (home / LAYOUT["uv_python"] / alias).symlink_to(target, target_is_directory=True)
         summary = inventory(home, independent=True)
