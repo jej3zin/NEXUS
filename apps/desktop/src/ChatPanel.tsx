@@ -1,7 +1,7 @@
 import {encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
-import {ArrowUp, Paperclip, Sparkles} from "lucide-react";
+import {ArrowUp, Paperclip, Sparkles, Square} from "lucide-react";
 import React, {useEffect, useRef, useState} from "react";
 import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
@@ -30,13 +30,18 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,showTranscript=true}:{onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachment:Attachment|null;setAttachment:React.Dispatch<React.SetStateAction<Attachment|null>>;attachmentError:string;onAttachFile:(file:File)=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,showTranscript=true}:{onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [models,setModels]=useState<string[]>([]);
  const [modelStatus,setModelStatus]=useState("");
  const [store,setStore]=useState(readConversations);
  const active=store.sessions.find(s=>s.id===store.active)!;
  const history=active.turns,message=active.draft;
+ const attachment=attachments[0]??null;
+ const requestId=useRef<string|null>(null);
+ const [cancelRequested,setCancelRequested]=useState(false);
+ const [cancelStatus,setCancelStatus]=useState("");
+ async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;setCancelRequested(true);setCancelStatus("Solicitando interrupção…");try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
  const [storageError,setStorageError]=useState("");
  useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(store));setStorageError("");}catch{setStorageError("Não foi possível salvar as conversas localmente. Exporte seus dados antes de fechar.");}},[store]);
  const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
@@ -124,10 +129,12 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  async function send(){
   if(generating||dictating||!model||!message.trim()||(useMemory&&!memoryQuery.trim()))return;
   const user=message;
+  const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   const selectedRoute=routing;
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
+  requestId.current=id;setCancelRequested(false);setCancelStatus("");
   setMessage("");setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   let complete=false;
@@ -145,7 +152,8 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    if(terminal)return;
    if(chunk.effective_context)setContextStatus(`Modelo ${model}; contexto efetivo ${chunk.effective_context} tokens.`);
    if(chunk.memory_excerpts)setExcerpts(chunk.memory_excerpts);
-   if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
+   if(chunk.reason==="user_cancel"){setError("Geração interrompida pelo backend.");setCancelStatus("Interrupção confirmada.");}
+   else if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
    else if(chunk.reason==="context_mismatch")setError("O provedor informou contexto diferente do solicitado.");
    else if(chunk.error)setError("Falha na geração local.");
    if(chunk.error)setMessage(user);
@@ -175,9 +183,9 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    }
   };
   try {
-   const payload=attachment ? await encodeAttachment(attachment) : null;
+   const payload=await Promise.all(attachments.map(encodeAttachment));
    await invoke("backend_chat",{
-    model,message:user,onChunk:channel,style,attachment:payload,
+    model,message:user,onChunk:channel,style,attachments:payload,requestId:id,
     history:history.slice(-3).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
     memoryQuery:useMemory?memoryQuery.trim():null,
     routing:selectedRoute?{digest:selectedRoute.digest,context_tokens:selectedRoute.context_tokens,task:selectedRoute.task,preference:selectedRoute.preference}:null,
@@ -190,7 +198,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
      }),
     ]);
    }
-   if(complete){notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});if(attachment)setAttachment(current=>current===attachment?null:current);}
+   if(complete){notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});setAttachments(current=>current.filter(a=>!attachments.includes(a)));}
   } catch (e) {
    setMessage(user);
    const failure=String(e);
@@ -210,7 +218,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
    channel.onmessage=()=>{};
    if(!complete)setAnswer(reply);
-   setGenerating(false);setPendingUser("");
+   requestId.current=null;setCancelRequested(false);setGenerating(false);setPendingUser("");
   }
  }
  useEffect(() => { void refresh(true); }, []);
@@ -267,6 +275,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
  {showTranscript&&newBelow&&<button type="button" onClick={goEnd}>Novas mensagens ↓</button>}
  {excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
  {generating && <span role="status">Gerando resposta local…</span>}
+ {cancelStatus&&<p role="status">{cancelStatus}</p>}
  {contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
  <details className="chat-settings"><summary>Prévia de voz</summary>
@@ -277,10 +286,7 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
- {attachment && <p className="chat-settings" role="status">
-   Arquivo anexado: {attachment.file.name}.
-   <button type="button" disabled={generating} onClick={() => setAttachment(null)}>Remover arquivo</button>
- </p>}
+ {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados">{attachments.map((a,i)=><p key={i} role="status">{a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>setAttachments(old=>old.filter((_,n)=>n!==i))}>Remover</button></p>)}</div>}
  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea ref={textareaRef} aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
      aria-describedby="chat-send-shortcut"
@@ -291,22 +297,22 @@ export function ChatPanel({attachment,setAttachment,attachmentError,onAttachFile
        event.preventDefault();
        if(!event.repeat)event.currentTarget.form?.requestSubmit();
      }}/>
-   <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.txt,.md,.pdf" hidden
+   <input ref={fileInput} type="file" accept=".png,.jpg,.jpeg,.txt,.md,.pdf" multiple hidden
      onChange={event => {
-       const file=event.target.files?.[0];
-       if(file)onAttachFile(file);
+       const files=Array.from(event.target.files??[]);
+       if(files.length)onAttachFiles(files);
        event.target.value="";
      }}/>
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
-     onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true"/></button>
+     disabled={generating} onClick={() => fileInput.current?.click()}><Paperclip size={19} aria-hidden="true"/></button>
    <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
-   <button type="submit" className="send-button" aria-label="Enviar mensagem"
-     disabled={generating || dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
+   {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
+     disabled={dictating || !model || !message.trim() || (useMemory && !memoryQuery.trim())}>
      <ArrowUp size={17} aria-hidden="true"/>
-   </button>
+   </button>}
  </form>
- <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha · Arraste um arquivo para anexar</p>
+ <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha · Arraste arquivos para anexar</p>
  </section>;
 }
