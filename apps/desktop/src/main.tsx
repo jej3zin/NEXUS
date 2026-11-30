@@ -155,7 +155,7 @@ function App() {
     </section><IntegrationPanel/><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/></>,
   };
 
-  return <main className="app-shell" style={{ zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
+  return <main className="app-shell" style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
     <header className="topbar">
       <button className={page === "settings" ? "settings-trigger selected" : "settings-trigger"}
         aria-label="Configurações" data-tooltip="Configurações"
@@ -182,7 +182,7 @@ function App() {
     </header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      <div hidden={page !== "home"}><Home api={health}/></div>
+      {page === "home" && <div><Home api={health}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Configurações" : pages.find(item => item.id === id)?.label}</h1></div>
