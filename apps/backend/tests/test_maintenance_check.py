@@ -22,7 +22,10 @@ def test_database_check_requires_authentication_and_guardian(tmp_path, monkeypat
     with TestClient(app, base_url="http://127.0.0.1") as client:
         assert client.get(route).status_code == 401
         client.headers["Authorization"] = "Bearer " + app.state.token
-        assert client.get(route).json() == {"status": "ok", "schema": "ok"}
+        report = client.get(route).json()
+        assert report["status"] == report["schema"] == "ok"
+        assert report["backup"]["estimated_bytes"] > 0
+        assert report["backup"]["volume_free_bytes"] >= 0
         assert client.post("/api/v1/guardian/stop").status_code == 200
         assert client.get(route).status_code == 403
 

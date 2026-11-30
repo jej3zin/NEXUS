@@ -57,3 +57,9 @@ verificação rápida do SQLite da compatibilidade da versão, dos objetos
 e do registro de estado do Guardian esperados pelo Foundation. As
 checagens usam a mesma leitura do banco e dividem o limite de tempo.
 Agendamento, reparos e atualizações seguem pendentes.
+
+A **Prévia de backup** estima o tamanho de uma cópia SQLite a partir
+da contagem e do tamanho das páginas. Ela compara esse valor com o
+espaço livre no volume do banco. A estimativa cobre o SQLite e depende
+do estado do volume no momento da consulta. Vault, configurações e
+espaço disponível em outros destinos devem ser avaliados separadamente.

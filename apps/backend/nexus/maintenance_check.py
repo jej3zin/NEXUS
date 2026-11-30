@@ -2,16 +2,18 @@
 
 from contextlib import closing
 from pathlib import Path
+from shutil import disk_usage
 import sqlite3
 from time import monotonic
 
 from nexus.schema import SCHEMA_VERSION, check_current_objects, read_schema_version
 
 
-def database_report(path: Path) -> dict[str, str]:
+def database_report(path: Path) -> dict[str, str | dict[str, int]]:
     deadline = monotonic() + 1
     status = "unavailable"
     schema = "not_checked"
+    backup = None
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.5)) as database:
             database.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
@@ -27,6 +29,14 @@ def database_report(path: Path) -> dict[str, str]:
                     schema = "needs_review"
                 else:
                     schema = "ok"
+                    page_count = database.execute("PRAGMA page_count").fetchone()[0]
+                    page_size = database.execute("PRAGMA page_size").fetchone()[0]
+                    try:
+                        free_bytes = disk_usage(path.parent).free
+                    except OSError:
+                        pass
+                    else:
+                        backup = {"estimated_bytes": page_count * page_size, "volume_free_bytes": free_bytes}
     except sqlite3.Error as error:
         code = getattr(error, "sqlite_errorcode", 0) & 0xff
         if status == "ok":
@@ -39,4 +49,7 @@ def database_report(path: Path) -> dict[str, str]:
             schema = "timeout"
         else:
             status = "timeout"
-    return {"status": status, "schema": schema}
+    report: dict[str, str | dict[str, int]] = {"status": status, "schema": schema}
+    if backup is not None and schema == "ok":
+        report["backup"] = backup
+    return report
