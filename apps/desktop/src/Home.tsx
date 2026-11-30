@@ -7,8 +7,8 @@ import {readSpectrum,subscribeSpectrum} from "./audioSpectrum";
 const key="nexus.spectral.preferences.v1";
 function readPreferences(){try{return parsePreferences(localStorage.getItem(key));}catch{return {...defaults};}}
 const stars=Array.from({length:64},(_,i)=>({x:((i*73+13)%997)/9.97,y:((i*137+53)%991)/9.91,r:.08+(i%4)*.045}));
-type Props={api:boolean|null;activity?:Activity;conversation?:boolean;successfulUpdateAt?:number;audioBands?:readonly number[];resourceScale?:number};
-export function Home({api,activity="active",conversation=false,successfulUpdateAt,audioBands:providedBands,resourceScale=1}:Props){
+type Props={api:boolean|null;activity?:Activity;conversation?:boolean;successfulUpdateAt?:number;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
+export function Home({api,activity="active",conversation=false,successfulUpdateAt,audioBands:providedBands,resourceScale=1,voiceLevel=0}:Props){
  const liveBands=useSyncExternalStore(subscribeSpectrum,readSpectrum,readSpectrum);
  const audioBands=providedBands??liveBands;
  const [prefs,setPrefs]=useState(readPreferences);
@@ -56,7 +56,7 @@ export function Home({api,activity="active",conversation=false,successfulUpdateA
     <circle className="spectral-ring" cx="150" cy="150" r={87+musicEnergy*7}/>
     {[102,117,132].map((radius,i)=><circle key={radius} className="spectral-orbit" cx="150" cy="150" r={radius} opacity={.8-i*.18}/>)}
     {[96,110,126].map((radius,i)=><circle key={radius} className="spectral-arc" cx="150" cy="150" r={radius} strokeDashoffset={i*47}/>)}
-    {(activity==="speaking"||activity==="listening")&&<circle className="spectral-wave" cx="150" cy="150" r="102"/>}
+    {(activity==="speaking"||activity==="listening")&&<circle className="spectral-wave" cx="150" cy="150" r={102+(motion?Math.min(1,Math.max(0,voiceLevel))*24:0)} strokeWidth={1+(motion?voiceLevel*2:0)}/>}
     {activity==="music"&&prefs.musicVisual!==false&&motion&&audioBands.slice(0,64).map((value,i,all)=>{const a=i/all.length*Math.PI*2;const v=Number.isFinite(value)?Math.max(0,Math.min(1,value)):0;return <line key={i} x1={150+90*Math.cos(a)} y1={150+90*Math.sin(a)} x2={150+(90+38*v)*Math.cos(a)} y2={150+(90+38*v)*Math.sin(a)} strokeWidth="2"/>;})}
     {evolving&&motion&&<circle cx="150" cy="150" r={87+42*gold} opacity={gold*.6}/>}
    </g>
