@@ -14,11 +14,14 @@ MAX_BYTES = 32 * 1024**3
 MAX_ENTRIES = 500_000
 LAYOUT = {
     "driver": ".local/bin/tauri-driver",
+    "uv_binary": ".local/bin/uv",
+
     "uv_cache": ".cache/uv",
     "npm_cache": ".npm/_cacache",
     "cargo_registry": ".cargo/registry",
     "uv_python": ".local/share/uv/python",
 }
+EXECUTABLES = {"driver", "uv_binary"}
 
 
 def private_directory(path):
@@ -148,7 +151,7 @@ def provision(destination, sources):
     if os.getuid() == 0:
         raise PermissionError("Rootless provisioning required")
     if set(sources) != set(LAYOUT):
-        raise ValueError("All five dependency sources must be explicitly supplied")
+        raise ValueError("All six dependency sources must be explicitly supplied")
     destination = Path(destination).absolute()
     destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     private_directory(destination.parent)
@@ -165,19 +168,22 @@ def provision(destination, sources):
             raise ValueError("Overlapping source and destination")
         if source.is_symlink():
             raise ValueError("Dependency source must not be a symlink")
-    driver = Path(sources["driver"])
-    info = driver.lstat()
-    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-            or info.st_mode & 0o6000 or not info.st_mode & 0o100
-            or info.st_size > 64 * 1024**2):
-        raise PermissionError("Invalid reviewed tauri-driver")
+    total = 0
+    entries = 0
+    for key in sorted(EXECUTABLES):
+        executable = Path(sources[key])
+        info = executable.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o6000 or not info.st_mode & 0o100
+                or info.st_size > 128 * 1024**2):
+            raise PermissionError("Invalid reviewed executable: " + key)
+        total += info.st_size
+        entries += 1
     uv_ignore, omitted_uv_environments = uv_cache_filter(Path(sources["uv_cache"]))
     python_ignore, python_aliases = uv_python_aliases(Path(sources["uv_python"]))
     filters = {"uv_cache": uv_ignore, "uv_python": python_ignore}
-    total = info.st_size
-    entries = 1
     for key in LAYOUT:
-        if key == "driver":
+        if key in EXECUTABLES:
             continue
         summary = inventory(Path(sources[key]), ignore=filters.get(key))
         total += summary["bytes"]
@@ -195,7 +201,7 @@ def provision(destination, sources):
             target = home / relative
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             if key == "driver":
-                shutil.copy2(driver, target)
+                shutil.copy2(Path(sources[key]), target)
                 target.chmod(0o700)
             else:
                 shutil.copytree(Path(sources[key]).resolve(strict=True), target, symlinks=True,
