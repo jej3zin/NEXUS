@@ -35,6 +35,7 @@ const ModelRouterPanel = lazy(() => import("./ModelRouterPanel").then(module => 
 const ResearchPanel = lazy(() => import("./ResearchPanel").then(module => ({ default: module.ResearchPanel })));
 const SkillsPanel = lazy(() => import("./SkillsPanel").then(module => ({ default: module.SkillsPanel })));
 const ProjectsPanel = lazy(() => import("./ProjectsPanel").then(module => ({ default: module.ProjectsPanel })));
+const MaintenancePanel = lazy(() => import("./MaintenancePanel").then(module => ({ default: module.MaintenancePanel })));
 const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ default: module.CognitionPanel })));
 const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
 
@@ -268,7 +269,7 @@ function App() {
         <summary><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString("pt-BR")}</time> · {event.event}</summary>
         <p>{event.actor === "user" ? "Usuário" : "NEXUS"} · <code>{event.head_sha}</code></p>
       </details>)}
-    </section></>,
+    </section><MaintenancePanel/></>,
     portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
       <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
       <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
