@@ -1,0 +1,44 @@
+.spectral-home{position:relative;isolation:isolate;flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:clamp(180px,48vh,520px);width:100%;overflow:hidden;background:#08050e;color:#eee5fa}
+.spectral-field{position:absolute;inset:0;z-index:-1;pointer-events:none;overflow:hidden;opacity:var(--ambient);color:var(--spectral)}
+.spectral-field[data-env="Nebulosa"]{background:radial-gradient(ellipse at 48% 53%,color-mix(in srgb,currentColor 23%,transparent),transparent 58%),radial-gradient(ellipse at 25% 15%,#6b2fa93b,transparent 48%),radial-gradient(ellipse at 80% 80%,#6b2fa927,transparent 45%)}
+.spectral-field[data-env="Aurora"]{background:repeating-linear-gradient(155deg,transparent 0 11%,color-mix(in srgb,currentColor 19%,transparent) 20%,transparent 31%);mask-image:radial-gradient(ellipse,#000,transparent 78%)}
+.spectral-field[data-env="Horizonte"]{background:linear-gradient(transparent 45%,#08050e 85%);perspective:250px}
+.spectral-grid{position:absolute;inset:52% -50% -80%;transform:rotateX(58deg);transform-origin:50% 0;background:repeating-linear-gradient(0deg,currentColor 0 1px,transparent 1px 40px),repeating-linear-gradient(90deg,currentColor 0 1px,transparent 1px 48px);opacity:.19}
+.spectral-stars{position:absolute;inset:0;width:100%;height:100%;color:inherit}
+.spectral-star{fill:currentColor;opacity:.48}
+.spectral-field[data-env="Constelação"] .spectral-stars line{stroke:currentColor;stroke-width:.18;opacity:.25}
+.spectral-orb{width:min(var(--orb-size),66vw,43vh);aspect-ratio:1;display:block;overflow:visible;color:var(--spectral);filter:drop-shadow(0 0 12px color-mix(in srgb,currentColor 30%,transparent));flex:none}
+.spectral-home[data-conversation="true"] .spectral-orb{width:min(90px,25vw)}
+.spectral-home[data-conversation="true"]{min-height:112px}
+.spectral-rings{fill:none;stroke:currentColor;transform-origin:center;opacity:var(--orb-light)}
+.spectral-ring{stroke-width:1.2}
+.spectral-orbit{stroke-width:.6;opacity:.34}
+.spectral-arc{stroke-width:1.5;stroke-linecap:round;stroke-dasharray:19 190}
+.spectral-center{fill:#fff;filter:drop-shadow(0 0 5px white)}
+.spectral-status{margin:0 0 1rem;color:#b4a1ca;font-size:.8rem;letter-spacing:.12em}
+.spectral-settings{position:absolute;top:.45rem;right:.65rem;z-index:2;font-size:.78rem;max-width:min(280px,90vw);max-height:90%;overflow:auto}
+.spectral-settings summary{cursor:pointer;color:#ad79ec;padding:.4rem}
+.spectral-settings[open]{background:#171020;border:1px solid #ad79ec55;border-radius:12px;padding:.5rem}
+.spectral-settings label{display:flex;justify-content:space-between;align-items:center;gap:.4rem;margin:.45rem 0}
+.spectral-settings input[type="range"]{width:100px}
+.spectral-settings :focus-visible{outline:2px solid #ad79ec;outline-offset:2px}
+.spectral-home[data-motion="true"] .spectral-rings{animation:spectral-breathe var(--cycle) ease-in-out infinite}
+.spectral-home[data-motion="true"][data-activity="listening"] .spectral-wave{animation:spectral-in var(--cycle) linear infinite}
+.spectral-home[data-motion="true"][data-activity="speaking"] .spectral-wave{animation:spectral-out var(--cycle) linear infinite}
+.spectral-home[data-motion="true"][data-activity="thinking"] .spectral-arc{animation:spectral-spin var(--cycle) linear infinite;transform-origin:center}
+.spectral-home[data-motion="true"][data-activity="thinking"] .spectral-arc:nth-child(even){animation-direction:reverse}
+.spectral-home[data-motion="true"][data-activity="researching"] .spectral-arc{animation:spectral-spin var(--cycle) linear infinite;transform-origin:center}
+.spectral-home[data-ambient-motion="true"] .spectral-stars{animation:spectral-drift 18s ease-in-out infinite}
+@keyframes spectral-breathe{0%,100%{transform:scale(.98)}50%{transform:scale(1.025)}}
+@keyframes spectral-in{0%{transform:scale(1.3);opacity:.15}100%{transform:scale(.7);opacity:.7}}
+@keyframes spectral-out{0%{transform:scale(.7);opacity:.7}100%{transform:scale(1.3);opacity:.05}}
+@keyframes spectral-spin{to{transform:rotate(360deg)}}
+@keyframes spectral-drift{0%,100%{transform:translate(0,0)}50%{transform:translate(1%,-1%)}}
+.spectral-wave{transform-origin:center}
+@media(prefers-reduced-motion:reduce){.spectral-home *{animation:none!important}}
+.app-shell[data-home="true"]{background:#08050e}
+.app-shell[data-home="true"] .content-area>div:not([hidden]){width:100%;display:flex;flex-direction:column}
+.app-shell[data-home="true"] .chat-context{display:none}
+.app-shell[data-home="true"] .chat-dock{width:min(82%,calc(100% - 24px));max-width:960px}
+.app-shell[data-home="true"] .chat-input-wrap{background:#171020e8;border-color:#ad79ec40;border-radius:18px}
+@media(max-width:600px){.app-shell[data-home="true"] .chat-dock{width:calc(100% - 20px)}}
