@@ -5,7 +5,7 @@ import hashlib
 import re
 from nexus.schema_objects import initialize_domain
 import json
-from uuid import uuid4
+from uuid import uuid4, uuid5, NAMESPACE_URL
 from datetime import datetime, timezone
 
 class DeveloperStore:
@@ -203,3 +203,33 @@ class DeveloperStore:
             db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",
                        (str(uuid4()), key, json.dumps({"action": "native-approve", **evidence}), self.now()))
         return {"id": key, "state": "approved", **evidence}
+
+
+    def import_external_draft(self, record):
+        """Idempotent local import; never overwrite a record or import authority."""
+        if not isinstance(record, dict) or set(record) != {"source", "kind", "title", "body", "sha256"}:
+            raise ValueError("Invalid external draft")
+        source, kind, title, body = (record[k] for k in ("source", "kind", "title", "body"))
+        if (not isinstance(source, str) or not re.fullmatch(
+                r"github:[a-z0-9][a-z0-9_.-]{0,99}/[a-z0-9][a-z0-9_.-]{0,99}:(issue|review|release):[1-9][0-9]{0,14}", source)
+                or kind not in {"issue", "review", "release"} or source.split(":")[-2] != kind
+                or not isinstance(title, str) or not title.strip() or len(title) > 200
+                or not isinstance(body, str) or len(body) > 16000):
+            raise ValueError("Invalid external draft identity")
+        canonical = {k: record[k] for k in ("source", "kind", "title", "body")}
+        digest = hashlib.sha256(json.dumps(canonical, ensure_ascii=True, sort_keys=True,
+                                          separators=(",", ":")).encode()).hexdigest()
+        if digest != record["sha256"]:
+            raise ValueError("External draft digest mismatch")
+        key = str(uuid5(NAMESPACE_URL, source))
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            existing = db.execute("SELECT state FROM developer_records WHERE id=?", (key,)).fetchone()
+            if existing:
+                return {"id": key, "state": existing["state"], "imported": False}
+            db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)",
+                       (key, kind, title, body, "draft", self.now()))
+            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",
+                       (str(uuid4()), key, json.dumps({"action": "external-import", "source": source,
+                                                     "sha256": digest}), self.now()))
+        return {"id": key, "state": "draft", "imported": True}

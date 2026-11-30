@@ -1,5 +1,6 @@
 """Human-operated local controller. Never register this module as an agent tool."""
 import argparse
+import asyncio
 import os
 from pathlib import Path
 import re
@@ -16,6 +17,7 @@ from nexus.developer_import import read_source_archive, unpack_source
 from nexus.developer_patch import read_patch
 from nexus.developer_bundle import read_bundle, validate_checkout_tree
 from nexus.developer_conflicts import parse_merge_preview, review_resolution, resolution_input
+from nexus.developer_github import endpoint_for, fetch_record
 
 from nexus.developer import DeveloperStore
 from nexus.developer_sandbox import GIT_PREFIX, guardian_ticket, operation_scope, require_ticket, run_isolated, workspace_lock
@@ -45,7 +47,7 @@ def revision(workspace, root, guardian, ref):
 def main():
     parser = argparse.ArgumentParser(description="NEXUS trusted local development controller")
     parser.add_argument("workspace")
-    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "install-native", "verify-installed", "uninstall-native", "package-arch", "verify-arch", "backup", "restore"])
+    parser.add_argument("action", choices=["init", "import-tar", "import-bundle", "stage-patch", "branch", "commit", "review", "conflict-preview", "review-resolution", "merge", "release", "build-python", "verify-build", "build-native", "verify-native", "install-native", "verify-installed", "uninstall-native", "package-arch", "verify-arch", "github-import", "backup", "restore"])
     parser.add_argument("value", nargs="?", default="")
     parser.add_argument("--branch", help="Explicit branch for import-bundle")
     args = parser.parse_args()
@@ -65,7 +67,7 @@ def main():
     if not db.is_file() or db.is_symlink():
         raise ValueError("Initialize Foundation first")
     guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import", "developer.patch", "developer.install"})))
+        approval_required=frozenset({"developer.git.write", "developer.review.approve", "developer.build", "developer.import", "developer.patch", "developer.install", "network.external", "developer.github.import"})))
     store = DeveloperStore(db)
     def approved(action, scope):
         ticket = guardian_ticket(guardian)
@@ -77,6 +79,20 @@ def main():
         return ticket
     with workspace_lock(root), operation_scope(guardian) as operation_ticket:
         require_ticket(guardian, operation_ticket)
+        if args.action == "github-import":
+            if os.environ.get("NEXUS_DEVELOPER_GITHUB") != "1":
+                raise PermissionError("Optional GitHub adapter disabled")
+            endpoint = endpoint_for(args.value)
+            confirm("Allow one anonymous HTTPS GET to " + endpoint + "?")
+            require_ticket(guardian, operation_ticket)
+            record = asyncio.run(fetch_record(args.value, guardian,
+                                              lambda: require_ticket(guardian, operation_ticket)))
+            print(json.dumps(record, ensure_ascii=True, indent=2))
+            ticket = approved("developer.github.import", "Import untrusted draft " +
+                              record["source"] + " SHA256 " + record["sha256"])
+            require_ticket(guardian, ticket)
+            print(json.dumps(store.import_external_draft(record), indent=2))
+            return
         if args.action == "backup":
             print(store.export())
             return

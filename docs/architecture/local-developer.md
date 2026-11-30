@@ -240,3 +240,22 @@ upgrade ordering. This restricted profile is not a complete makepkg pipeline;
 Pacman/libalpm compatibility, runtime dependencies and install/uninstall
 must be validated on Arch/EndeavourOS before claiming support. Do not relax
 system signature policy or install an unreviewed binary to validate it.
+
+
+## Optional GitHub draft import
+
+Disabled by default. From the human-operated terminal, set
+`NEXUS_DEVELOPER_GITHUB=1` for a single invocation of
+`python -m nexus.developer_controller demo github-import owner/repo:issue:123`.
+Use `review` for pull request numbers and `release` for numeric release IDs.
+The operator confirms the exact anonymous HTTPS GET before networking, and
+confirms the normalized record digest separately before local persistence.
+The existing bounded HTTPS transport disallows redirects and proxy settings.
+The Developer/Guardian ticket is checked before and during networking and
+before persistence. Imported material is untrusted text in a local draft,
+never an approved review, closed issue or executable task. The deterministic
+source identity prevents duplicate imports and preserves existing local
+edits. No token, private repository access, remote mutation, background sync,
+or HTTP/agent approval endpoint is added. The workspace argument is required
+by the existing controller but imported records remain profile-wide.
+Network access and the import workflow require integration validation.
