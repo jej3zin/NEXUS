@@ -7,6 +7,7 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
  let req = match action.as_str() {
   "list" => client.get(base),
   "collaborations" => client.get("http://127.0.0.1:8765/api/v1/agents/collaborations"),
+  "evidence" if !agent.is_empty() && agent.len()<=64 && agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-') => client.get(format!("http://127.0.0.1:8765/api/v1/agents/evidence/{agent}")),
   "history" if !agent.is_empty() && agent.len()<=64 && agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-') => client.get(format!("http://127.0.0.1:8765/api/v1/agents/history/{agent}")),
   "pause" | "resume" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') && goal=="confirmed" => client.post(format!("{base}/{task}/{action}")).json(&serde_json::json!({"confirmed":true})),
   "submit" => client.post(base).json(&serde_json::json!({"agent":agent,"goal":goal})),
