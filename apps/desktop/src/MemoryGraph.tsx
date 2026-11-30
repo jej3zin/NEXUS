@@ -1,21 +1,25 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {buildLayout,provenance,type GraphNode,type GraphEdge} from "./memoryUniverse";
+import "./memoryUniverse.css";
 
-type Node = { id: string; excerpt: string };
-type Edge = { left: string; right: string; kind: "registered" | "topic"; reason: string };
+type Node = GraphNode;
+type Edge = GraphEdge;
 type Overview = { nodes: Node[]; edges: Edge[]; next_offset: number | null; partial_edges: boolean };
-type Detail = { id: string; content: string; source: string; created_at: string; topics: string[] };
+type Detail = { id: string; content: string; source: string; created_at: string; topics: string[]; pinned?:boolean;revision?:number;layer?:string };
 
 const relationNames: Record<string, string> = {
   supports: "Apoia", contradicts: "Contradiz", relates: "Relaciona-se", duplicates: "Duplica",
 };
 const pageSize = 30;
+const emptyNodes:Node[]=[];
+const emptyEdges:Edge[]=[];
 
 function reason(edge: Edge) {
   return edge.kind === "topic" ? `Tema compartilhado: ${edge.reason}` : `Relação registrada: ${relationNames[edge.reason] ?? edge.reason}`;
 }
 
-export function MemoryGraph({ revision }: { revision: number }) {
+export function MemoryGraph({ revision,onManage }: { revision: number;onManage?:(id:string)=>void }) {
   const [mode, setMode] = useState<"graph" | "list">("graph");
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("");
@@ -28,6 +32,7 @@ export function MemoryGraph({ revision }: { revision: number }) {
   const [loading, setLoading] = useState(false);
   const viewport = useRef<HTMLDivElement>(null);
   const selectedRequest = useRef(0);
+  const drag=useRef<{id:number;x:number;y:number;left:number;top:number}|null>(null);
 
   useEffect(() => {
     let active = true;
@@ -72,12 +77,14 @@ export function MemoryGraph({ revision }: { revision: number }) {
     setStatus("");
   }
 
-  const nodes = graph?.nodes ?? [];
+  const nodes = graph?.nodes ?? emptyNodes;
+  const edges=graph?.edges??emptyEdges;
+  const layout=useMemo(()=>buildLayout(nodes,edges),[nodes,edges]);
   const selected = detail?.id;
   const adjacent = (graph?.edges ?? []).filter(edge => edge.left === selected || edge.right === selected);
   const neighbors = new Set(adjacent.map(edge => edge.left === selected ? edge.right : edge.left));
   const spacing = 88 * zoom;
-  const position = (index: number) => ({ x: (index % 5 + .5) * spacing, y: (Math.floor(index / 5) + .5) * spacing });
+  const position = (id:string) => {const p=layout.points.get(id);return p?{x:p.x*zoom,y:p.y*zoom,radius:p.radius}:undefined;};
   const indices = new Map(nodes.map((node, index) => [node.id, index]));
 
   return (
@@ -87,7 +94,7 @@ export function MemoryGraph({ revision }: { revision: number }) {
         <button aria-pressed={mode === "list"} onClick={() => setMode("list")}>Lista</button>
       </div>
       <form onSubmit={event => { event.preventDefault(); setOffset(0); setFilter(query.trim()); setRefresh(value => value + 1); }}>
-        <label>Buscar texto ou tema <input value={query} maxLength={500} onChange={event => setQuery(event.target.value)}/></label>
+        <label>Buscar conteúdo, tema ou data (AAAA-MM-DD) <input value={query} maxLength={500} onChange={event => setQuery(event.target.value)}/></label>
         <button disabled={loading}>Buscar memórias</button>
       </form>
       {status && <p role="status">{status}</p>}
@@ -107,22 +114,24 @@ export function MemoryGraph({ revision }: { revision: number }) {
                 <button aria-label="Mover para cima" onClick={() => viewport.current?.scrollBy(0, -spacing)}>↑</button>
                 <button aria-label="Mover para baixo" onClick={() => viewport.current?.scrollBy(0, spacing)}>↓</button>
               </div>
-              <p className="memory-graph-legend"><span>Relação registrada</span><span>Tema compartilhado</span></p>
-              <div className="memory-graph-viewport" ref={viewport} tabIndex={0} aria-label="Área rolável do grafo">
-                <div className="memory-graph-stage" style={{ width: spacing * 5, height: spacing * Math.ceil(nodes.length / 5) }}>
+              <p className="memory-graph-legend"><span>Relação registrada</span><span>Tema compartilhado</span></p><p className="universe-origin-legend">Círculo sólido: usuário · contorno duplo: aprendizado aprovado/NEXUS · tracejado: origem não classificada. Tamanho: relevância por uso, proteção e conexões, não confiança.</p>
+              <div className="memory-graph-viewport universe-viewport" ref={viewport} tabIndex={0} aria-label="Área rolável do grafo" onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest("button"))return;const el=e.currentTarget;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture(e.pointerId);}} onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;e.currentTarget.scrollLeft=d.left+d.x-e.clientX;e.currentTarget.scrollTop=d.top+d.y-e.clientY;}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
+                <div className="memory-graph-stage" style={{ width: layout.width*zoom, height: layout.height*zoom }}>
                   {graph.edges.map((edge, index) => {
-                    const left = position(indices.get(edge.left)!);
-                    const right = position(indices.get(edge.right)!);
+                    const left = position(edge.left);
+                    const right = position(edge.right);
+                    if(!left||!right)return null;
                     const dx = right.x - left.x;
                     const dy = right.y - left.y;
                     return <span key={index} title={reason(edge)} className={`memory-edge memory-edge--${edge.kind}`} aria-hidden="true"
                       style={{ left: left.x, top: left.y, width: Math.hypot(dx, dy), transform: `rotate(${Math.atan2(dy, dx)}rad)` }}/>;
                   })}
                   {nodes.map((node, index) => {
-                    const point = position(index);
+                    const point = position(node.id);if(!point)return null;
+                    const source=provenance(node.source);const age=Date.now()-Date.parse(node.created_at??"");
                     return <button key={node.id} className="memory-node" aria-pressed={selected === node.id}
-                      data-neighbor={neighbors.has(node.id)} aria-label={node.excerpt} title={node.excerpt}
-                      style={{ left: point.x, top: point.y }} onClick={() => void open(node.id)}>{offset + index + 1}</button>;
+                      data-neighbor={neighbors.has(node.id)} data-source={source==="Usuário"?"user":source==="Aprendizado aprovado"?"learning":source==="NEXUS"?"nexus":"unknown"} data-recent={age>=0&&age<60000} aria-label={node.excerpt+" · "+source} title={node.excerpt+" · "+source}
+                      style={{ left: point.x, top: point.y,width:point.radius*2,height:point.radius*2 }} onClick={() => void open(node.id)}><span className="universe-node-number">{offset + index + 1}</span></button>;
                   })}
                 </div>
               </div>
@@ -144,12 +153,12 @@ export function MemoryGraph({ revision }: { revision: number }) {
         <aside className="memory-graph-detail" aria-label="Detalhes da memória">
           <h3>Memória selecionada</h3>
           <p className="memory-graph-content">{detail.content}</p>
-          <p>Origem: {detail.source} · {new Date(detail.created_at).toLocaleString("pt-BR")}</p>
+          <p>Origem: {provenance(detail.source)} ({detail.source}) · {new Date(detail.created_at).toLocaleString("pt-BR")}</p><p>Revisão: {detail.revision??"não registrada"} · {detail.pinned?"Protegida":"Sem proteção registrada"} · Camada: {detail.layer??"não classificada"}</p><p>Confiança: não informada neste registro.</p>{onManage&&<button onClick={()=>onManage(detail.id)}>Gerenciar memória selecionada</button>}
           {detail.topics.length > 0 && <p>Temas: {detail.topics.join(", ")}</p>}
           <h4>Conexões nesta página</h4>
           {adjacent.length ? <ul>{adjacent.map((edge, index) => {
             const other = edge.left === detail.id ? edge.right : edge.left;
-            return <li key={index}><button onClick={() => void open(other)}>{nodes[indices.get(other)!].excerpt}</button> {reason(edge)}</li>;
+            return <li key={index}><button onClick={() => void open(other)}>{nodes[indices.get(other)??-1]?.excerpt??"Memória relacionada"}</button> {reason(edge)}</li>;
           })}</ul> : <p>Sem conexões nesta página.</p>}
           <button onClick={resetView}>Voltar à visão geral</button>
         </aside>
