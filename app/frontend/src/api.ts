@@ -131,6 +131,9 @@ export const nexusApi = {
   searchWorkspace: (q:string) => request<{pages:WorkspacePage[];projects:WorkspaceProject[]}>(`/workspace/search?q=${encodeURIComponent(q)}`),
   scheduledJobs: (sortBy:"date"|"priority"|"manual"="date") => request<ScheduledJob[]>(`/scheduler/jobs?include_disabled=false&sort_by=${sortBy}`),
   createScheduledJob: (job: ScheduledJobInput) => request<ScheduledJob>("/scheduler/jobs",json(job)),
+  setScheduledJobPaused: (id: string, paused: boolean) => request<{id: string; paused: boolean}>(
+    `/scheduler/jobs/${encodeURIComponent(id)}/pause`, {method: "PUT", body: JSON.stringify({paused})}
+  ),
   cancelScheduledJob: (id:string) => request<{cancelled:boolean;id:string}>(`/scheduler/jobs/${encodeURIComponent(id)}`,{method:"DELETE"}),
   notifications: () => request<NotificationItem[]>("/notifications?unread_only=false"),
   markNotificationRead: (id:string) => request<{read:boolean;id:string}>(`/notifications/${encodeURIComponent(id)}/read`,json({})),
@@ -142,7 +145,7 @@ export const nexusApi = {
 export type DeveloperChange = { id:string; file_path:string; explanation:string; diff:string; status:string; applied_at?:string|null; error?:string|null };
 export type DeveloperProposal = { id:string; summary:string; rationale:string; benefit:string; impact:string; risk:string; tests:string[]; status:string; created_at:string; changes:DeveloperChange[] };
 
-export type ScheduledJob = {id:string;title:string;description:string;job_type:"reminder"|"maintenance_check";recurrence:"once"|"daily"|"weekly";next_run_at:string;timezone_name:string;priority:number;manual_order:number;project_id:string|null;enabled:boolean|number;created_at:string;last_run_at:string|null;run_count:number};
+export type ScheduledJob = {id:string;title:string;description:string;job_type:"reminder"|"maintenance_check";recurrence:"once"|"daily"|"weekly";next_run_at:string;timezone_name:string;priority:number;manual_order:number;project_id:string|null;enabled:boolean|number;paused?:boolean|number;created_at:string;last_run_at:string|null;run_count:number};
 export type NotificationItem = {id:string;job_id:string|null;title:string;message:string;created_at:string;read_at:string|null;severity:"info"|"warning"};
 
 export type MonitorOverview = {checked_at:string;api:string;agents:unknown[];tasks:unknown[];scheduled_jobs:ScheduledJob[];unread_notifications:NotificationItem[];system:SystemInventory};
@@ -154,4 +157,4 @@ export type WorkspacePage = {id:string;project_id:string|null;title:string;conte
 
 export type WebSearchResult = {query:string;provider:string;searched_at:string;results:{title:string;url:string;snippet:string}[]};
 
-export type ScheduledJobInput = {title:string;description:string;scheduled_at:string;recurrence:"once"|"daily"|"weekly";job_type:"reminder"|"maintenance_check";timezone_name:string;priority:number;manual_order:number;project_id:string|null};
+export type ScheduledJobInput = {title:string;description:string;scheduled_at:string;recurrence:"once"|"daily"|"weekly";job_type:"reminder"|"maintenance_check";timezone_name:string;priority:number;manual_order:number;project_id:string|null;desktop_notification?:boolean};
