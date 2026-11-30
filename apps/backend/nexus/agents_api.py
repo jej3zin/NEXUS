@@ -91,16 +91,31 @@ def cancel(task: UUID, request: Request):
 from nexus.agent_planning import execute
 import httpx
 
+class ConsultationTurn(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    user: str=Field(min_length=1,max_length=1000)
+    assistant: str=Field(min_length=1,max_length=1000)
+
+
 class PlanInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
     model: str = Field(min_length=1,max_length=200)
+    conversation: StrictBool=False
+    history: list[ConsultationTurn]=Field(default_factory=list,max_length=3)
+    confirmed: StrictBool=False
 
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
     check_resources(request)
+    if body.conversation and not body.confirmed:
+        raise HTTPException(403,"Explicit consultation required")
+    if body.conversation:
+        authorize(request,"agents.read")
     try:
         return await execute(request.app.state.agents, request.app.state.memory,
-                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory)
+                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory,
+                             conversation=body.conversation,history=[t.model_dump() for t in body.history])
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
