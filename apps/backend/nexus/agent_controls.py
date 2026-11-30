@@ -67,7 +67,7 @@ class AgentControls:
             names = list(CATALOG[name]) if kind == "area" else [name]
             for agent in names:
                 db.execute("INSERT INTO agent_availability_epoch VALUES (?,1) ON CONFLICT(agent) DO UPDATE SET revision=revision+1", (agent,))
-                db.execute("UPDATE agent_tasks SET state=CASE WHEN state='running' THEN 'stopping' ELSE 'interrupted' END WHERE agent=? AND state IN ('queued','running')", (agent,))
+                db.execute("UPDATE agent_tasks SET state=CASE WHEN state IN ('running','pausing') THEN 'stopping' ELSE 'interrupted' END WHERE agent=? AND state IN ('queued','running','pausing','paused')", (agent,))
 
     def list(self):
         with closing(self.connect()) as db:
