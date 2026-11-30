@@ -9,6 +9,8 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     guardian.require("models.read")
     guardian.require("chat.generate")
     epoch = guardian.epoch
+    if model.endswith((":cloud", "-cloud")):
+        raise ValueError("Remote models unavailable")
     if generation.locked():
         raise ValueError("Generation busy")
     if not store.transition(task, "queued", "running"):
@@ -72,9 +74,10 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                     messages.append({"role": "tool", "tool_name": call["name"], "content": json.dumps(records, ensure_ascii=False)[:4000]})
                 else:
                     raise ValueError("No final plan")
-            check()
-            guardian.require("agents.run")
-            store.transition(task, "running", "completed", result)
+            with guardian.lock:
+                check()
+                guardian.require("agents.run")
+                store.transition(task, "running", "completed", result)
 
     pending = asyncio.create_task(workflow())
     try:
@@ -92,4 +95,5 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         store.transition(task, "stopping", "interrupted")
+        store.transition(task, "pausing", "paused")
     return store.get(task)
