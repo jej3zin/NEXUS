@@ -122,3 +122,44 @@ def test_source_validation_denied(setup, tmp_path):
     with pytest.raises(PermissionError):
         service.validate_sources(str(uuid4()), REV, root=tmp_path, manifest={})
     assert service.database.stat().st_size == 0
+
+
+def test_external_stop_blocks_new_session(setup):
+    service, guardian, _ = setup
+    other = RuntimeGuardian(guardian.path, guardian.policy)
+    other.set_stopped(True)
+    with pytest.raises(PermissionError):
+        service.validate(str(uuid4()), REV, checks())
+    assert service.database.stat().st_size == 0
+
+
+def test_external_stop_resume_invalidates_active_session(setup):
+    service, guardian, _ = setup
+    other = RuntimeGuardian(guardian.path, guardian.policy)
+    def stop():
+        other.set_stopped(True)
+        other.set_stopped(False)
+        return "passed"
+    plan = checks()
+    plan["integrity"] = stop
+    result = service.validate(str(uuid4()), REV, plan)
+    assert result["state"] == "blocked"
+    assert result["checks"] == {"integrity": "passed"}
+
+
+def test_persistent_stop_without_marker(setup):
+    import sqlite3
+    service, guardian, _ = setup
+    with sqlite3.connect(guardian.path) as db:
+        db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+    with pytest.raises(PermissionError):
+        service.validate(str(uuid4()), REV, checks())
+
+
+def test_missing_stop_state_fails_closed(setup):
+    import sqlite3
+    service, guardian, _ = setup
+    with sqlite3.connect(guardian.path) as db:
+        db.execute("DELETE FROM guardian_state")
+    with pytest.raises(PermissionError):
+        service.validate(str(uuid4()), REV, checks())

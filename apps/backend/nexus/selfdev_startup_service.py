@@ -1,6 +1,8 @@
 """Startup validation entry point for the trusted maintenance process only."""
+from contextlib import closing
 from pathlib import Path
 import os
+import sqlite3
 import stat
 
 from nexus.selfdev_startup import StartupJournal
@@ -22,7 +24,36 @@ class StartupService:
         if action not in (ACTION, READ_ACTION, WORKER_ACTION, WRITE_ACTION, ARTIFACT_READ):
             raise PermissionError("Unknown startup action")
         self._check_storage()
+        before = self._stop_generation()
         self.guardian.require(action)
+        if self._stop_generation() != before:
+            raise PermissionError("Maintenance stop state changed")
+
+    def _stop_generation(self):
+        """Observe persistent stops shared by maintenance Guardian instances."""
+        path = Path(self.guardian.path)
+        marker = path.with_name(path.name + ".guardian-stop")
+
+        def check_marker():
+            try:
+                marker.lstat()
+            except FileNotFoundError:
+                return
+            raise PermissionError("Maintenance stop marker exists")
+
+        try:
+            check_marker()
+            with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+                db.execute("BEGIN")
+                state = db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()
+                generation = db.execute("SELECT COALESCE(MAX(id),0) FROM guardian_audit "
+                                        "WHERE action='guardian.stop' AND decision='allow'").fetchone()[0]
+            check_marker()
+        except (OSError, sqlite3.Error) as exc:
+            raise PermissionError("Maintenance stop state unavailable") from exc
+        if state != (0,):
+            raise PermissionError("Maintenance Guardian stopped")
+        return generation
 
     def _check_storage(self):
         self.check_boundary()
@@ -42,10 +73,14 @@ class StartupService:
 
     def _validate(self, session, revision, factory, *, cancelled, extra_actions=()):
         with self.guardian.lock:
+            self._check_storage()
+            stop_generation = self._stop_generation()
             self.require(ACTION)
             for action in extra_actions:
                 self.require(action)
             epoch = self.guardian.epoch
+            if self._stop_generation() != stop_generation:
+                raise PermissionError("Startup authorization revoked")
         service = self
 
         class RunGuard:
@@ -54,7 +89,8 @@ class StartupService:
                     service.require(ACTION)
                     if action != ACTION:
                         service.require(action)
-                    if service.guardian.epoch != epoch:
+                    if (service.guardian.epoch != epoch
+                            or service._stop_generation() != stop_generation):
                         raise PermissionError("Startup authorization revoked")
 
         journal, guard = StartupJournal(self.database), RunGuard()
@@ -81,7 +117,7 @@ class StartupService:
                               cancelled=cancelled, extra_actions=(WORKER_ACTION, WRITE_ACTION))
 
     def read_artifact(self, session, name):
-        return StartupArtifacts(StartupJournal(self.database, initialize=False), self.guardian,
+        return StartupArtifacts(StartupJournal(self.database, initialize=False), self,
                                 check_storage=self._check_storage).read(session, name)
 
     def recent_results(self, limit=20):
