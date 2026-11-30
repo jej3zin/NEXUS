@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import {listen} from "@tauri-apps/api/event";
 import { Mic } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 
@@ -62,6 +63,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
   const active = useRef<Session | null>(null);
   const nativeSession = useRef<{ timer: number; canceled: boolean } | null>(null);
 
+  useEffect(()=>{let alive=true;const sub=listen<{partial?:string;phase?:string}>("nexus-voice-input",e=>{if(alive&&nativeSession.current&&!nativeSession.current.canceled){if(typeof e.payload.partial==="string")setPartial(e.payload.partial.slice(0,4000));if(e.payload.phase==="transcribe")setStatus("Transcrevendo localmente…");}});return()=>{alive=false;void sub.then(unlisten=>unlisten()).catch(()=>{});};},[]);
   function controlNative(finish: boolean) {
     const session = nativeSession.current;
     if (!session) return;
@@ -87,6 +89,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     }).finally(() => {
       window.clearTimeout(session.timer);
       nativeSession.current = null;
+      setPartial("");
       setRecording(false);
     });
   }
