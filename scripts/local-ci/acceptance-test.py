@@ -97,10 +97,13 @@ def main():
                                   on_unit=remember_unit)
         finally:
             for unit in units:
-                logs = subprocess.run(["journalctl", "--user", "--unit", unit,
-                                       "--no-pager", "-o", "cat"],
-                                      check=False, timeout=60)
-                if logs.returncode:
+                try:
+                    logs = subprocess.run(["journalctl", "--user-unit", unit,
+                                           "--no-pager", "-o", "cat"],
+                                          check=False, timeout=60)
+                    if logs.returncode:
+                        print("Journal unavailable:", unit, flush=True)
+                except (OSError, subprocess.SubprocessError):
                     print("Journal unavailable:", unit, flush=True)
             print("GUARDIAN AUDIT:", json.dumps(guardian.audit()), flush=True)
     new_reports = set(reports.glob("report-*.json")) - old_reports
