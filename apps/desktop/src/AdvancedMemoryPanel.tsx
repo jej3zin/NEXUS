@@ -1,7 +1,8 @@
-import {useState} from "react";
+import {memoryChanged} from "./memoryChanged";
+import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 type Memory={id:string;content:string;source:string;layer:string;revision:number;pinned:boolean;review_after:string|null;digest:string};
-export function AdvancedMemoryPanel(){
+export function AdvancedMemoryPanel({selection,visible=true}:{selection?:{id:string;seq:number};visible?:boolean}={}){
  const [query,setQuery]=useState("");
  const [archived,setArchived]=useState(false);
  const [items,setItems]=useState<Memory[]>([]);
@@ -16,6 +17,7 @@ export function AdvancedMemoryPanel(){
  const [output,setOutput]=useState("");
  const [status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
+ const handledSelection=useRef(0);
  const [model,setModel]=useState("");
  const [content,setContent]=useState("");
  const [note,setNote]=useState("");
@@ -28,6 +30,7 @@ export function AdvancedMemoryPanel(){
  function choose(record:Memory){
   setSelected(record);setContent(record.content);setBase(record.digest);setPreview(null);setId(record.id);setLayer(record.layer==="unclassified"?"semantic":record.layer);setPinned(record.pinned);setDate(record.review_after??"");
  }
+ useEffect(()=>{if(!visible||busy||!selection||selection.seq===handledSelection.current)return;handledSelection.current=selection.seq;setSelected(null);setContent("");setNote("");setPreview(null);setId(selection.id);void run("get",selection.id);},[selection,visible,busy]);
  async function run(action:string,item=""){
   if(busy)return;
   if(["classify","link"].includes(action)&&!window.confirm("Confirmar "+action+"? O conteúdo original da memória não será alterado."))return;
@@ -39,9 +42,9 @@ export function AdvancedMemoryPanel(){
    }else if(action==="get"){choose(await call<Memory>("get",item||id));}
    else if(action==="classify"&&selected){
     choose(await call<Memory>("classify",selected.id,{layer,pinned,review_after:date||null,expected_revision:selected.revision,confirmed:true}));
-    setStatus("Classificação atualizada.");
+    memoryChanged();setStatus("Classificação atualizada.");
    }else if(action==="link"&&selected){
-    setOutput(JSON.stringify(await call("link","",{left:selected.id,right,relation,provenance,confirmed:true}),null,2));
+    setOutput(JSON.stringify(await call("link","",{left:selected.id,right,relation,provenance,confirmed:true}),null,2));memoryChanged();
    }else {
     setOutput(JSON.stringify(await call(action,item),null,2));
    }
@@ -71,6 +74,7 @@ export function AdvancedMemoryPanel(){
     else if(["export","preview","acknowledge"].includes(action))payload={base_digest:base,confirmed:true};
     else if(action==="import"&&preview)payload={base_digest:preview.base_digest,expected_note:preview.note_digest,revision:preview.revision,note,confirmed:true};
     const result=await call<unknown>(action.startsWith("entity-")?"entity":action,selected.id,payload);
+    if(["used","revise","delete","consolidate","unlink","entity-add","entity-remove","import"].includes(action))memoryChanged();
     setOutput(JSON.stringify(result,null,2));
     if(action==="preview")setPreview(result as NonNullable<typeof preview>);
     if(action==="revise"||action==="import"){choose(result as Memory);}

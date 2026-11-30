@@ -1,6 +1,6 @@
 use std::{
     fs::{self, DirBuilder, File},
-    io::{Read, Write},
+    io::{Read, Write, Seek, SeekFrom},
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -71,7 +71,7 @@ pub fn dictation_missing() -> Vec<&'static str> {
 }
 
 pub fn can_speak() -> bool {
-    program("espeak-ng").is_some()
+    program("espeak-ng").is_some() && program("aplay").is_some()
 }
 
 struct RecordingDir(PathBuf);
@@ -142,10 +142,22 @@ fn wav_header(length: u32) -> Vec<u8> {
     header
 }
 
+fn rms(pcm: &[u8]) -> f64 {
+    let count=pcm.len()/2;
+    if count==0 {return 0.0;}
+    (pcm.chunks_exact(2).map(|b|{let x=i16::from_le_bytes([b[0],b[1]]) as f64/32768.0;x*x}).sum::<f64>()/count as f64).sqrt()
+}
+fn tail_level(path:&Path)->Option<f64>{
+    let mut file=File::open(path).ok()?;let len=file.metadata().ok()?.len() & !1;
+    let count=len.min(3200);file.seek(SeekFrom::Start(len-count)).ok()?;
+    let mut pcm=vec![0;count as usize];file.read_exact(&mut pcm).ok()?;Some(rms(&pcm))
+}
+
 pub fn dictate(
     language: &str,
     input: Option<&str>,
     control: &AtomicU8,
+    emit: impl Fn(serde_json::Value),
 ) -> Result<String, &'static str> {
     let language = match language {
         "pt-BR" => "pt",
@@ -188,7 +200,48 @@ pub fn dictate(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|_| "Não foi possível abrir o microfone local.")?;
-    wait(child, control, Duration::from_secs(17), true)?;
+    let mut child=child;
+    let started=Instant::now();
+    let mut partial: Option<Child>=None;
+    let mut attempted=false;
+    let partial_wave=working.0.join("partial.wav");
+    let partial_output=working.0.join("partial");
+    let capture_result=loop {
+        let signal=control.load(Relaxed);
+        if signal==CANCEL || signal==FINISH {
+            terminate(&mut child);
+            break if signal==CANCEL {Err("Operação de voz cancelada.")} else {Ok(())};
+        }
+        match child.try_wait(){
+            Ok(Some(status))=>break if status.success(){Ok(())}else{Err("Captura local falhou.")},
+            Ok(None) if started.elapsed()<Duration::from_secs(17)=>{},
+            _=>{terminate(&mut child);break Err("Captura local excedeu o tempo.");}
+        }
+        if let Some(level)=tail_level(&audio){emit(serde_json::json!({"level":level,"phase":"capture"}));}
+        if !attempted && started.elapsed()>=Duration::from_secs(5){
+            attempted=true;
+            if let Ok(bytes)=fs::read(&audio){
+                let len=bytes.len().min(MAX_PCM)&!1;
+                if len>=SAMPLE_RATE as usize*4 {
+                    if File::create(&partial_wave).and_then(|mut f|{f.write_all(&wav_header(len as u32))?;f.write_all(&bytes[..len])}).is_ok(){
+                        partial=Command::new(&whisper).arg("-m").arg(&model).arg("-f").arg(&partial_wave)
+                            .args(["-l",language,"-t","1","--no-gpu","-otxt","-of"]).arg(&partial_output)
+                            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok();
+                    }
+                }
+            }
+        }
+        if let Some(worker)=partial.as_mut(){
+            if let Ok(Some(status))=worker.try_wait(){
+                if status.success(){let mut bytes=Vec::new();if File::open(partial_output.with_extension("txt")).and_then(|f|f.take(16001).read_to_end(&mut bytes)).is_ok()&&bytes.len()<=16000{emit(serde_json::json!({"partial":String::from_utf8_lossy(&bytes).trim().chars().take(4000).collect::<String>()}));}}
+                partial=None;
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    if let Some(mut worker)=partial{terminate(&mut worker);}
+    emit(serde_json::json!({"level":0.0,"phase":"transcribe"}));
+    capture_result?;
     if control.load(Relaxed) == CANCEL {
         return Err("Operação de voz cancelada.");
     }
@@ -249,8 +302,12 @@ pub fn speak(
     volume: u32,
     text: &str,
     control: &AtomicU8,
+    emit: impl Fn(serde_json::Value),
 ) -> Result<(), &'static str> {
-    let program = program("espeak-ng").ok_or("Instale eSpeak NG para reproduzir voz local.")?;
+    let synth = program("espeak-ng").ok_or("Instale eSpeak NG para reproduzir voz local.")?;
+    let player=program("aplay").ok_or("Instale alsa-utils para reproduzir voz local.")?;
+    let working=RecordingDir::create()?;
+    let wave=working.0.join("speech.wav");
     let voice = match voice {
         "pt-BR" => "pt-br",
         "en-US" => "en-us",
@@ -271,7 +328,7 @@ pub fn speak(
     if text.trim().is_empty() || text.chars().count() > 500 {
         return Err("A reprodução aceita entre 1 e 500 caracteres.");
     }
-    let mut child = Command::new(program)
+    let mut child = Command::new(synth)
         .args([
             "-v",
             voice,
@@ -280,7 +337,9 @@ pub fn speak(
             "-a",
             &volume.to_string(),
             "--stdin",
+            "-w",
         ])
+        .arg(&wave)
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -295,7 +354,39 @@ pub fn speak(
         terminate(&mut child);
         return Err("Não foi possível enviar texto ao sintetizador local.");
     }
-    wait(child, control, Duration::from_secs(90), false)
+    wait(child, control, Duration::from_secs(20), false)?;
+    let mut bytes=Vec::new();
+    File::open(&wave).and_then(|f|f.take(8_000_001).read_to_end(&mut bytes)).map_err(|_|"Áudio sintetizado indisponível.")?;
+    if bytes.len()>8_000_000 || bytes.len()<44 || &bytes[..4]!=b"RIFF" || &bytes[8..12]!=b"WAVE" {return Err("Áudio sintetizado inválido.");}
+    let mut offset=12usize;let mut sample_rate=0usize;let mut pcm=None;
+    while offset+8<=bytes.len(){
+        let len=u32::from_le_bytes(bytes[offset+4..offset+8].try_into().unwrap()) as usize;
+        let start=offset+8;let end=start.saturating_add(len);if end>bytes.len(){return Err("Áudio sintetizado inválido.");}
+        if &bytes[offset..offset+4]==b"fmt " && len>=16 {
+            let fmt=&bytes[start..end];if &fmt[..4]!=b"\x01\x00\x01\x00"||&fmt[14..16]!=b"\x10\x00"{return Err("Formato de voz não suportado.");}
+            sample_rate=u32::from_le_bytes(fmt[4..8].try_into().unwrap()) as usize;
+        } else if &bytes[offset..offset+4]==b"data" {pcm=Some(&bytes[start..end]);}
+        offset=end+(len&1);
+    }
+    let pcm=pcm.ok_or("Áudio sintetizado sem amostras.")?;
+    if !(8000..=48000).contains(&sample_rate){return Err("Frequência de áudio inválida.");}
+    if control.load(Relaxed)==CANCEL{return Err("Operação de voz cancelada.");}
+    let mut child=Command::new(player).arg("-q").arg(&wave).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|_|"Reprodução local indisponível.")?;
+    let start=Instant::now();
+    let result=loop{
+        if control.load(Relaxed)==CANCEL{terminate(&mut child);break Err("Operação de voz cancelada.");}
+        match child.try_wait(){
+            Ok(Some(status))=>break if status.success(){Ok(())}else{Err("Reprodução local falhou.")},
+            Ok(None) if start.elapsed()<Duration::from_secs(90)=>{},
+            _=>{terminate(&mut child);break Err("Reprodução local excedeu o tempo.");}
+        }
+        let from=((start.elapsed().as_secs_f64()*sample_rate as f64) as usize).saturating_mul(2).min(pcm.len());
+        let end=from.saturating_add(sample_rate/10*2).min(pcm.len());
+        emit(serde_json::json!({"level":rms(&pcm[from..end]),"phase":"playback"}));
+        thread::sleep(Duration::from_millis(100));
+    };
+    emit(serde_json::json!({"level":0.0,"phase":"done"}));
+    result
 }
 
 #[cfg(test)]

@@ -11,7 +11,7 @@ use tauri::{
 pub struct CameraPermission(Mutex<Option<Instant>>);
 
 #[tauri::command]
-pub fn camera_preview_permission(
+pub async fn camera_preview_permission(
     webview: Webview,
     permission: State<'_, CameraPermission>,
     allow: bool,
@@ -19,6 +19,7 @@ pub fn camera_preview_permission(
     if webview.label() != "main" {
         return Err("Janela de câmera não autorizada.".into());
     }
+    if allow { crate::guardian::check_local_input("camera.preview").await?; }
     let mut pending = permission.0.lock().map_err(|_| "Câmera indisponível.")?;
     *pending = allow.then(|| Instant::now() + Duration::from_secs(15));
     Ok(())
