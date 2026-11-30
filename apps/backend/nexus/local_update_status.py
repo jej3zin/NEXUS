@@ -76,6 +76,6 @@ def recent_events(root: Path, limit: int = 200) -> list[dict]:
         db.execute('PRAGMA query_only=ON')
         db.row_factory = sqlite3.Row
         rows = db.execute('SELECT id,timestamp,actor,event,base_sha,head_sha FROM local_update_events '
-                          'WHERE timestamp >= ? ORDER BY id DESC LIMIT ?', (cutoff, max(1, min(limit, 1000))))
+                          'WHERE julianday(timestamp) >= julianday(?) AND julianday(timestamp) <= julianday(?) ORDER BY id DESC LIMIT ?', (cutoff, datetime.now(timezone.utc).isoformat(), max(1, min(limit, 1000))))
         return [dict(row) for row in rows if row['event'] in EVENTS and row['actor'] in {'user', 'nexus'}
                 and _sha(row['base_sha']) and _sha(row['head_sha'])]
