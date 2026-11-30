@@ -43,6 +43,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
   const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.notes.v1", 50, isNote);
   const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
+  const [vaultPreview, setVaultPreview] = useState<{ base: Note; title: string; markdown: string }>();
   const [transferStatus, setTransferStatus] = useState("");
   const [transferBusy, setTransferBusy] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -122,6 +123,25 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     }
   }
 
+  async function previewVault(note: Note) {
+    setTransferBusy(true);
+    setTransferStatus("");
+    setVaultPreview(undefined);
+    try {
+      const result = await invoke<{ title: string; markdown: string; changed: boolean }>("backend_workspace_preview", {
+        id: note.id, title: note.title, markdown: note.markdown, confirmed: true,
+      });
+      if (result.changed) setVaultPreview({ base: note, title: result.title, markdown: result.markdown });
+      else setTransferStatus("O arquivo do vault corresponde à nota salva.");
+    } catch (error) {
+      setTransferStatus(String(error).includes("HTTP 404")
+        ? "Exporte esta versão salva antes de buscar alterações no vault."
+        : "Não foi possível ler o arquivo. Confira o formato Markdown, o backend e o Guardian.");
+    } finally {
+      setTransferBusy(false);
+    }
+  }
+
   async function exportSaved(note: Note) {
     setTransferBusy(true);
     setTransferStatus("");
@@ -150,6 +170,20 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     <button disabled={!selected || transferBusy} onClick={() => { if (selected) void exportSaved(selected); }}>
       Exportar nota salva para o vault
     </button>
+    <button disabled={!selected || draft !== selected || transferBusy} onClick={() => {
+      if (selected) void previewVault(selected);
+    }}>Revisar alterações do vault</button>
+    {vaultPreview && draft === vaultPreview.base && selected === vaultPreview.base && <div>
+      <h3>Versão do vault</h3>
+      <strong>{vaultPreview.title}</strong>
+      <pre>{vaultPreview.markdown}</pre>
+      <button onClick={() => {
+        setDraft({ ...selected, title: vaultPreview.title, markdown: vaultPreview.markdown });
+        setVaultPreview(undefined);
+        setTransferStatus("Alterações carregadas no editor. Use Salvar nota para confirmá-las.");
+      }}>Carregar versão do vault no editor</button>
+      <button onClick={() => setVaultPreview(undefined)}>Fechar prévia</button>
+    </div>}
     {transferStatus && <p role="status">{transferStatus}</p>}
     <label>Buscar notas <input maxLength={100} value={query} onChange={event => setQuery(event.target.value)}/></label>
     <label>Filtrar notas por projeto <select aria-label="Filtrar notas por projeto" value={projectFilter ?? ":all"} onChange={event =>

@@ -317,6 +317,20 @@ def main():
         assert exports[0].read_text() == "# Verificação do workspace\n\nNota exportada pelo smoke"
         print("Native Tauri Workspace note saved and exported to the isolated vault")
 
+        exports[0].write_text("# Verificação do workspace\n\nEditada no vault", encoding="utf-8")
+        click((By.XPATH, notes + "//button[.='Revisar alterações do vault']"))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, notes + "//pre[.='Editada no vault']",
+        )))
+        assert markdown.get_property("value") == "Nota exportada pelo smoke"
+        click((By.XPATH, notes + "//button[.='Carregar versão do vault no editor']"))
+        wait.until(lambda _: markdown.get_property("value") == "Editada no vault")
+        click((By.XPATH, notes + "//button[.='Salvar nota']"))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, notes + "//summary[.='Versões anteriores']",
+        )))
+        print("Native Tauri Workspace vault edit reviewed and saved as a new local revision")
+
 
 if __name__ == "__main__":
     main()
