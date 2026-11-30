@@ -1,6 +1,7 @@
 import React, {useState} from "react";
 import {MemoryGraph} from "./MemoryGraph";
 import {invoke} from "@tauri-apps/api/core";
+import {notify} from "./notifications";
 type Memory = {id:string;content:string;source:string};
 export function MemoryPanel(){
  const [revision,setRevision]=useState(0);
@@ -13,7 +14,7 @@ export function MemoryPanel(){
   setBusy(true);setStatus("");
   try {
    const result=await invoke<unknown>("backend_memory",{action,query:value,model});
-   if(action==="add"||action==="delete")setRevision(value=>value+1);
+   if(action==="add"||action==="delete"){setRevision(value=>value+1);notify("success",action==="add"?"Memória registrada":"Memória excluída","Operação local confirmada.",{source:"memory"});}
    if(Array.isArray(result))setItems(result);
    else if(action==="vault")setStatus("Exportação concluída.");
    else {setItems(await invoke<Memory[]>("backend_memory",{action:"list",query:"",model:""}));if(action==="add")setQuery("");}
