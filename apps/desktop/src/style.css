@@ -14,3 +14,19 @@
   --nx-line: #39264d;
 }
 *{box-sizing:border-box}body{margin:0;background:var(--nx-bg);color:var(--nx-text);font:16px system-ui}main{max-width:760px;margin:auto;padding:48px 24px}small{color:var(--nx-muted);letter-spacing:.15em}section{border:1px solid var(--nx-line);border-radius:12px;padding:24px}button{background:var(--nx-action);color:var(--nx-core);border:0;padding:12px 18px;border-radius:8px;font:inherit;cursor:pointer}button:disabled{opacity:.6}button:focus-visible{outline:3px solid white;outline-offset:4px}
+/* DA-001 — shared control materials and keyboard accessibility. */
+:root { color-scheme: dark; accent-color: var(--nx-spectral); }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible,
+.topbar .main-nav button:focus-visible, .topbar .settings-trigger:focus-visible {
+  outline: 2px solid var(--nx-core);
+  outline-offset: 3px;
+}
+button:disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+body { min-height: 100vh; }
+section { border-radius: 14px; background: var(--nx-surface); }
+button { border-radius: 10px; }
+button:not(:disabled):hover { outline: 1px solid var(--nx-interface); }
