@@ -5,7 +5,8 @@ Interpretar imagens, vídeos, documentos e telas por processamento multimodal lo
 
 ## Escopo e checklist
 ### Implementação registrada
-- [x] Proposta de arquitetura e critérios documentados.
+- [x] Anexar PNG ao chat e analisar com modelo Ollama local que declara suporte a visão.
+- [x] Prévia local de câmera após ativação explícita.
 
 ### Implementação prevista
 - [ ] Adaptadores de modelos visuais e multimodais substituíveis
@@ -16,8 +17,7 @@ Interpretar imagens, vídeos, documentos e telas por processamento multimodal lo
 - [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
 
 ### Pendências / limites conhecidos
-- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
-- Não confundir proposta com capacidade disponível.
+- Vídeo, documentos, captura de tela e validação no Tauri com um modelo visual real ainda pendentes.
 
 ## Requisitos técnicos e dependências
 - PR #25 e dependências anteriores concluídas e mescladas; atualizar base após merge.
@@ -37,7 +37,7 @@ Interpretar imagens, vídeos, documentos e telas por processamento multimodal lo
 - [ ] Smoke test controlado no Linux alvo, quando aplicável.
 - [ ] CI verde no HEAD final, com SHA e links dos resultados.
 
-Nenhum teste funcional executado nesta proposta.
+A suíte Foundation e os testes do adaptador Ollama simulado cobrem envio, limites, rejeição de modelos remotos e autorização.
 
 ## Critérios de aceitação e merge
 - [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
@@ -46,14 +46,24 @@ Nenhum teste funcional executado nesta proposta.
 - [ ] Aprovação para merge.
 
 ## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+Rascunho com análise de PNG implementada e validação nativa pendente.
 
 ## Inspeção local implementada
 
-A seleção explícita de PNG lê apenas os 24 bytes iniciais e mostra nome,
-tamanho e dimensões declaradas. Há limites de tamanho e resolução. O
-arquivo não é decodificado, salvo ou enviado a um modelo. A análise
-multimodal, outros formatos e captura continuam pendentes.
+Selecionar um PNG mostra nome, tamanho e dimensões declaradas. Para
+analisá-lo, use **Anexar PNG ao chat**, selecione um modelo Ollama local
+com suporte a visão, escreva uma pergunta e envie. O arquivo só entra na
+requisição ao enviar. O backend valida os chunks e seus CRCs, limita a
+entrada a 2 MiB e 2048 × 2048 px e recusa PNG animado.
+
+O Guardian exige a permissão `vision.analyze` além de `chat.generate`.
+O modelo precisa estar instalado, declarar a capacidade `vision` e não
+estar marcado como remoto no Ollama. A imagem segue apenas para o serviço
+Ollama em loopback. O NEXUS não grava o arquivo nem retransmite o anexo
+no histórico do chat. Use Ollama com suporte a serviços cloud desativado
+se quiser aplicar a mesma política ao próprio provedor.
+
+Vídeos, documentos e captura de tela continuam pendentes.
 
 ## Prévia de câmera
 

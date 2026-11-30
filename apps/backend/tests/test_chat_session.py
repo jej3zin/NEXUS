@@ -10,7 +10,7 @@ from nexus.main import app
 
 
 @contextmanager
-def session(tmp_path, monkeypatch):
+def session(tmp_path, monkeypatch, model_metadata=None):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(resources, "admit", lambda _: None)
     calls = []
@@ -18,6 +18,9 @@ def session(tmp_path, monkeypatch):
     def provider(request):
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "fixture"}]})
+        if request.url.path == "/api/show":
+            assert json.loads(request.content) == {"model": "fixture"}
+            return httpx.Response(200, json=model_metadata or {})
         assert request.url.path == "/api/chat"
         calls.append(json.loads(request.content))
         return httpx.Response(200, content=b'{"message":{"content":"answer"},"done":true}\n')
@@ -111,3 +114,57 @@ def test_chat_style_is_allowlisted_and_preserves_memory_instruction(tmp_path, mo
         assert "Use ordered steps" in calls[1]["messages"][0]["content"]
         assert client.post("/api/v1/chat", json=dict(base, style="standard")).status_code == 200
         assert calls[2]["messages"] == [{"role": "user", "content": "Olá"}]
+
+
+def png_fixture(width=1, height=1):
+    from base64 import b64encode
+    from struct import pack
+    from zlib import compress, crc32
+
+    def chunk(name, data):
+        return pack(">I", len(data)) + name + data + pack(">I", crc32(name + data))
+
+    image = b"\x89PNG\r\n\x1a\n"
+    image += chunk(b"IHDR", pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+    image += chunk(b"IDAT", compress(b"\x00\x00\x00\x00"))
+    image += chunk(b"IEND", b"")
+    return b64encode(image).decode("ascii")
+
+
+def test_image_attaches_only_to_current_user_turn(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch, {"capabilities": ["vision"]}) as (client, calls):
+        image = png_fixture()
+        response = client.post("/api/v1/chat", json={
+            "model": "fixture", "message": "describe",
+            "history": [{"user": "previous", "assistant": "reply"}],
+            "image_png": image,
+        })
+        assert response.status_code == 200
+        assert calls[0]["messages"] == [
+            {"role": "user", "content": "previous"},
+            {"role": "assistant", "content": "reply"},
+            {"role": "user", "content": "describe", "images": [image]},
+        ]
+        assert image not in response.text
+
+
+def test_vision_rejects_remote_and_text_only_models(tmp_path, monkeypatch):
+    metadata = {"capabilities": ["vision"], "remote_host": "https://example.com"}
+    with session(tmp_path, monkeypatch, metadata) as (client, calls):
+        payload = {"model": "fixture", "message": "describe", "image_png": png_fixture()}
+        assert client.post("/api/v1/chat", json=payload).status_code == 415
+        metadata.clear()
+        metadata["capabilities"] = ["completion"]
+        assert client.post("/api/v1/chat", json=payload).status_code == 415
+        assert not calls
+
+
+def test_vision_rejects_invalid_png_and_requires_guardian_permission(tmp_path, monkeypatch):
+    with session(tmp_path, monkeypatch, {"capabilities": ["vision"]}) as (client, calls):
+        payload = {"model": "fixture", "message": "describe"}
+        for invalid in ("garbage", png_fixture(2049), png_fixture()[:-8]):
+            assert client.post("/api/v1/chat", json=dict(payload, image_png=invalid)).status_code == 422
+        guardian = app.state.core.guardian
+        guardian.policy = replace(guardian.policy, allowed=guardian.policy.allowed - {"vision.analyze"})
+        assert client.post("/api/v1/chat", json=dict(payload, image_png=png_fixture())).status_code == 403
+        assert not calls

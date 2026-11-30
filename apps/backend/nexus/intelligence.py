@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
+from nexus.vision_input import MAX_PNG_BASE64, validate_png
 
 router = APIRouter(prefix="/api/v1")
 OLLAMA = "http://127.0.0.1:11434"
@@ -40,6 +41,7 @@ class ChatInput(BaseModel):
     history: list[ChatTurn] = Field(default_factory=list, max_length=3)
     routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
+    image_png: str | None = Field(default=None, max_length=MAX_PNG_BASE64)
     style: Literal["standard", "concise", "step_by_step"] = "standard"
 
 async def models():
@@ -47,6 +49,24 @@ async def models():
         response = await c.get("/api/tags")
         response.raise_for_status()
         return [item["name"] for item in response.json()["models"] if isinstance(item.get("name"), str)]
+
+async def supports_local_vision(model: str) -> bool:
+    if model.endswith((":cloud", "-cloud")):
+        return False
+    async with asyncio.timeout(10):
+        async with client() as c:
+            async with c.stream("POST", "/api/show", json={"model": model}) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=4096):
+                    raw.extend(chunk)
+                    if len(raw) > 1_048_576:
+                        raise ValueError("Model metadata too large")
+    metadata = json.loads(raw)
+    capabilities = metadata.get("capabilities", [])
+    return (isinstance(capabilities, list) and "vision" in capabilities
+            and not metadata.get("remote_host") and not metadata.get("remote_model"))
+
 
 def authorize(request: Request, action: str):
     try:
@@ -67,9 +87,16 @@ async def chat(body: ChatInput, request: Request):
     guardian = request.app.state.core.guardian
     with guardian.lock:
         authorize(request, "chat.generate")
+        if body.image_png is not None:
+            authorize(request, "vision.analyze")
         if body.memory_query is not None:
             authorize(request, "memory.read")
         epoch = guardian.epoch
+    if body.image_png is not None:
+        try:
+            validate_png(body.image_png)
+        except ValueError as error:
+            raise HTTPException(422, "Invalid or unsupported PNG") from error
     from nexus.resources import admit
     try:
         admit(request.app.state.db.parent)
@@ -81,6 +108,13 @@ async def chat(body: ChatInput, request: Request):
         raise HTTPException(503, "Local model provider unavailable")
     if body.model not in available:
         raise HTTPException(400, "Model not installed locally")
+    if body.image_png is not None:
+        try:
+            can_see = await supports_local_vision(body.model)
+        except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
+            raise HTTPException(503, "Local vision model capabilities unavailable") from error
+        if not can_see:
+            raise HTTPException(415, "Select an installed local model with vision")
     if body.routing is not None:
         from nexus.model_router_api import preview, Preview
         from nexus.model_router import identity
@@ -125,7 +159,10 @@ async def chat(body: ChatInput, request: Request):
             content = json.dumps({"user_message": content, "memory_excerpts": excerpts}, ensure_ascii=False)
     if instructions:
         messages.insert(0, {"role": "system", "content": " ".join(instructions)})
-    messages.append({"role": "user", "content": content})
+    current = {"role": "user", "content": content}
+    if body.image_png is not None:
+        current["images"] = [body.image_png]
+    messages.append(current)
 
     async def stream():
         async with generation:

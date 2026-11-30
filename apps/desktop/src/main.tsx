@@ -79,6 +79,7 @@ function App() {
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
   const [model, setModel] = useState("");
+  const [image, setImage] = useState<File | null>(null);
   const [routing, setRouting] = useState<ChatRoute | null>(null);
   const [health, setHealth] = useState<boolean | null>(null);
   const [status, setStatus] = useState("Não verificado");
@@ -143,7 +144,7 @@ function App() {
   }
 
   const views = {
-    media: <><CameraPanel visible={page === "media"}/><ImageMetadataPanel/></>,
+    media: <><CameraPanel visible={page === "media"}/><ImageMetadataPanel onAttach={setImage}/></>,
     tasks: <><AgentControlsPanel/><AgentPanel model={model}/><AutonomyPreviewPanel/></>,
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel/><AdvancedMemoryPanel/><LearningPanel/></>,
@@ -198,7 +199,7 @@ function App() {
         </div>
       </div>)}
     </div>
-    <ChatPanel model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel image={image} setImage={setImage} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
 
