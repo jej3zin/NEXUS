@@ -35,6 +35,7 @@ from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_api import router as guardian_router
 from nexus.home_timeline import router as home_timeline_router
+from nexus.local_update_api import router as local_update_router
 from nexus.memory import MemoryStore
 from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
@@ -153,3 +154,4 @@ app.include_router(advanced_memory_router)
 app.include_router(model_router)
 
 app.include_router(home_timeline_router)
+app.include_router(local_update_router)
