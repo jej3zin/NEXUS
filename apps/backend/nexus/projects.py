@@ -10,6 +10,7 @@ from threading import Lock
 from uuid import uuid4
 
 from nexus.skills import SLUG, validate_input
+from nexus.schema_objects import initialize_domain
 
 MAX_PROJECTS = 50
 MAX_TASKS = 30
@@ -76,19 +77,7 @@ class ProjectStore:
         self.path=path
         self.execution=Lock()
         with closing(self.connect()) as db,db:
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_projects (
-                id TEXT PRIMARY KEY, objective TEXT NOT NULL, state TEXT NOT NULL,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_tasks (
-                project_id TEXT NOT NULL, key TEXT NOT NULL, definition TEXT NOT NULL,
-                state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-                claim TEXT, result TEXT, PRIMARY KEY(project_id,key))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_events (
-                id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, task_key TEXT,
-                action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_control (project_id TEXT PRIMARY KEY, revision INTEGER NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_metadata (
-                project_id TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
+            initialize_domain(db, "projects")
             # A restart never resumes or retries an interrupted claim automatically.
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall():
@@ -274,7 +263,7 @@ class ProjectStore:
         finally:
             self.execution.release()
 
-    def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None,expected_revision=None):
+    def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None,expected_revision=None,expected_agent_ticket=None):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
         claim=str(uuid4())
@@ -300,12 +289,15 @@ class ProjectStore:
                 raise ValueError("Task not executable")
             args=task["definition"]["arguments"]
             g.require("skills.run" if kind=="skill" else "agents.run")
+            db.execute("BEGIN IMMEDIATE")
             if kind=="agent":
                 if agents is None:
                     raise ValueError("Agent store unavailable")
+                ticket = agents.controls.ticket(args["role"], db)
+                if expected_agent_ticket is not None and ticket != expected_agent_ticket:
+                    raise PermissionError("Batch agent availability changed")
             if sum(t["attempts"] for t in tasks)>=self.metadata(db,project)["max_attempts"]:
                 raise ValueError("Project attempt budget exhausted")
-            db.execute("BEGIN IMMEDIATE")
             db.execute("UPDATE strategic_tasks SET state='running',claim=?,attempts=attempts+1 WHERE project_id=? AND key=?",(claim,project,key))
             self.event(db,project,key,"claimed")
         try:
@@ -320,15 +312,17 @@ class ProjectStore:
             deadline=monotonic()+5
             if kind=="skill":
                 result=skills.run(g,**args)
-            else:
-                # Pure advisory role execution, no orphan queued tasks or effects.
-                g.require("agents.run")
-                result=agents.advisory(args["role"],args["goal"])
             with g.lock,closing(self.connect()) as db,db:
                 g.require("projects.run")
                 if g.epoch!=epoch or monotonic()>=deadline:
                     raise PermissionError("Execution revoked or timed out")
+                if kind == "agent":
+                    g.require("agents.run")
                 db.execute("BEGIN IMMEDIATE")
+                if kind == "agent":
+                    if agents.controls.ticket(args["role"], db) != ticket:
+                        raise PermissionError("Agent availability changed")
+                    result = agents.advisory(args["role"], args["goal"])
                 if self.project(db,project)["state"]!="active" or db.execute("UPDATE strategic_tasks SET state='awaiting_review',result=?,claim=NULL WHERE project_id=? AND key=? AND state='running' AND claim=?",(json.dumps(result),project,key,claim)).rowcount!=1:
                     raise PermissionError("Claim revoked")
                 self.event(db,project,key,"result_ready")
@@ -375,6 +369,7 @@ class ProjectStore:
         if not self.execution.acquire(blocking=False):
             raise ValueError("Project execution busy")
         try:
+            tickets = {}
             with g.lock,closing(self.connect()) as db:
                 g.require("projects.run")
                 epoch=g.epoch
@@ -383,8 +378,14 @@ class ProjectStore:
                 ready={t["key"] for t in value["tasks"] if t["ready"] and t["definition"]["kind"] in {"skill","agent"}}
                 if not set(keys)<=ready or value["attempts_used"]+len(keys)>value["plan"]["max_attempts"]:
                     raise ValueError("Batch not ready or exceeds budget")
+                for task in value["tasks"]:
+                    definition = task["definition"]
+                    if task["key"] in keys and definition["kind"] == "agent":
+                        if agents is None:
+                            raise ValueError("Agent store unavailable")
+                        tickets[task["key"]] = agents.controls.ticket(definition["arguments"]["role"])
             for key in keys:
-                self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision)
+                self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision,expected_agent_ticket=tickets.get(key))
             return self.get(g,project)
         finally:
             self.execution.release()

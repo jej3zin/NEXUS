@@ -61,3 +61,32 @@ def test_agent_research_plan_cannot_fetch(tmp_path, monkeypatch):
     assert result["state"] == "completed"
     assert len(calls) == 2
     assert all(item["action"] != "network.external" for item in guardian.audit())
+
+
+def test_disabling_planner_during_provider_request_discards_result(tmp_path, monkeypatch):
+    path = tmp_path / "tasks.db"
+    path.touch()
+    store = AgentTasks(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run", "models.read", "chat.generate"})))
+    task = store.submit("planner", "Revisar notas")["id"]
+    cancelled = False
+
+    async def handler(request):
+        nonlocal cancelled
+        store.controls.set("area", "planning", False)
+        store.controls.set("area", "planning", True)
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)
+    ))
+    with pytest.raises(PermissionError):
+        asyncio.run(planning.execute(store, object(), guardian, task, "local"))
+    assert cancelled
+    assert store.get(task)["state"] == "interrupted"
+    assert store.get(task)["result"] is None

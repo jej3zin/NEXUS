@@ -70,6 +70,8 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
    "create" => client.post(base).json(&payload),
    "preview" if confirmed => client.post(format!("{base}/preview")).json(&payload),
    "autonomy-preview" => client.post(format!("{base}/autonomy-preview")).json(&payload),
+   "autonomy-review" => client.get(format!("{base}/autonomy-review")),
+   "autonomy-save" if confirmed => client.post(format!("{base}/autonomy-review")).json(&payload),
    "batch" if valid_project && confirmed => client.post(format!("{base}/{project}/batch")).json(&payload),
    "get" if valid_project => client.get(format!("{base}/{project}")),
    "audit" if valid_project => client.get(format!("{base}/{project}/audit")),
@@ -85,6 +87,20 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
    bytes.extend_from_slice(&chunk);
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid project response".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_agent_controls(kind: String, name: String, enabled: Option<bool>) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let url = "http://127.0.0.1:8765/api/v1/agents/availability";
+ let req = match enabled {
+  None => client.get(url),
+  Some(value) if (kind == "area" || kind == "agent") && name.len() <= 64 => client.put(url).json(&serde_json::json!({"kind":kind,"name":name,"enabled":value})),
+  _ => return Err("Invalid availability preference".into())
+ };
+ let response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err("Availability operation failed".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
 }
 
 #[tauri::command]

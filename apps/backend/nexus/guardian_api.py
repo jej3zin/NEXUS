@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Request, Query
+from fastapi import APIRouter, HTTPException, Request, Query
 from nexus.intelligence import authorize
 
 router = APIRouter(prefix="/api/v1/guardian")
@@ -16,9 +16,13 @@ def audit(request: Request, limit: int = Query(100, ge=1, le=100)):
 @router.post("/stop")
 def stop(request: Request):
     g = request.app.state.core.guardian
-    with g.lock:
+    try:
         g.set_stopped(True)
-        request.app.state.metacognition.clear()
+    except OSError as error:
+        raise HTTPException(503, "Guardian stopped in memory; could not persist stop") from error
+    finally:
+        if g.status()["stopped"]:
+            request.app.state.metacognition.clear()
     return {"stopped": True}
 
 @router.post("/resume")

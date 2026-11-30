@@ -1,6 +1,7 @@
 """Offline developer records. No external execution or network access."""
 from contextlib import closing
 import sqlite3
+from nexus.schema_objects import initialize_domain
 import json
 from uuid import uuid4
 from datetime import datetime, timezone
@@ -9,9 +10,7 @@ class DeveloperStore:
     def __init__(self, path):
         self.path = path
         with closing(self.connect()) as db, db:
-            db.execute("CREATE TABLE IF NOT EXISTS developer_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS developer_review_refs (record_id TEXT PRIMARY KEY REFERENCES developer_records(id), workspace TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS developer_events (id TEXT PRIMARY KEY, record_id TEXT NOT NULL REFERENCES developer_records(id), event TEXT NOT NULL, created_at TEXT NOT NULL)")
+            initialize_domain(db, "developer")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)
