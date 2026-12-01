@@ -39,7 +39,7 @@ def case(tmp_path, monkeypatch):
         seen.append(name)
         return ProcessReport('passed', 0, name.encode())
     monkeypatch.setattr(fullstack, 'run_check_report', fake)
-    return service, guardian, dict(rootfs=rootfs, workspaces=workspaces, manifest={source: sha256(content).hexdigest()}), seen
+    return service, guardian, dict(rootfs=rootfs, workspaces=workspaces, manifest={source: sha256(content).hexdigest()}, verify_dependencies=lambda check, authorize: authorize()), seen
 
 
 def test_all_worker_results_persist(case):
@@ -155,3 +155,16 @@ def test_no_manifest_no_launch(case):
     with pytest.raises(ValueError):
         service.validate_fullstack(str(uuid4()), REV, **paths)
     assert seen == []
+
+
+def test_dependency_mismatch_stops_execution(case):
+    service, _, paths, seen = case
+    def reject(check, authorize):
+        authorize()
+        raise ValueError("Unexpected dependency")
+    paths["verify_dependencies"] = reject
+    session = str(uuid4())
+    result = service.validate_fullstack(session, REV, **paths)
+    assert result['state'] == 'incomplete'
+    assert seen == []
+    assert b"Dependency inventory" in service.read_artifact(session, 'python-tests').output

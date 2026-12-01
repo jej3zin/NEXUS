@@ -33,7 +33,7 @@ def prepare_workspaces(rootfs, workspaces, storage):
 
 
 def fullstack_checks(journal, guard, session, revision, *, rootfs, workspaces,
-                     check_storage, cancelled, manifest):
+                     check_storage, cancelled, manifest, verify_dependencies):
     """Verify each workspace and preserve negative outcomes even if evidence fails."""
     artifacts = StartupArtifacts(journal, guard, check_storage=check_storage)
     stopped = False
@@ -66,9 +66,20 @@ def fullstack_checks(journal, guard, session, revision, *, rootfs, workspaces,
                     if cancelled():
                         stopped = True
                         break
-                    report = run_check_report(check.name, rootfs=rootfs,
-                                              workspace=workspaces[check.name],
-                                              guardian=guard, cancelled=cancelled)
+                    def authorize_dependencies():
+                        guard.require(ACTION)
+                        guard.require(WORKER_ACTION)
+                        if cancelled():
+                            raise PermissionError("Validation cancelled")
+                    try:
+                        verify_dependencies(check, authorize_dependencies)
+                    except (OSError, ValueError):
+                        report = ProcessReport("unavailable", output=b"Dependency inventory unavailable or mismatched")
+                        stopped = True
+                    else:
+                        report = run_check_report(check.name, rootfs=rootfs,
+                                                  workspace=workspaces[check.name],
+                                                  guardian=guard, cancelled=cancelled)
                 _validate(check.name, report)
                 # Retain a valid negative outcome, but never count an unrecorded pass.
                 if report.outcome in ('failed', 'timeout'):

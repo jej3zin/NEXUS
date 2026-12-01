@@ -56,3 +56,33 @@ Static systemd verification does not prove operational isolation. Validate
 actual service activation, socket access from the intended UID, denial to other
 UIDs, stop/restart, real memory/CPU restrictions, and application notifications
 before production use. Inspection-only reports cannot claim full approval.
+
+
+## One-shot full-stack worker (experimental, not automatically enabled)
+
+The reviewed worker unit requires an independent nexus-validation-worker account,
+root-owned runtime and configuration, dedicated cgroup, private one-use job
+directories, and preprovisioned offline dependencies. Do not start it before the
+native isolation review. No agent may create or modify the approved job.
+
+The root-owned worker.json requires enabled, application_uid, maintenance_uid,
+worker_uid, session, revision, manifest, and dependencies. The manifest must
+include SHA-256 hashes for all three lockfiles. The dependencies object contains
+backend, frontend, and desktop entries, each with lock_sha256 (matching the
+corresponding source lockfile) and entries (a nonempty map of paths relative to
+the relevant dependency root). Values are d for a directory, f:<sha256>:x for
+an executable file, f:<sha256>:- for a nonexecutable file, and l:<target> for a
+reviewed symlink. Parent directories must be listed. Absolute symlinks are
+rejected except approved Python interpreter paths in the backend tree; no link
+is followed on the host.
+
+Dependency roots are apps/backend/.venv, apps/desktop/node_modules and
+.cargo-cache. Each check verifies the complete listed dependency tree before
+launch; missing, changed or extra entries prevent execution. Limits are 50,000
+entries and 2 GiB of file contents per check, 256 MiB per file and depth 48.
+Hardlinked files, special files and setuid/setgid files are rejected. Prepare
+independent copies rather than shared hardlinks. Catalogs must originate from
+an independently reviewed offline build, not from a candidate's self-reported
+inventory. The verifier does not create or install dependency bundles, prove
+that packages resolve correctly, attest the runtime image, or provide disk
+quotas or native isolation. Source and workspace stability still matter.

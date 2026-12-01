@@ -13,8 +13,9 @@ from uuid import UUID
 
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus.selfdev_boundary import check_maintenance_boundary
+from nexus.selfdev_dependency_manifest import parse_catalog, verify_dependencies
 from nexus.selfdev_startup_artifacts import WRITE_ACTION
-from nexus.selfdev_startup_daemon import MAX_CONFIG_BYTES, _root_parents
+from nexus.selfdev_startup_daemon import _root_parents
 from nexus.selfdev_startup_integrity import MAX_FILES, _relative
 from nexus.selfdev_startup_provision import prepare_state
 from nexus.selfdev_startup_runner import ACTION
@@ -27,6 +28,7 @@ CONFIG = Path('/etc/nexus-maintenance/worker.json')
 STATE = Path('/var/lib/nexus-validation-worker')
 JOBS = Path('/var/lib/nexus-validation-jobs')
 ROOTFS = Path('/opt/nexus-validation-worker/rootfs')
+MAX_CONFIG_BYTES = 32 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -37,10 +39,11 @@ class Job:
     session: str
     revision: str
     manifest: tuple[tuple[str, str], ...]
+    dependencies: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
 
 
 def parse_job(value):
-    fields = {'enabled', 'application_uid', 'maintenance_uid', 'worker_uid', 'session', 'revision', 'manifest'}
+    fields = {'enabled', 'application_uid', 'maintenance_uid', 'worker_uid', 'session', 'revision', 'manifest', 'dependencies'}
     if not isinstance(value, dict) or set(value) != fields or value['enabled'] is not True:
         raise ValueError('Explicit one-shot job required')
     uids = tuple(value[k] for k in ('application_uid', 'maintenance_uid', 'worker_uid'))
@@ -57,7 +60,9 @@ def parse_job(value):
         _relative(name)
         if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError('Invalid source digest')
-    return Job(*uids, session, revision, tuple(sorted(manifest.items())))
+    catalogs = parse_catalog(value['dependencies'], manifest)
+    return Job(*uids, session, revision, tuple(sorted(manifest.items())),
+               tuple((group, tuple(sorted(entries.items()))) for group, entries in sorted(catalogs.items())))
 
 
 def load_job():
@@ -94,8 +99,15 @@ def run_job(job):
 
     guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({ACTION, WORKER_ACTION, WRITE_ACTION})))
     service = StartupService(guardian, storage=STATE, check_boundary=boundary)
+    catalogs = {group: dict(entries) for group, entries in job.dependencies}
+
+    def dependencies(check, authorize):
+        verify_dependencies(workspaces[check.name], check.category, catalogs[check.category],
+                            authorize=authorize)
+
     return service.validate_fullstack(job.session, job.revision, rootfs=ROOTFS,
-                                      workspaces=workspaces, manifest=dict(job.manifest))
+                                      workspaces=workspaces, manifest=dict(job.manifest),
+                                      verify_dependencies=dependencies)
 
 
 def main():

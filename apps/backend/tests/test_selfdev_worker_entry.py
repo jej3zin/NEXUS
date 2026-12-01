@@ -9,6 +9,7 @@ from nexus import selfdev_startup_fullstack as fullstack
 from nexus.selfdev_process import ProcessReport
 from nexus.selfdev_startup import StartupJournal
 from nexus.selfdev_validation_plan import CHECKS
+from nexus.selfdev_dependency_manifest import PREFIXES, LOCKS
 
 
 @pytest.fixture
@@ -17,15 +18,23 @@ def case(tmp_path, monkeypatch):
     data = dict(enabled=True, application_uid=uid+1, maintenance_uid=uid+2,
                 worker_uid=uid, session=str(uuid4()), revision='b'*40,
                 manifest={'apps/backend/main.py':sha256(b'fixture').hexdigest()})
+    digest = sha256(b'fixture').hexdigest()
+    data['manifest'].update({lock: digest for lock in LOCKS.values()})
+    data['dependencies'] = {group: {'lock_sha256': digest, 'entries': {'package': 'f:' + digest + ':-'}}
+                            for group in PREFIXES}
     state, jobs, rootfs = (tmp_path / name for name in ('state','jobs','runtime'))
     state.mkdir(mode=0o700)
     rootfs.mkdir()
     for check in CHECKS:
         path = jobs / data['session'] / check.name
         path.mkdir(mode=0o700, parents=True)
-        file = path / next(iter(data['manifest']))
-        file.parent.mkdir(parents=True)
-        file.write_bytes(b'fixture')
+        for name in data['manifest']:
+            file = path / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b'fixture')
+        dependency = path / PREFIXES[check.category] / 'package'
+        dependency.parent.mkdir(parents=True)
+        dependency.write_bytes(b'fixture')
     jobs.chmod(0o700)
     (jobs/data['session']).chmod(0o700)
     if os.getuid() == 0:

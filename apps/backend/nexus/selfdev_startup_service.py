@@ -106,17 +106,20 @@ class StartupService:
                              {"integrity": lambda: source_integrity_outcome(root, snapshot)},
                              cancelled=cancelled)
 
-    def validate_fullstack(self, session, revision, *, rootfs, workspaces, manifest, cancelled=lambda: False):
+    def validate_fullstack(self, session, revision, *, rootfs, workspaces, manifest, verify_dependencies, cancelled=lambda: False):
         """Opt-in trusted maintenance path; no automatic provisioning or activation."""
         self.require(ACTION)
         rootfs, workspaces = prepare_workspaces(rootfs, workspaces, self.database.parent)
         if not isinstance(manifest, dict) or not manifest:
             raise ValueError("Trusted workspace manifest required")
+        if not callable(verify_dependencies):
+            raise ValueError("Trusted dependency verifier required")
         snapshot = dict(manifest)
         return self._validate(session, revision,
                               lambda journal, guard: fullstack_checks(
                                   journal, guard, session, revision, rootfs=rootfs, workspaces=workspaces,
-                                  check_storage=self._check_storage, cancelled=cancelled, manifest=snapshot),
+                                  check_storage=self._check_storage, cancelled=cancelled, manifest=snapshot,
+                                  verify_dependencies=verify_dependencies),
                               cancelled=cancelled, extra_actions=(WORKER_ACTION, WRITE_ACTION))
 
     def read_artifact(self, session, name):
