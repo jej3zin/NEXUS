@@ -79,3 +79,13 @@ def test_revoked_before_completion(tree):
             raise PermissionError('revoked')
     with pytest.raises(PermissionError, match='revoked'):
         runtime.runtime_digest(tree[0], authorize=authorize)
+
+
+@pytest.mark.parametrize('value', [None, '', 'a'*63, 'A'*64, True, 123, ['a'*64]])
+def test_runtime_approval_required(value):
+    with pytest.raises(PermissionError, match='Approved runtime digest'):
+        runtime.require_runtime_approval(value)
+
+
+def test_valid_approved_runtime_digest():
+    assert runtime.require_runtime_approval('a'*64) == 'a'*64

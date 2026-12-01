@@ -21,7 +21,7 @@ def case(tmp_path, monkeypatch):
     manifest = {name: digest for name in LOCKS.values()}
     job = entry.parse_job(dict(enabled=True, application_uid=worker+1,
                                maintenance_uid=maintenance, worker_uid=worker,
-                               session=str(uuid4()), revision='a'*40, manifest=manifest,
+                               session=str(uuid4()), revision='a'*40, manifest=manifest, runtime_sha256='b'*64,
                                dependencies={group: {'lock_sha256': digest, 'entries': {'file': 'f:'+digest+':-'}} for group in PREFIXES}))
     root = tmp_path / 'requests'
     root.mkdir()
@@ -116,3 +116,15 @@ def test_worker_main_requires_request_before_execution(case, monkeypatch):
     monkeypatch.setattr(entry, 'run_job', lambda *a: pytest.fail('unexpected execution'))
     with pytest.raises(PermissionError):
         entry.main()
+
+
+def test_legacy_job_cannot_publish_or_signal(case, monkeypatch):
+    job, root, settings = case
+    legacy = replace(job, runtime_sha256=None)
+    with pytest.raises(PermissionError, match='Approved runtime digest'):
+        trigger.publish_request(legacy, root=root, authorize=lambda: None)
+    assert not list(root.iterdir())
+    monkeypatch.setattr(entry, 'load_job', lambda: legacy)
+    monkeypatch.setattr(trigger, 'inspect_manifest', lambda *a, **k: pytest.fail('Unapproved job reached source inspection'))
+    with pytest.raises(PermissionError, match='Approved runtime digest'):
+        trigger.signal_approved_job(settings, authorize=lambda: None)

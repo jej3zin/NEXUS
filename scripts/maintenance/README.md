@@ -710,3 +710,20 @@ point. Failed checks retain precedence. These checks do not make separate
 journal and Guardian transactions atomic; revocation after the final check
 can still race with a write. A completed recovery is not undone if revocation
 is observed before new session creation.
+
+
+### Mandatory approved runtime for candidate execution
+
+As a security-audit hardening step, worker execution and publication of
+new worker requests require a valid independently approved runtime_sha256
+in the root-controlled worker.json. Legacy configurations still parse for
+diagnostic purposes, but cannot signal or execute a validation job.
+The existing runtime tree measurement must match the approved digest
+before candidate checks start. Provision a newly approved UUID with a
+reviewed runtime digest; do not rewrite an existing session marker.
+This is a compatibility change for previously optional runtime identity.
+The fingerprint remains a bounded observation of a stable root-controlled
+tree, not cryptographic runtime attestation, a quota, or proof of native
+isolation. Existing historical reports without environment receipts remain
+readable. No automatic approval, runtime installation, or permission
+expansion is introduced.

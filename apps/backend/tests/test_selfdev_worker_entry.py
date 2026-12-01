@@ -16,7 +16,7 @@ from nexus.selfdev_dependency_manifest import PREFIXES, LOCKS
 def case(tmp_path, monkeypatch):
     uid = os.getuid() or 1000
     data = dict(enabled=True, application_uid=uid+1, maintenance_uid=uid+2,
-                worker_uid=uid, session=str(uuid4()), revision='b'*40,
+                worker_uid=uid, session=str(uuid4()), revision='b'*40, runtime_sha256='a'*64,
                 manifest={'apps/backend/main.py':sha256(b'fixture').hexdigest()})
     digest = sha256(b'fixture').hexdigest()
     data['manifest'].update({lock: digest for lock in LOCKS.values()})
@@ -45,6 +45,10 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(entry, 'ROOTFS', rootfs)
     monkeypatch.setattr(entry.os, 'getresuid', lambda: (uid,)*3)
     monkeypatch.setattr(entry, 'require_worker_budget', lambda: None)
+    def measure(root, *, authorize):
+        authorize()
+        return 'a'*64
+    monkeypatch.setattr(entry, 'runtime_digest', measure)
     from nexus import selfdev_disk_budget as disk
     monkeypatch.setattr(disk, 'require_disk_space', lambda paths: None)
     from types import SimpleNamespace
@@ -189,9 +193,15 @@ def test_environment_persisted_and_exported_for_measured_job(case, monkeypatch):
     assert published[0]['environment'] == env and len(seen) == 6
 
 
-def test_legacy_job_does_not_export_environment(case):
-    result = entry.run_job(entry.parse_job(case[0]))
-    assert 'environment' not in result
+def test_legacy_job_parses_but_cannot_execute(case, monkeypatch):
+    data, seen = case
+    del data['runtime_sha256']
+    job = entry.parse_job(data)
+    assert job.runtime_sha256 is None
+    monkeypatch.setattr(entry, 'require_worker_budget', lambda: pytest.fail('Unapproved job reached budget preflight'))
+    with pytest.raises(PermissionError, match='Approved runtime digest'):
+        entry.run_job(job)
+    assert not list(entry.STATE.iterdir()) and not seen
 
 
 def test_disk_denial_precedes_state_provision(case, monkeypatch):

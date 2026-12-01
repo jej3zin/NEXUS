@@ -9,6 +9,7 @@ import tempfile
 
 from nexus.selfdev_worker_results import _directory
 from nexus.selfdev_startup_integrity import inspect_manifest
+from nexus.selfdev_runtime_identity import require_runtime_approval
 
 ROOT = Path('/var/lib/nexus-validation-requests')
 NAME = 'approved.json'
@@ -39,6 +40,7 @@ def publish_request(job, *, authorize, root=ROOT, arm=None):
     authorize()
     if os.getresuid() != (job.maintenance_uid,) * 3:
         raise PermissionError('Only independent maintenance may signal a job')
+    require_runtime_approval(job.runtime_sha256)
     root, group = _directory(root, job.maintenance_uid)
     payload = _payload(job)
     try:
@@ -85,6 +87,7 @@ def signal_approved_job(settings, *, authorize, arm=None):
     from nexus.selfdev_worker_entry import load_job
     authorize()
     job = load_job()
+    require_runtime_approval(job.runtime_sha256)
     if (job.application_uid, job.maintenance_uid, job.worker_uid, job.revision, job.manifest) != (
             settings.application_uid, settings.maintenance_uid, settings.worker_uid,
             settings.revision, settings.manifest):

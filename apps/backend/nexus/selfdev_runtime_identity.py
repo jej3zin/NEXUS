@@ -5,6 +5,7 @@ Requires a stable root-controlled tree. This is not runtime attestation.
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import stat
 from time import monotonic
@@ -12,6 +13,13 @@ from time import monotonic
 MAX_ENTRIES = 150_000
 MAX_BYTES = 4 * 1024**3
 MAX_DEPTH = 64
+
+
+def require_runtime_approval(value):
+    """A job must bind an independently approved runtime digest before execution."""
+    if not isinstance(value, str) or not re.fullmatch(r'[0-9a-f]{64}', value):
+        raise PermissionError('Approved runtime digest required')
+    return value
 
 
 def runtime_digest(root, *, authorize):

@@ -29,7 +29,7 @@ from nexus.selfdev_worker_budget import require_worker_budget
 from nexus.selfdev_disk_budget import DiskGuard
 from nexus.selfdev_worker_trigger import require_request
 from nexus.selfdev_worker_lease import WorkerLease
-from nexus.selfdev_runtime_identity import runtime_digest
+from nexus.selfdev_runtime_identity import runtime_digest, require_runtime_approval
 from nexus.selfdev_environment import preflight_environment
 
 CONFIG = Path('/etc/nexus-maintenance/worker.json')
@@ -94,6 +94,7 @@ def load_job():
 def run_job(job):
     if os.getresuid() != (job.worker_uid,) * 3:
         raise PermissionError('Wrong worker identity')
+    require_runtime_approval(job.runtime_sha256)
     require_worker_budget()
     lease = WorkerLease(job)
     if lease.cancelled():
