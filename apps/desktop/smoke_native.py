@@ -405,6 +405,32 @@ def main():
         assert workspace_snapshot("notes") == stored
         print("Native Tauri Workspace checkpoint and non-overwriting recovery passed")
 
+        monitor = "//section[h2='Sincronização supervisionada do vault']"
+        manual = (By.XPATH, monitor + "//button[.='Verificar alterações do vault']")
+        activate = (By.XPATH, monitor + "//button[.='Ativar monitoramento automático']")
+        deactivate = (By.XPATH, monitor + "//button[.='Desativar monitoramento automático']")
+        click(manual)
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, monitor), "1 exportações verificadas · 0 divergências"))
+        exports[0].write_text("# Verificação do workspace\n\nNova alteração externa", encoding="utf-8")
+        external = exports[0].read_bytes()
+        click(activate)
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, monitor), "1 exportações verificadas · 1 divergências"))
+        click((By.XPATH, monitor + "//summary[.='Divergências encontradas (1)']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, monitor), "Conflito de edição"))
+        assert exports[0].read_bytes() == external
+        assert workspace_snapshot("notes") == stored
+        click(deactivate)
+        wait.until(conditions.element_to_be_clickable(activate))
+        click(activate)
+        navigate("Início")
+        navigate("Workspace")
+        wait.until(conditions.element_to_be_clickable(activate))
+        assert exports[0].read_bytes() == external
+        assert workspace_snapshot("notes") == stored
+        print("Native Tauri Workspace supervised monitor detected conflicts and stopped on navigation")
+
 
 if __name__ == "__main__":
     main()

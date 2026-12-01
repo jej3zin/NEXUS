@@ -184,8 +184,7 @@ com intervalo de 1 segundo entre páginas e 30 segundos entre ciclos.
 Cada consulta usa a nota realmente gravada no SQLite, e verifica o arquivo
 no diretório gerenciado, sem aceitar caminhos arbitrários. Apenas metadados
 e estados de divergência são enviados ao painel. O ciclo pode ser
-interrompido pelo usuário; ao desmontar o painel, não são iniciadas novas
-consultas. Falhas e bloqueios do Guardian interrompem o monitor, exigindo
+interrompido pelo usuário; ao sair da página Workspace ou desmontar o painel, o monitor é desligado e não são iniciadas novas consultas. Falhas e bloqueios do Guardian interrompem o monitor, exigindo
 nova ação explícita. O monitor não grava arquivos nem importa alterações.
 A resolução permanece supervisionada no histórico da nota, incluindo
 preservação de cópias e comparação entre base, versão local e externa.

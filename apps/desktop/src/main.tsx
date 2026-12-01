@@ -246,7 +246,7 @@ function App() {
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/></>,
-    workspace: <WorkspacePanel/>,
+    workspace: <WorkspacePanel visible={page === "workspace"}/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">

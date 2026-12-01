@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useState } from "react";
 import { entryKey, parseVaultScanPage, vaultStatuses, type VaultScanEntry } from "./workspaceVaultMonitor";
 
-export function WorkspaceVaultMonitor() {
+export function WorkspaceVaultMonitor({ visible }: { visible: boolean }) {
   const [automatic, setAutomatic] = useState(false);
   const [manual, setManual] = useState(false);
   const [entries, setEntries] = useState<VaultScanEntry[] | null>(null);
@@ -11,6 +11,15 @@ export function WorkspaceVaultMonitor() {
   const [updated, setUpdated] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!visible) {
+      setAutomatic(false);
+      setManual(false);
+      setBusy(false);
+      setEntries(null);
+      setUpdated(null);
+      setStatus("");
+      return;
+    }
     if (!automatic && !manual) {
       setBusy(false);
       return;
@@ -65,14 +74,14 @@ export function WorkspaceVaultMonitor() {
       active = false;
       if (timer !== undefined) window.clearTimeout(timer);
     };
-  }, [automatic, manual]);
+  }, [automatic, manual, visible]);
 
   const pending = entries?.filter(entry => entry.status !== "unchanged") ?? [];
   return <section aria-busy={busy}>
     <h2>Sincronização supervisionada do vault</h2>
     <p>Monitora somente exportações registradas. Nenhuma alteração é aplicada sem revisão.</p>
-    <button type="button" disabled={automatic || manual} onClick={() => setManual(true)}>Verificar alterações do vault</button>
-    <button type="button" disabled={manual} aria-pressed={automatic} onClick={() => setAutomatic(value => !value)}>
+    <button type="button" disabled={!visible || automatic || manual} onClick={() => setManual(true)}>Verificar alterações do vault</button>
+    <button type="button" disabled={!visible || manual} aria-pressed={automatic} onClick={() => setAutomatic(value => !value)}>
       {automatic ? "Desativar monitoramento automático" : "Ativar monitoramento automático"}
     </button>
     {manual && <button type="button" onClick={() => setManual(false)}>Cancelar consulta</button>}
