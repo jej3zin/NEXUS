@@ -17,7 +17,7 @@ export function BackupsPanel({visible}: {visible: boolean}) {
   async function request(create: boolean, mode?: Schedule) {
     if (inProgress.current) return;
     if (create && !window.confirm("Criar uma cópia privada do banco de dados do NEXUS neste computador?")) return;
-    if (mode && !window.confirm(`Ativar programação ${schedules[mode].toLowerCase("pt-BR")} das cópias locais?`)) return;
+    if (mode && !window.confirm(`Ativar programação ${schedules[mode].toLowerCase()} das cópias locais?`)) return;
     inProgress.current = true;
     setBusy(true);
     setMessage("");
@@ -31,7 +31,7 @@ export function BackupsPanel({visible}: {visible: boolean}) {
         const saved = await invoke<{schedule: Schedule}>("backend_backups", {create: false, schedule: mode});
         setSchedule(saved.schedule);
         setDraft(undefined);
-        setMessage(`Programação ${schedules[saved.schedule].toLowerCase("pt-BR")} confirmada.`);
+        setMessage(`Programação ${schedules[saved.schedule].toLowerCase()} confirmada.`);
       }
       const result = await invoke<{items: Snapshot[]; schedule: Schedule}>("backend_backups", {create: false});
       setItems(result.items);
