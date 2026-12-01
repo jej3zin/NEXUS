@@ -207,7 +207,7 @@ def main():
         print("Native Tauri autonomy proposal review passed")
 
         navigate("Estúdio de Identidade")
-        avatar = "//section[h2='Avatar do NEXUS']"
+        avatar = "//section[.//h2='Avatar do NEXUS']"
         avatar_select = (By.XPATH, avatar + "//select")
         Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
         browser.refresh()
