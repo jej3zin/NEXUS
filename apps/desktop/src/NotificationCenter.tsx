@@ -1,4 +1,4 @@
-import {TimelinePanel, timelineStart, type TimelineEvent} from "./TimelinePanel";
+import {TimelinePanel, type TimelineEvent} from "./TimelinePanel";
 import {memoryChanged} from "./memoryChanged";
 import {useEffect,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
@@ -7,11 +7,8 @@ import {mergeNotice,noticeDefaults,noticeDurations,noticeEvent,pending,positions
 const icons={info:Info,success:CheckCircle,evolution:Sparkles,warning:AlertTriangle,error:XCircle,authorization:ShieldAlert};
 const labels={info:"Informação",success:"Sucesso",evolution:"Evolução",warning:"Atenção",error:"Erro",authorization:"Autorização"};
 const positionLabels=["Superior esquerda","Superior central","Superior direita","Inferior esquerda","Inferior central","Inferior direita"];
-export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false,communication=false,updateEvents=[],updateAvailable=false}:{open:boolean;onClose:()=>void;onUnread:(n:number)=>void;onGuardian:()=>void;music?:boolean;communication?:boolean;updateEvents?:{id:number;timestamp:string;actor:string;event:string;head_sha:string}[];updateAvailable?:boolean}){
+export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false,communication=false,updateEvents=[],updateAvailable=false,timeline=[],timelineError="",onTimeline}:{open:boolean;onClose:()=>void;onUnread:(n:number)=>void;onGuardian:()=>void;music?:boolean;communication?:boolean;updateEvents?:{id:number;timestamp:string;actor:string;event:string;head_sha:string}[];updateAvailable?:boolean;timeline?:TimelineEvent[];timelineError?:string;onTimeline?:()=>void}){
  const [list,setList]=useState(readNotices);
- const [timeline,setTimeline]=useState<TimelineEvent[]>([]);
- const [timelineError,setTimelineError]=useState("");
- useEffect(()=>{if(!open)return;let alive=true,busy=false;async function refresh(){if(busy||document.hidden)return;busy=true;try{const data=await invoke<{events:typeof timeline}>("backend_home_timeline", {since:timelineStart()});if(alive){setTimeline(data.events);setTimelineError("");}}catch{if(alive)setTimelineError("Timeline local indisponível.");}finally{busy=false;}}void refresh();const timer=window.setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[open]);
  const [prefs,setPrefs]=useState(readNoticePrefs);
  const [now,setNow]=useState(Date.now);
  const [storageError,setStorageError]=useState(false);
@@ -92,6 +89,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
    <details><summary>Planos aguardando revisão ({projects.length})</summary>{projectError&&<p role="status">{projectError}</p>}{projects.map(p=><article className="notice-record" data-category="authorization" key={p.id}><strong>{p.objective}</strong><button type="button" disabled={projectBusy} onClick={()=>void reviewProject(p.id)}>Revisar plano</button></article>)}{projectDetail&&<article><h3>{projectDetail.objective}</h3>{projectDetail.plan.risks.map((risk,i)=><p key={i}>Risco: {risk}</p>)}{projectDetail.plan.assumptions.map((assumption,i)=><p key={i}>Hipótese: {assumption}</p>)}{projectDetail.tasks.map(t=><section key={t.key}><strong>{t.definition.title}</strong><p>{t.definition.acceptance} · {t.definition.kind}</p><p>Dependências: {t.definition.depends_on.join(", ")||"nenhuma"}</p><pre>{JSON.stringify(t.definition.arguments,null,2)}</pre></section>)}<button type="button" disabled={projectBusy} onClick={()=>void decideProject("approve")}>Aprovar plano revisado</button><button type="button" disabled={projectBusy} onClick={()=>void decideProject("cancel")}>Recusar e cancelar plano</button><button type="button" onClick={()=>setProjectDetail(null)}>Fechar revisão</button></article>}</details>
    <button type="button" onClick={()=>setList(old=>old.map(n=>({...n,read:true})))}>Marcar como lidas</button>
    <button type="button" onClick={()=>setList(old=>old.filter(pending))}>Limpar avisos comuns</button>
+   {onTimeline&&<button type="button" onClick={onTimeline}>Abrir Ecos do Tempo</button>}
    <TimelinePanel events={timeline} updates={updateEvents} updateAvailable={updateAvailable} error={timelineError}/>
    {list.length===0&&<p>Nenhum aviso registrado.</p>}
    {list.map(n=><article key={n.id} data-category={n.category} className="notice-record"><strong>{labels[n.category]} · {n.title}</strong><p>{n.message}</p><small>{new Date(n.at).toLocaleString()} · {n.source??"Interface local"}{pending(n)?" · Revisão necessária":n.resolved?" · "+n.resolved:""}</small>{!n.read&&<button type="button" onClick={()=>mark(n.id)}>Marcar lida</button>}{n.category==="authorization"&&!n.resolved&&<button type="button" onClick={onGuardian}>Abrir Guardian</button>}</article>)}

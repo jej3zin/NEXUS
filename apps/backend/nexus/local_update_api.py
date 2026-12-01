@@ -1,4 +1,6 @@
 """Authenticated, read-only endpoints; no approval or execution authority."""
+from datetime import datetime
+
 from fastapi import APIRouter, HTTPException, Query, Request
 import sqlite3
 
@@ -17,9 +19,11 @@ def status(request: Request):
 
 
 @router.get('/timeline')
-def timeline(request: Request, limit: int = Query(200, ge=1, le=1000)):
+def timeline(request: Request, limit: int = Query(200, ge=1, le=1000), since: datetime | None = None):
     authorize(request, 'guardian.read')
+    if since is not None and since.tzinfo is None:
+        raise HTTPException(422, 'Timeline start requires a time zone')
     try:
-        return {'days': 7, 'events': recent_events(state_dir(), limit)}
+        return {'days': 7, 'events': recent_events(state_dir(), limit, since=since)}
     except (OSError, sqlite3.Error):
         raise HTTPException(503, 'Local update journal unavailable')

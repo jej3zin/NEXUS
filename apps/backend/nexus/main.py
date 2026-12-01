@@ -1,4 +1,4 @@
-from asyncio import Event, create_task
+from asyncio import Event, TimeoutError, create_task, to_thread, wait_for
 from contextlib import asynccontextmanager
 import logging
 import sqlite3
@@ -36,7 +36,7 @@ from nexus.agent_scheduler import supervise_scheduled_tasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_api import router as guardian_router
-from nexus.backups_api import router as backups_router
+from nexus.backups_api import router as backups_router, scheduled_backup
 from nexus.spectral_seal_api import router as spectral_seal_router
 from nexus.home_timeline import router as home_timeline_router
 from nexus.local_update_api import router as local_update_router
@@ -46,6 +46,15 @@ from nexus.intelligence import router as intelligence_router
 
 logger = logging.getLogger("nexus")
 VERSION = "1.0.0"
+
+async def supervise_backups(database, guardian, closing):
+    while not closing.is_set():
+        await to_thread(scheduled_backup, database, guardian)
+        try:
+            await wait_for(closing.wait(), timeout=60)
+        except TimeoutError:
+            continue
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -92,12 +101,14 @@ async def lifespan(app: FastAPI):
     app.state.core.events.publish("ready", {"version": VERSION})
     scheduler_closing = Event()
     scheduler = create_task(supervise_scheduled_tasks(app.state.agents, app.state.core.guardian, scheduler_closing))
+    backup_scheduler = create_task(supervise_backups(app.state.db, app.state.core.guardian, scheduler_closing))
     logger.info("NEXUS Foundation initialized")
     try:
         yield
     finally:
         scheduler_closing.set()
         await scheduler
+        await backup_scheduler
         app.state.metacognition.clear()
         logger.info("NEXUS Foundation stopped")
 

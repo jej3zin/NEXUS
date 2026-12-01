@@ -361,6 +361,34 @@ def main():
         )))
         print("Native Tauri produced a verified private backup")
 
+        click((By.XPATH, "//button[normalize-space()='Manutenção']"))
+        click((By.XPATH, "//button[normalize-space()='Gravar âncora']"))
+        click((By.XPATH, "//button[normalize-space()='Revisar âncora gravada']"))
+        click((By.XPATH, "//button[normalize-space()='Aplicar preferências']"))
+        wait.until(conditions.alert_is_present()).accept()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, "//section[h2='Âncora de Configuração']//*[@role='status']",
+        ), "Preferências da âncora aplicadas."))
+        navigate("Ecos do Tempo")
+        wait.until(conditions.visibility_of_element_located((
+            By.CSS_SELECTOR, ".workspace-view:not([hidden]) input[type=search]",
+        )))
+        print("Native Tauri restored a preference anchor and opened the activity timeline")
+
+        navigate("Guardian")
+        click((By.XPATH, "//button[normalize-space()='Acionar Protocolo Eclipse']"))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, "//h2[.='Escudo Espectral']/following-sibling::p[@role='status'][1]",
+        ), "Protocolo Eclipse ativo"))
+        click((By.XPATH, "//button[normalize-space()='Diagnosticar recuperação']"))
+        click((By.XPATH, "//button[normalize-space()='Retomar']"))
+        wait.until(conditions.alert_is_present()).accept()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, "//h2[.='Escudo Espectral']/following-sibling::p[@role='status'][1]",
+        ), "Guardian ativo"))
+        print("Native Tauri exercised Eclipse containment and recovery")
+
+
 
 
 

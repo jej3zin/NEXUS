@@ -52,9 +52,10 @@ pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, Str
 
 
 #[tauri::command]
-pub(crate) async fn backend_update_timeline() -> Result<serde_json::Value, String> {
- let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/local-update/timeline?limit=200")
-  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Update journal unavailable")?;
+pub(crate) async fn backend_update_timeline(since: Option<String>) -> Result<serde_json::Value, String> {
+ let mut request = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/local-update/timeline?limit=200");
+ if let Some(since) = since { request = request.query(&[("since", since)]); }
+ let mut response = request.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Update journal unavailable")?;
  if !response.status().is_success() { return Err("Update journal unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Update journal interrupted")? {
@@ -107,13 +108,16 @@ pub(crate) async fn backend_home_timeline(since: Option<String>) -> Result<serde
 }
 
 #[tauri::command]
-pub(crate) async fn backend_backups(create: bool) -> Result<serde_json::Value, String> {
+pub(crate) async fn backend_backups(create: bool, schedule: Option<String>) -> Result<serde_json::Value, String> {
     let client = intelligence_client()?;
     let url = "http://127.0.0.1:8765/api/v1/backups";
-    let request = if create {
-        client.post(url).json(&serde_json::json!({"confirmed": true}))
-    } else {
-        client.get(url)
+    let request = match schedule.as_deref() {
+        Some(mode @ ("manual" | "daily" | "weekly")) if !create => client
+            .put(format!("{url}/schedule"))
+            .json(&serde_json::json!({"confirmed": true, "mode": mode})),
+        Some(_) => return Err("Programação de cópias inválida.".into()),
+        None if create => client.post(url).json(&serde_json::json!({"confirmed": true})),
+        None => client.get(url),
     };
     let response = request
         .timeout(std::time::Duration::from_secs(40))

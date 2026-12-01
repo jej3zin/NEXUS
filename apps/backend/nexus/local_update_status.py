@@ -64,18 +64,20 @@ def monitor_status(root: Path, remote: bool = False) -> dict:
         return {'state': 'invalid'}
 
 
-def recent_events(root: Path, limit: int = 200) -> list[dict]:
+def recent_events(root: Path, limit: int = 200, *, since=None) -> list[dict]:
     path = root / 'events.db'
     try:
         _private(root, True)
         _private(path, False)
     except FileNotFoundError:
         return []
-    cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
+    now = datetime.now(timezone.utc)
+    lower = now - timedelta(days=7) if since is None else max(now - timedelta(days=8), since)
+    cutoff = lower.isoformat()
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
         db.execute('PRAGMA query_only=ON')
         db.row_factory = sqlite3.Row
         rows = db.execute('SELECT id,timestamp,actor,event,base_sha,head_sha FROM local_update_events '
-                          'WHERE julianday(timestamp) >= julianday(?) AND julianday(timestamp) <= julianday(?) ORDER BY id DESC LIMIT ?', (cutoff, datetime.now(timezone.utc).isoformat(), max(1, min(limit, 1000))))
+                          'WHERE julianday(timestamp) >= julianday(?) AND julianday(timestamp) <= julianday(?) ORDER BY julianday(timestamp) DESC, id DESC LIMIT ?', (cutoff, now.isoformat(), max(1, min(limit, 1000))))
         return [dict(row) for row in rows if row['event'] in EVENTS and row['actor'] in {'user', 'nexus'}
                 and _sha(row['base_sha']) and _sha(row['head_sha'])]

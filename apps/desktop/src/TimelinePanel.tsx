@@ -37,11 +37,13 @@ export function timelineStart(today = new Date()) {
   return new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).toISOString();
 }
 
-export function TimelinePanel({events, updates, updateAvailable, error}: {
+export function TimelinePanel({events, updates, updateAvailable, error, expanded = false, onContext}: {
   events: TimelineEvent[];
   updates: UpdateEvent[];
   updateAvailable: boolean;
   error: string;
+  expanded?: boolean;
+  onContext?: (category: string) => void;
 }) {
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
@@ -81,7 +83,7 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
   const sequence = group ? candidates.filter(event => event.group === group) : records;
   const selectedIndex = sequence.findIndex(event => event.id === investigated);
 
-  return <details>
+  return <details open={expanded || undefined}>
     <summary>Ecos do Tempo · últimos 7 dias</summary>
     <div className="timeline-toolbar" role="group" aria-label="Dias da timeline">
       <button type="button" aria-pressed={!selectedDay} onClick={() => setDay("")}>Todos os dias</button>
@@ -113,6 +115,8 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
         {event.revision && <><dt>Revisão</dt><dd><code>{event.revision}</code></dd></>}
       </dl>
       <button type="button" onClick={() => setInvestigated(event.id)}>Investigar acontecimento</button>
+      {onContext && ["memory", "learning", "learning-review", "project", "task", "guardian", "update"].includes(event.category) &&
+        <button type="button" onClick={() => onContext(event.category)}>Abrir painel relacionado</button>}
     </details>)}
     {selectedEvent && <section className="timeline-record" aria-label="Ressonância Temporal">
       <h3>Ressonância Temporal</h3>

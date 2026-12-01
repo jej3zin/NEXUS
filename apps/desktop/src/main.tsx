@@ -5,6 +5,8 @@ import { Home } from "./Home";
 import { Header } from "./Header";
 import {SCALE_KEY,validScale} from "./configurationAnchor";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
+import {TimelinePanel,timelineStart} from "./TimelinePanel";
+import {useHomeTimeline} from "./useHomeTimeline";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
 import {LocalMusic} from "./LocalMusic";
@@ -52,6 +54,7 @@ const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(modu
 const pages = [
   { id: "media", label: "Câmera e arquivos", icon: Camera },
   { id: "tasks", label: "Órbita Operacional", icon: ListTodo },
+  { id: "timeline", label: "Ecos do Tempo", icon: History },
   { id: "workspace", label: "Workspace", icon: FolderKanban },
   { id: "home", label: "Início", icon: House },
   { id: "knowledge", label: "Conhecimento", icon: BookOpen },
@@ -121,7 +124,7 @@ function App() {
     async function poll(){
       if(!alive||busy||document.hidden)return;busy=true;
       try{
-        const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline");
+        const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline",{since:timelineStart()});
         if(!alive)return;
         const events=data.events.filter(e=>Number.isSafeInteger(e.id)&&typeof e.event==="string"&&Number.isFinite(Date.parse(e.timestamp))&&["user","nexus"].includes(e.actor)&&/^[0-9a-f]{40}$/.test(e.head_sha));
         setUpdateEvents(events);setUpdateAvailable(true);
@@ -253,7 +256,16 @@ function App() {
 
   const [selectedAgent,setSelectedAgent]=useState<{name:string;seq:number}|undefined>();
   const agentSelectionSeq=useRef(0);
+  const homeTimeline = useHomeTimeline(noticesOpen || page === "timeline");
+  function openTimeline() {
+    setNoticesOpen(false);
+    navigate("timeline");
+  }
   const views = {
+    timeline: <section><TimelinePanel expanded events={homeTimeline.events} error={homeTimeline.error}
+      updates={updateEvents} updateAvailable={updateAvailable}
+      onContext={category=>navigate(category==="task"?"tasks":category==="project"?"workspace":
+        category==="guardian"?"guardian":category==="update"?"forge":"knowledge")}/></section>,
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><section><h2>Etapas e dependências</h2><button type="button" onClick={()=>navigate("workspace")}>Abrir Horizonte de Execução dos projetos</button></section></>,
     workspace: <ProjectsPanel/>,
@@ -262,7 +274,7 @@ function App() {
     cognition: <EvolutionPanel status={status} version={runtimeVersion} model={model}
       intelligence={<><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>}
       models={<ModelRouterPanel onApply={route => {setModel(route.model); setRouting(route);}}/>}
-      onForge={()=>navigate("forge")} onTimeline={()=>setNoticesOpen(true)}/>,
+      onForge={()=>navigate("forge")} onTimeline={openTimeline}/>,
     guardian: <GuardianPanel visible={page === "guardian"}/>,
     monitor: <><ResourcesPanel visible={page === "monitor"}/><SpecialistResourcesPanel onAgents={()=>navigate("tasks")}/><LinuxDiagnosticsPanel/></>,
     identity: <AvatarPanel/>,
@@ -349,7 +361,7 @@ function App() {
       </div>)}
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
-    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} timeline={homeTimeline.events} timelineError={homeTimeline.error} onTimeline={openTimeline} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
     <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
