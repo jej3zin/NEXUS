@@ -15,6 +15,8 @@ RuntimeDirectory=nexus-maintenance
 RuntimeDirectoryMode=0750
 NoNewPrivileges=yes
 ProtectSystem=strict
+# Optional request directory; only explicitly approved jobs are signalled.
+ReadWritePaths=-/var/lib/nexus-validation-requests
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes

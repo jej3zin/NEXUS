@@ -1,0 +1,10 @@
+[Unit]
+Description=Watch NEXUS independently approved validation requests
+ConditionPathIsDirectory=/var/lib/nexus-validation-requests
+
+[Path]
+PathChanged=/var/lib/nexus-validation-requests/approved.json
+Unit=nexus-validation-worker.service
+
+[Install]
+WantedBy=multi-user.target

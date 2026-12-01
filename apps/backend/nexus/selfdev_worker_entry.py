@@ -25,6 +25,7 @@ from nexus.selfdev_worker_results import ACTION as EXPORT_ACTION, publish_result
 from nexus.selfdev_validation_plan import CHECKS
 from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION
 from nexus.selfdev_worker_budget import require_worker_budget
+from nexus.selfdev_worker_trigger import require_request
 
 CONFIG = Path('/etc/nexus-maintenance/worker.json')
 STATE = Path('/var/lib/nexus-validation-worker')
@@ -141,6 +142,7 @@ def export_job_results(job):
 def main():
     os.umask(0o077)
     job = load_job()
+    require_request(job)
     result = run_job(job)
     export_job_results(job)
     # No raw logs, paths, or approval tokens in systemd journal.

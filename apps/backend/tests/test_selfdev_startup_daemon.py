@@ -114,3 +114,30 @@ def test_missing_worker_export_keeps_inspection(case, monkeypatch):
         raise FileNotFoundError()
     monkeypatch.setattr(daemon, 'read_results', missing)
     assert len(inbox.reports()) == 1
+
+
+def test_automatic_worker_requires_opt_in_and_uid(case, monkeypatch):
+    from threading import Event
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    calls = []
+    def signal(settings, *, authorize):
+        authorize()
+        calls.append(settings.revision)
+    monkeypatch.setattr(daemon, 'signal_approved_job', signal)
+    with pytest.raises(ValueError):
+        daemon.parse_settings(dict(case, automatic_worker=True))
+    worker = case['maintenance_uid'] + 1
+    daemon.create_inbox(daemon.parse_settings(dict(case, worker_uid=worker)), Event()).validate()
+    assert not calls
+    daemon.create_inbox(daemon.parse_settings(dict(case, worker_uid=worker, automatic_worker=True)), Event()).validate()
+    assert calls == [case['revision']]
+
+
+def test_failed_inspection_does_not_trigger_worker(case, monkeypatch):
+    from threading import Event
+    from pathlib import Path
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    monkeypatch.setattr(daemon, 'signal_approved_job', lambda *a, **k: pytest.fail('unexpected request'))
+    (Path(case['source']) / next(iter(case['manifest']))).write_bytes(b'changed')
+    settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1, automatic_worker=True))
+    daemon.create_inbox(settings, Event()).validate()

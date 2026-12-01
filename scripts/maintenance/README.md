@@ -135,3 +135,35 @@ closed. A worker UID is not cryptographic attestation, and this channel cannot
 establish that a compromised worker reported truthful results. No raw logs,
 database access, installation or privilege changes are transferred. The
 administrator must still verify group membership and native containment.
+
+
+### Optional startup-triggered worker
+
+The administrator must separately opt in with automatic_worker: true and the
+distinct worker_uid in startup.json, prepare the approved one-use workspaces
+and worker.json, and provision /var/lib/nexus-validation-requests under
+root-owned ancestors. The request directory is owned by the maintenance UID,
+mode 2750, with a dedicated group that grants the worker only read/traverse
+access; no application or agent membership, no extra ACL grants. The root-owned
+worker.json must be readable by both service identities. Do not enable the
+path unit until native isolation and provisioning have been reviewed.
+
+After a completed non-failing inspection, the daemon checks the approved
+job's three UIDs, revision, source manifest, and listed source bytes before
+publishing an atomic 0640 request bound to the canonical parsed job digest.
+The worker launcher now requires a matching request even for a manual systemd
+start. A missing or altered request cannot authorize candidate execution.
+Identical requests are not rewritten; the private worker journal also
+prevents rerunning a recorded session. The daemon may signal only an existing
+administrator-approved job, never mint a new job, change policy, or run
+systemctl. The optional nexus-validation-worker.path watches the fixed
+request file; enabling it requires a separate administrator decision.
+
+This is one approved job per UUID, not unlimited validation on each desktop
+opening. A preexisting marker, missed filesystem event, busy service, or
+failed launch may require administrator recovery/manual start with the
+matching request. No automatic retry, live cross-service revocation, job
+queue, or guarantee of delivery is provided. Do not remove an existing
+request or reuse a UUID as an automatic retry mechanism. The request is
+not a cryptographic signature or proof of source completeness. The unit
+and path have been statically checked, not activated on the target host.

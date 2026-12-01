@@ -25,6 +25,7 @@ from nexus.selfdev_startup_summary import LIMIT
 from nexus.selfdev_startup import StartupJournal
 from nexus.selfdev_startup_provision import prepare_state
 from nexus.selfdev_worker_results import read_results, merge_results
+from nexus.selfdev_worker_trigger import ACTION as TRIGGER_ACTION, signal_approved_job
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
 STATE = Path('/var/lib/nexus-maintenance')
@@ -41,6 +42,7 @@ class Settings:
     revision: str
     manifest: tuple[tuple[str, str], ...]
     worker_uid: int | None = None
+    automatic_worker: bool = False
 
 
 def _directory(value):
@@ -54,7 +56,7 @@ def _directory(value):
 
 def parse_settings(data):
     fields = {'enabled', 'application_uid', 'maintenance_uid', 'storage', 'source', 'revision', 'manifest'}
-    if not isinstance(data, dict) or set(data) not in (fields, fields | {'worker_uid'}) or data['enabled'] is not True:
+    if not isinstance(data, dict) or not fields <= set(data) <= fields | {'worker_uid', 'automatic_worker'} or data['enabled'] is not True:
         raise ValueError('Explicitly enabled maintenance configuration required')
     application, maintenance = data['application_uid'], data['maintenance_uid']
     if any(type(uid) is not int or not 0 < uid < 2**32-1 for uid in (application, maintenance)) or application == maintenance:
@@ -62,6 +64,9 @@ def parse_settings(data):
     worker = data.get('worker_uid')
     if 'worker_uid' in data and (type(worker) is not int or not 0 < worker < 2**32-1 or worker in (application, maintenance)):
         raise ValueError('Independent worker identity required')
+    automatic = data.get('automatic_worker', False)
+    if type(automatic) is not bool or (automatic and worker is None):
+        raise ValueError('Automatic worker requires explicit independent UID')
     storage, source = _directory(data['storage']), _directory(data['source'])
     if storage == source or storage in source.parents or source in storage.parents:
         raise ValueError('Source and private journal must be separate')
@@ -74,7 +79,7 @@ def parse_settings(data):
         _relative(name)
         if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError('Invalid manifest digest')
-    return Settings(application, maintenance, storage, source, revision, tuple(sorted(manifest.items())), worker)
+    return Settings(application, maintenance, storage, source, revision, tuple(sorted(manifest.items())), worker, automatic)
 
 
 def _root_parents(path):
@@ -103,7 +108,10 @@ def create_inbox(settings, stop):
         check_maintenance_boundary(maintenance_uid=settings.maintenance_uid,
                                    agent_uid=settings.application_uid, storage=settings.storage)
     boundary()
-    guardian = RuntimeGuardian(settings.storage / 'guardian.db', Policy(allowed=frozenset({ACTION, READ_ACTION})))
+    allowed = {ACTION, READ_ACTION}
+    if settings.automatic_worker:
+        allowed.add(TRIGGER_ACTION)
+    guardian = RuntimeGuardian(settings.storage / 'guardian.db', Policy(allowed=frozenset(allowed)))
     service = StartupService(guardian, storage=settings.storage, check_boundary=boundary)
     service.require(ACTION)
     StartupJournal(service.database)
@@ -119,6 +127,15 @@ def create_inbox(settings, stop):
                                           manifest=dict(settings.manifest), cancelled=stop.is_set)
         if result is not None:
             logger.info('Startup inspection finished: %s', result['state'])
+            if settings.automatic_worker and result['state'] == 'incomplete':
+                def authorize_trigger():
+                    authorize()
+                    guardian.require(TRIGGER_ACTION)
+                    authorize()
+                try:
+                    signal_approved_job(settings, authorize=authorize_trigger)
+                except (OSError, ValueError, KeyError, TypeError):
+                    logger.warning('Approved worker request unavailable or blocked')
 
     def reports():
         inspection = service.recent_results(LIMIT)
