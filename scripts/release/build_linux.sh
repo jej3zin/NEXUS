@@ -24,6 +24,6 @@ if [[ "${1:-}" != "--allow-network" ]]; then
   export UV_OFFLINE=1 npm_config_offline=true CARGO_NET_OFFLINE=true
 fi
 (cd apps/backend && uv sync --locked && uv run --locked pytest -v)
-(cd apps/desktop && npm ci && npm test && npm run build && cargo check --locked --manifest-path src-tauri/Cargo.toml && npm run tauri -- build --no-bundle -- --locked)
+(cd apps/desktop && npm ci && npm test && npm run build && cargo check --locked --manifest-path src-tauri/Cargo.toml && cargo test --locked --manifest-path src-tauri/Cargo.toml chat_stream::tests:: && npm run tauri -- build --no-bundle -- --locked)
 git diff --exit-code HEAD -- "${locks[@]}"
 printf '%s\n' 'Build complete. This is not authorization to publish or deploy a stable release.'
