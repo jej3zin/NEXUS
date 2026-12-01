@@ -11,8 +11,11 @@ import socket
 import stat
 import struct
 
+from nexus.selfdev_startup_summary import MAX_BYTES, encode_reports, decode_reports
+
 SOCKET_PATH = Path('/run/nexus-maintenance/startup.sock')
 REQUEST = b'S'
+REPORT_REQUEST = b'R'
 REPLIES = {b'A': 'accepted', b'B': 'busy', b'D': 'blocked'}
 logger = logging.getLogger(__name__)
 
@@ -59,6 +62,28 @@ async def request_startup():
         return 'unavailable'
 
 
+async def request_reports():
+    """Return terminal summaries or None if the trusted endpoint is unavailable."""
+    async def exchange():
+        path, uid = _endpoint()
+        reader, writer = await asyncio.open_unix_connection(path)
+        try:
+            if _peer_uid(writer.get_extra_info('socket')) != uid:
+                return None
+            writer.write(REPORT_REQUEST)
+            await writer.drain()
+            size = struct.unpack('!I', await reader.readexactly(4))[0]
+            if not 0 < size <= MAX_BYTES:
+                return None
+            return decode_reports(await reader.readexactly(size))
+        finally:
+            writer.close()
+    try:
+        return await asyncio.wait_for(exchange(), timeout=2.0)
+    except (OSError, ValueError, KeyError, TypeError, TimeoutError, asyncio.IncompleteReadError):
+        return None
+
+
 class StartupInbox:
     """Trusted daemon-side handler, not a daemon or deployment provisioner.
 
@@ -66,13 +91,15 @@ class StartupInbox:
     The callback is installed by the independent maintainer; no client data
     reaches it. Cross-process deduplication remains the journal's job.
     """
-    def __init__(self, *, application_uid, validate, authorize):
+    def __init__(self, *, application_uid, validate, authorize, reports=None):
         if type(application_uid) is not int or application_uid <= 0 or application_uid == os.getuid():
             raise ValueError('Distinct non-root application identity required')
         self.application_uid = application_uid
         self.validate = validate
         self.authorize = authorize
         self.active = None
+        self.reports = reports
+        self.reading = False
 
     async def _run(self):
         try:
@@ -84,7 +111,22 @@ class StartupInbox:
         try:
             if _peer_uid(writer.get_extra_info('socket')) != self.application_uid:
                 return
-            if await asyncio.wait_for(reader.readexactly(1), timeout=1.0) != REQUEST:
+            request = await asyncio.wait_for(reader.readexactly(1), timeout=1.0)
+            if request == REPORT_REQUEST:
+                if self.reading or self.reports is None:
+                    payload = b''
+                else:
+                    self.reading = True
+                    try:
+                        payload = encode_reports(await asyncio.to_thread(self.reports))
+                    except Exception:
+                        payload = b''
+                    finally:
+                        self.reading = False
+                writer.write(struct.pack('!I', len(payload)) + payload)
+                await asyncio.wait_for(writer.drain(), timeout=1.0)
+                return
+            if request != REQUEST:
                 return
             try:
                 self.authorize()

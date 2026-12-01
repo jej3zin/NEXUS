@@ -71,3 +71,13 @@ def test_boundary_precedes_guardian_creation(case, monkeypatch):
     with pytest.raises(PermissionError):
         daemon.create_inbox(settings, Event())
     assert not (settings.storage / 'guardian.db').exists()
+
+
+def test_inbox_reports_durable_results(case, monkeypatch):
+    from threading import Event
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    inbox = daemon.create_inbox(daemon.parse_settings(case), Event())
+    inbox.validate()
+    results = inbox.reports()
+    assert len(results) == 1 and results[0]['state'] == 'incomplete'
+    assert results[0]['revision'] == case['revision']

@@ -20,7 +20,8 @@ from nexus.selfdev_boundary import check_maintenance_boundary
 from nexus.selfdev_startup_bridge import SOCKET_PATH, StartupInbox
 from nexus.selfdev_startup_integrity import MAX_FILES, _relative
 from nexus.selfdev_startup_runner import ACTION
-from nexus.selfdev_startup_service import StartupService
+from nexus.selfdev_startup_service import StartupService, READ_ACTION
+from nexus.selfdev_startup_summary import LIMIT
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
@@ -94,7 +95,7 @@ def create_inbox(settings, stop):
         check_maintenance_boundary(maintenance_uid=settings.maintenance_uid,
                                    agent_uid=settings.application_uid, storage=settings.storage)
     boundary()
-    guardian = RuntimeGuardian(settings.storage / 'guardian.db', Policy(allowed=frozenset({ACTION})))
+    guardian = RuntimeGuardian(settings.storage / 'guardian.db', Policy(allowed=frozenset({ACTION, READ_ACTION})))
     service = StartupService(guardian, storage=settings.storage, check_boundary=boundary)
     service.require(ACTION)
 
@@ -110,7 +111,8 @@ def create_inbox(settings, stop):
         if result is not None:
             logger.info('Startup inspection finished: %s', result['state'])
 
-    return StartupInbox(application_uid=settings.application_uid, authorize=authorize, validate=validate)
+    return StartupInbox(application_uid=settings.application_uid, authorize=authorize, validate=validate,
+                        reports=lambda: service.recent_results(LIMIT))
 
 
 async def serve(settings):
