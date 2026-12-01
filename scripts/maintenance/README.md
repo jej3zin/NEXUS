@@ -512,3 +512,32 @@ persistence, deduplication of imports, memory write, approval, training
 or promotion occurs here. Digests bind the draft bytes, not authenticity
 of the worker or proof of improvement. The maintenance controller retains
 its independent identity and never opens the application's learning database.
+
+
+### Private durable recovery-learning drafts
+
+The explicit MaintenanceController.archive_recovery_learning entry requires
+selfdev.correction.learn.archive and the existing proposal-read, learning
+and comparison permissions. Provision a canonical maintenance-owned 0700
+recovery-learning directory below maintenance storage. The controller
+recomputes the draft from the independent worker export and pending ledger
+proposal; caller-supplied draft text is not accepted. It checks the proposal
+again before publication and checks the persistent stop generation. A
+deterministic filename binds proposal and candidate session. Private 0600
+files contain the draft and record digest, at most 16 KiB each, up to 128
+records. Writers take a nonblocking directory flock and publish using an
+exclusive staging file, fsync and no-overwrite link, then fsync the
+directory. Exact retries are idempotent; conflicting or corrupted records
+are not replaced. Unsafe file metadata is rejected.
+
+The read_recovery_learning entry retrieves a historical digest-checked
+draft even after worker exports expire. Its archive_persisted flag means
+maintenance persistence only; the nested persisted flag remains false
+for application import. This is not an authenticated or currently
+approved lesson. The caller must recheck the proposal and evidence before
+manual submission through the existing learning flow. It never writes the
+application database, memory, review state, or training data. A stop or
+cross-process review after the last check may leave a historical record;
+the directory lock is cooperative, and a failure after publication may
+require inspection. Abandoned staging or capacity exhaustion requires
+administrator recovery; no automatic deletion or import is provided.

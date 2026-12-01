@@ -25,9 +25,10 @@ from nexus.resources import admit, snapshot
 from nexus.selfdev_correction_workflow import ACTION as PREPARE_ACTION, prepare_correction, submit_prepared
 from nexus.selfdev_exported_comparison import ACTION as EXPORTED_ACTION, compare_exported
 from nexus.selfdev_recovery_learning import ACTION as LEARN_ACTION, draft_recovery_learning
+from nexus.selfdev_recovery_records import ACTION as LEARN_ARCHIVE_ACTION, archive_recovery, read_recovery_record
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION, PREPARE_ACTION, EXPORTED_ACTION, LEARN_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION, PREPARE_ACTION, EXPORTED_ACTION, LEARN_ACTION, LEARN_ARCHIVE_ACTION})
 
 
 class MaintenanceController:
@@ -279,3 +280,30 @@ class MaintenanceController:
         self.require(LEARN_ACTION)
         check()
         return result
+
+
+    def archive_recovery_learning(self, proposal_id, *, worker_uid, baseline_session,
+                                  candidate_session, base_manifest, candidate_manifest):
+        """Persist an independently derived draft in private maintenance storage."""
+        self.require(LEARN_ARCHIVE_ACTION)
+        stop_check = self._correction_check()
+
+        def check():
+            stop_check()
+            self.require(READ_ACTION)
+            stop_check()
+
+        check()
+        if worker_uid in (self._maintenance_uid, self._agent_uid, 0):
+            raise PermissionError("Independent validation worker required")
+        return archive_recovery(self, self._ledger, self._storage / "recovery-learning",
+            proposal_id=proposal_id, worker_uid=worker_uid, baseline_session=baseline_session,
+            candidate_session=candidate_session, base_manifest=base_manifest,
+            candidate_manifest=candidate_manifest, check=check)
+
+    def read_recovery_learning(self, proposal_id, *, candidate_session):
+        """Return a historical draft, not a current review or memory import."""
+        self.require(LEARN_ARCHIVE_ACTION)
+        return read_recovery_record(self, self._storage / "recovery-learning",
+            proposal_id=proposal_id, candidate_session=candidate_session,
+            check=self._correction_check())
