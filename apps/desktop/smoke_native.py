@@ -207,7 +207,9 @@ def main():
         print("Native Tauri autonomy proposal review passed")
 
         navigate("Estúdio de Identidade")
-        avatar = "//section[h2='Avatar do NEXUS']"
+        # The identity studio wraps its heading and controls in a content div.
+        # Scope both the selection and reset to that section, not other panels.
+        avatar = "//section[.//h2[normalize-space()='Avatar do NEXUS']]"
         avatar_select = (By.XPATH, avatar + "//select")
         Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
         browser.refresh()
