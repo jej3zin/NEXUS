@@ -86,3 +86,26 @@ an independently reviewed offline build, not from a candidate's self-reported
 inventory. The verifier does not create or install dependency bundles, prove
 that packages resolve correctly, attest the runtime image, or provide disk
 quotas or native isolation. Source and workspace stability still matter.
+
+
+### Offline job preparation helper
+
+The trusted worker-side helper prepare_offline_job in selfdev_offline_prepare
+takes a previously reviewed Job, canonical source and dependency bundle
+directories, a separate private jobs directory, and an independent Guardian
+grant for selfdev.startup.prepare_offline and selfdev.startup.snapshot.
+It verifies all three dependency inventories, creates fresh source copies,
+copies and re-verifies each check's dependency tree without following host
+symlinks, and publishes the completed six-workspace layout by same-filesystem
+rename into the reserved job UUID. It never installs packages or executes
+commands. Source and bundle must remain stable and the trusted caller must
+coordinate preparation exclusively with worker launch. No existing session
+is reused; failed preparation can leave a private staging directory and empty
+UUID reservation for explicit reviewed cleanup. No automatic cleanup or quota
+is provided. Plan up to six times the per-check dependency budget plus source
+copies (approximately 12 GiB plus 384 MiB of file contents at the existing
+ceilings, excluding filesystem overhead and subsequent test output).
+This is a callable preparation helper, not an installed service or automated
+startup activation. The reviewed bundle still needs to be built and supplied
+offline by an independent maintainer. Native validation and runtime image
+attestation remain required.
