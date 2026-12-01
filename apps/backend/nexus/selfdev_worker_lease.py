@@ -22,9 +22,16 @@ class WorkerGrant:
         self.current = None
 
     def arm(self, job, authorize):
-        authorize()
         with self.lock:
-            self.current = (job, job_token(job), authorize)
+            # A replacement that fails authorization must not preserve a stale grant.
+            self.current = None
+            authorize()
+            # Job is the immutable approved configuration. Retain only its bounded
+            # marker, not the potentially large source and dependency inventories.
+            payload = _payload(job)
+            token = sha256(payload).hexdigest().encode('ascii')
+            authorize()
+            self.current = (job.maintenance_uid, token, payload, authorize)
 
     def revoke(self):
         with self.lock:
@@ -34,11 +41,11 @@ class WorkerGrant:
         with self.lock:
             if self.current is None or self.current[1] != token:
                 raise PermissionError('No live job grant')
-            job, _, authorize = self.current
+            uid, _, payload, authorize = self.current
             try:
                 authorize()
-                root, group = _directory(ROOT, job.maintenance_uid)
-                if _read(root, job.maintenance_uid, group) != _payload(job):
+                root, group = _directory(ROOT, uid)
+                if _read(root, uid, group) != payload:
                     raise PermissionError('Request changed')
                 authorize()
             except Exception as exc:

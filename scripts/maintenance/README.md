@@ -634,3 +634,18 @@ or deduplicate across application restarts. A fresh application lifetime
 may make a new request under the independent daemon's policy; no automatic
 Guardian resume, service restart, permission expansion or job approval
 is introduced.
+
+
+### Bounded live worker grant
+
+The maintenance grant serializes the immutable approved job once when
+arming, retains its bounded marker and token instead of the full source
+and dependency inventories, and checks authorization before and after
+that serialization. Every live lease check still reads the current
+protected request marker and checks authorization before and after the
+read. No cache of the marker file or permission decision is introduced.
+A failed replacement clears the previous grant, and a marker change or
+authorization error still latches revocation. The wire token format
+and worker-side polling policy are unchanged. This reduces repeated
+serialization and retained job data, not the memory budget of the
+initial serialization or the need for independent sandbox enforcement.

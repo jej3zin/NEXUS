@@ -108,3 +108,83 @@ def test_wrong_peer_cannot_request_lease(tmp_path, monkeypatch):
         async with await asyncio.start_unix_server(inbox.handle, path):
             assert await asyncio.to_thread(lease.WorkerLease(job).cancelled)
     asyncio.run(run())
+
+
+def test_large_job_serialized_only_when_arming(monkeypatch):
+    @dataclass(frozen=True)
+    class LargeJob(Job):
+        dependencies: tuple = tuple((str(i), 'a'*64) for i in range(20000))
+
+    job = LargeJob()
+    payload = lease._payload(job)
+    token = lease.job_token(job)
+    calls, checks, reads = [], [], []
+    original = lease._payload
+    def serialize(value):
+        calls.append(1)
+        return original(value)
+    def read(*args):
+        reads.append(1)
+        return payload
+    monkeypatch.setattr(lease, '_payload', serialize)
+    monkeypatch.setattr(lease, '_directory', lambda *a: (None, None))
+    monkeypatch.setattr(lease, '_read', read)
+    grant = lease.WorkerGrant()
+    grant.arm(job, lambda: checks.append(1))
+    for _ in range(100):
+        grant.require(token)
+    assert len(calls) == 1
+    assert len(reads) == 100 and len(checks) == 202
+
+
+def test_revocation_during_serialization_denies_replacement(monkeypatch):
+    job = Job()
+    token = lease.job_token(job)
+    grant = lease.WorkerGrant()
+    grant.arm(job, lambda: None)
+    original = lease._payload
+    allowed = True
+    def serialize(value):
+        nonlocal allowed
+        allowed = False
+        return original(value)
+    def authorize():
+        if not allowed:
+            raise PermissionError('revoked')
+    monkeypatch.setattr(lease, '_payload', serialize)
+    with pytest.raises(PermissionError, match='revoked'):
+        grant.arm(replace(job, revision='b'*40), authorize)
+    with pytest.raises(PermissionError, match='No live job grant'):
+        grant.require(token)
+
+
+def test_real_request_file_rechecked_without_serializing(tmp_path, monkeypatch):
+    import os
+    job = Job(maintenance_uid=os.getuid())
+    payload = lease._payload(job)
+    token = lease.job_token(job)
+    marker = tmp_path/'approved.json'
+    marker.write_bytes(payload)
+    marker.chmod(0o640)
+    monkeypatch.setattr(lease, '_directory', lambda *a: (tmp_path, os.getgid()))
+    grant = lease.WorkerGrant()
+    grant.arm(job, lambda: None)
+    monkeypatch.setattr(lease, '_payload', lambda *a: pytest.fail('Repeated serialization'))
+    grant.require(token)
+    marker.write_bytes(b'changed')
+    with pytest.raises(PermissionError, match='revoked'):
+        grant.require(token)
+    marker.write_bytes(payload)
+    with pytest.raises(PermissionError, match='No live job grant'):
+        grant.require(token)
+
+
+def test_explicit_revoke_clears_cached_authorization(monkeypatch):
+    job = Job()
+    token = lease.job_token(job)
+    grant = lease.WorkerGrant()
+    grant.arm(job, lambda: None)
+    grant.revoke()
+    monkeypatch.setattr(lease, '_read', lambda *a: pytest.fail('Revoked grant must not read'))
+    with pytest.raises(PermissionError, match='No live job grant'):
+        grant.require(token)
