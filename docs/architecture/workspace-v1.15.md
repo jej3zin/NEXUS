@@ -173,3 +173,23 @@ o arquivo já existente é preservado (HTTP 409). Arquivos antigos sem uma
 versão local conhecida e alterações nunca capturadas exigem backup manual.
 A integração continua local e supervisionada; não há monitoramento em
 segundo plano nem sincronização automática de todo o vault Obsidian.
+
+
+## Monitoramento supervisionado do Obsidian
+
+O painel de Workspace oferece uma consulta manual e monitoramento opcional
+em sessão. Por padrão o monitor está desligado. Ao ativá-lo, a aplicação
+consulta somente exportações já registradas, em páginas de até 50 entradas,
+com intervalo de 1 segundo entre páginas e 30 segundos entre ciclos.
+Cada consulta usa a nota realmente gravada no SQLite, e verifica o arquivo
+no diretório gerenciado, sem aceitar caminhos arbitrários. Apenas metadados
+e estados de divergência são enviados ao painel. O ciclo pode ser
+interrompido pelo usuário; ao desmontar o painel, não são iniciadas novas
+consultas. Falhas e bloqueios do Guardian interrompem o monitor, exigindo
+nova ação explícita. O monitor não grava arquivos nem importa alterações.
+A resolução permanece supervisionada no histórico da nota, incluindo
+preservação de cópias e comparação entre base, versão local e externa.
+
+O monitor não é um daemon, não usa rede externa e não monitora arquivos
+não registrados ou outros diretórios do Obsidian. Exportações antigas
+continuam preservadas; a publicação de uma nova versão é não destrutiva.

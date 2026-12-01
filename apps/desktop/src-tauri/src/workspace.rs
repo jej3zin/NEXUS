@@ -83,7 +83,7 @@ pub(crate) async fn backend_workspace_vault_history(
     action: String,
     payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if !matches!(action.as_str(), "history" | "checkpoint" | "restore") {
+    if !matches!(action.as_str(), "history" | "checkpoint" | "restore" | "scan") {
         return Err("Invalid workspace vault operation".into());
     }
     let raw = serde_json::to_vec(&payload).map_err(|_| "Invalid vault request")?;

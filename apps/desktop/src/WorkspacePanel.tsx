@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ProjectsPanel, type ProjectSummary } from "./ProjectsPanel";
 import { WorkspaceNotesPanel } from "./WorkspaceNotesPanel";
 import { WorkspaceTablesPanel } from "./WorkspaceTablesPanel";
+import { WorkspaceVaultMonitor } from "./WorkspaceVaultMonitor";
 
 export function WorkspacePanel() {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
@@ -25,6 +26,7 @@ export function WorkspacePanel() {
 
   return <>
     <ProjectsPanel projects={projects} refreshProjects={refreshProjects}/>
+    <WorkspaceVaultMonitor/>
     <WorkspaceNotesPanel projects={projects}/>
     <WorkspaceTablesPanel/>
   </>;
