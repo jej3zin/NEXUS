@@ -81,3 +81,36 @@ def test_inbox_reports_durable_results(case, monkeypatch):
     results = inbox.reports()
     assert len(results) == 1 and results[0]['state'] == 'incomplete'
     assert results[0]['revision'] == case['revision']
+
+
+def test_independent_worker_reports_join_timeline(case, monkeypatch):
+    from threading import Event
+    from uuid import uuid4
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1))
+    inbox = daemon.create_inbox(settings, Event())
+    inbox.validate()
+    # Supply an independently published terminal result, not a raw log.
+    worker = dict(session=str(uuid4()), revision='b'*40, state='incomplete',
+                  started='2026-11-30T12:00:00+00:00', ended='2026-11-30T12:00:01+00:00',
+                  checks={'backend':'passed'})
+    monkeypatch.setattr(daemon, 'read_results', lambda **kwargs: [worker])
+    assert len(inbox.reports()) == 2
+    assert worker in inbox.reports()
+
+
+def test_worker_uid_must_be_distinct(case):
+    with pytest.raises(ValueError):
+        daemon.parse_settings(dict(case, worker_uid=case['application_uid']))
+
+
+def test_missing_worker_export_keeps_inspection(case, monkeypatch):
+    from threading import Event
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1))
+    inbox = daemon.create_inbox(settings, Event())
+    inbox.validate()
+    def missing(**kwargs):
+        raise FileNotFoundError()
+    monkeypatch.setattr(daemon, 'read_results', missing)
+    assert len(inbox.reports()) == 1

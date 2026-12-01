@@ -109,3 +109,29 @@ This is a callable preparation helper, not an installed service or automated
 startup activation. The reviewed bundle still needs to be built and supplied
 offline by an independent maintainer. Native validation and runtime image
 attestation remain required.
+
+
+### Worker summary exchange
+
+For the separate worker to publish terminal summaries, independently provision
+/var/lib/nexus-validation-results under root-owned protected ancestors. The
+directory must be owned by the worker UID, group-owned by a dedicated results
+reader group, mode 2750 (setgid), without extra ACL grants. Only the maintenance
+daemon's identity needs read/traverse access through that group; do not add the
+application or agents to it. The worker unit now requires this export directory.
+The administrator may add the reader group to the inspection daemon via an
+explicit systemd override after review. To opt into reading worker results,
+include the distinct numeric worker_uid in the root-owned startup.json.
+
+The worker publishes only validated terminal summaries from its private journal,
+bounded to 20 records and 32 KiB, using atomic replacement and mode 0640. Guardian
+read and export permissions are checked. A completed session can republish its
+durable result without running tests again. The maintenance daemon verifies
+ownership, modes, file type and summary schema before merging the latest 20
+results; conflicting UUIDs fail closed. A missing export preserves inspection
+history but does not yet expose a separate worker-availability indicator.
+Malformed or inaccessible existing exports cause report retrieval to fail
+closed. A worker UID is not cryptographic attestation, and this channel cannot
+establish that a compromised worker reported truthful results. No raw logs,
+database access, installation or privilege changes are transferred. The
+administrator must still verify group membership and native containment.

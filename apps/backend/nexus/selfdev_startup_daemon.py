@@ -24,6 +24,7 @@ from nexus.selfdev_startup_service import StartupService, READ_ACTION
 from nexus.selfdev_startup_summary import LIMIT
 from nexus.selfdev_startup import StartupJournal
 from nexus.selfdev_startup_provision import prepare_state
+from nexus.selfdev_worker_results import read_results, merge_results
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
 STATE = Path('/var/lib/nexus-maintenance')
@@ -39,6 +40,7 @@ class Settings:
     source: Path
     revision: str
     manifest: tuple[tuple[str, str], ...]
+    worker_uid: int | None = None
 
 
 def _directory(value):
@@ -52,11 +54,14 @@ def _directory(value):
 
 def parse_settings(data):
     fields = {'enabled', 'application_uid', 'maintenance_uid', 'storage', 'source', 'revision', 'manifest'}
-    if not isinstance(data, dict) or set(data) != fields or data['enabled'] is not True:
+    if not isinstance(data, dict) or set(data) not in (fields, fields | {'worker_uid'}) or data['enabled'] is not True:
         raise ValueError('Explicitly enabled maintenance configuration required')
     application, maintenance = data['application_uid'], data['maintenance_uid']
     if any(type(uid) is not int or not 0 < uid < 2**32-1 for uid in (application, maintenance)) or application == maintenance:
         raise ValueError('Distinct non-root identities required')
+    worker = data.get('worker_uid')
+    if 'worker_uid' in data and (type(worker) is not int or not 0 < worker < 2**32-1 or worker in (application, maintenance)):
+        raise ValueError('Independent worker identity required')
     storage, source = _directory(data['storage']), _directory(data['source'])
     if storage == source or storage in source.parents or source in storage.parents:
         raise ValueError('Source and private journal must be separate')
@@ -69,7 +74,7 @@ def parse_settings(data):
         _relative(name)
         if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError('Invalid manifest digest')
-    return Settings(application, maintenance, storage, source, revision, tuple(sorted(manifest.items())))
+    return Settings(application, maintenance, storage, source, revision, tuple(sorted(manifest.items())), worker)
 
 
 def _root_parents(path):
@@ -115,8 +120,19 @@ def create_inbox(settings, stop):
         if result is not None:
             logger.info('Startup inspection finished: %s', result['state'])
 
+    def reports():
+        inspection = service.recent_results(LIMIT)
+        if settings.worker_uid is None:
+            return inspection
+        try:
+            worker = read_results(worker_uid=settings.worker_uid)
+        except FileNotFoundError:
+            return inspection
+        service.require(READ_ACTION)
+        return merge_results(inspection, worker)
+
     return StartupInbox(application_uid=settings.application_uid, authorize=authorize, validate=validate,
-                        reports=lambda: service.recent_results(LIMIT))
+                        reports=reports)
 
 
 async def serve(settings):

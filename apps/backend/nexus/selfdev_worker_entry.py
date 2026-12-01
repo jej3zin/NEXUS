@@ -19,7 +19,9 @@ from nexus.selfdev_startup_daemon import _root_parents
 from nexus.selfdev_startup_integrity import MAX_FILES, _relative
 from nexus.selfdev_startup_provision import prepare_state
 from nexus.selfdev_startup_runner import ACTION
-from nexus.selfdev_startup_service import StartupService
+from nexus.selfdev_startup_service import StartupService, READ_ACTION
+from nexus.selfdev_startup_summary import LIMIT
+from nexus.selfdev_worker_results import ACTION as EXPORT_ACTION, publish_results
 from nexus.selfdev_validation_plan import CHECKS
 from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION
 from nexus.selfdev_worker_budget import require_worker_budget
@@ -110,9 +112,37 @@ def run_job(job):
                                       verify_dependencies=dependencies)
 
 
+def export_job_results(job):
+    """Export durable results, including a retry after a completed session."""
+    if os.getresuid() != (job.worker_uid,) * 3:
+        raise PermissionError('Wrong worker identity')
+    require_worker_budget()
+
+    def boundary():
+        check_maintenance_boundary(maintenance_uid=job.worker_uid,
+                                   agent_uid=job.application_uid, storage=STATE)
+
+    boundary()
+    guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({READ_ACTION, EXPORT_ACTION})))
+    service = StartupService(guardian, storage=STATE, check_boundary=boundary)
+
+    def authorize():
+        service.require(READ_ACTION)
+        guardian.require(EXPORT_ACTION)
+        service.require(READ_ACTION)
+
+    authorize()
+    records = service.recent_results(LIMIT)
+    if not any(row['session'] == job.session and row['revision'] == job.revision for row in records):
+        raise ValueError('No durable terminal result for approved job')
+    publish_results(records, worker_uid=job.worker_uid, authorize=authorize)
+
+
 def main():
     os.umask(0o077)
-    result = run_job(load_job())
+    job = load_job()
+    result = run_job(job)
+    export_job_results(job)
     # No raw logs, paths, or approval tokens in systemd journal.
     print('Validation job: ' + (result['state'] if result else 'not started'))
     return 0 if result is not None and result['state'] == 'passed' else 1

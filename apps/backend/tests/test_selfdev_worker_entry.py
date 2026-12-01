@@ -97,3 +97,19 @@ def test_workspace_permissions(case):
     with pytest.raises(PermissionError):
         entry.run_job(entry.parse_job(data))
     assert not seen
+
+
+def test_export_uses_durable_results_without_rerunning(case, monkeypatch):
+    data, seen = case
+    job = entry.parse_job(data)
+    entry.run_job(job)
+    published = []
+    def publish(records, *, worker_uid, authorize):
+        authorize()
+        assert worker_uid == job.worker_uid
+        published.extend(records)
+    monkeypatch.setattr(entry, 'publish_results', publish)
+    entry.export_job_results(job)
+    assert len(published) == 1 and published[0]['session'] == job.session
+    assert published[0]['state'] == 'incomplete'
+    assert seen == [c.name for c in CHECKS]
