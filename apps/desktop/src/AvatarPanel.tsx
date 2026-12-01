@@ -25,9 +25,13 @@ export function AvatarPanel() {
   }
 
   return (
-    <section>
+    <section className="spectral-overview identity-studio">
+      <div className="identity-mirror">
+        <div className={`nexus-avatar nexus-avatar--${avatar.preset}`} aria-hidden="true" />
+        <span>Espelho Virtual</span>
+      </div>
+      <div>
       <h2>Avatar do NEXUS</h2>
-      <div className={`nexus-avatar nexus-avatar--${avatar.preset}`} aria-hidden="true" />
       <p><strong>NEXUS</strong>{avatar.nickname.trim() && <> · {avatar.nickname.trim()}</>}</p>
       <label>Forma
         <select value={avatar.preset} onChange={event => apply({ ...avatar, preset: event.target.value as AvatarPreset })}>
@@ -39,6 +43,7 @@ export function AvatarPanel() {
       </label>
       <button onClick={() => apply(AVATAR_DEFAULT)}>Restaurar avatar padrão</button>
       {error && <p role="alert">{error}</p>}
+      </div>
     </section>
   );
 }

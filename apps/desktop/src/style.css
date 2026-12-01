@@ -348,14 +348,6 @@ html { scroll-padding-top: 74px; }
   border-color: var(--purple-bright);
   background: #191125;
 }
-.workspace-table-scroll { overflow-x: auto; margin: .75rem 0; }
-.workspace-table-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
-.workspace-table-scroll caption { text-align: left; padding: .35rem 0; font-weight: 600; }
-.workspace-table-scroll th, .workspace-table-scroll td {
-  padding: .45rem .6rem;
-  border-bottom: 1px solid var(--line);
-  min-width: 6rem;
-}
 
 /* DA-001 — shared control materials and keyboard accessibility. */
 :root { color-scheme: dark; accent-color: var(--nx-spectral); }
@@ -389,3 +381,12 @@ button:disabled { cursor: not-allowed; }
 .home-view .ambient-one { width: 100%; height: 100%; }
 .home-view .ambient-two { width: 80%; height: 80%; }
 .home-view .core-halo { width: 60%; height: 60%; }
+
+.workspace-table-scroll { overflow-x: auto; margin: .75rem 0; }
+.workspace-table-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
+.workspace-table-scroll caption { text-align: left; padding: .35rem 0; font-weight: 600; }
+.workspace-table-scroll th, .workspace-table-scroll td {
+  padding: .45rem .6rem;
+  border-bottom: 1px solid var(--line);
+  min-width: 6rem;
+}

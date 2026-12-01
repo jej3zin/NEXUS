@@ -131,13 +131,13 @@ def main():
                 By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
             ))
 
-        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".core-sphere")))
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
         wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
         navigate("Configurações")
-        wait.until(conditions.visibility_of_element_located((By.XPATH, "//h1[.='Configurações']")))
+        wait.until(conditions.visibility_of_element_located((By.XPATH, "//h1[.='Atlas de Controle']")))
         navigate("Início")
-        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".core-sphere")))
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         draft = browser.find_element(*composer)
         assert draft.get_attribute("value") == "Rascunho do smoke"
         draft.clear()
@@ -148,12 +148,13 @@ def main():
         click(health_button)
         wait.until(conditions.text_to_be_present_in_element(health, "Operacional"))
 
+        navigate("Portal Espectral")
         plugins_button = (By.XPATH, "//button[normalize-space()='Atualizar plugins']")
         click(plugins_button)
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//section[h2='Integrações']//p[contains(., 'memory-search') and contains(., 'Desativado')]",
         )))
-        navigate("Monitor")
+        navigate("Pulso Vital")
         diagnostics_button = (By.XPATH, "//button[normalize-space()='Consultar diagnóstico Linux']")
         click(diagnostics_button)
         wait.until(conditions.text_to_be_present_in_element((
@@ -161,7 +162,7 @@ def main():
         ), "Presente"))
         print("Native Tauri health, plugin listing and Linux diagnostics passed")
 
-        navigate("Cognição")
+        navigate("Núcleo Evolutivo")
         backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
         click(backtest_button)
         backtest_output = (By.XPATH, "//section[h2='Cognição e evidências']/pre")
@@ -189,7 +190,7 @@ def main():
         wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "standard")
         print("Native Tauri chat style persistence and reset passed")
 
-        navigate("Tarefas")
+        navigate("Órbita Operacional")
         proposal = "//section[h2='Revisão de proposta']"
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, proposal + "//label[starts-with(., 'Objetivo da proposta')]/input",
@@ -205,12 +206,12 @@ def main():
         ), "10 de 30 min"))
         print("Native Tauri autonomy proposal review passed")
 
-        navigate("Configurações")
-        avatar = "//section[h2='Avatar do NEXUS']"
+        navigate("Estúdio de Identidade")
+        avatar = "//section[.//h2='Avatar do NEXUS']"
         avatar_select = (By.XPATH, avatar + "//select")
         Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
         browser.refresh()
-        navigate("Configurações")
+        navigate("Estúdio de Identidade")
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "ana")
         click((
             By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
@@ -218,8 +219,8 @@ def main():
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
         print("Native Tauri avatar persistence and reset passed")
 
-        navigate("Tarefas")
-        agent_settings = "//section[h2='Configurações — Agentes e áreas']"
+        navigate("Órbita Operacional")
+        agent_settings = "//section[header/h2='Constelação de Inteligências']"
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
         )))
@@ -243,7 +244,7 @@ def main():
         navigate("Conhecimento")
         click((By.XPATH, "//button[.='Buscar memórias']"))
         click((
-            By.CSS_SELECTOR, ".memory-node[aria-label='Nota de teste A']",
+            By.CSS_SELECTOR, ".memory-node[aria-label^='Nota de teste A · ']",
         ))
         memory_detail = (By.CSS_SELECTOR, ".memory-graph-content")
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste A"))
@@ -289,14 +290,12 @@ def main():
                 new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: contents})
             );
         """)
-        wait.until(conditions.visibility_of_element_located((
-            By.XPATH, "//p[contains(., 'Arquivo anexado: smoke.txt')]",
-        )))
-        click((By.XPATH, "//button[.='Remover arquivo']"))
-        wait.until(conditions.invisibility_of_element_located((
-            By.XPATH, "//p[contains(., 'Arquivo anexado: smoke.txt')]",
-        )))
+        attachment_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'smoke.txt')]"
+        wait.until(conditions.visibility_of_element_located((By.XPATH, attachment_row)))
+        click((By.XPATH, attachment_row + "/button[normalize-space()='Remover']"))
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, attachment_row)))
         print("Native Tauri chat accepted and removed a simulated file drop")
+
 
         navigate("Workspace")
         notes = "//section[h2='Notas do workspace']"
