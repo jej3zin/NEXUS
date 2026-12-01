@@ -67,6 +67,12 @@ def suite_digest(agent, suite):
     return sha256(data).hexdigest()
 
 
+def benchmark_options(profile):
+    return {"num_predict": min(64, profile["output_tokens"]),
+            "num_ctx": profile["context_tokens"], "num_thread": profile["cpu_threads"],
+            "temperature": 0, "seed": 42}
+
+
 def score(agent, answers, *, suite=SUITE):
     fixtures = fixtures_for(agent, suite)
     if len(answers) != len(fixtures):

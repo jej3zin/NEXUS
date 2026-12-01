@@ -5,6 +5,7 @@ import json
 import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
@@ -56,6 +57,45 @@ def wait_for_service(url, process, *, headers=None):
             last_error = error
         time.sleep(0.1)
     raise RuntimeError(f"Service did not become ready at {url} within 20 seconds") from last_error
+
+
+@contextmanager
+def foundation(backend, environment, port):
+    command = [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", str(port)]
+    with service(command, backend, environment) as api:
+        token_file = Path(environment["XDG_DATA_HOME"]) / "nexus/foundation/api-token"
+        deadline = time.monotonic() + 20
+        while not token_file.exists():
+            if api.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Foundation backend failed to initialize")
+            time.sleep(0.1)
+        root = f"http://127.0.0.1:{port}"
+        authorization = {"Authorization": "Bearer " + token_file.read_text().strip()}
+        wait_for_service(root + "/health", api, headers=authorization)
+        yield root, authorization
+
+
+def verify_backup_restore(backend, environment, data):
+    snapshots = list((Path(data) / "nexus/foundation/backups").glob("*.db"))
+    if len(snapshots) != 1:
+        raise RuntimeError("Expected the one backup created through the native UI")
+    with TemporaryDirectory() as recovered_data:
+        restored = Path(recovered_data) / "nexus/foundation/nexus.db"
+        restored.parent.mkdir(parents=True, mode=0o700)
+        shutil.copyfile(snapshots[0], restored)
+        restored.chmod(0o600)
+        with socket.socket() as listen:
+            listen.bind(("127.0.0.1", 0))
+            port = listen.getsockname()[1]
+        with foundation(backend, dict(environment, XDG_DATA_HOME=recovered_data), port) as (root, authorization):
+            opener = build_opener(ProxyHandler({}))
+            request = Request(root + "/api/v1/memories/export", headers=authorization)
+            with opener.open(request, timeout=5) as response:
+                stored = {row["content"] for row in json.load(response)}
+            expected = {"Nota de teste A", "Nota de teste B", "Nota isolada"}
+            if stored != expected:
+                raise RuntimeError("Restored memory contents differed from the saved fixture")
+    print("Native Tauri backup restored and reopened through a separate Foundation backend")
 
 
 def verify_live_ollama(browser, click, composer, navigate, opener, headers, model, comparison):
@@ -154,20 +194,7 @@ def main():
 
     with TemporaryDirectory() as data, ExitStack() as stack:
         environment = dict(os.environ, XDG_DATA_HOME=data, GDK_BACKEND="x11")
-        api = stack.enter_context(service(
-            [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
-            backend,
-            environment,
-        ))
-        token_file = Path(data) / "nexus/foundation/api-token"
-        deadline = time.monotonic() + 20
-        while not token_file.exists():
-            if api.poll() is not None or time.monotonic() >= deadline:
-                raise RuntimeError("Foundation backend failed to initialize")
-            time.sleep(0.1)
-
-        authorization = {"Authorization": "Bearer " + token_file.read_text().strip()}
-        wait_for_service("http://127.0.0.1:8765/health", api, headers=authorization)
+        _, authorization = stack.enter_context(foundation(backend, environment, 8765))
 
         driver = stack.enter_context(service(
             ["tauri-driver", "--port", str(driver_port), "--native-port", str(native_port)],
@@ -451,6 +478,7 @@ def main():
             By.XPATH, "//*[@role='status' and contains(., 'Cópia verificada criada')]",
         )))
         print("Native Tauri produced a verified private backup")
+        verify_backup_restore(backend, environment, data)
 
         click((By.XPATH, "//button[normalize-space()='Manutenção']"))
         click((By.XPATH, "//button[normalize-space()='Gravar âncora']"))
@@ -489,9 +517,6 @@ def main():
         print("Native Tauri exercised Eclipse containment and recovery")
         if args.ollama_model:
             verify_live_ollama(browser, click, composer, navigate, local, headers, args.ollama_model, args.compare_model)
-
-
-
 
 
 if __name__ == "__main__":

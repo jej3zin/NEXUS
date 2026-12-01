@@ -129,3 +129,14 @@ def test_v3_records_output_budget_as_failure_without_scoring_a_prefix(setup):
     assert result["baseline_passed"] == 0 and result["candidate_passed"] == 6
     assert result["budget_exhausted"] == {"baseline": [True] * 6, "candidate": [False] * 6}
     assert history(store, "planner") == [result]
+
+
+@pytest.mark.parametrize("completion", [{"done": False, "done_reason": "length"}, {"done": True}])
+def test_v3_requires_explicit_terminal_completion(setup, completion):
+    from nexus.specialist_evaluation import BOUNDED_SUITE
+
+    store, guardian = setup
+    p = provider(lambda _: httpx.Response(200, json={**completion, "message": {"content": "ABC"}}))
+    with pytest.raises(ValueError):
+        asyncio.run(compare(store, guardian, "planner", "base", "next", provider=p, suite=BOUNDED_SUITE))
+    assert history(store, "planner") == []

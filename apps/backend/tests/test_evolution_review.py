@@ -63,14 +63,15 @@ def test_review_separates_versions_and_excludes_legacy_or_changed_profiles(tmp_p
         _run("planner", all_passed, all_passed)
         _run("archivist", all_passed, all_passed, method={**METHODOLOGY, "provider_version": "0.41.0"})
         _run("reviewer", all_passed, all_passed, method=None)
+        _run("reviewer", all_passed, all_passed, options={**OPTIONS, "num_thread": 1})
         store = app.state.agents
         summary = review(store)
         assert len(summary["comparisons"]) == 2
-        assert summary["disregarded_reports"] == 1
+        assert summary["disregarded_reports"] == 2
         assert all(item["comparison_status"] == "incomplete_coverage" for item in summary["comparisons"])
 
         store.controls.set("agent", "planner", False)
         remaining = review(store)
-        assert remaining["disregarded_reports"] == 2
+        assert remaining["disregarded_reports"] == 3
         assert len(remaining["comparisons"]) == 1
         assert remaining["comparisons"][0]["specialists"] == ["archivist"]

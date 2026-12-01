@@ -8,9 +8,8 @@ import sqlite3
 from uuid import UUID
 
 from nexus.model_router import identity
-from nexus.specialist_evaluation import BOUNDED_SUITE, EXTENDED_FIXTURES, suite_digest, summarize
+from nexus.specialist_evaluation import BOUNDED_SUITE, EXTENDED_FIXTURES, benchmark_options, suite_digest, summarize
 
-_LIMITS = {"num_predict": (32, 64), "num_ctx": (512, 4096), "num_thread": (1, 2)}
 _EXTERNAL_GATES = (
     "release_regression", "guardian_audit", "memory_integrity",
     "runtime_compatibility", "integration_authorization",
@@ -21,14 +20,15 @@ def _text(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z0-9_.+ -]{1,80}", value)
 
 
-def _comparison(row, revisions, now):
+def _comparison(row, profiles, now):
     identifier, agent, timestamp, raw = row
     value = json.loads(raw)
     if (
         agent not in EXTENDED_FIXTURES or str(UUID(identifier)) != identifier
         or value["suite"] != BOUNDED_SUITE or value["id"] != identifier or value["agent"] != agent
         or value["timestamp"] != timestamp or type(value["profile_revision"]) is not int
-        or value["profile_revision"] != revisions[agent]
+        or value["profile_revision"] != profiles[agent]["revision"]
+        or profiles[agent]["profile"]["model"] is not None
     ):
         raise ValueError("Incompatible comparison")
     date = datetime.fromisoformat(timestamp)
@@ -49,13 +49,8 @@ def _comparison(row, revisions, now):
     ):
         raise ValueError("Unverifiable methodology")
     options = value["options"]
-    if (
-        set(options) != {*_LIMITS, "temperature", "seed"}
-        or type(options["temperature"]) not in {int, float} or options["temperature"] != 0
-        or type(options["seed"]) is not int or options["seed"] != 42
-        or any(type(options[key]) is not int or not low <= options[key] <= high
-               for key, (low, high) in _LIMITS.items())
-    ):
+    expected_options = benchmark_options(profiles[agent]["profile"])
+    if options != expected_options or any(type(options[key]) is not int for key in expected_options):
         raise ValueError("Incompatible comparison options")
     first, second = value["baseline_checks"], value["candidate_checks"]
     if len(first) != len(EXTENDED_FIXTURES[agent]) or len(second) != len(first):
@@ -79,13 +74,8 @@ def _comparison(row, revisions, now):
 def _status(runs):
     if any(run["losses"] for run in runs):
         return "regression_observed"
-    by_specialist = defaultdict(set)
-    for run in runs:
-        by_specialist[run["agent"]].add(tuple(sorted(run["options"].items())))
-    if set(by_specialist) != set(EXTENDED_FIXTURES):
+    if {run["agent"] for run in runs} != set(EXTENDED_FIXTURES):
         return "incomplete_coverage"
-    if any(len(options) != 1 for options in by_specialist.values()):
-        return "inconsistent_options"
     if not any(run["gains"] for run in runs):
         return "no_gain_observed"
     return "preliminary_gain"
@@ -97,13 +87,13 @@ def review(store, now=None):
     disregarded = 0
     with closing(sqlite3.connect(store.path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
         db.execute("BEGIN")
-        revisions = {agent: store.controls.ticket(agent, db) for agent in EXTENDED_FIXTURES
-                     if store.controls.enabled(agent, db)}
+        profiles = {agent: store.controls.profile(agent, db) for agent in EXTENDED_FIXTURES
+                    if store.controls.enabled(agent, db)}
         rows = db.execute("SELECT id,agent,timestamp,CASE WHEN length(report)<=16384 THEN report END "
                           "FROM specialist_evaluations ORDER BY timestamp DESC,id DESC LIMIT 100")
         for row in rows:
             try:
-                key, result = _comparison(row, revisions, now)
+                key, result = _comparison(row, profiles, now)
             except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
                 disregarded += 1
                 continue

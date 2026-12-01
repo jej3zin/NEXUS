@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from nexus.resources import snapshot
-from nexus.specialist_evaluation import BOUNDED_SUITE, SUITE, SYSTEM_PROMPT, fixtures_for, score, record
+from nexus.specialist_evaluation import BOUNDED_SUITE, SUITE, SYSTEM_PROMPT, benchmark_options, fixtures_for, score, record
 
 
 @dataclass(frozen=True)
@@ -93,9 +93,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
             raise ValueError("Models resolve to the same digest")
         return selected
 
-    options = {"num_predict": min(64, profile["output_tokens"]),
-               "num_ctx": profile["context_tokens"], "num_thread": profile["cpu_threads"],
-               "temperature": 0, "seed": 42}
+    options = benchmark_options(profile)
 
     async def answer(c, model, question):
         check()
@@ -114,7 +112,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         document = json.loads(data)
         if document.get("done") is not True:
             raise ValueError("Incomplete benchmark response")
-        reason = document.get("done_reason", "stop")
+        reason = document.get("done_reason", None if suite == BOUNDED_SUITE else "stop")
         if reason != "stop" and not (suite == BOUNDED_SUITE and reason == "length"):
             raise ValueError("Truncated or invalid benchmark response")
         value = document["message"]

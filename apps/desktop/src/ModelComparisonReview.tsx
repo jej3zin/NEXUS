@@ -16,7 +16,7 @@ export type EvolutionReview = {
 
 const results: Record<string, string> = {
   regression_observed: "Regressão observada", incomplete_coverage: "Cobertura incompleta",
-  inconsistent_options: "Opções divergentes entre execuções", no_gain_observed: "Nenhum ganho observado",
+  no_gain_observed: "Nenhum ganho observado",
   preliminary_gain: "Ganho preliminar nos casos da suíte",
 };
 const gates: Record<string, string> = {

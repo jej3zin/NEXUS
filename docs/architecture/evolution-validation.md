@@ -24,7 +24,7 @@ A interface React chama comandos Tauri. O Rust comunica-se por loopback com o ba
 - Os dois modelos recebem os mesmos casos sintéticos e parâmetros. A ordem de execução alterna. Um relatório completo contém seis casos por especialista e nenhum caso pode receber crédito após atingir explicitamente o limite.
 - Um ganho preliminar exige cobertura dos três especialistas e ausência de regressões nos relatórios compatíveis retidos. A geração permanece NX-001 enquanto faltarem as evidências de promoção.
 - O teste da Forja informa bloqueio quando o namespace de usuário estiver indisponível. O registro de validação de outra base ou candidato é excluído, inclusive na presença de histórico favorável.
-- Testar no Tauri com WebKitGTK, persistir o resultado, reabri-lo pela interface e conferir o digest. O procedimento de reprodução usa o backend e o binário da mesma revisão.
+- Testar no Tauri com WebKitGTK, persistir o resultado, reabri-lo pela interface e conferir o digest. Restaurar uma cópia criada pela interface em um segundo backend temporário e verificar o conteúdo das memórias. O procedimento usa o backend e o binário da mesma revisão.
 
 Com Ollama local ativo e os dois modelos previamente instalados, execute a partir de `apps/desktop`, com as dependências de smoke test do CI disponíveis:
 
