@@ -649,3 +649,29 @@ authorization error still latches revocation. The wire token format
 and worker-side polling policy are unchanged. This reduces repeated
 serialization and retained job data, not the memory budget of the
 initial serialization or the need for independent sandbox enforcement.
+
+
+### Explicit retirement of old artifact payloads
+
+The private StartupService.retire_artifacts method requires both artifact
+read and selfdev.startup.artifact.retire permission. No existing service
+policy grants the new retirement action automatically. Default invocation
+is a read-only plan. It refuses a running session, preserves the 20 most
+recent terminal sessions, selects at most 64 old terminal artifacts,
+and verifies their original metadata/content digests before returning
+a plan without raw logs. The operator must back up any needed logs,
+review the plan, and supply its exact plan_sha256 to apply it. In one
+SQLite write transaction it recomputes the plan, checks permissions and
+stop generation, preserves session/revision/name/outcome/return code,
+truncation, original digest, size, retirement timestamp and plan digest
+in selfdev_startup_artifact_retired, and removes only those raw artifact
+rows. Revocation or any mismatch rolls back the transaction. This frees
+artifact slots but does not shrink the SQLite file or guarantee secure
+erasure. Retired metadata is historical, not a verifiable copy of the
+original logs; read_artifact cannot retrieve retired output. Journal
+results and environment receipts are untouched. No automatic deletion,
+VACUUM, retention CLI or application API is introduced. A separately
+authorized trusted caller must invoke the service in its own protected
+journal, and a failure after the last authorization check may race with
+a cross-process stop. The historical metadata table can grow; long-term
+archival policy and disk quotas remain separate.

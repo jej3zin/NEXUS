@@ -6,6 +6,7 @@ import sqlite3
 import stat
 
 from nexus.selfdev_startup import StartupJournal
+from nexus.selfdev_artifact_retention import ACTION as RETIRE_ACTION, retire_artifacts
 from nexus.selfdev_startup_artifacts import StartupArtifacts, WRITE_ACTION, READ_ACTION as ARTIFACT_READ
 from nexus.selfdev_startup_fullstack import fullstack_checks, prepare_workspaces, WORKER_ACTION
 from nexus.selfdev_startup_integrity import source_integrity_outcome
@@ -21,7 +22,7 @@ class StartupService:
         self.check_boundary = check_boundary
 
     def require(self, action):
-        if action not in (ACTION, READ_ACTION, WORKER_ACTION, WRITE_ACTION, ARTIFACT_READ):
+        if action not in (ACTION, READ_ACTION, WORKER_ACTION, WRITE_ACTION, ARTIFACT_READ, RETIRE_ACTION):
             raise PermissionError("Unknown startup action")
         self._check_storage()
         before = self._stop_generation()
@@ -131,3 +132,18 @@ class StartupService:
         result = StartupJournal(self.database, initialize=False).recent_results(limit)
         self.require(READ_ACTION)
         return result
+
+
+    def retire_artifacts(self, *, limit=64, expected_plan_sha256=None):
+        """Explicit private operator entry; default is read-only planning."""
+        generation = self._stop_generation()
+        epoch = self.guardian.epoch
+
+        def check():
+            self._check_storage()
+            if self.guardian.epoch != epoch or self._stop_generation() != generation:
+                raise PermissionError("Artifact retirement authorization revoked")
+
+        with self.guardian.lock:
+            return retire_artifacts(StartupJournal(self.database, initialize=False), self,
+                                    limit=limit, expected_plan_sha256=expected_plan_sha256, check=check)
