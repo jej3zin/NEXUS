@@ -7,6 +7,15 @@ SCHEMA_OBJECTS = {
         revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
         items TEXT NOT NULL, updated_at TEXT NOT NULL)""",
     ),
+    "workspace_vault": (
+        """CREATE TABLE IF NOT EXISTS workspace_vault_exports (
+        note_id TEXT NOT NULL, base_digest TEXT NOT NULL, original BLOB NOT NULL,
+        created_at TEXT NOT NULL, PRIMARY KEY(note_id,base_digest))""",
+        """CREATE TABLE IF NOT EXISTS workspace_vault_checkpoints (
+        note_id TEXT NOT NULL, base_digest TEXT NOT NULL, digest TEXT NOT NULL,
+        content BLOB NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY(note_id,base_digest,digest))""",
+    ),
     "guardian": (
         """CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)""",

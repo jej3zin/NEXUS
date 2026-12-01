@@ -1,0 +1,62 @@
+import hashlib
+from pathlib import Path
+from uuid import uuid4
+from fastapi.testclient import TestClient
+from nexus.main import app
+from nexus.database_backup import copy_database
+
+BASE = "/api/v1/workspace/vault/"
+
+
+def test_vault_history_checkpoint_restore_and_conflicts(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "source"))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        note = {"id": str(uuid4()), "title": "Nota", "markdown": "Original", "confirmed": True}
+        export = client.post(BASE + "export", json=note)
+        assert export.status_code == 200
+        path = Path(export.json()["directory"]) / export.json()["filename"]
+        base = hashlib.sha256(path.read_bytes()).hexdigest()
+        ref = {"id": note["id"], "base_digest": base, "confirmed": True}
+        assert client.post(BASE + "history", json=note).json()["exports"][0]["status"] == "unchanged"
+        changed = {**note, "markdown": "Local"}
+        assert client.post(BASE + "history", json=changed).json()["exports"][0]["status"] == "local_changed"
+        path.write_bytes(b"# Nota\r\n\r\nExternal")
+        external = hashlib.sha256(path.read_bytes()).hexdigest()
+        assert client.post(BASE + "history", json=note).json()["exports"][0]["status"] == "external_changed"
+        assert client.post(BASE + "history", json=changed).json()["exports"][0]["status"] == "conflict"
+        assert client.post(BASE + "checkpoint", json={**ref, "expected_digest": base}).status_code == 409
+        assert client.post(BASE + "checkpoint", json={**ref, "expected_digest": external, "confirmed": False}).status_code == 403
+        for _ in range(2):
+            assert client.post(BASE + "checkpoint", json={**ref, "expected_digest": external}).status_code == 200
+        assert len(client.post(BASE + "history", json=note).json()["exports"][0]["checkpoints"]) == 1
+        assert client.post(BASE + "restore", json={**ref, "checkpoint_digest": base}).status_code == 409
+        assert path.read_bytes() == b"# Nota\r\n\r\nExternal"
+        path.unlink()
+        assert client.post(BASE + "history", json=note).json()["exports"][0]["status"] == "missing"
+        assert client.post(BASE + "restore", json={**ref, "checkpoint_digest": external}).status_code == 200
+        assert path.read_bytes() == b"# Nota\r\n\r\nExternal"
+        path.unlink()
+        outside = tmp_path / "outside"
+        outside.write_text("preserve")
+        path.symlink_to(outside)
+        assert client.post(BASE + "history", json=note).json()["exports"][0]["status"] == "invalid"
+        assert client.post(BASE + "restore", json={**ref, "checkpoint_digest": external}).status_code == 409
+        assert outside.read_text() == "preserve"
+        app.state.core.guardian.set_stopped(True)
+        assert client.post(BASE + "history", json=note).status_code == 403
+        assert client.post(BASE + "restore", json={**ref, "checkpoint_digest": external}).status_code == 403
+        app.state.core.guardian.set_stopped(False)
+
+    restored = tmp_path / "restored/nexus/foundation/nexus.db"
+    restored.parent.mkdir(parents=True)
+    copy_database(tmp_path / "source/nexus/foundation/nexus.db", restored)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "restored"))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        item = client.post(BASE + "history", json=note).json()["exports"][0]
+        assert item["status"] == "missing"
+        assert item["checkpoints"][0]["digest"] == external
+        response = client.post(BASE + "restore", json={**ref, "checkpoint_digest": external})
+        assert response.status_code == 200
+        assert (restored.parent / "Vault/NEXUS-managed" / response.json()["filename"]).read_bytes() == b"# Nota\r\n\r\nExternal"

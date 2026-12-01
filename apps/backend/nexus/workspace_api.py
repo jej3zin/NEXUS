@@ -3,6 +3,9 @@
 import hashlib
 import os
 import stat
+from contextlib import closing
+from datetime import datetime, timezone
+from typing import Annotated
 from secrets import token_hex
 from uuid import UUID
 
@@ -10,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from nexus.memory_vault import directory
+from nexus.workspace_collections import connection, guard, check_epoch
 
 router = APIRouter(prefix="/api/v1/workspace")
 
@@ -33,37 +37,112 @@ def note_file(body: NoteExport):
     return name, raw
 
 
+MAX_NOTE_BYTES = 32_404
+MAX_EXPORTS = 1000
+MAX_CHECKPOINTS = 2000
+Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+
+
+def digest(raw):
+    return hashlib.sha256(raw).hexdigest()
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def filename(note_id, base):
+    return f"workspace-{note_id}-{base}.md"
+
+
+def read_file(fd, name):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    descriptor = os.open(name, flags, dir_fd=fd)
+    try:
+        before = os.fstat(descriptor)
+        if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid()
+                or before.st_nlink != 1 or before.st_mode & 0o022):
+            raise ValueError("Unsafe note")
+        with os.fdopen(descriptor, "rb", closefd=False) as handle:
+            raw = handle.read(MAX_NOTE_BYTES + 1)
+        after = os.fstat(descriptor)
+        if (len(raw) > MAX_NOTE_BYTES or before.st_size != len(raw)
+                or (before.st_size, before.st_mtime_ns, before.st_ctime_ns)
+                != (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+            raise ValueError("Oversized or changing note")
+        return raw
+    finally:
+        os.close(descriptor)
+
+
+def decode_note(note_id, raw):
+    heading, separator, markdown = raw.decode("utf-8").replace("\r\n", "\n").partition("\n\n")
+    if not heading.startswith("# ") or not separator:
+        raise ValueError("Invalid Markdown heading")
+    edited = NoteExport(id=note_id, title=heading[2:], markdown=markdown, confirmed=True)
+    _, normalized = note_file(edited)
+    return {"title": edited.title.strip(), "markdown": edited.markdown}, normalized
+
+
+def publish(fd, name, raw, guardian, epoch):
+    temporary = f".workspace-{token_hex(16)}.tmp"
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(temporary, flags, 0o600, dir_fd=fd), "wb") as handle:
+        try:
+            handle.write(raw)
+            handle.flush()
+            os.fsync(handle.fileno())
+            check_epoch(guardian, epoch)
+            os.link(temporary, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        finally:
+            os.unlink(temporary, dir_fd=fd)
+    os.fsync(fd)
+
+
+def register(db, note_id, raw):
+    base = digest(raw)
+    if not db.execute("SELECT 1 FROM workspace_vault_exports WHERE note_id=? AND base_digest=?",
+                      (note_id, base)).fetchone():
+        if db.execute("SELECT count(*) FROM workspace_vault_exports").fetchone()[0] >= MAX_EXPORTS:
+            raise HTTPException(409, "Workspace export capacity reached")
+        db.execute("INSERT INTO workspace_vault_exports VALUES (?,?,?,?)",
+                   (note_id, base, raw, now()))
+    return base
+
+
+def original_for(db, note_id, base):
+    row = db.execute("SELECT original FROM workspace_vault_exports WHERE note_id=? AND base_digest=?",
+                     (note_id, base)).fetchone()
+    if not row:
+        raise HTTPException(404, "Unknown tracked export")
+    if digest(row[0]) != base:
+        raise HTTPException(503, "Invalid stored export")
+    return row[0]
+
+
 @router.post("/vault/export")
 def export_note(request: Request, body: NoteExport):
     name, raw = note_file(body)
     store = request.app.state.advanced_memory
     guardian = request.app.state.core.guardian
-
     try:
         with guardian.lock:
-            guardian.require("workspace.export")
+            guard(guardian, "workspace.export")
             epoch = guardian.epoch
             with directory(store, create=True) as fd:
-                temporary = f".workspace-{token_hex(16)}.tmp"
-                flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
-                with os.fdopen(os.open(temporary, flags, 0o600, dir_fd=fd), "wb") as handle:
-                    try:
-                        handle.write(raw)
-                        handle.flush()
-                        os.fsync(handle.fileno())
-                        if guardian.epoch != epoch or guardian.status()["stopped"]:
-                            raise PermissionError("Export revoked")
-                        os.link(temporary, name, src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
-                    finally:
-                        os.unlink(temporary, dir_fd=fd)
-                os.fsync(fd)
-    except PermissionError as error:
-        raise HTTPException(403, "Workspace export denied") from error
+                # Keep an immutable base even if publication is interrupted.
+                # Never replace an existing file, including an edited one.
+                with closing(connection(request)) as db, db:
+                    db.execute("BEGIN IMMEDIATE")
+                    register(db, str(body.id), raw)
+                    check_epoch(guardian, epoch)
+                publish(fd, name, raw, guardian, epoch)
     except FileExistsError as error:
         raise HTTPException(409, "An export with this name already exists") from error
     except (OSError, ValueError) as error:
         raise HTTPException(503, "Vault unavailable") from error
     return {"filename": name, "directory": str(store.path.parent / "Vault" / "NEXUS-managed")}
+
 
 @router.post("/vault/preview")
 def preview_note(request: Request, body: NoteExport):
@@ -71,31 +150,141 @@ def preview_note(request: Request, body: NoteExport):
     guardian = request.app.state.core.guardian
     try:
         with guardian.lock:
-            guardian.require("workspace.preview")
+            guard(guardian, "workspace.preview")
+            epoch = guardian.epoch
             with directory(request.app.state.advanced_memory) as fd:
-                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
-                with os.fdopen(os.open(name, flags, dir_fd=fd), "rb") as handle:
-                    before = os.fstat(handle.fileno())
-                    if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid()
-                            or before.st_nlink != 1 or before.st_mode & 0o022):
-                        raise ValueError("Unsafe note")
-                    raw = handle.read(32_405)
-                    after = os.fstat(handle.fileno())
-                    if (len(raw) > 32_404 or before.st_size != len(raw)
-                            or (before.st_mtime_ns, before.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns)):
-                        raise ValueError("Oversized or changing note")
-        if raw == original:
-            return {"title": body.title.strip(), "markdown": body.markdown, "changed": False}
-        heading, separator, markdown = raw.decode("utf-8").replace("\r\n", "\n").partition("\n\n")
-        if not heading.startswith("# ") or not separator:
-            raise ValueError("Invalid Markdown heading")
-        edited = body.model_copy(update={"title": heading[2:], "markdown": markdown})
-        edited = NoteExport.model_validate(edited.model_dump())
-        _, normalized = note_file(edited)
-    except PermissionError as error:
-        raise HTTPException(403, "Workspace vault access denied") from error
+                raw = read_file(fd, name)
+            edited, normalized = decode_note(body.id, raw)
+            check_epoch(guardian, epoch)
+        return {**edited, "changed": normalized != original}
     except FileNotFoundError as error:
         raise HTTPException(404, "Export of this saved version not found") from error
     except (OSError, ValueError) as error:
         raise HTTPException(422, "Vault note unavailable or invalid") from error
-    return {"title": edited.title.strip(), "markdown": edited.markdown, "changed": normalized != original}
+
+
+class VaultSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: UUID
+    base_digest: Digest
+    confirmed: StrictBool
+
+
+class CheckpointRequest(VaultSelection):
+    expected_digest: Digest
+
+
+class RestoreRequest(VaultSelection):
+    checkpoint_digest: Digest
+
+
+def require_confirmation(body):
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit vault access required")
+
+
+@router.post("/vault/history")
+def export_history(request: Request, body: NoteExport):
+    _, current = note_file(body)
+    guardian = request.app.state.core.guardian
+    note_id = str(body.id)
+    result = []
+    with guardian.lock:
+        guard(guardian, "workspace.preview")
+        epoch = guardian.epoch
+        with closing(connection(request)) as db:
+            rows = db.execute(
+                "SELECT base_digest,original,created_at FROM workspace_vault_exports WHERE note_id=? ORDER BY created_at DESC,base_digest",
+                (note_id,)).fetchall()
+            for base, original, created_at in rows:
+                if digest(original) != base:
+                    raise HTTPException(503, "Invalid stored export")
+                base_note, _ = decode_note(body.id, original)
+                item = {"base_digest": base, "base": base_note, "created_at": created_at,
+                        "filename": filename(note_id, base), "status": "missing",
+                        "checkpoints": [dict(digest=d, created_at=t) for d, t in db.execute(
+                            "SELECT digest,created_at FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? ORDER BY created_at DESC,digest",
+                            (note_id, base))]}
+                try:
+                    with directory(request.app.state.advanced_memory) as fd:
+                        raw = read_file(fd, item["filename"])
+                    external, normalized = decode_note(body.id, raw)
+                    item.update(external=external, external_digest=digest(raw))
+                    item["status"] = (
+                        "unchanged" if normalized == current
+                        else "local_changed" if normalized == original
+                        else "external_changed" if current == original
+                        else "conflict"
+                    )
+                except FileNotFoundError:
+                    pass
+                except (OSError, ValueError, HTTPException):
+                    item["status"] = "invalid"
+                result.append(item)
+        check_epoch(guardian, epoch)
+    return {"exports": result}
+
+
+@router.post("/vault/checkpoint")
+def checkpoint(request: Request, body: CheckpointRequest):
+    require_confirmation(body)
+    guardian = request.app.state.core.guardian
+    note_id, base = str(body.id), body.base_digest
+    with guardian.lock:
+        guard(guardian, "workspace.preview")
+        guard(guardian, "workspace.write")
+        epoch = guardian.epoch
+        with closing(connection(request)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            original_for(db, note_id, base)
+            try:
+                with directory(request.app.state.advanced_memory) as fd:
+                    raw = read_file(fd, filename(note_id, base))
+                decode_note(body.id, raw)
+            except (OSError, ValueError) as error:
+                raise HTTPException(422, "Vault note unavailable or invalid") from error
+            if digest(raw) != body.expected_digest:
+                raise HTTPException(409, "Vault changed since preview")
+            if not db.execute(
+                "SELECT 1 FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? AND digest=?",
+                (note_id, base, body.expected_digest)).fetchone():
+                if db.execute("SELECT count(*) FROM workspace_vault_checkpoints").fetchone()[0] >= MAX_CHECKPOINTS:
+                    raise HTTPException(409, "Workspace checkpoint capacity reached")
+                db.execute("INSERT INTO workspace_vault_checkpoints VALUES (?,?,?,?,?)",
+                           (note_id, base, body.expected_digest, raw, now()))
+            check_epoch(guardian, epoch)
+    return {"digest": body.expected_digest}
+
+
+@router.post("/vault/restore")
+def restore(request: Request, body: RestoreRequest):
+    require_confirmation(body)
+    guardian = request.app.state.core.guardian
+    note_id, base = str(body.id), body.base_digest
+    name = filename(note_id, base)
+    store = request.app.state.advanced_memory
+    try:
+        with guardian.lock:
+            guard(guardian, "workspace.export")
+            epoch = guardian.epoch
+            with closing(connection(request)) as db:
+                original = original_for(db, note_id, base)
+                if body.checkpoint_digest == base:
+                    raw = original
+                else:
+                    row = db.execute(
+                        "SELECT content FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? AND digest=?",
+                        (note_id, base, body.checkpoint_digest)).fetchone()
+                    if not row:
+                        raise HTTPException(404, "Unknown checkpoint")
+                    raw = row[0]
+                if digest(raw) != body.checkpoint_digest:
+                    raise HTTPException(503, "Invalid stored checkpoint")
+                decode_note(body.id, raw)
+            with directory(store, create=True) as fd:
+                publish(fd, name, raw, guardian, epoch)
+    except FileExistsError as error:
+        raise HTTPException(409, "Existing vault file was preserved") from error
+    except (OSError, ValueError) as error:
+        raise HTTPException(503, "Vault recovery unavailable") from error
+    return {"filename": name, "digest": body.checkpoint_digest}
