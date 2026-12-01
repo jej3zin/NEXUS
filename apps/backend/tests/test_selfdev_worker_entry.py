@@ -45,6 +45,8 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(entry, 'ROOTFS', rootfs)
     monkeypatch.setattr(entry.os, 'getresuid', lambda: (uid,)*3)
     monkeypatch.setattr(entry, 'require_worker_budget', lambda: None)
+    from nexus import selfdev_disk_budget as disk
+    monkeypatch.setattr(disk, 'require_disk_space', lambda paths: None)
     from types import SimpleNamespace
     monkeypatch.setattr(entry, 'WorkerLease', lambda job: SimpleNamespace(cancelled=lambda: False))
     monkeypatch.setattr(entry, '_root_parents', lambda path: None)
@@ -190,3 +192,28 @@ def test_environment_persisted_and_exported_for_measured_job(case, monkeypatch):
 def test_legacy_job_does_not_export_environment(case):
     result = entry.run_job(entry.parse_job(case[0]))
     assert 'environment' not in result
+
+
+def test_disk_denial_precedes_state_provision(case, monkeypatch):
+    from nexus import selfdev_disk_budget as disk
+    def deny(paths):
+        assert paths[0] == entry.STATE and len(paths) == 7
+        raise PermissionError('disk capacity')
+    monkeypatch.setattr(disk, 'require_disk_space', deny)
+    with pytest.raises(PermissionError, match='disk capacity'):
+        entry.run_job(entry.parse_job(case[0]))
+    assert not list(entry.STATE.iterdir()) and not case[1]
+
+
+def test_disk_loss_during_dependency_check_stops_launch(case, monkeypatch):
+    from nexus import selfdev_disk_budget as disk
+    probes = []
+    def probe(paths):
+        probes.append(paths)
+        if len(probes) >= 3:
+            raise PermissionError('disk capacity')
+    monkeypatch.setattr(disk, 'require_disk_space', probe)
+    # Cache deadline remains fresh; the explicit dependency checks must detect loss.
+    monkeypatch.setattr(disk, 'monotonic', lambda: 0.0)
+    result = entry.run_job(entry.parse_job(case[0]))
+    assert result['state'] == 'cancelled' and not case[1]

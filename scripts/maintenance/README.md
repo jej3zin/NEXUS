@@ -675,3 +675,23 @@ authorized trusted caller must invoke the service in its own protected
 journal, and a failure after the last authorization check may race with
 a cross-process stop. The historical metadata table can grow; long-term
 archival policy and disk quotas remain separate.
+
+
+### Worker disk admission and cooperative cancellation
+
+Before provisioning or running a validation, the worker checks the existing
+private state directory and all six workspace directories with fstatvfs
+on opened canonical directories. Each filesystem must be writable and
+report at least 1 GiB available to the process and 4096 available inodes.
+Unresolvable paths, unknown capacity and failed measurements deny admission.
+The worker polls this condition at most once per second via its cancellation
+callback and forces fresh checks immediately before and after dependency
+verification. The optional runtime scan uses the same cancellation gate.
+A denial latches for the invocation; recovery needs a new authorized run.
+
+These conservative fixed thresholds are observations, not reserved capacity,
+per-job quotas or guarantees against rapid disk growth, other writers,
+filesystem replacement, delayed polling or failure to persist final evidence.
+Offline preparation and the separate export directory are not covered by this
+gate. Administrator-provisioned quotas, capacity planning and cleanup remain
+necessary. No logs, workspaces or application data are deleted automatically.

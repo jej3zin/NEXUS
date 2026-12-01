@@ -26,6 +26,7 @@ from nexus.selfdev_worker_results import ACTION as EXPORT_ACTION, publish_result
 from nexus.selfdev_validation_plan import CHECKS
 from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION
 from nexus.selfdev_worker_budget import require_worker_budget
+from nexus.selfdev_disk_budget import DiskGuard
 from nexus.selfdev_worker_trigger import require_request
 from nexus.selfdev_worker_lease import WorkerLease
 from nexus.selfdev_runtime_identity import runtime_digest
@@ -105,6 +106,7 @@ def run_job(job):
         if (not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True) != path
                 or info.st_uid != job.worker_uid or info.st_mode & 0o077):
             raise PermissionError('Private independent job directory required')
+    disk = DiskGuard((STATE, *workspaces.values()))
     prepare_state(STATE, maintenance_uid=job.worker_uid, application_uid=job.application_uid)
 
     def boundary():
@@ -114,7 +116,9 @@ def run_job(job):
     guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({ACTION, WORKER_ACTION, WRITE_ACTION})))
     service = StartupService(guardian, storage=STATE, check_boundary=boundary)
     environment = None
-    cancelled = lease.cancelled
+    def cancelled():
+        return disk.cancelled() or lease.cancelled()
+
     catalogs = {group: dict(entries) for group, entries in job.dependencies}
     if job.runtime_sha256 is not None:
         generation = service._stop_generation()
@@ -122,7 +126,7 @@ def run_job(job):
 
         def authorize_runtime():
             service.require(ACTION)
-            if lease.cancelled() or service._stop_generation() != generation or guardian.epoch != epoch:
+            if disk.cancelled() or lease.cancelled() or service._stop_generation() != generation or guardian.epoch != epoch:
                 raise PermissionError('Runtime verification revoked')
 
         if runtime_digest(ROOTFS, authorize=authorize_runtime) != job.runtime_sha256:
@@ -131,14 +135,16 @@ def run_job(job):
 
         def cancelled():
             try:
-                return (lease.cancelled() or guardian.epoch != epoch
+                return (disk.cancelled() or lease.cancelled() or guardian.epoch != epoch
                         or service._stop_generation() != generation)
             except PermissionError:
                 return True
 
     def dependencies(check, authorize):
+        disk.require()
         verify_dependencies(workspaces[check.name], check.category, catalogs[check.category],
                             authorize=authorize)
+        disk.require()
 
     return service.validate_fullstack(job.session, job.revision, rootfs=ROOTFS,
                                       workspaces=workspaces, manifest=dict(job.manifest),
