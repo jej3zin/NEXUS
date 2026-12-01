@@ -431,6 +431,32 @@ def main():
         assert workspace_snapshot("notes") == stored
         print("Native Tauri Workspace supervised monitor detected conflicts and stopped on navigation")
 
+        # A fresh content-addressed export is a new shared synchronization base.
+        click((By.XPATH, notes + "//button[normalize-space()='Exportar nota salva para o vault']"))
+        folder = exports[0].parent
+        wait.until(lambda _: len(list(folder.glob("workspace-*.md"))) == 2)
+        fresh = next(path for path in folder.glob("workspace-*.md") if path != exports[0])
+        fresh.write_bytes("# Verificação do workspace\r\n\r\nSincronização confirmada".encode("utf-8"))
+        raw_external = fresh.read_bytes()
+        if not browser.find_element(By.XPATH, history).get_property("open"):
+            click((By.XPATH, history + "/summary"))
+        click((By.XPATH, history + "//button[.='Consultar histórico do vault']"))
+        available = history + "//details[starts-with(summary, 'Alteração externa')]"
+        wait.until(conditions.presence_of_element_located((By.XPATH, available)))
+        if not browser.find_element(By.XPATH, available).get_property("open"):
+            click((By.XPATH, available + "/summary"))
+        click((By.XPATH, available + "//button[.='Preparar sincronização da alteração externa']"))
+        assert workspace_snapshot("notes") == stored
+        click((By.XPATH, available + "//button[.='Confirmar sincronização externa']"))
+        wait.until(lambda _: workspace_snapshot("notes")["revision"] == stored["revision"] + 1)
+        wait.until(lambda _: browser.find_element(By.XPATH, notes + "//textarea").get_property("value") == "Sincronização confirmada")
+        synced = workspace_snapshot("notes")
+        note = next(item for item in synced["items"] if item["id"] == saved["id"])
+        assert note["markdown"] == "Sincronização confirmada"
+        assert note["revisions"][0]["markdown"] == "Editada no vault"
+        assert fresh.read_bytes() == raw_external and exports[0].read_bytes() == external
+        print("Native Tauri Workspace transactional external synchronization passed")
+
 
 if __name__ == "__main__":
     main()

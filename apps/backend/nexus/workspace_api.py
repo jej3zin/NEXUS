@@ -413,6 +413,9 @@ def apply_external(request: Request, body: ApplyRequest):
                 raise HTTPException(409, "Vault changed since preview")
             if local != baseline or normalized == local:
                 raise HTTPException(409, "No conflict-free external change")
+            # Match desktop UTF-16 input limits before committing an external note.
+            if len(external["title"].encode("utf-16-le")) > 200 or len(external["markdown"].encode("utf-16-le")) > 16000:
+                raise HTTPException(422, "External note exceeds desktop limits")
             check_epoch(guardian, epoch)
             # Keep exact external bytes as well as the prior local revision.
             key = store_checkpoint(db, note_id, base, raw)

@@ -60,3 +60,46 @@ def test_confirmed_external_apply_is_atomic_repeatable_and_conflict_safe(tmp_pat
         assert len(client.post(BASE + "history", json={"id": note["id"], "title": "Revisada", "markdown": "Local edit", "confirmed": True}).json()["exports"][0]["checkpoints"]) == 2
         app.state.core.guardian.set_stopped(True)
         assert client.post(BASE + "apply", json=third).status_code == 403
+
+
+def test_apply_rollback_when_checkpoint_capacity_or_desktop_limit_is_exceeded(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        note = {"id": str(uuid4()), "title": "Nota", "markdown": "Original"}
+        assert client.put(NOTES, json={"expected_revision": 0, "items": [note]}).status_code == 200
+        exported = client.post(BASE + "export", json={**note, "confirmed": True}).json()
+        path = Path(exported["directory"]) / exported["filename"]
+        base = hashlib.sha256(path.read_bytes()).hexdigest()
+
+        def payload(text):
+            path.write_text("# Nota\n\n" + text, encoding="utf-8")
+            return {"id": note["id"], "base_digest": base, "confirmed": True,
+                    "expected_revision": 1, "expected_digest": hashlib.sha256(path.read_bytes()).hexdigest()}
+
+        assert client.post(BASE + "apply", json=payload("😀" * 4001)).status_code == 422
+        monkeypatch.setattr("nexus.workspace_api.MAX_CHECKPOINTS", 0)
+        assert client.post(BASE + "apply", json=payload("Alteração")).status_code == 409
+        assert client.get(NOTES).json() == {"revision": 1, "items": [note]}
+        assert client.post(BASE + "history", json={**note, "confirmed": True}).json()["exports"][0]["checkpoints"] == []
+
+
+def test_sync_schema_eight_upgrade_preserves_exports(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from nexus.schema import initialize_schema, check_schema
+
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    raw = b"# Nota\n\nOriginal"
+    base = hashlib.sha256(raw).hexdigest()
+    note_id = str(uuid4())
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE workspace_vault_sync")
+        db.execute("UPDATE schema_version SET version=8")
+        db.execute("INSERT INTO workspace_vault_exports VALUES (?,?,?,?)", (note_id, base, raw, "2026-11-30"))
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT original FROM workspace_vault_exports").fetchone() == (raw,)
+        assert db.execute("SELECT count(*) FROM workspace_vault_sync").fetchone() == (0,)
