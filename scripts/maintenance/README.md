@@ -912,3 +912,54 @@ Test with an ordinary Linux user and local Git:
 ```sh
 python3 -m unittest discover -s scripts/maintenance -p test_stage_maintenance.py -v
 ```
+
+
+### Fresh installation of reviewed maintenance files
+
+The optional install-maintenance.py is a **fresh installation only** tool,
+not an updater or automatic escalation path. Use a separately reviewed,
+administrator-owned copy of this installer, run with isolated Python
+(`python3 -I -S -B`). Never run an agent-controlled checkout as root.
+The administrator must independently approve the exact revision and
+SHA-256 of the complete staging manifest; the manifest digest generated
+by staging is not approval on its own.
+
+Before installation, independently provision the two service identities,
+configuration group and the empty root-owned /opt/nexus-maintenance
+directory (mode 0750, nexus-maintenance-config group). The standard
+/etc/systemd/system, /etc/sysusers.d and /etc/tmpfiles.d directories
+must already exist under protected root-owned ancestors. The account
+and directory templates may be applied directly by the administrator
+for initial provisioning without first installing their persistent
+copies at the destination. The installer refuses existing target files,
+including already-installed templates, and a nonempty runtime directory.
+Verify there are no running services, existing alternative units,
+drop-ins, unsafe mounts or unexpected identities before proceeding.
+
+The administrator supplies --stage, --reviewed-commit and
+--expected-manifest-sha256. No arbitrary destination is exposed by the
+CLI. The installer uses an independent 45-file allowlist and checks
+the complete manifest, source mapping, file types, sizes and every
+SHA-256 before any installation output. The bounded verified bytes
+are held in memory for copying. Destination ancestors must be
+root-controlled; writes use exclusive creation and do not follow
+symlinks. Runtime files are root-owned mode 0640 and runtime directories
+mode 0750 with the configuration group; unit and template files are
+root-owned mode 0644. Existing directories are not modified.
+
+No source code is imported, no package manager or network is invoked,
+and no accounts, approvals, jobs or service activation are performed.
+This is not an atomic multi-file transaction: a failure can leave a
+partial installation. Do not activate it, blindly retry, or delete
+existing host data. Inspect and resolve it independently. Verify the
+installed bytes and effective service permissions before activation.
+The installer does not build the worker rootfs, catalogs, approved
+configs or jobs; it is not a native sandbox attestation.
+
+The alternate installation root is available only to the Python test
+entry, not the CLI. The opt-in test_install_maintenance.py exercises
+a disposable alternate root, verifies file contents and ownership,
+real non-root read/write access, exact inventory agreement with
+staging, and rejection of invalid inputs. Privileged cases are
+skipped in ordinary unprivileged CI. Do not run unreviewed tests as
+root on a live system.
