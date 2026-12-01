@@ -68,8 +68,8 @@ def test_guardian_stops_after_check(journal):
 
 def test_cancelled(journal):
     result = run_startup(journal, Guardian(), sid(), REV, all_checks(), cancelled=lambda: True)
-    assert result['state'] == 'cancelled'
-    assert result['checks'] == {}
+    assert result is None
+    assert journal.running() is None and journal.recent_results() == []
 
 
 def test_competing_worker(journal):
@@ -114,3 +114,78 @@ def test_invalid_limit(journal):
     for value in (0, 101, True, '20'):
         with pytest.raises(ValueError):
             journal.recent_results(value)
+
+
+@pytest.mark.parametrize('cancel', [True, False])
+def test_revoked_admission_preserves_abandoned_session(journal, cancel):
+    old, new = sid(), sid()
+    journal.start(old, REV)
+    journal.record_check(old, 'backend', 'failed')
+    prior = journal.get(old)
+    guard = Guardian(allowed=cancel)
+    if cancel:
+        assert run_startup(journal, guard, new, REV, all_checks(), cancelled=lambda: True) is None
+    else:
+        with pytest.raises(PermissionError):
+            run_startup(journal, guard, new, REV, all_checks())
+    assert journal.running() == prior and journal.recent_results() == []
+    with pytest.raises(KeyError):
+        journal.get(new)
+
+
+def test_revocation_during_abandoned_lookup(journal, monkeypatch):
+    old = sid()
+    journal.start(old, REV)
+    guard = Guardian()
+    original = journal.running
+
+    def lookup():
+        result = original()
+        guard.allowed = False
+        return result
+
+    monkeypatch.setattr(journal, 'running', lookup)
+    with pytest.raises(PermissionError):
+        run_startup(journal, guard, sid(), REV, all_checks())
+    assert original()['session'] == old and journal.recent_results() == []
+
+
+def test_cancellation_after_recovery_prevents_new_session(journal, monkeypatch):
+    old, new = sid(), sid()
+    journal.start(old, REV)
+    stopped = False
+    original = journal.finish
+
+    def finish(*args, **kwargs):
+        nonlocal stopped
+        result = original(*args, **kwargs)
+        stopped = True
+        return result
+
+    monkeypatch.setattr(journal, 'finish', finish)
+    assert run_startup(journal, Guardian(), new, REV, all_checks(), cancelled=lambda: stopped) is None
+    assert journal.get(old)['state'] == 'cancelled' and journal.running() is None
+    with pytest.raises(KeyError):
+        journal.get(new)
+
+
+@pytest.mark.parametrize('cancel', [True, False])
+def test_final_storage_check_revocation_is_not_a_pass(journal, cancel):
+    guard = Guardian()
+    stopped = False
+    writes = []
+
+    def before_write():
+        nonlocal stopped
+        writes.append(1)
+        if len(writes) == len(CHECKS) + 3:
+            if cancel:
+                stopped = True
+            else:
+                guard.allowed = False
+
+    result = run_startup(journal, guard, sid(), REV, all_checks(),
+                         cancelled=lambda: stopped, before_write=before_write)
+    assert result['state'] == ('cancelled' if cancel else 'blocked')
+    assert result['checks'] == dict.fromkeys(CHECKS, 'passed')
+    assert journal.recent_results() == [result]

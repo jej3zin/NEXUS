@@ -695,3 +695,18 @@ filesystem replacement, delayed polling or failure to persist final evidence.
 Offline preparation and the separate export directory are not covered by this
 gate. Administrator-provisioned quotas, capacity planning and cleanup remain
 necessary. No logs, workspaces or application data are deleted automatically.
+
+
+### Journal admission and final authorization
+
+The startup coordinator checks cancellation and the current Guardian
+authorization under its exclusive session lock before recovering an abandoned
+session and again before creating a new one. A cancellation before admission
+now returns None without creating a terminal session, and an explicit denial
+raises PermissionError. Previously admitted sessions still preserve observed
+outcomes and record their interruption. A final check after the last storage
+boundary check prevents a passing result when revocation is observed at that
+point. Failed checks retain precedence. These checks do not make separate
+journal and Guardian transactions atomic; revocation after the final check
+can still race with a write. A completed recovery is not undone if revocation
+is observed before new session creation.

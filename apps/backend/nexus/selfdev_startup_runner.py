@@ -40,8 +40,10 @@ def exclusive_session(database):
 def run_startup(journal, guardian, session, revision, checks, *, cancelled=lambda: False, before_write=lambda: None, environment=None):
     """Run trusted checks synchronously; call from a supervised background worker.
 
-    Return None when another worker owns the lock or this session already exists.
-    An interrupted worker is recovered only under the shared exclusive lock.
+    Return None when the lock is busy, the session exists or admission is cancelled.
+    A denied admission raises PermissionError before changing journal sessions.
+    An interrupted worker is recovered only under the shared exclusive lock
+    and a current authorization.
     An unavailable check or exception never produces a passing report.
     """
     if not isinstance(checks, dict) or any(k not in CHECKS or not callable(v) for k, v in checks.items()):
@@ -49,11 +51,22 @@ def run_startup(journal, guardian, session, revision, checks, *, cancelled=lambd
     with exclusive_session(journal.database) as acquired:
         if not acquired:
             return None
-        before_write()
+        def admit():
+            before_write()
+            if cancelled():
+                return False
+            guardian.require(ACTION)
+            return not cancelled()
+
+        if not admit():
+            return None
         abandoned = journal.running()
         if abandoned:
+            if not admit():
+                return None
             journal.finish(abandoned["session"], abandoned["checks"], interruption="cancelled")
-        before_write()
+        if not admit():
+            return None
         if not journal.start(session, revision, environment=environment):
             return None
         results = {}
@@ -85,4 +98,17 @@ def run_startup(journal, guardian, session, revision, checks, *, cancelled=lambd
                 interruption = "blocked"
                 break
         before_write()
+        # Do not publish a passing session if authorization was withdrawn
+        # during the final storage check. Preserve already observed failures.
+        if interruption is None:
+            if cancelled():
+                interruption = "cancelled"
+            else:
+                try:
+                    guardian.require(ACTION)
+                except PermissionError:
+                    interruption = "blocked"
+                else:
+                    if cancelled():
+                        interruption = "cancelled"
         return journal.finish(session, results, interruption=interruption)
