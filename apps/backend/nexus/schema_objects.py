@@ -1,6 +1,12 @@
 """Version 3 persistent SQLite objects, in dependency order."""
 
 SCHEMA_OBJECTS = {
+    "workspace": (
+        """CREATE TABLE IF NOT EXISTS workspace_collections (
+        name TEXT PRIMARY KEY CHECK(name IN ('notes','decisions','tables')),
+        revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+        items TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+    ),
     "guardian": (
         """CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)""",
