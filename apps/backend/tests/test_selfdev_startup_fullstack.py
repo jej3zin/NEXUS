@@ -1,4 +1,5 @@
 from uuid import uuid4
+from hashlib import sha256
 
 import pytest
 
@@ -21,8 +22,12 @@ def case(tmp_path, monkeypatch):
     rootfs = tmp_path / 'runtime'
     rootfs.mkdir()
     workspaces = {check.name: tmp_path / check.name for check in CHECKS}
+    source = "apps/backend/nexus/main.py"
+    content = b"trusted fixture"
     for path in workspaces.values():
         path.mkdir(mode=0o700)
+        (path / source).parent.mkdir(parents=True)
+        (path / source).write_bytes(content)
     guardian = RuntimeGuardian(storage / 'guardian.db', Policy(allowed=frozenset({
         ACTION, READ_ACTION, WRITE_ACTION, ARTIFACT_READ, fullstack.WORKER_ACTION,
         'guardian.stop', 'guardian.resume'})))
@@ -34,7 +39,7 @@ def case(tmp_path, monkeypatch):
         seen.append(name)
         return ProcessReport('passed', 0, name.encode())
     monkeypatch.setattr(fullstack, 'run_check_report', fake)
-    return service, guardian, dict(rootfs=rootfs, workspaces=workspaces), seen
+    return service, guardian, dict(rootfs=rootfs, workspaces=workspaces, manifest={source: sha256(content).hexdigest()}), seen
 
 
 def test_all_worker_results_persist(case):
@@ -110,3 +115,43 @@ def test_read_requires_separate_permission(case):
     assert service.recent_results()
     with pytest.raises(PermissionError):
         service.read_artifact(session, 'python-tests')
+
+
+@pytest.mark.parametrize('outcome', ['failed', 'timeout'])
+def test_negative_outcome_survives_artifact_failure(case, monkeypatch, outcome):
+    service, _, paths, seen = case
+    def run(name, **kwargs):
+        seen.append(name)
+        return ProcessReport(outcome, 1)
+    def fail(*args, **kwargs):
+        raise OSError('artifact unavailable')
+    monkeypatch.setattr(fullstack, 'run_check_report', run)
+    monkeypatch.setattr(fullstack.StartupArtifacts, 'record', fail)
+    result = service.validate_fullstack(str(uuid4()), REV, **paths)
+    assert result['state'] == 'failed'
+    assert result['checks']['backend'] == 'failed'
+    assert seen == ['python-tests']
+
+
+@pytest.mark.parametrize('change,outcome', [('modified','failed'), ('missing','unavailable')])
+def test_workspace_source_must_match_before_launch(case, change, outcome):
+    service, _, paths, seen = case
+    file = paths['workspaces']['typescript'] / next(iter(paths['manifest']))
+    if change == 'modified':
+        file.write_bytes(b'modified')
+    else:
+        file.unlink()
+    session = str(uuid4())
+    result = service.validate_fullstack(session, REV, **paths)
+    assert result['checks']['frontend'] == outcome
+    assert result['checks']['desktop'] == 'unavailable'
+    assert service.read_artifact(session, 'typescript').outcome == outcome
+    assert seen == ['python-tests']
+
+
+def test_no_manifest_no_launch(case):
+    service, _, paths, seen = case
+    paths['manifest'] = {}
+    with pytest.raises(ValueError):
+        service.validate_fullstack(str(uuid4()), REV, **paths)
+    assert seen == []

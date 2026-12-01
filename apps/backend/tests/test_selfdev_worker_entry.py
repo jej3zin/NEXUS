@@ -1,0 +1,90 @@
+from hashlib import sha256
+import os
+from uuid import uuid4
+
+import pytest
+
+from nexus import selfdev_worker_entry as entry
+from nexus import selfdev_startup_fullstack as fullstack
+from nexus.selfdev_process import ProcessReport
+from nexus.selfdev_startup import StartupJournal
+from nexus.selfdev_validation_plan import CHECKS
+
+
+@pytest.fixture
+def case(tmp_path, monkeypatch):
+    uid = os.getuid() or 1000
+    data = dict(enabled=True, application_uid=uid+1, maintenance_uid=uid+2,
+                worker_uid=uid, session=str(uuid4()), revision='b'*40,
+                manifest={'apps/backend/main.py':sha256(b'fixture').hexdigest()})
+    state, jobs, rootfs = (tmp_path / name for name in ('state','jobs','runtime'))
+    state.mkdir(mode=0o700)
+    rootfs.mkdir()
+    for check in CHECKS:
+        path = jobs / data['session'] / check.name
+        path.mkdir(mode=0o700, parents=True)
+        file = path / next(iter(data['manifest']))
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b'fixture')
+    jobs.chmod(0o700)
+    (jobs/data['session']).chmod(0o700)
+    if os.getuid() == 0:
+        for path in (jobs, *jobs.rglob('*')):
+            os.chown(path, uid, uid)
+    monkeypatch.setattr(entry, 'STATE', state)
+    monkeypatch.setattr(entry, 'JOBS', jobs)
+    monkeypatch.setattr(entry, 'ROOTFS', rootfs)
+    monkeypatch.setattr(entry.os, 'getresuid', lambda: (uid,)*3)
+    monkeypatch.setattr(entry, 'require_worker_budget', lambda: None)
+    monkeypatch.setattr(entry, '_root_parents', lambda path: None)
+    monkeypatch.setattr(entry, 'check_maintenance_boundary', lambda **kwargs: None)
+    def provision(path, **kwargs):
+        for name in ('guardian.db','review.db','startup.db'):
+            (path/name).touch(mode=0o600, exist_ok=True)
+    monkeypatch.setattr(entry, 'prepare_state', provision)
+    seen = []
+    def run(name, **kwargs):
+        seen.append(name)
+        return ProcessReport('passed',0)
+    monkeypatch.setattr(fullstack, 'run_check_report', run)
+    return data, seen
+
+
+@pytest.mark.parametrize('change', [{'enabled':False}, {'session':'../job'}, {'revision':'short'}, {'command':'sh'}, {'worker_uid':0}])
+def test_reject_job_inputs(case, change):
+    with pytest.raises(ValueError):
+        entry.parse_job(dict(case[0], **change))
+
+
+def test_distinct_identities(case):
+    data,_ = case
+    with pytest.raises(ValueError):
+        entry.parse_job(dict(data, worker_uid=data['maintenance_uid']))
+
+
+def test_one_shot_with_real_journal(case):
+    data, seen = case
+    job = entry.parse_job(data)
+    result = entry.run_job(job)
+    assert result['state'] == 'incomplete'
+    assert seen == [c.name for c in CHECKS]
+    assert entry.run_job(job) is None
+    assert len(seen) == 6
+    assert StartupJournal(entry.STATE/'startup.db').recent_results()[0]['revision'] == job.revision
+
+
+def test_budget_denial_precedes_provision(case, monkeypatch):
+    def deny():
+        raise PermissionError('No cgroup')
+    monkeypatch.setattr(entry, 'require_worker_budget', deny)
+    with pytest.raises(PermissionError):
+        entry.run_job(entry.parse_job(case[0]))
+    assert not list(entry.STATE.iterdir()) and not case[1]
+
+
+def test_workspace_permissions(case):
+    data, seen = case
+    (entry.JOBS/data['session']/'vitest').chmod(0o755)
+    with pytest.raises(PermissionError):
+        entry.run_job(entry.parse_job(data))
+    assert not seen

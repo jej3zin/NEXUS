@@ -5,7 +5,9 @@ separation is not proof of snapshot identity, sandbox containment or clean tests
 """
 from pathlib import Path
 
-from nexus.selfdev_startup_artifacts import StartupArtifacts, WRITE_ACTION
+from nexus.selfdev_startup_artifacts import StartupArtifacts, WRITE_ACTION, _validate
+from nexus.selfdev_startup_integrity import inspect_manifest
+from nexus.selfdev_process import ProcessReport
 from nexus.selfdev_startup_runner import ACTION
 from nexus.selfdev_validation_plan import CHECKS, aggregate_worker_results
 from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION, run_check_report
@@ -31,8 +33,8 @@ def prepare_workspaces(rootfs, workspaces, storage):
 
 
 def fullstack_checks(journal, guard, session, revision, *, rootfs, workspaces,
-                     check_storage, cancelled):
-    """Create category callbacks; persist each report before counting its result."""
+                     check_storage, cancelled, manifest):
+    """Verify each workspace and preserve negative outcomes even if evidence fails."""
     artifacts = StartupArtifacts(journal, guard, check_storage=check_storage)
     stopped = False
     initialized = False
@@ -52,16 +54,34 @@ def fullstack_checks(journal, guard, session, revision, *, rootfs, workspaces,
                 if not initialized:
                     artifacts.initialize()
                     initialized = True
-                report = run_check_report(check.name, rootfs=rootfs,
-                                          workspace=workspaces[check.name],
-                                          guardian=guard, cancelled=cancelled)
+                inspection = inspect_manifest(workspaces[check.name], manifest)
+                if inspection['mismatched']:
+                    report = ProcessReport('failed', output=b'Workspace source digest mismatch')
+                elif not inspection['all_listed_files_match']:
+                    report = ProcessReport('unavailable', output=b'Workspace source unavailable')
+                else:
+                    guard.require(ACTION)
+                    guard.require(WORKER_ACTION)
+                    guard.require(WRITE_ACTION)
+                    if cancelled():
+                        stopped = True
+                        break
+                    report = run_check_report(check.name, rootfs=rootfs,
+                                              workspace=workspaces[check.name],
+                                              guardian=guard, cancelled=cancelled)
+                _validate(check.name, report)
+                # Retain a valid negative outcome, but never count an unrecorded pass.
+                if report.outcome in ('failed', 'timeout'):
+                    results[check.name] = report.outcome
+                guard.require(ACTION)
+                guard.require(WORKER_ACTION)
                 artifacts.record(session, revision, check.name, report)
             except Exception:
                 # A missing durable report cannot contribute a passing result.
                 stopped = True
                 break
             results[check.name] = report.outcome
-            if report.outcome == 'cancelled':
+            if report.outcome == 'cancelled' or not inspection['all_listed_files_match']:
                 stopped = True
                 break
         return aggregate_worker_results(results)[name]

@@ -1,0 +1,110 @@
+"""Opt-in one-shot worker; never called from an agent or the inspection daemon.
+
+Administrator supplies a reviewed runtime, one-use workspaces and manifest.
+The worker keeps its own Guardian and journal, separate from maintenance.
+"""
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import stat
+from uuid import UUID
+
+from nexus.guardian import Policy, RuntimeGuardian
+from nexus.selfdev_boundary import check_maintenance_boundary
+from nexus.selfdev_startup_artifacts import WRITE_ACTION
+from nexus.selfdev_startup_daemon import MAX_CONFIG_BYTES, _root_parents
+from nexus.selfdev_startup_integrity import MAX_FILES, _relative
+from nexus.selfdev_startup_provision import prepare_state
+from nexus.selfdev_startup_runner import ACTION
+from nexus.selfdev_startup_service import StartupService
+from nexus.selfdev_validation_plan import CHECKS
+from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION
+from nexus.selfdev_worker_budget import require_worker_budget
+
+CONFIG = Path('/etc/nexus-maintenance/worker.json')
+STATE = Path('/var/lib/nexus-validation-worker')
+JOBS = Path('/var/lib/nexus-validation-jobs')
+ROOTFS = Path('/opt/nexus-validation-worker/rootfs')
+
+
+@dataclass(frozen=True)
+class Job:
+    application_uid: int
+    maintenance_uid: int
+    worker_uid: int
+    session: str
+    revision: str
+    manifest: tuple[tuple[str, str], ...]
+
+
+def parse_job(value):
+    fields = {'enabled', 'application_uid', 'maintenance_uid', 'worker_uid', 'session', 'revision', 'manifest'}
+    if not isinstance(value, dict) or set(value) != fields or value['enabled'] is not True:
+        raise ValueError('Explicit one-shot job required')
+    uids = tuple(value[k] for k in ('application_uid', 'maintenance_uid', 'worker_uid'))
+    if any(type(uid) is not int or not 0 < uid < 2**32-1 for uid in uids) or len(set(uids)) != 3:
+        raise ValueError('Three distinct non-root identities required')
+    session, revision, manifest = value['session'], value['revision'], value['manifest']
+    if not isinstance(session, str) or str(UUID(session)) != session:
+        raise ValueError('Invalid job session')
+    if not isinstance(revision, str) or not re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', revision):
+        raise ValueError('Invalid revision')
+    if not isinstance(manifest, dict) or not 1 <= len(manifest) <= MAX_FILES:
+        raise ValueError('Bounded source manifest required')
+    for name, digest in manifest.items():
+        _relative(name)
+        if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+            raise ValueError('Invalid source digest')
+    return Job(*uids, session, revision, tuple(sorted(manifest.items())))
+
+
+def load_job():
+    _root_parents(CONFIG)
+    fd = os.open(CONFIG, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+                or info.st_mode & 0o022 or info.st_nlink != 1):
+            raise PermissionError('Unsafe worker configuration')
+        data = handle.read(MAX_CONFIG_BYTES+1)
+    if len(data) > MAX_CONFIG_BYTES:
+        raise ValueError('Oversized worker configuration')
+    return parse_job(json.loads(data))
+
+
+def run_job(job):
+    if os.getresuid() != (job.worker_uid,) * 3:
+        raise PermissionError('Wrong worker identity')
+    require_worker_budget()
+    _root_parents(ROOTFS / 'placeholder')
+    # Only the administrator's fixed UUID determines these workspace paths.
+    workspaces = {check.name: JOBS / job.session / check.name for check in CHECKS}
+    for path in (JOBS, JOBS / job.session, *workspaces.values()):
+        info = path.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or path.resolve(strict=True) != path
+                or info.st_uid != job.worker_uid or info.st_mode & 0o077):
+            raise PermissionError('Private independent job directory required')
+    prepare_state(STATE, maintenance_uid=job.worker_uid, application_uid=job.application_uid)
+
+    def boundary():
+        check_maintenance_boundary(maintenance_uid=job.worker_uid,
+                                   agent_uid=job.application_uid, storage=STATE)
+
+    guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({ACTION, WORKER_ACTION, WRITE_ACTION})))
+    service = StartupService(guardian, storage=STATE, check_boundary=boundary)
+    return service.validate_fullstack(job.session, job.revision, rootfs=ROOTFS,
+                                      workspaces=workspaces, manifest=dict(job.manifest))
+
+
+def main():
+    os.umask(0o077)
+    result = run_job(load_job())
+    # No raw logs, paths, or approval tokens in systemd journal.
+    print('Validation job: ' + (result['state'] if result else 'not started'))
+    return 0 if result is not None and result['state'] == 'passed' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
