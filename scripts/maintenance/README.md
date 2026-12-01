@@ -465,3 +465,27 @@ is preflight, and the source and dependency checks retain their own
 validation requirements. Receipts are not signatures, proof of execution
 or equivalent operating environments. No verified improvement, promotion
 or deployment authorization follows from them.
+
+
+### Compare worker-exported correction reports
+
+The explicit MaintenanceController.compare_exported_correction method
+requires proposal-read, correction-compare and correction-compare-exported
+permissions, and a trusted independently provisioned worker UID distinct
+from maintenance and application. It reads both session summaries from one
+atomic worker-owned export through the existing ownership, file mode and
+bounded protocol checks, rather than accepting report objects from callers.
+Both sessions must be retained in the current export (last 20). The existing
+comparison binds revision, chronology, baseline summary and source manifest
+digests to the pending proposal; the controller rechecks its state and
+persistent stop generation before returning.
+
+The additional worker_scope_recovery_reported field requires matching
+environment inventories, all three worker categories confirmed on baseline,
+at least one failing worker category, and all three categories passing on a
+candidate whose terminal state is incomplete or passed. It is a scoped
+observation, not a passing fullstack result. Integrity, integration and
+security may remain unconfirmed. No improvement_verified, runtime
+equivalence or promotion_authorized claim is elevated. The export file is
+owned by the trusted worker, not cryptographically attested, and comparison
+does not execute a candidate, prove causal improvement or alter the ledger.
