@@ -15,3 +15,6 @@ Identificar lacuna → verificar alinhamento → formular hipótese → avaliar 
 Separar versões de software, modelos e gerações NX. Uma melhoria proposta não é melhoria demonstrada. Definir critérios antes de executar experimentos e preservar resultados negativos. Evitar circularidade em que um agente cria, avalia e aprova sua própria alteração. Nenhuma meta permite ignorar Guardian, ampliar permissões, esconder falhas, usar dados sem consentimento ou resistir a desligamento.
 
 Reavaliar decisões rejeitadas apenas com nova evidência relevante e revisão do fundador. A evolução deve respeitar as prioridades atuais e o roadmap existente, sem duplicar funcionalidades. Ver Sistemas-Estrategicos.md para os contratos conceituais.
+
+## Regra adicional aprovada em 01/12/2026
+Distinguir conhecer, compreender, dominar e aprimorar com evidências por domínio. Priorizar estabilidade, implementação e validação; ver Arquitetura-Cognitiva-e-Continuidade.md.

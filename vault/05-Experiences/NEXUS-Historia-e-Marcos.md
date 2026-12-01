@@ -6,7 +6,6 @@ Registro cronológico narrativo, consolidado em 2026-12-01. Datas abaixo reflete
 |---|---|---|
 | 24/11/2026 | Nascimento conceitual do NEXUS e definição inicial de identidade. | Fundador; conversas do projeto |
 | 25/11/2026 | Primeiro documento localizado; protótipo anterior com Planner/Executor, SQLite e aprovação humana. | Registros históricos |
-| 26/11/2026 | Consolidação conceitual/arquitetural em documentos de decisões. | Fundador e documentação |
 | 27/11/2026 | Início da implementação Foundation v0.1.0; arquitetura, stack, diretórios e MVP aprovados. | Fundador e implementação |
 | 29/11/2026 | Foundation definido como versão oficial; linhagem NX-001 → NX-002 e Neural Lab; identidade e memória histórica. | Fundador; issue #53 |
 | 30/11/2026 | Direção visual oficial e UX espectral, validações e pedido de autovalidação do código na inicialização. | Fundador; #76–87 |
@@ -23,3 +22,5 @@ PRs históricas #2–10: núcleo, inteligência Ollama, memória, Guardian, agen
 
 ## Manutenção histórica
 Para novos marcos, guardar data/hora e fuso quando disponível, autor, decisão ou evento, referência de issue/PR/commit, descrição, evidência, estado e impacto. Manter origem do registro. O nascimento e identidade do NEXUS não mudam com versões, restaurações ou troca de modelo.
+
+Em 01/12/2026 o fundador também aprovou as três ampliações documentais, a prioridade de estabilidade/implementação/validação e autorizou merge de trabalho pronto. Não equivale a aprovar trabalho incompleto.

@@ -4,7 +4,7 @@ Registro histórico consolidado em 2026-12-01. Informações de ambiente podem f
 
 ## Estação e ferramentas
 - Desktop Linux EndeavourOS (base Arch), sessão Wayland relatada em diagnóstico.
-- GPU Intel integrada Raptor Lake-P/UHD observada em lspci. NVIDIA GeForce RTX 2050 de 4 GB VRAM informada anteriormente; disponibilidade/driver/offload efetivos devem ser medidos, não presumidos.
+- GPU Intel integrada Raptor Lake-P/UHD observada em lspci. GPU dedicada e VRAM: modelo e capacidade não confirmados neste registro; disponibilidade, driver e offload efetivos devem ser medidos.
 - Git e worktrees para isolamento de branches; Python 3.12+, uv; Node.js/TypeScript/Vite; Rust/Cargo/Tauri 2; WebKitGTK, WebKitWebDriver, tauri-driver e xvfb-run para validação.
 - Ferramentas Linux de isolamento: Bubblewrap, prlimit e systemd de usuário; existência e eficácia devem ser verificadas a cada ambiente.
 - Ollama local, modelos historicamente observados qwen2.5:3b (Q4_K_M, cerca de 1,9 GB), nomic-embed-text e qwen3:4b. Não instalar, atualizar ou selecionar modelo remoto sem autorização apropriada.

@@ -42,3 +42,6 @@ O fundador aprovou a proposta de ampliar o vault com seis documentos pessoais, n
 
 ## Segunda ampliação aprovada em 01/12/2026
 O fundador aprovou Bússola Estratégica, Conselho Interno, Radar de Oportunidades, Motor de Contradições, Memória Prospectiva, Simulador de Consequências, Mapa de Competências e Motor de Eficiência; Diário Espectral, registro de decisões rejeitadas, Carta e Legado do Fundador e diretrizes de evolução. Priorizar Bússola, Contradições e Competências e reaproveitar módulos existentes. Carta reservada à autoria do fundador. Direção aprovada, não execução comprovada ou autorização de merge.
+
+## Terceira ampliação aprovada em 01/12/2026
+O fundador aprovou contexto, relevância, incerteza, experimentação, transferência, estratégias, consolidação e continuidade; sete registros adicionais de memória, hierarquia conceitual de inteligência e distinção conhecer/compreender/dominar/aprimorar. Priorizar estabilidade, implementação e validação, encerrando temporariamente esta rodada de expansão. Autorizou merge de tudo que estiver pronto, condicionado a revisão e evidências, sem dispensar checks ou autorizar implantação.

@@ -14,3 +14,6 @@ Para novos feedbacks: data, fonte, contexto, aceito/rejeitado/corrigido, consequ
 
 ## Segunda ampliação — 01/12/2026
 O fundador aprovou os sistemas estratégicos, o Diário Espectral, o mapa evolutivo, a memória de decisões rejeitadas e os documentos de legado. A carta deve preservar as palavras originais do fundador e aguarda sua contribuição. Registro associado à PR #104; implementação a validar.
+
+## Terceira ampliação — 01/12/2026
+Aprovou as capacidades cognitivas complementares, documentos de memória, hierarquia de inteligência e foco em estabilidade, implementação e validação. Autorizou integrar apenas trabalho pronto.
