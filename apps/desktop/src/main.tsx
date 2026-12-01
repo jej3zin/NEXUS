@@ -8,7 +8,7 @@ import {ControlAtlas,SpectralOverview} from "./SpectralViews";
 import {TimelinePanel,timelineStart,type TimelineContext} from "./TimelinePanel";
 import {useHomeTimeline} from "./useHomeTimeline";
 import {NotificationCenter} from "./NotificationCenter";
-import {notify} from "./notifications";
+import {notify, type NoticeCounts} from "./notifications";
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
 import {listen} from "@tauri-apps/api/event";
@@ -107,7 +107,11 @@ function App() {
   const chatSeq=useRef(0);
   function chatAction(action:"history"|"new"|"first"|"last"|"search"){navigate("home");setConversationOpen(true);setChatCommand({action,seq:++chatSeq.current});}
   const [noticesOpen,setNoticesOpen]=useState(false);
-  const [unread,setUnread]=useState(0);
+  const [noticeCounts, setNoticeCounts] = useState<NoticeCounts>({attention: 0, pending: 0});
+  const updateNoticeCounts = useCallback((counts: NoticeCounts) => {
+    setNoticeCounts(previous => previous.attention === counts.attention && previous.pending === counts.pending
+      ? previous : counts);
+  }, []);
   const [musicOpen,setMusicOpen]=useState(false);
   const [musicPlaying,setMusicPlaying]=useState(false);
   const onMusic=useCallback((playing:boolean,bands:readonly number[])=>{publishSpectrum(playing?bands:[]);setMusicPlaying(playing);},[]);
@@ -351,7 +355,7 @@ function App() {
       const files = event.dataTransfer.files;
       if(files.length)void attachFiles(Array.from(files));
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
-    <Header items={[
+    <Header pendingNotices={noticeCounts.pending} items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
       {id:"history",label:"Histórico",icon:History,action:()=>chatAction("history")},
@@ -360,7 +364,7 @@ function App() {
       {id:"last-message",label:"Última mensagem",icon:ChevronDown,action:()=>chatAction("last")},
       {id:"find-message",label:"Buscar na conversa",icon:Search,action:()=>chatAction("search")},
       {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
-      {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,badge:unread,action:()=>setNoticesOpen(v=>!v)},
+      {id:"notifications",label:noticeCounts.attention?"Notificações ("+noticeCounts.attention+")":"Notificações",icon:Bell,badge:noticeCounts.attention,action:()=>setNoticesOpen(v=>!v)},
       {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
       {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
     ]}>
@@ -385,7 +389,7 @@ function App() {
       </div>)}
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
-    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} timeline={homeTimeline.events} timelineError={homeTimeline.error} onTimeline={openTimeline} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onCounts={updateNoticeCounts} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} timeline={homeTimeline.events} timelineError={homeTimeline.error} onTimeline={openTimeline} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
     <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }

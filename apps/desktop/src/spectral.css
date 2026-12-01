@@ -122,6 +122,7 @@
   border-radius: 9px; color: var(--nx-interface); background: var(--nx-surface);
 }
 .header-navigation summary::-webkit-details-marker { display: none; }
+.header-pending { background: var(--nx-gold); color: var(--nx-bg); }
 .header-navigation-panel {
   position: absolute; right: -38px; top: 42px; display: grid; gap: 4px;
   width: min(22rem, calc(100vw - 20px)); max-height: min(65vh, 32rem); overflow: auto;

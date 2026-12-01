@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {mergeNotice,noticeDurations,pending,type Notice} from "./notifications";
+import {countNotices,mergeNotice,noticeDurations,pending,type Notice} from "./notifications";
 const n=(id:string,patch:Partial<Notice>={}):Notice=>({id,category:"info",title:"Informação",message:"Evento local",at:100,...patch});
 describe("notification contract",()=>{
  it("retains the six documented category durations",()=>{
@@ -18,5 +18,15 @@ describe("notification contract",()=>{
   expect(pending({...first,dismissed:true})).toBe(true);
   expect(pending({...first,resolved:"rejected"})).toBe(false);
   expect(pending(n("critical",{critical:true}))).toBe(true);
+ });
+ it("keeps read and dismissed decisions visible until they are resolved",()=>{
+  const authorization = n("authorization", {category:"authorization", read:true, dismissed:true});
+  const critical = n("critical", {critical:true});
+  const ordinary = n("normal");
+  expect(countNotices([authorization, critical, ordinary])).toEqual({attention:3, pending:2});
+  expect(countNotices([
+   {...authorization, resolved:"rejected"}, {...critical, read:true, resolved:"retomado"},
+   {...ordinary, read:true},
+  ])).toEqual({attention:0, pending:0});
  });
 });

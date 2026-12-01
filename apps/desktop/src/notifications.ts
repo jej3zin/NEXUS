@@ -10,6 +10,17 @@ export function notify(category:NoticeCategory,title:string,message:string,optio
  window.dispatchEvent(new CustomEvent<Notice>(noticeEvent,{detail:{id:crypto.randomUUID(),category,title,message,at:Date.now(),...options}}));
 }
 export function pending(n:Notice){return !n.resolved&&(n.category==="authorization"||n.critical===true);}
+export type NoticeCounts = {attention: number; pending: number};
+export function countNotices(notices: Notice[]): NoticeCounts {
+  let attention = 0;
+  let unresolved = 0;
+  for (const notice of notices) {
+    const requiresDecision = pending(notice);
+    if (!notice.read || requiresDecision) attention++;
+    if (requiresDecision) unresolved++;
+  }
+  return {attention, pending: unresolved};
+}
 export function mergeNotice(list:Notice[],n:Notice,group:boolean):Notice[]{
  if(list.some(x=>x.id===n.id))return list;
  const old=group&&!pending(n)?list.find(x=>!pending(x)&&!x.dismissed&&x.category===n.category&&x.title===n.title&&x.message===n.message&&n.at-x.at<10000&&n.at>=x.at):undefined;

@@ -18,10 +18,11 @@ function load(items:Item[]):Shortcut[]{
   return [...result,...initial.filter(p=>!found.has(p.id))];
  }catch{return initial;}
 }
-export function Header({items,children}:{items:Item[];children?:ReactNode}){
+export function Header({items,children,pendingNotices=0}:{items:Item[];children?:ReactNode;pendingNotices?:number}){
  const [shortcuts,setShortcuts]=useState(()=>load(items));
  const navigation=useRef<HTMLDetailsElement>(null);
  const customize=useRef<HTMLDetailsElement>(null);
+ const pendingDescription = pendingNotices ? `${pendingNotices} ${pendingNotices === 1 ? "pendência nas notificações" : "pendências nas notificações"}` : undefined;
  function closeNavigation() {
   const menu=navigation.current;
   if(!menu?.open)return;
@@ -40,7 +41,13 @@ export function Header({items,children}:{items:Item[];children?:ReactNode}){
   <details ref={navigation} className="header-navigation"
    onToggle={event=>{if(event.currentTarget.open&&customize.current)customize.current.open=false;}}
    onKeyDown={event=>{if(event.key==="Escape"){event.stopPropagation();closeNavigation();}}}>
-   <summary aria-label="Abrir navegação" title="Abrir navegação"><Menu size={19} aria-hidden="true"/></summary>
+   <summary aria-label="Abrir navegação" aria-description={pendingDescription}
+    title={pendingDescription ?? "Abrir navegação"}>
+    <Menu size={19} aria-hidden="true"/>
+    {!!pendingNotices && <span className="header-unread header-pending" aria-hidden="true">
+     {pendingNotices > 99 ? "99+" : pendingNotices}
+    </span>}
+   </summary>
    <nav className="header-navigation-panel" aria-label="Todas as telas e ações">
     {items.map(item=>{
      const Icon=item.icon;
