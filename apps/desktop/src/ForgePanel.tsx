@@ -3,6 +3,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {SpectralOverview} from "./SpectralViews";
 
 type Monitor = {state: string; checked_at?: string; stale?: boolean; base_sha?: string; head_sha?: string; dirty?: boolean};
+type Diagnostics = {tools: {bwrap: boolean}; data: {database: boolean}};
 type JournalEntry = {id: number; timestamp: string; actor: string; event: string; head_sha: string};
 const states: Record<string, string> = {
   up_to_date: "Atualizado", review_required: "Revisão necessária", blocked: "Bloqueado",
@@ -13,6 +14,7 @@ const states: Record<string, string> = {
 export function ForgePanel({visible, status, available, events}: {
   visible: boolean; status: string; available: boolean; events: JournalEntry[];
 }) {
+  const [diagnostics, setDiagnostics] = useState<Diagnostics>();
   const [report, setReport] = useState<{local: Monitor; remote: Monitor}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -25,7 +27,13 @@ export function ForgePanel({visible, status, available, events}: {
     setBusy(true);
     setError("");
     try {
-      setReport(await invoke<{local: Monitor; remote: Monitor}>("backend_update_status"));
+      const [monitor, system] = await Promise.allSettled([
+        invoke<{local: Monitor; remote: Monitor}>("backend_update_status"),
+        invoke<Diagnostics>("backend_linux_diagnostics"),
+      ]);
+      setDiagnostics(system.status === "fulfilled" ? system.value : undefined);
+      if (monitor.status === "fulfilled") setReport(monitor.value);
+      else throw monitor.reason;
     } catch {
       setReport(undefined);
       setError("Não foi possível consultar o monitor local.");
@@ -46,7 +54,9 @@ export function ForgePanel({visible, status, available, events}: {
         <div><dt>Monitor de alterações</dt><dd>{local ? states[local.state] ?? local.state : "Indisponível"}
           {local?.stale && " · verificação desatualizada"}</dd>
           {local?.checked_at && <dd>{new Date(local.checked_at).toLocaleString("pt-BR")}</dd>}</div>
-        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda sem evidência nesta instalação.</dd></div>
+        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda sem evidência nesta instalação.</dd>
+          {diagnostics && <dd>Bubblewrap · {diagnostics.tools.bwrap ? "Encontrado" : "Indisponível"}</dd>}
+        </div>
       </dl>
       <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar estado do monitor</button>
       {error && <p role="alert">{error}</p>}

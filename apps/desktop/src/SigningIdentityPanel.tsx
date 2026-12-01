@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState, type FormEvent} from "react";
+import {SpectralFigure} from "./SpectralViews";
 import {invoke} from "@tauri-apps/api/core";
 
 type Key = {fingerprint: string; status: "active" | "retired" | "revoked"; created_at: string; changed_at: string | null};
@@ -106,6 +107,7 @@ export function SigningIdentityPanel({visible}: {visible: boolean}) {
     <h2>Identidade e assinatura local</h2>
     {identity === undefined && <button type="button" onClick={() => void refresh()}>Consultar identidade</button>}
     {identity === null && <p>Nenhuma identidade criada nesta instalação.</p>}
+    {identity && <SpectralFigure kind="seal" publicId={identity.instance_id}/>}
     {identity && <p>Instalação · <code>{identity.instance_id}</code> · Geração de referência NX-001</p>}
     {identity === null && <button disabled={busy} type="button" onClick={() => setAction("create")}>Criar identidade</button>}
     {identity && <>
