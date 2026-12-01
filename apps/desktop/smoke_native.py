@@ -373,7 +373,16 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.CSS_SELECTOR, ".workspace-view:not([hidden]) input[type=search]",
         )))
-        print("Native Tauri restored a preference anchor and opened the activity timeline")
+        memory_event = "(//div[contains(@class,'workspace-view') and not(@hidden)]//details[contains(@class,'timeline-record')][summary[contains(.,'Memórias')]])[1]"
+        click((By.XPATH, memory_event + "/summary"))
+        click((By.XPATH, memory_event + "//button[normalize-space()='Abrir painel relacionado']"))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//h1[normalize-space()='Conhecimento']",
+        )))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//article[h3='Memória selecionada']/pre[contains(.,'Nota')]",
+        )))
+        print("Native Tauri restored a preference anchor and resolved a memory from the activity timeline")
 
         navigate("Guardian")
         click((By.XPATH, "//button[normalize-space()='Acionar Protocolo Eclipse']"))

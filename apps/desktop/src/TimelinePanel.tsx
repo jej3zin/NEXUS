@@ -9,6 +9,10 @@ export type TimelineEvent = {
   group?: string | null;
 };
 
+export type TimelineContext = Pick<TimelineEvent, "id" | "category" | "source" | "group"> & {
+  revision: string;
+};
+
 type UpdateEvent = {id: number; timestamp: string; actor: string; event: string; head_sha: string};
 
 const categories: Record<string, string> = {
@@ -43,7 +47,7 @@ export function TimelinePanel({events, updates, updateAvailable, error, expanded
   updateAvailable: boolean;
   error: string;
   expanded?: boolean;
-  onContext?: (category: string) => void;
+  onContext?: (event: TimelineContext) => void;
 }) {
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
@@ -116,7 +120,7 @@ export function TimelinePanel({events, updates, updateAvailable, error, expanded
       </dl>
       <button type="button" onClick={() => setInvestigated(event.id)}>Investigar acontecimento</button>
       {onContext && ["memory", "learning", "learning-review", "project", "task", "guardian", "update"].includes(event.category) &&
-        <button type="button" onClick={() => onContext(event.category)}>Abrir painel relacionado</button>}
+        <button type="button" onClick={() => onContext(event)}>Abrir painel relacionado</button>}
     </details>)}
     {selectedEvent && <section className="timeline-record" aria-label="Ressonância Temporal">
       <h3>Ressonância Temporal</h3>

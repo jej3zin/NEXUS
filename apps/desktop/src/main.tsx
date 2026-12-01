@@ -5,7 +5,7 @@ import { Home } from "./Home";
 import { Header } from "./Header";
 import {SCALE_KEY,validScale} from "./configurationAnchor";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
-import {TimelinePanel,timelineStart} from "./TimelinePanel";
+import {TimelinePanel,timelineStart,type TimelineContext} from "./TimelinePanel";
 import {useHomeTimeline} from "./useHomeTimeline";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
@@ -254,22 +254,46 @@ function App() {
     }
   }
 
-  const [selectedAgent,setSelectedAgent]=useState<{name:string;seq:number}|undefined>();
+  const [selectedAgent,setSelectedAgent]=useState<{name:string;seq:number;task?:string}|undefined>();
+  const [timelineMemory,setTimelineMemory]=useState<{id:string}>();
+  const [timelineProject,setTimelineProject]=useState<{id:string}>();
+  const [timelineRevision,setTimelineRevision]=useState<{sha:string}>();
   const agentSelectionSeq=useRef(0);
   const homeTimeline = useHomeTimeline(noticesOpen || page === "timeline");
   function openTimeline() {
     setNoticesOpen(false);
     navigate("timeline");
   }
+  function openTimelineContext(event: TimelineContext) {
+    const id = event.category === "memory" ? event.id.slice("memory:".length) :
+      event.group?.slice(event.category.length + 1);
+    const knownId = id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : "";
+    if (event.category === "task") {
+      if (knownId && ["planner","archivist","reviewer"].includes(event.source)) {
+        setSelectedAgent({name:event.source,seq:++agentSelectionSeq.current,task:knownId});
+      }
+      navigate("tasks");
+    } else if (event.category === "project") {
+      if (knownId) setTimelineProject({id:knownId});
+      navigate("workspace");
+    } else if (event.category === "guardian") {
+      navigate("guardian");
+    } else if (event.category === "update") {
+      if (/^[a-f0-9]{40}$/.test(event.revision)) setTimelineRevision({sha:event.revision});
+      navigate("forge");
+    } else {
+      if (event.category === "memory" && knownId) setTimelineMemory({id:knownId});
+      navigate("knowledge");
+    }
+  }
   const views = {
     timeline: <section><TimelinePanel expanded events={homeTimeline.events} error={homeTimeline.error}
       updates={updateEvents} updateAvailable={updateAvailable}
-      onContext={category=>navigate(category==="task"?"tasks":category==="project"?"workspace":
-        category==="guardian"?"guardian":category==="update"?"forge":"knowledge")}/></section>,
+      onContext={openTimelineContext}/></section>,
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><section><h2>Etapas e dependências</h2><button type="button" onClick={()=>navigate("workspace")}>Abrir Horizonte de Execução dos projetos</button></section></>,
-    workspace: <ProjectsPanel/>,
-    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
+    workspace: <ProjectsPanel context={timelineProject}/>,
+    knowledge: <><MemoryPanel visible={page==="knowledge"} context={timelineMemory}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <EvolutionPanel status={status} version={runtimeVersion} model={model}
       intelligence={<><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>}
@@ -278,7 +302,7 @@ function App() {
     guardian: <GuardianPanel visible={page === "guardian"}/>,
     monitor: <><ResourcesPanel visible={page === "monitor"}/><SpecialistResourcesPanel onAgents={()=>navigate("tasks")}/><LinuxDiagnosticsPanel/></>,
     identity: <AvatarPanel/>,
-    forge: <ForgePanel visible={page === "forge"} status={status} events={updateEvents} available={updateAvailable}/>,
+    forge: <ForgePanel visible={page === "forge"} status={status} events={updateEvents} available={updateAvailable} context={timelineRevision}/>,
     portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
       <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
       <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>

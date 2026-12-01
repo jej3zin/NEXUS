@@ -11,14 +11,15 @@ const states: Record<string, string> = {
   unavailable: "Indisponível", invalid: "Relatório inválido",
 };
 
-export function ForgePanel({visible, status, available, events}: {
-  visible: boolean; status: string; available: boolean; events: JournalEntry[];
+export function ForgePanel({visible, status, available, events, context}: {
+  visible: boolean; status: string; available: boolean; events: JournalEntry[]; context?: {sha: string};
 }) {
   const [diagnostics, setDiagnostics] = useState<Diagnostics>();
   const [report, setReport] = useState<{local: Monitor; remote: Monitor}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [probe, setProbe] = useState<boolean>();
+  const [revision, setRevision] = useState("");
   const [filter, setFilter] = useState("");
   const pending = useRef(false);
 
@@ -62,8 +63,9 @@ export function ForgePanel({visible, status, available, events}: {
   }
 
   useEffect(() => {if (visible) void refresh();}, [visible]);
+  useEffect(() => {if (context) {setRevision(context.sha); setFilter("");}}, [context]);
   const local = report?.local;
-  const filtered = events.filter(event => !filter || event.event === filter);
+  const filtered = events.filter(event => (!filter || event.event === filter) && (!revision || event.head_sha === revision));
 
   return <>
     <SpectralOverview kind="forge" title="Câmara de Experimentação">
@@ -92,6 +94,9 @@ export function ForgePanel({visible, status, available, events}: {
         <option value="">Todos</option>
         {[...new Set(events.map(event => event.event))].map(event => <option key={event}>{event}</option>)}
       </select></label>
+      {revision && <p>Revisão · <code>{revision}</code>{" "}
+        <button type="button" onClick={() => setRevision("")}>Mostrar todas as revisões</button>
+      </p>}
       {!available && <p role="status">Registro local indisponível.</p>}
       {available && !filtered.length && <p>Nenhum registro para este filtro.</p>}
       {filtered.map(event => <details key={event.id} className="timeline-record" data-category="update">

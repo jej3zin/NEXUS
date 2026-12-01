@@ -1,4 +1,4 @@
-import {useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {ExecutionHorizon} from "./ExecutionHorizon";
 import {invoke} from "@tauri-apps/api/core";
 
@@ -8,7 +8,8 @@ type Project=Summary&{tasks:Task[];completed:number;total:number;progress_percen
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
 const initialTasks=JSON.stringify([{key:"prepare",title:"Preparar requisitos",acceptance:"Requisitos conferidos",depends_on:[],kind:"manual",arguments:{}},{key:"review",title:"Revisar entrega",acceptance:"Entrega validada",depends_on:["prepare"],kind:"manual",arguments:{}}],null,2);
 
-export function ProjectsPanel(){
+export function ProjectsPanel({context}:{context?:{id:string}}){
+ const opened=useRef<{id:string}>(undefined);
  const [objective,setObjective]=useState("");
  const [definition,setDefinition]=useState(initialTasks);
  const [plan,setPlan]=useState("{}");
@@ -52,6 +53,13 @@ export function ProjectsPanel(){
    if(id){try{await load(id);}catch{/* preserve last known state */}}
   }finally{setBusy(false);}
  }
+ useEffect(()=>{
+  if(!context||context===opened.current||busy)return;
+  opened.current=context;
+  setSelected(null);
+  setEvents([]);
+  void run("get",context.id);
+ },[context,busy]);
  return <section><h2>Projetos e planejamento estratégico</h2><p>Projetos locais com dependências, aprovação explícita e execução supervisionada. Nenhuma tarefa é executada em segundo plano.</p>
  <label>Objetivo <textarea maxLength={2000} value={objective} disabled={busy} onChange={e=>setObjective(e.target.value)}/></label>
  <label>Grafo de tarefas (JSON, até 30) <textarea maxLength={50000} value={definition} disabled={busy} onChange={e=>setDefinition(e.target.value)}/></label>
