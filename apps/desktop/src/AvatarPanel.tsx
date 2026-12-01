@@ -1,5 +1,7 @@
-import {useState} from "react";
+import {useEffect,useState} from "react";
 import {AVATAR_CHANGED, AVATAR_DEFAULT, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, type AvatarPreferences, type AvatarPreset} from "./avatarPreferences";
+
+import {activePresence, parsePreferences, presenceProfiles, SPECTRAL_KEY} from "./spectralState";
 
 const WARDROBE_KEY = "nexus.avatar.wardrobe.v1";
 const MAX_COMBINATIONS = 12;
@@ -24,11 +26,28 @@ function readWardrobe(): AvatarPreferences[] {
   }
 }
 
+function readSpectral() {
+  try { return parsePreferences(localStorage.getItem(SPECTRAL_KEY)); }
+  catch { return parsePreferences(null); }
+}
+
 export function AvatarPanel() {
   const [applied, setApplied] = useState(storedAvatar);
   const [draft, setDraft] = useState(applied);
   const [wardrobe, setWardrobe] = useState(readWardrobe);
   const [error, setError] = useState("");
+  const [presence, setPresence] = useState(() => readSpectral());
+  useEffect(() => {
+    const onAvatarChange = () => {const next = storedAvatar(); setApplied(next); setDraft(next);};
+    const onPresenceChange = () => setPresence(readSpectral());
+    window.addEventListener(AVATAR_CHANGED, onAvatarChange);
+    window.addEventListener("nexus:spectral-preferences", onPresenceChange);
+    return () => {
+      window.removeEventListener(AVATAR_CHANGED, onAvatarChange);
+      window.removeEventListener("nexus:spectral-preferences", onPresenceChange);
+    };
+  }, []);
+
   const changed = applied.preset !== draft.preset || applied.nickname !== draft.nickname;
   const backup = encodeURIComponent(JSON.stringify({schema: "nexus.avatar.studio.v1", avatar: applied, wardrobe}, null, 2));
 
@@ -77,6 +96,26 @@ export function AvatarPanel() {
         <button type="button" onClick={() => apply(AVATAR_DEFAULT)}>Restaurar avatar padrão</button>
         {error && <p role="alert">{error}</p>}
       </div>
+    </section>
+    <section>
+      <h2>Perfis de Presença</h2>
+      <p>Perfil ativo · {activePresence(presence) ?? "Personalizado"}</p>
+      <div className="timeline-toolbar" role="group" aria-label="Perfis de presença">
+        {Object.values(presenceProfiles).map(profile => <button key={profile.label} type="button"
+          aria-pressed={activePresence(presence) === profile.label}
+          onClick={() => {
+            const next = {...readSpectral(), brightness: profile.brightness, speed: profile.speed};
+            try {
+              localStorage.setItem(SPECTRAL_KEY, JSON.stringify(next));
+              setPresence(next);
+              setError("");
+              window.dispatchEvent(new CustomEvent("nexus:spectral-preferences", {detail: {motion: next.motion}}));
+            } catch {
+              setError("Não foi possível aplicar o perfil de presença.");
+            }
+          }}>{profile.label}</button>)}
+      </div>
+      <p>Os perfis ajustam luminosidade e velocidade. A preferência de redução de movimento continua em vigor.</p>
     </section>
     <section>
       <h2>Armário Pessoal</h2>

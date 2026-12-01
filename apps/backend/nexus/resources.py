@@ -1,3 +1,4 @@
+import math
 import os
 import shutil
 from pathlib import Path
@@ -22,16 +23,27 @@ def snapshot(root):
         load = None
     return {"cpu":{"logical":os.cpu_count(),"load":load},"ram":ram,"disk":{"total":disk.total,"free":disk.free}}
 
+def _sensor(value):
+    try:
+        measurement = float(value)
+    except ValueError:
+        return None
+    return measurement if math.isfinite(measurement) and measurement >= 0 else None
+
+
 def gpu_snapshot():
     executable = "/usr/bin/nvidia-smi"
     if not Path(executable).is_file():
         return []
     try:
-        result = subprocess.run([executable,"--query-gpu=name,memory.total,memory.used,utilization.gpu","--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=2,check=True,env={"PATH":"/usr/bin","LC_ALL":"C"})
+        result = subprocess.run([executable,"--query-gpu=name,memory.total,memory.used,utilization.gpu,temperature.gpu,power.draw","--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=2,check=True,env={"PATH":"/usr/bin","LC_ALL":"C"})
         devices=[]
         for line in result.stdout.splitlines()[:16]:
-            name,total,used,util = line.rsplit(",",3)
-            devices.append({"name":name.strip(),"total_mib":int(total),"used_mib":int(used),"utilization":int(util)})
+            name, total, used, util, temperature, power = line.rsplit(",", 5)
+            devices.append({
+                "name": name.strip(), "total_mib": int(total), "used_mib": int(used), "utilization": int(util),
+                "temperature_c": _sensor(temperature), "power_w": _sensor(power),
+            })
         return devices
     except (OSError,subprocess.SubprocessError,ValueError):
         return []

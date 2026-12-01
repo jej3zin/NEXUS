@@ -163,3 +163,16 @@ async def sign(request: Request):
         raise HTTPException(413, "Artifact exceeds size limit")
     passphrase, artifact = bytes(payload[2:end]), bytes(payload[end:])
     return await run_in_threadpool(_perform, lambda: identity.sign(artifact, passphrase, request.app.version, publish))
+
+
+
+@router.get("/issued")
+def list_issued(request: Request):
+    identity, publish = _authority(request, "seals.verify")
+    return _perform(lambda: publish(lambda items=identity.receipts(): {"items": items}))
+
+
+@router.get("/issued/{name}")
+def read_issued(name: str, request: Request):
+    identity, publish = _authority(request, "seals.verify")
+    return _perform(lambda: publish(lambda record=identity.receipt(name): record))

@@ -93,3 +93,17 @@ pub(crate) async fn backend_seal_identity(
     };
     seal_response(request).await
 }
+
+#[tauri::command]
+pub(crate) async fn backend_seal_receipts(receipt: Option<String>) -> Result<serde_json::Value, String> {
+    let client = intelligence_client()?;
+    let request = match receipt {
+        None => client.get(format!("{BASE}/issued")),
+        Some(receipt) if receipt.len() == 86 && receipt.is_ascii()
+            && receipt.ends_with(".json") && receipt.as_bytes()[16] == b'-'
+            && receipt[17..81].bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+                client.get(format!("{BASE}/issued/{receipt}")),
+        _ => return Err("Registro de selo inválido.".into()),
+    };
+    seal_response(request).await
+}

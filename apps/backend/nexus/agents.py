@@ -49,7 +49,7 @@ class AgentTasks:
 
     def list(self):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute(f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} ORDER BY priority DESC, t.created_at DESC, t.id LIMIT 100")]
+            return [dict(row) for row in db.execute(f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} ORDER BY t.created_at DESC, t.id LIMIT 100")]
 
     def activity(self):
         with closing(self.connect()) as db:
@@ -62,7 +62,7 @@ class AgentTasks:
             raise ValueError("Unknown specialist")
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute(
-                f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} WHERE t.agent=? ORDER BY priority DESC, t.created_at DESC, t.id LIMIT 30", (agent,))]
+                f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} WHERE t.agent=? ORDER BY t.created_at DESC, t.id LIMIT 30", (agent,))]
 
     def set_schedule(self, task, priority, scheduled_at):
         with closing(self.connect()) as db, db:

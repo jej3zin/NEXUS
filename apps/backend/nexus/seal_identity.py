@@ -6,6 +6,7 @@ from hashlib import sha256
 import fcntl
 import json
 import os
+import re
 from pathlib import Path
 import stat
 from tempfile import NamedTemporaryFile
@@ -14,10 +15,12 @@ from uuid import uuid4
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from nexus.spectral_seal import DOMAIN, canonical_manifest
+from nexus.spectral_seal import DOMAIN, canonical_manifest, verify_seal
 
 MAX_HISTORY = 32
 MAX_STATE = 32 * 1024
+MAX_RECEIPTS = 1000
+RECEIPT_NAME = re.compile(r"[0-9]{8}T[0-9]{6}Z-[0-9a-f]{64}\.json")
 
 
 def _now():
@@ -89,15 +92,16 @@ class SealIdentity:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             yield
 
-    def _write(self, state):
-        with NamedTemporaryFile(dir=self.root, delete=False) as handle:
+    def _write(self, state, destination=None):
+        destination = destination if destination is not None else self.root / "identity.json"
+        with NamedTemporaryFile(dir=destination.parent, delete=False) as handle:
             staged = Path(handle.name)
             try:
                 handle.write(json.dumps(state, separators=(",", ":")).encode("ascii"))
                 handle.flush()
                 os.fsync(handle.fileno())
-                staged.replace(self.root / "identity.json")
-                fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                staged.replace(destination)
+                fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
                 try:
                     os.fsync(fd)
                 finally:
@@ -167,11 +171,75 @@ class SealIdentity:
                 "version": version, "created_at": _now(), "sha256": sha256(artifact).hexdigest(),
                 "key_sha256": sha256(public).hexdigest(),
             })
-            return publish(lambda: {
+            signature = key.sign(DOMAIN + manifest).hex()
+            receipt = {
                 "manifest": manifest.decode("ascii"),
                 "public_key": public.hex(),
-                "signature": key.sign(DOMAIN + manifest).hex(),
-            })
+                "signature": signature,
+            }
+            stamp = json.loads(manifest)["created_at"].replace("-", "").replace(":", "")
+            name = f"{stamp}-{sha256(manifest).hexdigest()}.json"
+            issued = self._receipt_directory()
+            if issued and not (issued / name).exists() and len(self._receipt_names(issued)) >= MAX_RECEIPTS:
+                raise LookupError("Local seal receipt limit reached")
+
+            def persist():
+                folder = self._receipt_directory(create=True)
+                self._write(receipt, folder / name)
+                return {**receipt, "receipt": name}
+
+            return publish(persist)
+
+    def _receipt_directory(self, create=False):
+        self._directory()
+        folder = self.root / "issued"
+        if create:
+            folder.mkdir(mode=0o700, exist_ok=True)
+        try:
+            entry = folder.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
+            raise OSError("Unsafe issuer history directory")
+        return folder
+
+    @staticmethod
+    def _receipt_names(folder):
+        return [path.name for path in folder.iterdir() if RECEIPT_NAME.fullmatch(path.name)]
+
+    def receipts(self):
+        try:
+            folder = self._receipt_directory()
+        except FileNotFoundError:
+            return []
+        return [] if folder is None else sorted(self._receipt_names(folder), reverse=True)[:100]
+
+    def receipt(self, name):
+        if not RECEIPT_NAME.fullmatch(name):
+            raise LookupError("Unknown seal receipt")
+        try:
+            folder = self._receipt_directory()
+        except FileNotFoundError as error:
+            raise LookupError("Unknown seal receipt") from error
+        if folder is None:
+            raise LookupError("Unknown seal receipt")
+        try:
+            fd = os.open(folder / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        except FileNotFoundError as error:
+            raise LookupError("Unknown seal receipt") from error
+        with os.fdopen(fd, "rb") as handle:
+            entry = os.fstat(handle.fileno())
+            if not stat.S_ISREG(entry.st_mode) or entry.st_uid != os.getuid() or entry.st_mode & 0o077:
+                raise OSError("Unsafe seal receipt")
+            raw = handle.read(8193)
+        if len(raw) > 8192:
+            raise ValueError("Oversized seal receipt")
+        record = json.loads(raw)
+        manifest = record["manifest"].encode("ascii")
+        observed = verify_seal(manifest, b"", bytes.fromhex(record["public_key"]), bytes.fromhex(record["signature"]))
+        if not observed.signature_valid or not observed.fingerprint_matches or name[17:81] != sha256(manifest).hexdigest():
+            raise ValueError("Seal receipt failed verification")
+        return {**{field: record[field] for field in ("manifest", "public_key", "signature")}, "receipt": name}
 
     def key_status(self, public, instance_id):
         state = self._read()

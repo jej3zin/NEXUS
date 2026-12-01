@@ -3,6 +3,7 @@ import { Camera, Bell, BookOpen, Fingerprint, GitPullRequest, Palette, ChevronUp
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
+import {SCALE_KEY,validScale} from "./configurationAnchor";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
@@ -20,6 +21,9 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const SpecialistResourcesPanel = lazy(() => import("./SpecialistResourcesPanel").then(module => ({ default: module.SpecialistResourcesPanel })));
+const EvolutionPanel = lazy(() => import("./EvolutionPanel").then(module => ({ default: module.EvolutionPanel })));
+const ConfigurationAnchorPanel = lazy(() => import("./ConfigurationAnchorPanel").then(module => ({ default: module.ConfigurationAnchorPanel })));
 const ForgePanel = lazy(() => import("./ForgePanel").then(module => ({ default: module.ForgePanel })));
 const BackupsPanel = lazy(() => import("./BackupsPanel").then(module => ({ default: module.BackupsPanel })));
 const SigningIdentityPanel = lazy(() => import("./SigningIdentityPanel").then(module => ({ default: module.SigningIdentityPanel })));
@@ -63,8 +67,6 @@ const pages = [
 
 type Page = (typeof pages)[number]["id"] | "settings";
 
-const SCALE_KEY = "nexus-ui-scale";
-
 class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void }, { failed: boolean }> {
   state = { failed: false };
 
@@ -85,7 +87,7 @@ class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void 
 function readScale() {
   try {
     const value = Number(window.localStorage.getItem(SCALE_KEY));
-    if (value >= 80 && value <= 130 && value % 5 === 0) return value;
+    if (validScale(value)) return value;
   } catch {
     // Storage can be unavailable in the WebView.
   }
@@ -154,6 +156,7 @@ function App() {
   const [fileDrag, setFileDrag] = useState(false);
   const attachmentRequest = useRef<Record<string,number>>({});
   const [routing, setRouting] = useState<ChatRoute | null>(null);
+  const [runtimeVersion, setRuntimeVersion] = useState<string>();
   const [health, setHealth] = useState<boolean | null>(null);
   const [status, setStatus] = useState("Não verificado");
   const [busy, setBusy] = useState(false);
@@ -164,11 +167,14 @@ function App() {
   async function check() {
     setBusy(true);
     try {
-      const healthy = isHealthy(await invoke("backend_health"));
+      const result = await invoke<{version?: string}>("backend_health");
+      const healthy = isHealthy(result);
+      setRuntimeVersion(healthy ? result.version : undefined);
       setHealth(healthy);
       setStatus(healthy ? "Operacional" : "Resposta incompatível");
     } catch {
       setHealth(false);
+      setRuntimeVersion(undefined);
       setStatus("Backend indisponível");
       notify("error","Backend indisponível","Verifique os serviços locais.",{source:"health"});
     } finally {
@@ -253,12 +259,12 @@ function App() {
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
-    cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">
-      <p>Backend local · {status}</p>
-      <p>Geração NX e evidências de promoção indisponíveis.</p>
-    </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
+    cognition: <EvolutionPanel status={status} version={runtimeVersion} model={model}
+      intelligence={<><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>}
+      models={<ModelRouterPanel onApply={route => {setModel(route.model); setRouting(route);}}/>}
+      onForge={()=>navigate("forge")} onTimeline={()=>setNoticesOpen(true)}/>,
     guardian: <GuardianPanel visible={page === "guardian"}/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><SpecialistResourcesPanel onAgents={()=>navigate("tasks")}/><LinuxDiagnosticsPanel/></>,
     identity: <AvatarPanel/>,
     forge: <ForgePanel visible={page === "forge"} status={status} events={updateEvents} available={updateAvailable}/>,
     portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
@@ -282,8 +288,9 @@ function App() {
       {id:"storage",label:"Armazenamento",content:<BackupsPanel visible={page === "settings"}/>},
       {id:"startup",label:"Inicialização",content:<section><h2>Inicialização</h2>
         <p>A inicialização automática não é configurável pelo Foundation.</p></section>},
-      {id:"maintenance",label:"Manutenção",content:<section><h2>Diagnóstico local</h2>
-        <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>},
+      {id:"maintenance",label:"Manutenção",content:<><section><h2>Diagnóstico local</h2>
+        <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>
+        <ConfigurationAnchorPanel scale={scale} onScale={setScale}/></>},
       {id:"accessibility",label:"Acessibilidade",content:<section className="scale-setting"><h2>Escala da interface</h2>
         <label>Escala <input aria-label="Escala da interface" type="range" min={80} max={130}
           step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>

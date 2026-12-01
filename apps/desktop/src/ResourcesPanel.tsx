@@ -1,7 +1,7 @@
 import React, {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {SpectralFigure} from "./SpectralViews";
-type Resources = {reserve_mib?: number | null;cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number}[]};
+type Resources = {reserve_mib?: number | null;cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number;temperature_c?:number|null;power_w?:number|null}[]};
 export function ResourcesPanel({ visible }: { visible: boolean }){
  const [data,setData]=useState<Resources|null>(null);
  const [error,setError]=useState("");
@@ -54,7 +54,9 @@ export function ResourcesPanel({ visible }: { visible: boolean }){
       {data.disk.total > 0 && <dd><meter aria-label="Disco livre" max={data.disk.total} value={data.disk.free}/></dd>}</div>
     {data.gpu.length===0?<div><dt>GPU NVIDIA</dt><dd>Não detectada ou indisponível.</dd></div>:data.gpu.map((g,i)=>
       <div key={i}><dt>{g.name}</dt><dd>{g.used_mib} / {g.total_mib} MiB VRAM · {g.utilization}% GPU</dd>
-        <dd><meter aria-label={`Utilização de ${g.name}`} max={100} value={g.utilization}/></dd></div>)}
+        <dd><meter aria-label={`Utilização de ${g.name}`} max={100} value={g.utilization}/></dd>
+        <dd>Temperatura · {g.temperature_c == null ? "Indisponível" : `${g.temperature_c} °C`}</dd>
+        <dd>Potência · {g.power_w == null ? "Indisponível" : `${g.power_w} W`}</dd></div>)}
   </dl></section>}
   {data && <section>
     <h2>Reserva Vital</h2>

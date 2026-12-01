@@ -85,6 +85,10 @@ def test_local_identity_custody_signing_rotation_and_revocation(tmp_path, monkey
         seal_response = client.post(base + "/sign", headers=headers, content=sign_payload(password))
         assert seal_response.status_code == 200
         seal = seal_response.json()
+        receipt = seal["receipt"]
+        assert client.get(base + "/issued").json() == {"items": [receipt]}
+        assert client.get(base + "/issued/" + receipt).json() == seal
+        assert artifact not in (root / "seal-identity/issued" / receipt).read_bytes()
         manifest = seal["manifest"].encode()
         assert json.loads(manifest)["instance_id"] == instance["instance_id"]
         packet = (len(manifest).to_bytes(2, "big") + bytes.fromhex(seal["public_key"])

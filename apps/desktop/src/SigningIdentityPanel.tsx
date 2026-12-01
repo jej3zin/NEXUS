@@ -3,7 +3,7 @@ import {invoke} from "@tauri-apps/api/core";
 
 type Key = {fingerprint: string; status: "active" | "retired" | "revoked"; created_at: string; changed_at: string | null};
 type Identity = {instance_id: string; keys: Key[]; authority: "local_installation"};
-type Seal = {manifest: string; public_key: string; signature: string};
+type Seal = {manifest: string; public_key: string; signature: string; receipt: string};
 const maxArtifact = 16 * 1024 * 1024;
 const keyLabels = {active: "Ativa", retired: "Substituída", revoked: "Revogada"};
 
@@ -20,7 +20,24 @@ export function SigningIdentityPanel({visible}: {visible: boolean}) {
   const [target, setTarget] = useState("");
   const [seal, setSeal] = useState<Seal>();
   const [error, setError] = useState("");
+  const [receipts, setReceipts] = useState<string[]>();
   const [busy, setBusy] = useState(false);
+
+  async function refreshReceipts(receipt?: string) {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      if (receipt) setSeal(await invoke<Seal>("backend_seal_receipts", {receipt}));
+      else setReceipts((await invoke<{items: string[]}>("backend_seal_receipts")).items);
+    } catch (failure) {
+      setError(typeof failure === "string" ? failure : "Histórico de selos indisponível.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
 
   async function refresh() {
     try {
@@ -65,6 +82,7 @@ export function SigningIdentityPanel({visible}: {visible: boolean}) {
         password.fill(0);
         try {
           setSeal(await invoke<Seal>("backend_sign_seal", payload));
+          setReceipts(undefined);
         } finally {
           payload.fill(0, 2, 2 + new DataView(payload.buffer).getUint16(0));
         }
@@ -120,9 +138,16 @@ export function SigningIdentityPanel({visible}: {visible: boolean}) {
         <button type="button" onClick={() => setAction(undefined)}>Cancelar</button>
       </fieldset>
     </form>}
+    <button type="button" disabled={busy} onClick={() => void refreshReceipts()}>Consultar selos emitidos</button>
+    {receipts?.length === 0 && <p>Nenhum selo registrado.</p>}
+    {receipts && receipts.length > 0 && <ul>{receipts.map(receipt => <li key={receipt}>
+      <button type="button" disabled={busy} onClick={() => void refreshReceipts(receipt)}>
+        {receipt.slice(0, 16)} · {receipt.slice(17, 29)}
+      </button>
+    </li>)}</ul>}
     {error && <p role="alert">{error}</p>}
     {seal && <div role="status">
-      <p>Selo emitido. Salve os três arquivos públicos junto ao original.</p>
+      <p>Registro do selo · <code>{seal.receipt}</code>. Salve os arquivos públicos junto ao original.</p>
       <ul>
         <li><a href={`data:application/json;charset=utf-8,${encodeURIComponent(seal.manifest)}`} download="nexus-manifesto.json">Baixar manifesto</a></li>
         <li><a href={binaryDownload(seal.public_key)} download="nexus-chave-publica.bin">Baixar chave pública</a></li>
