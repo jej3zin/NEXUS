@@ -60,3 +60,53 @@ def test_vault_history_checkpoint_restore_and_conflicts(tmp_path, monkeypatch):
         response = client.post(BASE + "restore", json={**ref, "checkpoint_digest": external})
         assert response.status_code == 200
         assert (restored.parent / "Vault/NEXUS-managed" / response.json()["filename"]).read_bytes() == b"# Nota\r\n\r\nExternal"
+
+
+def test_vault_checkpoint_rejects_unsafe_files(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        note = {"id": str(uuid4()), "title": "Nota", "markdown": "Original", "confirmed": True}
+        export = client.post(BASE + "export", json=note)
+        assert export.status_code == 200
+        path = Path(export.json()["directory"]) / export.json()["filename"]
+        base = hashlib.sha256(path.read_bytes()).hexdigest()
+        ref = {"id": note["id"], "base_digest": base, "expected_digest": base, "confirmed": True}
+        alias = tmp_path / "alias"
+        os.link(path, alias)
+        assert client.post(BASE + "checkpoint", json=ref).status_code == 422
+        alias.unlink()
+        path.chmod(0o666)
+        assert client.post(BASE + "checkpoint", json=ref).status_code == 422
+        path.chmod(0o600)
+        path.write_bytes(b"# Nota\n\n\xff")
+        assert client.post(BASE + "checkpoint", json=ref).status_code == 422
+        path.unlink()
+        os.mkfifo(path, 0o600)
+        assert client.post(BASE + "checkpoint", json=ref).status_code == 422
+        path.unlink()
+        path.mkdir()
+        assert client.post(BASE + "checkpoint", json=ref).status_code == 422
+        assert client.post(BASE + "history", json=note).json()["exports"][0]["checkpoints"] == []
+
+
+def test_workspace_vault_schema_seven_upgrade(tmp_path):
+    from contextlib import closing
+    import sqlite3
+    from nexus.schema import initialize_schema, check_schema
+
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE workspace_vault_checkpoints")
+        db.execute("DROP TABLE workspace_vault_exports")
+        db.execute("UPDATE schema_version SET version=7")
+        db.execute("INSERT INTO workspace_collections VALUES ('notes',1,'[]','2026-11-30')")
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT revision FROM workspace_collections").fetchone() == (1,)
+        assert db.execute("SELECT count(*) FROM workspace_vault_exports").fetchone() == (0,)
+        assert db.execute("SELECT count(*) FROM workspace_vault_checkpoints").fetchone() == (0,)

@@ -375,6 +375,31 @@ def main():
         )) == legacy["notes"]
         print("Native Tauri Workspace vault edit and revisions persisted in SQLite")
 
+        history = "//details[summary='Histórico e recuperação do vault']"
+        click((By.XPATH, history + "/summary"))
+        click((By.XPATH, history + "//button[.='Consultar histórico do vault']"))
+        entry = history + "//details[starts-with(summary, 'Sincronizado')]"
+        click((By.XPATH, entry + "/summary"))
+        click((By.XPATH, entry + "//button[.='Criar cópia de segurança externa']"))
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, history + "//p[@role='status']"), "Cópia de segurança"))
+        expected_external = exports[0].read_bytes()
+        exports[0].unlink()
+        click((By.XPATH, history + "//button[.='Consultar histórico do vault']"))
+        missing = history + "//details[starts-with(summary, 'Arquivo ausente')]"
+        wait.until(conditions.presence_of_element_located((By.XPATH, missing)))
+        missing_summary = browser.find_element(By.XPATH, missing + "/summary")
+        if not missing_summary.find_element(By.XPATH, "..").get_property("open"):
+            click((By.XPATH, missing + "/summary"))
+        click((By.XPATH, missing + "//button[.='Preparar restauração da cópia']"))
+        assert not exports[0].exists()
+        click((By.XPATH, missing + "//button[.='Confirmar restauração']"))
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, history + "//p[@role='status']"), "Arquivo restaurado"))
+        assert exports[0].read_bytes() == expected_external
+        assert workspace_snapshot("notes") == stored
+        print("Native Tauri Workspace checkpoint and non-overwriting recovery passed")
+
 
 if __name__ == "__main__":
     main()

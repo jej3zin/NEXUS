@@ -32,7 +32,12 @@ def note_file(body: NoteExport):
     title = body.title.strip()
     if not title or any(ord(char) < 32 for char in title) or "\x00" in body.markdown:
         raise HTTPException(422, "Invalid note")
-    raw = f"# {title}\n\n{body.markdown}".encode()
+    try:
+        raw = f"# {title}\n\n{body.markdown}".encode("utf-8")
+    except UnicodeError as error:
+        raise HTTPException(422, "Invalid note encoding") from error
+    if len(raw) > 32_404:
+        raise HTTPException(422, "Oversized note")
     name = f"workspace-{body.id}-{hashlib.sha256(raw).hexdigest()}.md"
     return name, raw
 
