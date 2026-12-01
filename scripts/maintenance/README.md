@@ -219,3 +219,28 @@ restart, stop or request change are not continuously tracked; the app's
 agent availability is not propagated across service identities yet.
 No grant permits automatic repair, merge or installation. Native socket
 group provisioning and actual sandbox termination still require validation.
+
+
+### Explicit cleanup of a completed workspace
+
+The reviewed launch-cleanup.py entry is separate from normal validation and
+is never triggered by the app or path watcher. An administrator must explicitly
+select it in the dedicated worker service after stopping the path watcher and
+ensuring preparation and all candidate processes have stopped. The selected
+root-owned worker.json must identify the exact completed job. Keep the same
+worker identity and cgroup limits; do not execute the cleanup as root or
+from the agent's checkout. No default unit or automatic cleanup is enabled.
+
+The helper requires independent Guardian read and cleanup permission, an
+exclusive journal lock, no unresolved running session, a matching terminal
+summary already exported, and a dedicated cgroup with only the cleanup
+process and no nested cgroups. It refuses mounted workspaces, foreign
+ownership, special files, incomplete job layouts and scan limits (500,000
+entries, depth 64). It removes only the fixed UUID directory using Python's
+symlink-resistant rmtree, preserving the journal, exports, source and bundles.
+The reviewed worker and administrator must ensure a stable jobs tree and
+exclusive access; mount and process checks are point-in-time, not a substitute
+for native containment. A filesystem failure can leave partial removal and
+requires manual recovery. Do not retry an abandoned or partial job through
+this entry. Cleanup does not purge journal records or raw artifacts, provide
+disk quotas, or automatically reclaim failed preparation staging.
