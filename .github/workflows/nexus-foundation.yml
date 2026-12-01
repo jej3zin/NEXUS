@@ -49,6 +49,8 @@ jobs:
       - run: npm run build
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev webkit2gtk-driver xvfb xauth
       - run: if [ -f src-tauri/Cargo.lock ]; then cargo check --locked --manifest-path src-tauri/Cargo.toml; else cargo check --manifest-path src-tauri/Cargo.toml; fi
+      - name: Run Rust chat stream regression tests
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml chat_stream::tests::
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-desktop-locks

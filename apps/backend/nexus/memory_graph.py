@@ -10,15 +10,17 @@ EDGE_LIMIT = 200
 def overview(db, query, offset, limit):
     pattern = query.strip()
     rows = db.execute(f"""
-        SELECT m.id, substr(m.content, 1, 100) AS excerpt
-        FROM memories m WHERE {ACTIVE}
-        AND (?='' OR instr(lower(m.content),lower(?))>0 OR EXISTS (
+        SELECT m.id, substr(m.content, 1, 100) AS excerpt, m.source, m.created_at,
+               coalesce(a.pinned,0) AS pinned, coalesce(u.uses,0) AS uses
+        FROM memories m LEFT JOIN memory_metadata a ON a.memory_id=m.id
+        LEFT JOIN memory_usage u ON u.memory_id=m.id WHERE {ACTIVE}
+        AND (?='' OR instr(lower(m.content),lower(?))>0 OR instr(m.created_at,?)>0 OR EXISTS (
             SELECT 1 FROM memory_entities e
             WHERE e.memory_id=m.id AND instr(lower(e.name),lower(?))>0
         ))
         ORDER BY m.created_at DESC,m.id LIMIT ? OFFSET ?
-    """, (pattern, pattern, pattern, limit + 1, offset)).fetchall()
-    nodes = [dict(row) for row in rows[:limit]]
+    """, (pattern, pattern, pattern, pattern, limit + 1, offset)).fetchall()
+    nodes = [dict(row, pinned=bool(row["pinned"])) for row in rows[:limit]]
     ids = [node["id"] for node in nodes]
     edges = []
     if ids:
@@ -53,7 +55,9 @@ def overview(db, query, offset, limit):
 
 def detail(db, memory_id):
     row = db.execute(f"""
-        SELECT m.id,m.content,m.source,m.created_at FROM memories m
+        SELECT m.id,m.content,m.source,m.created_at,coalesce(a.pinned,0) AS pinned,
+               coalesce(a.revision,0) AS revision,coalesce(a.layer,'unclassified') AS layer
+        FROM memories m LEFT JOIN memory_metadata a ON a.memory_id=m.id
         WHERE m.id=? AND {ACTIVE}
     """, (memory_id,)).fetchone()
     if row is None:
@@ -61,4 +65,12 @@ def detail(db, memory_id):
     topics = [topic[0] for topic in db.execute(
         "SELECT name FROM memory_entities WHERE memory_id=? ORDER BY name LIMIT 20", (memory_id,)
     )]
-    return dict(row, topics=topics)
+    confidence = None
+    if row["source"].startswith("learning:"):
+        proposal = db.execute(
+            "SELECT confidence FROM learning_proposals WHERE id=? AND state='approved'",
+            (row["source"][len("learning:"):],)
+        ).fetchone()
+        if proposal is not None:
+            confidence = proposal["confidence"]
+    return dict(row, topics=topics, pinned=bool(row["pinned"]), declared_confidence=confidence)
