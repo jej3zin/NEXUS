@@ -1,5 +1,6 @@
 import { AVATAR_CHANGED, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, type AvatarPreset } from "./avatarPreferences";
 import { invoke } from "@tauri-apps/api/core";
+import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import { useEffect, useRef, useState } from "react";
 
 const nativeVoices = {
@@ -33,11 +34,13 @@ function readPreferences(preset: AvatarPreset): VoicePreferences {
   } catch { return defaults; }
 }
 
-export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }: {
+export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, onActivity, conversationId }: {
   reply?: string;
   replyId?: number;
+  conversationId?: string;
   nativeAvailable: boolean;
   disabled: boolean;
+  onActivity?: (speaking:boolean)=>void;
 }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [preset, setPreset] = useState<AvatarPreset>(readPreset);
@@ -46,19 +49,34 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
   const [text, setText] = useState("");
   const [status, setStatus] = useState("");
   const previousReply = useRef(replyId);
+  const previousConversation=useRef(conversationId);
   const speech = window.speechSynthesis;
   const current = useRef<SpeechSynthesisUtterance | null>(null);
   const nativeSession = useRef<{ canceled: boolean } | null>(null);
   const [nativePlaying, setNativePlaying] = useState(false);
+  const [authorizing,setAuthorizing]=useState(false);
+  const startGeneration=useRef(0);
+  const starting=useRef(false);
+  const stopWatch=useRef<(()=>void)|null>(null);
+  const alive=useRef(true);
+  const disabledRef=useRef(disabled);disabledRef.current=disabled;
+  const volumeRef=useRef(volume);volumeRef.current=volume;
+  const [webPlaying,setWebPlaying]=useState(false);
+  useEffect(()=>{onActivity?.(nativePlaying||webPlaying);return()=>onActivity?.(false);},[nativePlaying,webPlaying,onActivity]);
   const isNative = nativeAvailable && Object.hasOwn(nativeVoices, voiceId.slice(7)) && voiceId.startsWith("native:");
   const voiceAvailable = isNative || voices.some(voice => 'web:' + voice.voiceURI === voiceId);
 
   function stop() {
+    startGeneration.current++;starting.current=false;setAuthorizing(false);
+    stopWatch.current?.();stopWatch.current=null;
     current.current = null;
     speech?.cancel();
+    setWebPlaying(false);
     if (nativeSession.current) {
       nativeSession.current.canceled = true;
+      setStatus("Interrupção solicitada…");
       void invoke("voice_control", { finish: false }).catch(() => setStatus("Controle de voz indisponível."));
+      return;
     }
     setStatus("Reprodução interrompida.");
   }
@@ -93,8 +111,18 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
     };
   }, [speech]);
 
-  function speak(message: string) {
-    if (disabled || volume === 0 || nativeSession.current || !message.trim()) return;
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;startGeneration.current++;stopWatch.current?.();stopWatch.current=null;if(nativeSession.current){nativeSession.current.canceled=true;void invoke("voice_control",{finish:false}).catch(()=>{});}};},[]);
+  useEffect(()=>{if(disabled&&(starting.current||current.current||nativeSession.current))stop();},[disabled]);
+
+  async function speak(message: string) {
+    if (disabled || volume === 0 || starting.current || nativeSession.current || current.current || !message.trim()) return;
+    const generation=++startGeneration.current;
+    starting.current=true;setAuthorizing(true);
+    let observation:InputObservation;
+    try{observation=await authorizeInput("voice.speak");}
+    catch{if(alive.current&&generation===startGeneration.current)setStatus("Voz bloqueada ou Guardian indisponível.");return;}
+    finally{if(alive.current&&generation===startGeneration.current){starting.current=false;setAuthorizing(false);}}
+    if(!alive.current||generation!==startGeneration.current||disabledRef.current||volumeRef.current===0||nativeSession.current)return;
     if (isNative) {
       const session = { canceled: false };
       nativeSession.current = session;
@@ -103,11 +131,12 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
       setNativePlaying(true);
       setStatus("Reproduzindo…");
       void invoke("voice_speak", { voice: voiceId.slice(7), rate: Math.round(rate * 100), volume, text: message.trim() })
-        .then(() => { if (!session.canceled) setStatus("Reprodução concluída."); })
-        .catch(error => { if (!session.canceled) setStatus(String(error)); })
+        .then(() => { setStatus(session.canceled ? "Reprodução encerrada." : "Reprodução concluída."); })
+        .catch(error => { setStatus(String(error)); })
         .finally(() => { nativeSession.current = null; setNativePlaying(false); });
       return;
     }
+    if(!await verifyInput("voice.speak",observation)||!alive.current||generation!==startGeneration.current||disabledRef.current||volumeRef.current===0)return;
     const voice = speech?.getVoices().find(item => item.localService && 'web:' + item.voiceURI === voiceId);
     if (!voice) return;
     current.current = null;
@@ -117,27 +146,35 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
     utterance.lang = voice.lang;
     utterance.rate = rate;
     utterance.volume = volume / 100;
+    utterance.onstart=()=>{if(current.current===utterance)setWebPlaying(true);};
     utterance.onend = () => {
       if (current.current !== utterance) return;
       current.current = null;
+      stopWatch.current?.();stopWatch.current=null;
+      setWebPlaying(false);
       setStatus("Reprodução concluída.");
     };
     utterance.onerror = event => {
       if (current.current !== utterance) return;
       current.current = null;
+      stopWatch.current?.();stopWatch.current=null;
+      setWebPlaying(false);
       setStatus(event.error === "canceled" || event.error === "interrupted"
         ? "Reprodução interrompida." : "Voz local indisponível.");
     };
     setStatus("Reproduzindo…");
     current.current = utterance;
-    speech.speak(utterance);
+    stopWatch.current=watchInput("voice.speak",observation,()=>{if(current.current===utterance){stop();setStatus("Voz interrompida pelo Guardian.");}});
+    try{speech.speak(utterance);}catch{stop();setStatus("Voz local indisponível.");}
   }
 
   useEffect(() => {
-    const changed = replyId !== undefined && replyId !== previousReply.current;
+    const sameConversation=previousConversation.current===conversationId;
+    previousConversation.current=conversationId;
+    const changed = sameConversation && replyId !== undefined && replyId !== previousReply.current;
     previousReply.current = replyId;
     if (changed && announce && voiceAvailable && !current.current) speak("A resposta está pronta.");
-  }, [replyId, announce, voiceAvailable, disabled, volume, rate, voiceId, speech]);
+  }, [replyId, conversationId, announce, voiceAvailable, disabled, volume, rate, voiceId, speech]);
 
   return <section>
     <h2>Prévia de voz local</h2>
@@ -156,7 +193,7 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
       onChange={event => {
         const next = Number(event.target.value);
         save({ volume: next });
-        if (next === 0 && (current.current || nativeSession.current)) stop();
+        if (next === 0 && (starting.current || current.current || nativeSession.current)) stop();
       }}/></label>
     <label><input type="checkbox" checked={announce} onChange={event => save({ announce: event.target.checked })}/>
       Anunciar conclusão da resposta</label>
@@ -164,8 +201,8 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled }:
       Usar resposta do chat na prévia
     </button>
     <label>Texto da prévia <textarea maxLength={500} value={text} onChange={event => setText(event.target.value)}/></label>
-    <button disabled={disabled || nativePlaying || !voiceAvailable || volume === 0 || !text.trim()} onClick={() => speak(text)}>Ouvir prévia</button>
-    <button disabled={!nativePlaying && (!speech || voices.length === 0)} onClick={stop}>Parar áudio</button>
+    <button disabled={disabled || authorizing || nativePlaying || webPlaying || !voiceAvailable || volume === 0 || !text.trim()} onClick={() => speak(text)}>Ouvir prévia</button>
+    <button disabled={!authorizing && !nativePlaying && !webPlaying} onClick={stop}>Parar áudio</button>
     {status && <p role="status">{status}</p>}
   </section>;
 }
