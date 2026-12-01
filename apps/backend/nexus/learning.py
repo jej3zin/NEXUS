@@ -20,6 +20,8 @@ class LearningStore:
         return db
 
     def propose(self,kind,content,source,confidence):
+        if isinstance(source, str) and source.startswith('selfdev:recovery:'):
+            raise ValueError("Reserved recovery import source")
         if kind not in {"feedback","correction","experience","knowledge"} or not content.strip() or len(content)>16000 or not source.strip() or len(source)>500 or not 0<=confidence<=1:
             raise ValueError("Invalid proposal")
         item = str(uuid4())

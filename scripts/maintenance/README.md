@@ -541,3 +541,37 @@ cross-process review after the last check may leave a historical record;
 the directory lock is cooperative, and a failure after publication may
 require inspection. Abandoned staging or capacity exhaustion requires
 administrator recovery; no automatic deletion or import is provided.
+
+
+### Explicit application-side recovery-learning import
+
+After independently reviewing a maintenance recovery-learning archive and
+its evidence, the operator may transfer its JSON record (the two fields
+draft and record_sha256) to the application through the existing
+authenticated local API, POST /api/v1/learning/proposals/import-recovery.
+The request contains record (the archive's JSON text, not a filesystem
+path), expected_record_sha256 (the digest obtained independently from
+maintenance), proposal_id, candidate_session and confirmed: true. The
+learning.write permission, explicit boolean confirmation, archive
+contract, digest and session identifiers are checked. Archive text is
+bounded to 16 KiB and duplicate JSON keys are rejected. The application
+adds the reviewed digest and an explicit origin-not-attested warning to
+the lesson content.
+
+The application inserts a pending learning_proposals row transactionally,
+using the existing Guardian, persistent stop state/marker and coding area
+and developer availability checks. The deterministic identifier and source
+deduplicate retries even after approval or rejection. Conflicting imports
+are refused, and the generic proposal entry rejects the reserved
+selfdev:recovery: source prefix. At most 20 recovery imports may remain
+pending. The import does not grant access to maintenance storage and never
+writes memory; the existing learning review flow remains a separate
+operation requiring learning.review and memory.write for approval.
+No desktop import UI, automatic cross-UID transfer or agent tool has
+been added. The local bearer token and confirmation flag do not authenticate
+a human reviewer, and a digest supplied by the caller is not origin
+attestation; the operator must independently obtain and compare the digest
+and inspect the underlying evidence. A compromised application account
+can still fabricate data. No causal improvement, training or deployment
+is inferred. A stop after the final transactional authorization check
+is not a hard cross-process cancellation guarantee.
