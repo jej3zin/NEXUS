@@ -138,3 +138,32 @@ def test_export_includes_only_safe_negative_diagnostics(case, monkeypatch):
     entry.export_job_results(job)
     assert published[0]['diagnostics'] == {'python-tests':'timeout'}
     assert 'secret log' not in str(published)
+
+
+def test_approved_runtime_digest_mismatch_prevents_execution(case, monkeypatch):
+    data, seen = case
+    data['runtime_sha256'] = 'a'*64
+    def measure(root, *, authorize):
+        authorize()
+        return 'b'*64
+    monkeypatch.setattr(entry, 'runtime_digest', measure)
+    with pytest.raises(PermissionError, match='runtime digest mismatch'):
+        entry.run_job(entry.parse_job(data))
+    assert not seen
+
+
+def test_approved_runtime_digest_verified_before_checks(case, monkeypatch):
+    data, seen = case
+    data['runtime_sha256'] = 'a'*64
+    def measure(root, *, authorize):
+        assert root == entry.ROOTFS and not seen
+        authorize()
+        return 'a'*64
+    monkeypatch.setattr(entry, 'runtime_digest', measure)
+    assert entry.run_job(entry.parse_job(data))['state'] == 'incomplete'
+    assert len(seen) == len(CHECKS)
+
+
+def test_invalid_runtime_digest_denied(case):
+    with pytest.raises(ValueError, match='runtime digest'):
+        entry.parse_job(dict(case[0], runtime_sha256='bad'))

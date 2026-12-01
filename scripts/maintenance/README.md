@@ -414,3 +414,30 @@ the runtime image, same-device mounts, or the absence of concurrent mutation
 after inspection. The independently provisioned workspace must remain stable
 until launch; native containment and comparable runtime evidence are still
 required. No improvement or promotion is inferred.
+
+
+### Optional approved runtime fingerprint
+
+An administrator can add runtime_sha256 (a lowercase 64-hex digest) to the
+root-owned worker.json to require a matching fingerprint of the fixed runtime
+tree before validation. The worker uses the existing live lease and Guardian
+stop generation during the scan. The v1 fingerprint hashes deterministic
+relative paths, entry types, owner/group, permission bits, file content
+digests and symlink text without following links. It rejects non-root-owned
+entries, writable group/other or special modes on directories/files,
+regular hardlinks, special file types, other devices and observed mutations.
+Limits are 150,000 entries, 4 GiB file bytes and depth 64; runtime trees must
+be provisioned to meet these restrictions. The helper is read-only.
+Existing job configurations without the optional digest remain accepted but
+do not receive this preflight. Because the job serialization includes the
+new field (even when absent), old request digests will no longer match;
+provision a new approved session rather than reusing an old marker.
+
+The measurement does not authenticate the administrator-approved digest,
+prove absence of same-device mounts, measure kernel, ACLs or xattrs,
+attest executable code outside the measured tree, prove immutable state
+after measurement, or establish equivalence of actual execution conditions.
+The current preflight measures once before the session, not after each
+check; an independently stable runtime is required. The result is not yet
+recorded in a durable environment receipt or compared between sessions.
+No improvement or promotion may be inferred from this preflight.

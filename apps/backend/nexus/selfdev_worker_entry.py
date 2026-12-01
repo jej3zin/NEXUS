@@ -28,6 +28,7 @@ from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION
 from nexus.selfdev_worker_budget import require_worker_budget
 from nexus.selfdev_worker_trigger import require_request
 from nexus.selfdev_worker_lease import WorkerLease
+from nexus.selfdev_runtime_identity import runtime_digest
 
 CONFIG = Path('/etc/nexus-maintenance/worker.json')
 STATE = Path('/var/lib/nexus-validation-worker')
@@ -45,11 +46,12 @@ class Job:
     revision: str
     manifest: tuple[tuple[str, str], ...]
     dependencies: tuple[tuple[str, tuple[tuple[str, str], ...]], ...]
+    runtime_sha256: str | None = None
 
 
 def parse_job(value):
     fields = {'enabled', 'application_uid', 'maintenance_uid', 'worker_uid', 'session', 'revision', 'manifest', 'dependencies'}
-    if not isinstance(value, dict) or set(value) != fields or value['enabled'] is not True:
+    if not isinstance(value, dict) or not fields <= set(value) <= fields | {'runtime_sha256'} or value['enabled'] is not True:
         raise ValueError('Explicit one-shot job required')
     uids = tuple(value[k] for k in ('application_uid', 'maintenance_uid', 'worker_uid'))
     if any(type(uid) is not int or not 0 < uid < 2**32-1 for uid in uids) or len(set(uids)) != 3:
@@ -65,9 +67,12 @@ def parse_job(value):
         _relative(name)
         if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
             raise ValueError('Invalid source digest')
+    runtime = value.get('runtime_sha256')
+    if 'runtime_sha256' in value and (not isinstance(runtime, str) or not re.fullmatch(r'[0-9a-f]{64}', runtime)):
+        raise ValueError('Invalid approved runtime digest')
     catalogs = parse_catalog(value['dependencies'], manifest)
     return Job(*uids, session, revision, tuple(sorted(manifest.items())),
-               tuple((group, tuple(sorted(entries.items()))) for group, entries in sorted(catalogs.items())))
+               tuple((group, tuple(sorted(entries.items()))) for group, entries in sorted(catalogs.items())), runtime)
 
 
 def load_job():
@@ -107,6 +112,17 @@ def run_job(job):
 
     guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({ACTION, WORKER_ACTION, WRITE_ACTION})))
     service = StartupService(guardian, storage=STATE, check_boundary=boundary)
+    if job.runtime_sha256 is not None:
+        generation = service._stop_generation()
+        epoch = guardian.epoch
+
+        def authorize_runtime():
+            service.require(ACTION)
+            if lease.cancelled() or service._stop_generation() != generation or guardian.epoch != epoch:
+                raise PermissionError('Runtime verification revoked')
+
+        if runtime_digest(ROOTFS, authorize=authorize_runtime) != job.runtime_sha256:
+            raise PermissionError('Approved runtime digest mismatch')
     catalogs = {group: dict(entries) for group, entries in job.dependencies}
 
     def dependencies(check, authorize):
