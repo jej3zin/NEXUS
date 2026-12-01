@@ -397,3 +397,20 @@ the caller must retain it and establish revision identity and manifest
 completeness. These explicit entries do not activate the daemon, invoke
 the worker or automatically persist the receipt. No candidate execution,
 independent comparison evidence or verified improvement is inferred.
+
+
+### Exact prelaunch workspace scope
+
+Before each fixed worker check the workspace must contain only manifest-listed
+regular source files, their parent directories and the corresponding dependency
+subtree. The dependency subtree is separately checked against the approved
+dependency catalog. The scope inventory runs before and after dependency
+verification; the source bytes are checked again before launch. Unlisted files,
+directories, symlinks, hardlinks to source files, unexpected devices and special
+modes fail closed. Inventory errors stop the remaining checks as unavailable.
+This closes an extra-file avenue (for example, an unlisted test hook) but
+does not attest Git manifest completeness, executable source permissions,
+the runtime image, same-device mounts, or the absence of concurrent mutation
+after inspection. The independently provisioned workspace must remain stable
+until launch; native containment and comparable runtime evidence are still
+required. No improvement or promotion is inferred.

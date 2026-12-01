@@ -10,6 +10,7 @@ from nexus.selfdev_startup_integrity import inspect_manifest
 from nexus.selfdev_process import ProcessReport
 from nexus.selfdev_startup_runner import ACTION
 from nexus.selfdev_validation_plan import CHECKS, aggregate_worker_results
+from nexus.selfdev_workspace_scope import verify_workspace_scope
 from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION, run_check_report
 
 
@@ -72,9 +73,15 @@ def fullstack_checks(journal, guard, session, revision, *, rootfs, workspaces,
                         if cancelled():
                             raise PermissionError("Validation cancelled")
                     try:
+                        verify_workspace_scope(workspaces[check.name], check.category, manifest,
+                                               authorize=authorize_dependencies)
                         verify_dependencies(check, authorize_dependencies)
+                        verify_workspace_scope(workspaces[check.name], check.category, manifest,
+                                               authorize=authorize_dependencies)
+                        if not inspect_manifest(workspaces[check.name], manifest)['all_listed_files_match']:
+                            raise ValueError("Source changed during dependency verification")
                     except (OSError, ValueError):
-                        report = ProcessReport("unavailable", output=b"Dependency inventory unavailable or mismatched")
+                        report = ProcessReport("unavailable", output=b"Dependency inventory or workspace scope unavailable or mismatched")
                         stopped = True
                     else:
                         report = run_check_report(check.name, rootfs=rootfs,

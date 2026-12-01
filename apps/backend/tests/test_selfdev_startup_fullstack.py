@@ -168,3 +168,22 @@ def test_dependency_mismatch_stops_execution(case):
     assert result['state'] == 'incomplete'
     assert seen == []
     assert b"Dependency inventory" in service.read_artifact(session, 'python-tests').output
+
+
+def test_unlisted_python_hook_blocks_before_execution(case):
+    service, _, paths, seen = case
+    (paths['workspaces']['python-tests']/'conftest.py').write_text('raise RuntimeError("unexpected")')
+    session = str(uuid4())
+    result = service.validate_fullstack(session, REV, **paths)
+    assert result['state'] == 'incomplete' and seen == []
+    assert b'workspace scope' in service.read_artifact(session, 'python-tests').output
+
+
+def test_source_changed_during_dependency_verification_blocks_launch(case):
+    service, _, paths, seen = case
+    def mutate(check, authorize):
+        authorize()
+        (paths['workspaces'][check.name]/next(iter(paths['manifest']))).write_bytes(b'changed')
+    paths['verify_dependencies'] = mutate
+    result = service.validate_fullstack(str(uuid4()), REV, **paths)
+    assert result['state'] == 'incomplete' and seen == []
