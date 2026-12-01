@@ -39,3 +39,6 @@ Licença definitiva, critérios numéricos de promoção NX, adoção efetiva de
 
 ## Ampliação de memória aprovada em 01/12/2026
 O fundador aprovou a proposta de ampliar o vault com seis documentos pessoais, nove documentos de autoconhecimento/direção, classificação, metadados e ciclo de aprendizado contínuo. Constituição, identidade, segurança, autoridade humana e evolução supervisionada são centrais. Campos pessoais desconhecidos permanecem em aberto; detalhes técnicos de implementação exigem validação. A aprovação desta ampliação não equivale a aprovação de merge nem a autorização de ações sensíveis.
+
+## Segunda ampliação aprovada em 01/12/2026
+O fundador aprovou Bússola Estratégica, Conselho Interno, Radar de Oportunidades, Motor de Contradições, Memória Prospectiva, Simulador de Consequências, Mapa de Competências e Motor de Eficiência; Diário Espectral, registro de decisões rejeitadas, Carta e Legado do Fundador e diretrizes de evolução. Priorizar Bússola, Contradições e Competências e reaproveitar módulos existentes. Carta reservada à autoria do fundador. Direção aprovada, não execução comprovada ou autorização de merge.

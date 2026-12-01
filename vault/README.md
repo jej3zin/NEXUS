@@ -32,6 +32,15 @@ Registro inicial consolidado em 2026-12-01, por solicitação do fundador. Este 
 - [Classificacao-e-Metadados-de-Memoria](02-Knowledge/Classificacao-e-Metadados-de-Memoria.md)
 - [Ciclo-de-Aprendizado-Continuo](06-Agents/Ciclo-de-Aprendizado-Continuo.md)
 
+## Segunda ampliação aprovada em 2026-12-01
+- [Carta-do-Fundador](01-Personal/Carta-do-Fundador.md)
+- [Legado-do-Fundador](05-Experiences/Legado-do-Fundador.md)
+- [Decisoes-Rejeitadas](04-Decisions/Decisoes-Rejeitadas.md)
+- [Diario-Espectral](05-Experiences/Diario-Espectral.md)
+- [Mapa-de-Competencias](06-Agents/Mapa-de-Competencias.md)
+- [Diretrizes-de-Evolucao](06-Agents/Diretrizes-de-Evolucao.md)
+- [Sistemas-Estrategicos](03-Projects/Sistemas-Estrategicos.md)
+
 ## Organização
 00-Inbox: entradas provisórias; 01-Personal: perfil e preferências; 02-Knowledge: conhecimento verificável; 03-Projects: projetos; 04-Decisions: decisões; 05-Experiences: experiências e cronologia; 06-Agents: agentes; 07-Research: pesquisas; 99-Archive: registros históricos. Pastas sem conteúdo ainda podem ser criadas conforme necessidade. Os arquivos anteriores em 00-Inbox permanecem intactos.
 
