@@ -609,3 +609,28 @@ request rebinding race, not every cross-process race or an ability to
 interrupt an individual synchronous filesystem read. Application
 availability remains an advisory veto with heartbeat latency, not
 human authentication or an execution grant.
+
+
+### Bounded startup request recovery
+
+The application heartbeat continues every two seconds. A startup request
+is attempted only after an acknowledged enabled heartbeat. Explicit busy
+responses and failures before attempting to send the request may be retried,
+at most five attempts per application lifetime, with 2/4/8/16 second
+backoff. A missing heartbeat does not spend an attempt. Disabled
+availability suspends attempts. An explicit denial or acceptance ends
+automatic requests for that lifetime. A send or response failure after
+submission starts (including timeout, EOF or unknown reply) is reported
+as unknown rather than retried, because the server may already have
+accepted it. The fixed S/A/B/D wire protocol is unchanged.
+
+If an accepted startup later loses heartbeat continuity or its token
+changes, the application reports idle after connectivity/availability
+returns rather than presenting a stale accepted status or replaying the
+request. Retry exhaustion is explicit. Malformed/unresolvable database
+paths fail closed. This policy is deliberately conservative: it does
+not guarantee a job was run, automatically repeat cancelled validation
+or deduplicate across application restarts. A fresh application lifetime
+may make a new request under the independent daemon's policy; no automatic
+Guardian resume, service restart, permission expansion or job approval
+is introduced.

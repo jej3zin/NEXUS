@@ -125,4 +125,4 @@ def test_watcher_signals_before_start_and_withdraws_on_exit(database, monkeypatc
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(availability.watch_availability(database,statuses.append))
     assert sent[0] != sent[2] and sent[1] == sent[3] == availability.DISABLED
-    assert statuses == ['accepted','disabled'] and requests == [1]
+    assert statuses == ['accepted','disabled','idle'] and requests == [1]

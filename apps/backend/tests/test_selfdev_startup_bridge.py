@@ -21,7 +21,7 @@ def test_unsafe_endpoint(monkeypatch):
     assert asyncio.run(bridge.request_startup()) == 'blocked'
 
 
-@pytest.mark.parametrize('reply,expected', [(b'A','accepted'),(b'B','busy'),(b'D','blocked'),(b'X','unavailable')])
+@pytest.mark.parametrize('reply,expected', [(b'A','accepted'),(b'B','busy'),(b'D','blocked'),(b'X','unknown')])
 def test_real_socket_protocol(tmp_path, monkeypatch, reply, expected):
     path = tmp_path / 'startup.sock'
     monkeypatch.setattr(bridge, '_endpoint', lambda: (path, os.getuid()))
@@ -105,6 +105,6 @@ def test_unresponsive_peer_is_bounded(tmp_path, monkeypatch):
             await writer.wait_closed()
             completed.set()
         async with await asyncio.start_unix_server(handle, path):
-            assert await bridge.request_startup() == 'unavailable'
+            assert await bridge.request_startup() == 'unknown'
             await asyncio.wait_for(completed.wait(), 2)
     asyncio.run(run())

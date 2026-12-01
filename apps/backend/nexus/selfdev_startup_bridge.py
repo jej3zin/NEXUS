@@ -43,8 +43,11 @@ def _endpoint():
 
 
 async def request_startup():
-    """Best-effort bounded request; accepted does not mean validated."""
+    """Distinguish safe pre-send failures from uncertain delivery."""
+    submitted = False
+
     async def exchange():
+        nonlocal submitted
         path, uid = _endpoint()
         loop = asyncio.get_running_loop()
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
@@ -52,14 +55,16 @@ async def request_startup():
             await loop.sock_connect(sock, str(path))
             if _peer_uid(sock) != uid:
                 return 'blocked'
+            # A failed or timed-out send may already have delivered the request.
+            submitted = True
             await loop.sock_sendall(sock, REQUEST)
-            return REPLIES.get(await loop.sock_recv(sock, 1), 'unavailable')
+            return REPLIES.get(await loop.sock_recv(sock, 1), 'unknown')
     try:
         return await asyncio.wait_for(exchange(), timeout=1.0)
     except PermissionError:
-        return 'blocked'
+        return 'unknown' if submitted else 'blocked'
     except (OSError, KeyError, TimeoutError):
-        return 'unavailable'
+        return 'unknown' if submitted else 'unavailable'
 
 
 async def request_reports():

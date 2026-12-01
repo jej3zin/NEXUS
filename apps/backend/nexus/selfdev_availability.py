@@ -17,6 +17,8 @@ from uuid import uuid4
 DISABLED = b'0' * 64
 TTL = 6.0
 INTERVAL = 2.0
+MAX_STARTUP_ATTEMPTS = 5
+MAX_RETRY_DELAY = 16.0
 
 
 class AvailabilityGate:
@@ -60,11 +62,11 @@ class AvailabilityGate:
 
 def availability_token(path, nonce):
     """Read one consistent preference/stop snapshot, without changing the DB."""
-    path = Path(path).resolve()
-    marker = path.with_name(path.name + '.guardian-stop')
-    if os.path.lexists(marker):
-        return DISABLED
     try:
+        path = Path(path).resolve(strict=True)
+        marker = path.with_name(path.name + '.guardian-stop')
+        if os.path.lexists(marker):
+            return DISABLED
         with closing(sqlite3.connect(path.as_uri()+'?mode=ro', uri=True, timeout=0.5)) as db:
             db.execute('BEGIN')
             if db.execute('SELECT stopped FROM guardian_state WHERE id=1').fetchone() != (0,):
@@ -76,25 +78,47 @@ def availability_token(path, nonce):
         if os.path.lexists(marker):
             return DISABLED
         return sha256(f'{nonce}:{row[0] if row else 0}:{generation}'.encode('ascii')).hexdigest().encode('ascii')
-    except (OSError, sqlite3.Error, ValueError, TypeError):
+    except (OSError, sqlite3.Error, ValueError, TypeError, RuntimeError):
         return DISABLED
 
 
 async def watch_availability(path, publish_status):
     from nexus.selfdev_startup_bridge import send_availability, request_startup
     nonce = uuid4().hex
-    attempted = False
+    attempts = 0
+    next_attempt = 0.0
+    terminal = False
+    last_status = 'pending'
+    previous_token = DISABLED
     try:
         while True:
             token = await asyncio.to_thread(availability_token, path, nonce)
             acknowledged = await send_availability(token)
+            if token == DISABLED or not acknowledged or token != previous_token:
+                # An accepted request is historical after a discontinuity. Never
+                # replay it automatically, even if a fresh heartbeat succeeds.
+                if last_status == 'accepted':
+                    last_status = 'idle'
+            previous_token = token if acknowledged else DISABLED
             if token == DISABLED:
                 publish_status('disabled')
             elif not acknowledged:
                 publish_status('unavailable')
-            elif not attempted:
-                attempted = True
-                publish_status(await request_startup())
+            else:
+                if not terminal and monotonic() >= next_attempt:
+                    attempts += 1
+                    last_status = await request_startup()
+                    if last_status in ('busy', 'unavailable'):
+                        if attempts >= MAX_STARTUP_ATTEMPTS:
+                            last_status = 'retry_exhausted'
+                            terminal = True
+                        else:
+                            next_attempt = monotonic() + min(MAX_RETRY_DELAY, INTERVAL * 2 ** (attempts - 1))
+                    else:
+                        # Accepted, explicitly blocked or uncertain delivery:
+                        # no second request during this application lifetime.
+                        terminal = True
+                publish_status(last_status)
             await asyncio.sleep(INTERVAL)
     finally:
         # Lost connection is also handled by expiry in the independent daemon.
