@@ -348,3 +348,29 @@ attestation; no live provider or Model Router integration is demonstrated.
 The source may contain sensitive information: the maintainer must review
 the selected file before inference. No automatic correction, Git change,
 execution, learning promotion or approval occurs.
+
+
+### Model Router for correction suggestions
+
+MaintenanceController.suggest_routed_correction reuses the Foundation's
+Model Router with an explicitly supplied, independently reviewed profile
+list. It requires selfdev.correction.route and selfdev.correction.generate,
+reads the bounded installed catalog on loopback, and selects only an exact
+installed digest with the coding capability, 4096-token context and a
+CPU memory estimate fitting the observed budget (including the existing
+512 MiB reserve). Only explicitly tagged local CPU models are eligible.
+There is no fallback to unreviewed, planning-only, changed-digest or GPU
+models. Generation requests now explicitly request num_gpu=0 in both
+the routed and explicit paths. RAM admission is checked again before
+entering the generation workflow, and model identity is rechecked by
+that workflow. The result records the selected model and routing estimate,
+not a resource guarantee or approval. Balanced is the default preference.
+
+Profiles must originate from independent maintenance review, not an agent
+or the application's writable catalog. They are not synchronized from the
+application's ModelCatalog database, and the existing explicit suggestion
+entry remains separate. Observed hardware and profile estimates do not
+guarantee server admission or enforcement; the operator must constrain the
+Ollama server and coordinate concurrent use. The initial catalog lookup has
+a bounded ten-second deadline, with authorization checked before and after.
+No live Ollama or native service validation is established by this module.

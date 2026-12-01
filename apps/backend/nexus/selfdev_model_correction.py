@@ -114,7 +114,7 @@ async def suggest_correction(guardian, *, source, manifest, allowed_paths, path,
             authorize()
             reply = await _json(client, 'POST', '/api/chat', limit=MAX_EDIT_RESPONSE, body={
                 'model':model, 'messages':messages, 'stream':False, 'format':'json', 'keep_alive':0,
-                'options':{'num_ctx':4096, 'num_predict':512, 'num_thread':2, 'temperature':0}})
+                'options':{'num_ctx':4096, 'num_predict':512, 'num_thread':2, 'num_gpu':0, 'temperature':0}})
             authorize()
             await _model(client, model, digest)
         if (not isinstance(reply, dict) or reply.get('model') != model

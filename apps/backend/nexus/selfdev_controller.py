@@ -20,10 +20,11 @@ from nexus.selfdev_correction import ACTION as CORRECTION_ACTION, submit_correct
 from nexus.selfdev_comparison import ACTION as COMPARISON_ACTION, compare_correction
 from nexus.selfdev_candidate import ACTION as MATERIALIZE_ACTION, materialize_candidate
 from nexus.selfdev_model_correction import ACTION as GENERATE_ACTION, suggest_correction
-from nexus.resources import admit
+from nexus.selfdev_model_route import ACTION as ROUTE_ACTION, suggest_routed
+from nexus.resources import admit, snapshot
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION})
 
 
 class MaintenanceController:
@@ -181,3 +182,25 @@ class MaintenanceController:
                                         allowed_paths=self._ledger.allowed_paths, path=path,
                                         baseline=baseline, model=model, digest=digest,
                                         objective=objective, check=check)
+
+
+    async def suggest_routed_correction(self, *, source, manifest, path, baseline, profiles,
+                                        objective, preference="balanced"):
+        """Route using maintenance-reviewed profiles, never the agent database."""
+        self.require(ROUTE_ACTION)
+        self.require(GENERATE_ACTION)
+        service = self._startup_service()
+        generation = service._stop_generation()
+        epoch = self._guardian.epoch
+
+        def check():
+            self._check_boundary()
+            if (self._guardian.epoch != epoch or self._guardian.status()["stopped"]
+                    or service._stop_generation() != generation):
+                raise PermissionError("Correction routing revoked")
+
+        return await suggest_routed(self, source=source, manifest=manifest,
+                                    allowed_paths=self._ledger.allowed_paths, path=path,
+                                    baseline=baseline, profiles=profiles, objective=objective,
+                                    preference=preference, resources=lambda: snapshot(self._storage),
+                                    check=check)
