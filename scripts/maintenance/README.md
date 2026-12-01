@@ -776,3 +776,49 @@ evidence. Unit tests can be run without root:
 python3 -m unittest discover -s scripts/maintenance -p test_native_preflight.py -v
 ```
 
+
+
+### Explicit offline preparation entry
+
+The reviewed launch-prepare.py is an administrator-selected alternative entry
+for the existing dedicated worker service, not a new agent action or service
+enabled at startup. It requires the exact root-controlled worker.json,
+including the independently approved runtime digest, and a separate
+root-controlled /etc/nexus-maintenance/prepare.json containing the exact
+canonical job marker bytes produced by _payload(load_job()) (no trailing
+newline). Review the manifest, revision, catalogs, UID tuple, session and
+runtime independently before approving those bytes; do not derive trust
+from an unreviewed candidate. Removing or replacing the preparation marker
+revokes the next cooperative authorization check.
+
+Provision stable administrator-controlled input roots
+/opt/nexus-validation-worker/source and /opt/nexus-validation-worker/bundle
+with protected root-owned ancestors, the existing private worker state and
+jobs directories, and the reviewed launcher under /opt/nexus-maintenance.
+The source and bundle must match the approved manifest and catalogs and
+remain stable during preparation. Capacity planning must cover all six
+copies, not just the minimum disk gate.
+
+On a disposable reviewed system, stop the worker path watcher and ensure
+that no worker or candidate process remains. The administrator can select
+the preparation launcher using a temporary override of the existing worker
+unit's ExecStart (reset the previous directive, then use
+/usr/bin/python3 -I -B /opt/nexus-maintenance/launch-prepare.py). Preserve
+the worker UID, all resource limits and isolation; do not run the launcher
+as root or through a separate unrestricted shell. Run the unit manually
+under the existing cgroup. After successful preparation and inspection,
+remove the temporary override, reload the reviewed normal worker unit
+and withdraw the preparation marker. Re-enable the normal path watcher
+only following separate authorization for execution.
+
+Preparation checks the exact UID, approved digest, protected marker,
+quiescent cgroup, disk admission and shared exclusive journal lock. Existing
+recorded sessions and unresolved running sessions are rejected. The helper
+copies only independently catalogued source and dependency bytes; its
+Guardian policy grants only snapshot and offline preparation. Preparation
+never arms a live grant, publishes an execution request, invokes a candidate,
+installs packages, or approves a repair. A later validation still needs the
+normal live maintenance authorization and runtime digest measurement.
+Revocation and disk checks are cooperative; a partial staging tree can
+remain after failure, and no quota, installer, or native operational
+attestation is introduced.
