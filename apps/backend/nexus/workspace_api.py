@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from nexus.memory_vault import directory
-from nexus.workspace_collections import connection, guard, check_epoch, snapshot
+from nexus.workspace_collections import connection, guard, check_epoch, snapshot, validate_items, MAX_REVISION
 
 router = APIRouter(prefix="/api/v1/workspace")
 
@@ -50,6 +50,17 @@ Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 def digest(raw):
     return hashlib.sha256(raw).hexdigest()
+
+
+def sync_baseline(db, note_id, base, original):
+    row = db.execute("SELECT checkpoint_digest FROM workspace_vault_sync WHERE note_id=? AND base_digest=?", (note_id, base)).fetchone()
+    if row is None:
+        return original
+    checkpoint = db.execute("SELECT content FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? AND digest=?", (note_id, base, row[0])).fetchone()
+    if checkpoint is None or digest(checkpoint[0]) != row[0]:
+        raise HTTPException(503, "Invalid Workspace synchronization baseline")
+    _, normalized = decode_note(note_id, checkpoint[0])
+    return normalized
 
 
 def now():
@@ -204,7 +215,8 @@ def export_history(request: Request, body: NoteExport):
             for base, original, created_at in rows:
                 if digest(original) != base:
                     raise HTTPException(503, "Invalid stored export")
-                base_note, _ = decode_note(body.id, original)
+                baseline = sync_baseline(db, note_id, base, original)
+                base_note, _ = decode_note(body.id, baseline)
                 item = {"base_digest": base, "base": base_note, "created_at": created_at,
                         "filename": filename(note_id, base), "status": "missing",
                         "checkpoints": [dict(digest=d, created_at=t) for d, t in db.execute(
@@ -217,8 +229,8 @@ def export_history(request: Request, body: NoteExport):
                     item.update(external=external, external_digest=digest(raw))
                     item["status"] = (
                         "unchanged" if normalized == current
-                        else "local_changed" if normalized == original
-                        else "external_changed" if current == original
+                        else "local_changed" if normalized == baseline
+                        else "external_changed" if current == baseline
                         else "conflict"
                     )
                 except FileNotFoundError:
@@ -250,13 +262,7 @@ def checkpoint(request: Request, body: CheckpointRequest):
                 raise HTTPException(422, "Vault note unavailable or invalid") from error
             if digest(raw) != body.expected_digest:
                 raise HTTPException(409, "Vault changed since preview")
-            if not db.execute(
-                "SELECT 1 FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? AND digest=?",
-                (note_id, base, body.expected_digest)).fetchone():
-                if db.execute("SELECT count(*) FROM workspace_vault_checkpoints").fetchone()[0] >= MAX_CHECKPOINTS:
-                    raise HTTPException(409, "Workspace checkpoint capacity reached")
-                db.execute("INSERT INTO workspace_vault_checkpoints VALUES (?,?,?,?,?)",
-                           (note_id, base, body.expected_digest, raw, now()))
+            store_checkpoint(db, note_id, base, raw)
             check_epoch(guardian, epoch)
     return {"digest": body.expected_digest}
 
@@ -333,6 +339,7 @@ def scan_exports(request: Request, body: ScanRequest):
                         "archived": bool(local and local.get("archived")),
                         "status": "orphan" if local is None else "missing"}
                 if local is not None:
+                    baseline = sync_baseline(db, note_id, base, original)
                     try:
                         _, current = note_file(NoteExport(id=note_id, title=local["title"],
                                                          markdown=local["markdown"], confirmed=True))
@@ -341,8 +348,8 @@ def scan_exports(request: Request, body: ScanRequest):
                         _, normalized = decode_note(note_id, external)
                         item["status"] = (
                             "unchanged" if normalized == current
-                            else "local_changed" if normalized == original
-                            else "external_changed" if current == original
+                            else "local_changed" if normalized == baseline
+                            else "external_changed" if current == baseline
                             else "conflict"
                         )
                     except FileNotFoundError:
@@ -353,3 +360,76 @@ def scan_exports(request: Request, body: ScanRequest):
         check_epoch(guardian, epoch)
     next_cursor = ":".join(rows[SCAN_PAGE - 1][:2]) if len(rows) > SCAN_PAGE else None
     return {"entries": result, "next_cursor": next_cursor}
+
+
+def store_checkpoint(db, note_id, base, raw):
+    key = digest(raw)
+    if not db.execute(
+        "SELECT 1 FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? AND digest=?",
+        (note_id, base, key)).fetchone():
+        if db.execute("SELECT count(*) FROM workspace_vault_checkpoints").fetchone()[0] >= MAX_CHECKPOINTS:
+            raise HTTPException(409, "Workspace checkpoint capacity reached")
+        db.execute("INSERT INTO workspace_vault_checkpoints VALUES (?,?,?,?,?)",
+                   (note_id, base, key, raw, now()))
+    return key
+
+
+class ApplyRequest(CheckpointRequest):
+    expected_revision: Annotated[int, Field(strict=True, ge=1, lt=MAX_REVISION)]
+
+
+@router.post("/vault/apply")
+def apply_external(request: Request, body: ApplyRequest):
+    """Apply a reviewed, conflict-free external version and its backup atomically."""
+    require_confirmation(body)
+    guardian = request.app.state.core.guardian
+    note_id, base = str(body.id), body.base_digest
+    with guardian.lock:
+        guard(guardian, "workspace.preview")
+        guard(guardian, "workspace.read")
+        guard(guardian, "workspace.write")
+        epoch = guardian.epoch
+        with closing(connection(request)) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            original = original_for(db, note_id, base)
+            baseline = sync_baseline(db, note_id, base, original)
+            current = snapshot(db, "notes")
+            if current["revision"] != body.expected_revision:
+                raise HTTPException(409, "Workspace revision conflict")
+            note = next((item for item in current["items"] if item["id"] == note_id), None)
+            if note is None:
+                raise HTTPException(404, "Workspace note not found")
+            if note.get("archived"):
+                raise HTTPException(409, "Restore archived note before synchronization")
+            _, local = note_file(NoteExport(id=body.id, title=note["title"],
+                                             markdown=note["markdown"], confirmed=True))
+            try:
+                with directory(request.app.state.advanced_memory) as fd:
+                    raw = read_file(fd, filename(note_id, base))
+                external, normalized = decode_note(body.id, raw)
+            except (OSError, ValueError) as error:
+                raise HTTPException(422, "Vault note unavailable or invalid") from error
+            if digest(raw) != body.expected_digest:
+                raise HTTPException(409, "Vault changed since preview")
+            if local != baseline or normalized == local:
+                raise HTTPException(409, "No conflict-free external change")
+            check_epoch(guardian, epoch)
+            # Keep exact external bytes as well as the prior local revision.
+            key = store_checkpoint(db, note_id, base, raw)
+            prior = {k: note[k] for k in ("title", "markdown", "projectId", "taskKey", "decisionId", "memoryId", "tags") if k in note}
+            prior["savedAt"] = datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+            updated = {**note, **external, "revisions": [prior, *note.get("revisions", [])][:3]}
+            items = [updated if item["id"] == note_id else item for item in current["items"]]
+            try:
+                serialized = validate_items("notes", items)
+            except (ValueError, TypeError, OverflowError) as error:
+                raise HTTPException(422, "Invalid synchronized note") from error
+            revision = current["revision"] + 1
+            db.execute("UPDATE workspace_collections SET revision=?,items=?,updated_at=? WHERE name='notes'",
+                       (revision, serialized, now()))
+            db.execute(
+                """INSERT INTO workspace_vault_sync VALUES (?,?,?)
+                ON CONFLICT(note_id,base_digest) DO UPDATE SET checkpoint_digest=excluded.checkpoint_digest""",
+                (note_id, base, key))
+            check_epoch(guardian, epoch)
+        return {"revision": revision, "items": items}
