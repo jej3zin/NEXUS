@@ -147,3 +147,18 @@ pub(crate) async fn backend_resource_reservation(reserve_mib: u32) -> Result<ser
     }
     response.json().await.map_err(|_| "Resposta inválida.".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_update_status() -> Result<serde_json::Value, String> {
+    let response = intelligence_client()?
+        .get("http://127.0.0.1:8765/api/v1/local-update/status")
+        .timeout(std::time::Duration::from_secs(5))
+        .bearer_auth(local_token()?)
+        .send()
+        .await
+        .map_err(|_| "Update monitor unavailable")?;
+    if !response.status().is_success() {
+        return Err("Update monitor unavailable".into());
+    }
+    response.json().await.map_err(|_| "Invalid update monitor response".into())
+}

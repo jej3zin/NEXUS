@@ -20,7 +20,9 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const ForgePanel = lazy(() => import("./ForgePanel").then(module => ({ default: module.ForgePanel })));
 const BackupsPanel = lazy(() => import("./BackupsPanel").then(module => ({ default: module.BackupsPanel })));
+const SigningIdentityPanel = lazy(() => import("./SigningIdentityPanel").then(module => ({ default: module.SigningIdentityPanel })));
 const SealPanel = lazy(() => import("./SealPanel").then(module => ({ default: module.SealPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
 const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
@@ -247,7 +249,7 @@ function App() {
   const agentSelectionSeq=useRef(0);
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/></>,
+    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><section><h2>Etapas e dependências</h2><button type="button" onClick={()=>navigate("workspace")}>Abrir Horizonte de Execução dos projetos</button></section></>,
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
@@ -258,29 +260,14 @@ function App() {
     guardian: <GuardianPanel visible={page === "guardian"}/>,
     monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
     identity: <AvatarPanel/>,
-    forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
-      <dl className="spectral-metrics">
-        <div><dt>Ambiente operacional</dt><dd>{status}</dd></div>
-        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda não verificado.</dd></div>
-      </dl>
-    </SpectralOverview><section><h2>Registro de atualizações</h2>
-      {!updateAvailable && <p role="status">Registro local indisponível.</p>}
-      {updateAvailable && !updateEvents.length && <p>Nenhuma atualização registrada na última semana.</p>}
-      {updateEvents.map(event=><details key={event.id} className="timeline-record" data-category="update">
-        <summary><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString("pt-BR")}</time> · {event.event}</summary>
-        <p>{event.actor === "user" ? "Usuário" : "NEXUS"} · <code>{event.head_sha}</code></p>
-      </details>)}
-    </section></>,
+    forge: <ForgePanel visible={page === "forge"} status={status} events={updateEvents} available={updateAvailable}/>,
     portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
       <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
       <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
     </SpectralOverview><IntegrationPanel/></>,
     seal: <><SpectralOverview kind="seal" title="Selo de Origem">
-      <dl className="spectral-metrics">
-        <div><dt>Identidade pública</dt><dd>Indisponível nesta instalação.</dd></div>
-        <div><dt>Linhagem espectral</dt><dd>Nenhum vínculo verificado.</dd></div>
-      </dl>
-    </SpectralOverview><SealPanel/></>,
+      <p>Verificação criptográfica e histórico de chaves desta instalação.</p>
+    </SpectralOverview><SealPanel/><SigningIdentityPanel visible={page === "seal"}/></>,
     settings: <ControlAtlas groups={[
       {id:"general",label:"Geral",content:<section><h2>Backend local</h2><p role="status">{status}</p>
         <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button></section>},

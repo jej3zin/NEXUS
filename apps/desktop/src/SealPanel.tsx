@@ -6,7 +6,12 @@ type Verification = {
   artifact_matches: boolean;
   fingerprint_matches: boolean;
   integrity_valid: boolean;
-  trust: "not_evaluated";
+  trust: "not_evaluated" | "unknown" | "active" | "retired" | "revoked" | "unavailable";
+};
+
+const trustLabels: Record<Verification["trust"], string> = {
+  not_evaluated: "Não avaliada", unavailable: "Registro local indisponível", unknown: "Chave desconhecida nesta instalação",
+  active: "Chave ativa no registro local", retired: "Chave substituída no registro local", revoked: "Chave revogada no registro local",
 };
 
 const fields = [
@@ -74,7 +79,7 @@ export function SealPanel() {
         <div><dt>Assinatura</dt><dd>{result.signature_valid ? "Válida" : "Inválida"}</dd></div>
         <div><dt>Arquivo</dt><dd>{result.artifact_matches ? "Digest correspondente" : "Digest divergente"}</dd></div>
         <div><dt>Impressão da chave</dt><dd>{result.fingerprint_matches ? "Correspondente" : "Divergente"}</dd></div>
-        <div><dt>Confiança e revogação</dt><dd>Não avaliadas</dd></div>
+        <div><dt>Confiança e revogação</dt><dd>{trustLabels[result.trust]}</dd></div>
       </dl>
     </div>}
   </section>;

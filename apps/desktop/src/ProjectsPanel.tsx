@@ -1,4 +1,5 @@
 import {useState} from "react";
+import {ExecutionHorizon} from "./ExecutionHorizon";
 import {invoke} from "@tauri-apps/api/core";
 
 type Summary={id:string;objective:string;state:string};
@@ -64,6 +65,7 @@ export function ProjectsPanel(){
  <p role="status">{status}</p>
  {projects.map(p=><p key={p.id}><button disabled={busy} onClick={()=>run("get",p.id)}>{p.objective} — {p.state}</button></p>)}
  {selected&&<article><h3>{selected.objective}</h3><p>{selected.state} · {selected.completed}/{selected.total} tarefas aceitas ({selected.progress_percent}%)</p><progress value={selected.completed} max={selected.total}/>
+ <ExecutionHorizon tasks={selected.tasks} events={events}/>
  <p>Tentativas utilizadas: {selected.attempts_used}/{selected.plan.max_attempts}</p>
  <p>Plano anterior: {selected.plan.parent||"nenhum"}</p>
  {selected.plan.alternatives.map((x,i)=><p key={i}>Alternativa: {x}</p>)}{selected.plan.risks.map((x,i)=><p key={i}>Risco: {x}</p>)}{selected.plan.assumptions.map((x,i)=><p key={i}>Hipótese: {x}</p>)}{selected.milestones.map(m=><p key={m.key}>Marco: {m.key} — {m.completed?"concluído":"pendente"}</p>)}

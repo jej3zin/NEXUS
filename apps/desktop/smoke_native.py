@@ -16,6 +16,7 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException,
 )
 from selenium.webdriver.common.by import By
+from selenium.webdriver.remote.file_detector import UselessFileDetector
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -324,12 +325,42 @@ def main():
             fixture = Path(data) / (name + ".bin")
             fixture.write_bytes(contents)
             field = (By.CSS_SELECTOR, f"input[type=file][name='{name}']")
-            wait.until(conditions.presence_of_element_located(field)).send_keys(str(fixture))
+            with browser.file_detector_context(UselessFileDetector):
+                wait.until(conditions.presence_of_element_located(field)).send_keys(str(fixture))
         click((By.XPATH, "//button[normalize-space()='Verificar integridade']"))
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//*[@role='status']/strong[normalize-space()='Integridade confirmada']",
         )))
         print("Native Tauri verified a locally signed artifact")
+
+        click((By.XPATH, "//button[normalize-space()='Criar identidade']"))
+        password = "phrase for native test only"
+        identity_password = (By.CSS_SELECTOR, "input[type=password][name='passphrase']")
+        wait.until(conditions.element_to_be_clickable(identity_password)).send_keys(password)
+        submit_identity = (By.XPATH, "//button[normalize-space()='Revisar e confirmar']")
+        click(submit_identity)
+        wait.until(conditions.alert_is_present()).accept()
+        click((By.XPATH, "//button[normalize-space()='Assinar arquivo local']"))
+        input_file = (
+            By.XPATH, "//section[h2='Identidade e assinatura local']//input[@name='artifact']",
+        )
+        with browser.file_detector_context(UselessFileDetector):
+            wait.until(conditions.presence_of_element_located(input_file)).send_keys(str(Path(data) / "artifact.bin"))
+        wait.until(conditions.element_to_be_clickable(identity_password)).send_keys(password)
+        click(submit_identity)
+        wait.until(conditions.alert_is_present()).accept()
+        wait.until(conditions.visibility_of_element_located((By.LINK_TEXT, "Baixar assinatura")))
+        print("Native Tauri created an encrypted identity and signed a local artifact")
+
+        navigate("Configurações")
+        click((By.XPATH, "//button[normalize-space()='Armazenamento']"))
+        click((By.XPATH, "//button[normalize-space()='Criar cópia verificada']"))
+        wait.until(conditions.alert_is_present()).accept()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//*[@role='status' and contains(., 'Cópia verificada criada')]",
+        )))
+        print("Native Tauri produced a verified private backup")
+
 
 
 
