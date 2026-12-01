@@ -190,3 +190,32 @@ come from the same independent summary protocol as the Timeline. These are
 observations of reported failures, not cryptographic attestation or verified
 root-cause analysis. Lifecycle integration and the existing human review
 experience still require full application validation.
+
+
+### Live maintenance grant
+
+A new worker request also arms a volatile grant in the maintenance daemon.
+The worker needs read/traverse access to the maintenance socket through the
+dedicated client group (the daemon still distinguishes the application UID
+and worker UID). Before provisioning or running, and at cooperative
+cancellation points during validation, the worker requires a live response
+from the expected maintenance UID. The request contains a fixed 64-byte
+digest of the approved job, not credentials, paths or commands. A grant
+checks the original inspection's Guardian epoch and persistent stop
+generation, the current request file and current maintenance authorization.
+Missing service, timeout, denial or changed request latches cancellation
+in the worker invocation; a subsequent response cannot resume it.
+Existing identical requests do not arm new grants, including after daemon
+restart. A new administrator-approved UUID is required for a new grant.
+This changes the manual recovery contract: a valid request alone is no
+longer sufficient; the original live grant is required too.
+
+The worker polls at most once per second after each successful response
+with socket operations bounded to 0.75 seconds each. This is cooperative,
+not a hard real-time revocation deadline, and does not prove descendant
+containment. A stop/resume is detected through durable Guardian generation.
+Changes to root-owned configuration without a corresponding daemon
+restart, stop or request change are not continuously tracked; the app's
+agent availability is not propagated across service identities yet.
+No grant permits automatic repair, merge or installation. Native socket
+group provisioning and actual sandbox termination still require validation.

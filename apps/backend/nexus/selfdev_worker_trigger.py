@@ -35,7 +35,7 @@ def _read(root, maintenance_uid, group):
     return data
 
 
-def publish_request(job, *, authorize, root=ROOT):
+def publish_request(job, *, authorize, root=ROOT, arm=None):
     authorize()
     if os.getresuid() != (job.maintenance_uid,) * 3:
         raise PermissionError('Only independent maintenance may signal a job')
@@ -59,6 +59,8 @@ def publish_request(job, *, authorize, root=ROOT):
             os.fchmod(stream.fileno(), 0o640)
             os.fsync(stream.fileno())
         authorize()
+        if arm is not None:
+            arm(job)
         os.replace(name, root / NAME)
         directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
@@ -78,7 +80,7 @@ def require_request(job, *, root=ROOT):
         raise PermissionError('Request does not match the approved job')
 
 
-def signal_approved_job(settings, *, authorize):
+def signal_approved_job(settings, *, authorize, arm=None):
     """The app never supplies any job parameters. Recheck listed sources."""
     from nexus.selfdev_worker_entry import load_job
     authorize()
@@ -90,4 +92,4 @@ def signal_approved_job(settings, *, authorize):
     report = inspect_manifest(settings.source, dict(settings.manifest))
     if not report['all_listed_files_match']:
         raise PermissionError('Approved sources unavailable or changed')
-    return publish_request(job, authorize=authorize)
+    return publish_request(job, authorize=authorize, arm=arm)

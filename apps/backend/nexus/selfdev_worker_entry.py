@@ -26,6 +26,7 @@ from nexus.selfdev_validation_plan import CHECKS
 from nexus.selfdev_validation_worker import ACTION as WORKER_ACTION
 from nexus.selfdev_worker_budget import require_worker_budget
 from nexus.selfdev_worker_trigger import require_request
+from nexus.selfdev_worker_lease import WorkerLease
 
 CONFIG = Path('/etc/nexus-maintenance/worker.json')
 STATE = Path('/var/lib/nexus-validation-worker')
@@ -86,6 +87,9 @@ def run_job(job):
     if os.getresuid() != (job.worker_uid,) * 3:
         raise PermissionError('Wrong worker identity')
     require_worker_budget()
+    lease = WorkerLease(job)
+    if lease.cancelled():
+        raise PermissionError("No live maintenance authorization")
     _root_parents(ROOTFS / 'placeholder')
     # Only the administrator's fixed UUID determines these workspace paths.
     workspaces = {check.name: JOBS / job.session / check.name for check in CHECKS}
@@ -110,7 +114,7 @@ def run_job(job):
 
     return service.validate_fullstack(job.session, job.revision, rootfs=ROOTFS,
                                       workspaces=workspaces, manifest=dict(job.manifest),
-                                      verify_dependencies=dependencies)
+                                      verify_dependencies=dependencies, cancelled=lease.cancelled)
 
 
 def export_job_results(job):

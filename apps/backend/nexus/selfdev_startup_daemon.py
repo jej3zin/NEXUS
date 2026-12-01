@@ -26,6 +26,7 @@ from nexus.selfdev_startup import StartupJournal
 from nexus.selfdev_startup_provision import prepare_state
 from nexus.selfdev_worker_results import read_results, merge_results
 from nexus.selfdev_worker_trigger import ACTION as TRIGGER_ACTION, signal_approved_job
+from nexus.selfdev_worker_lease import WorkerGrant
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
 STATE = Path('/var/lib/nexus-maintenance')
@@ -115,6 +116,7 @@ def create_inbox(settings, stop):
     service = StartupService(guardian, storage=settings.storage, check_boundary=boundary)
     service.require(ACTION)
     StartupJournal(service.database)
+    grant = WorkerGrant()
 
     def authorize():
         if stop.is_set():
@@ -123,6 +125,8 @@ def create_inbox(settings, stop):
 
     def validate():
         authorize()
+        generation = service._stop_generation()
+        epoch = guardian.epoch
         result = service.validate_sources(str(uuid4()), settings.revision, root=settings.source,
                                           manifest=dict(settings.manifest), cancelled=stop.is_set)
         if result is not None:
@@ -132,9 +136,13 @@ def create_inbox(settings, stop):
                     authorize()
                     guardian.require(TRIGGER_ACTION)
                     authorize()
+                    if guardian.epoch != epoch or service._stop_generation() != generation:
+                        raise PermissionError('Maintenance authorization changed')
                 try:
-                    signal_approved_job(settings, authorize=authorize_trigger)
+                    signal_approved_job(settings, authorize=authorize_trigger,
+                                        arm=lambda job: grant.arm(job, authorize_trigger))
                 except (OSError, ValueError, KeyError, TypeError):
+                    grant.revoke()
                     logger.warning('Approved worker request unavailable or blocked')
 
     def reports():
@@ -149,7 +157,8 @@ def create_inbox(settings, stop):
         return merge_results(inspection, worker)
 
     return StartupInbox(application_uid=settings.application_uid, authorize=authorize, validate=validate,
-                        reports=reports)
+                        reports=reports, worker_uid=settings.worker_uid if settings.automatic_worker else None,
+                        lease=grant.require if settings.automatic_worker else None)
 
 
 async def serve(settings):

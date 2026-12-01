@@ -91,7 +91,7 @@ class StartupInbox:
     The callback is installed by the independent maintainer; no client data
     reaches it. Cross-process deduplication remains the journal's job.
     """
-    def __init__(self, *, application_uid, validate, authorize, reports=None):
+    def __init__(self, *, application_uid, validate, authorize, reports=None, worker_uid=None, lease=None):
         if type(application_uid) is not int or application_uid <= 0 or application_uid == os.getuid():
             raise ValueError('Distinct non-root application identity required')
         self.application_uid = application_uid
@@ -100,6 +100,9 @@ class StartupInbox:
         self.active = None
         self.reports = reports
         self.reading = False
+        self.worker_uid = worker_uid
+        self.lease = lease
+        self.leasing = False
 
     async def _run(self):
         try:
@@ -109,7 +112,26 @@ class StartupInbox:
 
     async def handle(self, reader, writer):
         try:
-            if _peer_uid(writer.get_extra_info('socket')) != self.application_uid:
+            uid = _peer_uid(writer.get_extra_info('socket'))
+            if uid == self.worker_uid and uid != self.application_uid and self.lease is not None:
+                if self.leasing:
+                    return
+                self.leasing = True
+                try:
+                    data = await asyncio.wait_for(reader.readexactly(65), timeout=0.75)
+                    if data[:1] != b'V':
+                        return
+                    try:
+                        await asyncio.to_thread(self.lease, data[1:])
+                        reply = b'A'
+                    except PermissionError:
+                        reply = b'D'
+                    writer.write(reply)
+                    await asyncio.wait_for(writer.drain(), timeout=0.75)
+                finally:
+                    self.leasing = False
+                return
+            if uid != self.application_uid:
                 return
             request = await asyncio.wait_for(reader.readexactly(1), timeout=1.0)
             if request == REPORT_REQUEST:

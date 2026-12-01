@@ -45,6 +45,8 @@ def case(tmp_path, monkeypatch):
     monkeypatch.setattr(entry, 'ROOTFS', rootfs)
     monkeypatch.setattr(entry.os, 'getresuid', lambda: (uid,)*3)
     monkeypatch.setattr(entry, 'require_worker_budget', lambda: None)
+    from types import SimpleNamespace
+    monkeypatch.setattr(entry, 'WorkerLease', lambda job: SimpleNamespace(cancelled=lambda: False))
     monkeypatch.setattr(entry, '_root_parents', lambda path: None)
     monkeypatch.setattr(entry, 'check_maintenance_boundary', lambda **kwargs: None)
     def provision(path, **kwargs):
@@ -113,3 +115,11 @@ def test_export_uses_durable_results_without_rerunning(case, monkeypatch):
     assert len(published) == 1 and published[0]['session'] == job.session
     assert published[0]['state'] == 'incomplete'
     assert seen == [c.name for c in CHECKS]
+
+
+def test_live_lease_required_before_provision(case, monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(entry, 'WorkerLease', lambda job: SimpleNamespace(cancelled=lambda: True))
+    with pytest.raises(PermissionError, match='live maintenance'):
+        entry.run_job(entry.parse_job(case[0]))
+    assert not list(entry.STATE.iterdir()) and not case[1]

@@ -120,7 +120,7 @@ def test_automatic_worker_requires_opt_in_and_uid(case, monkeypatch):
     from threading import Event
     monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
     calls = []
-    def signal(settings, *, authorize):
+    def signal(settings, *, authorize, arm):
         authorize()
         calls.append(settings.revision)
     monkeypatch.setattr(daemon, 'signal_approved_job', signal)
@@ -141,3 +141,35 @@ def test_failed_inspection_does_not_trigger_worker(case, monkeypatch):
     (Path(case['source']) / next(iter(case['manifest']))).write_bytes(b'changed')
     settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1, automatic_worker=True))
     daemon.create_inbox(settings, Event()).validate()
+
+
+def test_external_stop_resume_revokes_live_grant(case, monkeypatch):
+    from threading import Event
+    from nexus import selfdev_worker_lease as lease
+    from nexus.guardian import RuntimeGuardian, Policy
+    from pathlib import Path
+    from dataclasses import dataclass
+    @dataclass(frozen=True)
+    class Approved:
+        maintenance_uid: int
+        session: str = 'test'
+        revision: str = 'a'*40
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1, automatic_worker=True))
+    job = Approved(settings.maintenance_uid)
+    monkeypatch.setattr(lease, '_directory', lambda *args: (None, None))
+    monkeypatch.setattr(lease, '_read', lambda *args: lease._payload(job))
+    def signal(settings, *, authorize, arm):
+        authorize()
+        arm(job)
+    monkeypatch.setattr(daemon, 'signal_approved_job', signal)
+    inbox = daemon.create_inbox(settings, Event())
+    inbox.validate()
+    inbox.lease(lease.job_token(job))
+    external = RuntimeGuardian(Path(case['storage'])/'guardian.db', Policy(allowed=frozenset({'guardian.stop','guardian.resume'})))
+    external.set_stopped(True)
+    external.set_stopped(False)
+    with pytest.raises(PermissionError):
+        inbox.lease(lease.job_token(job))
+    with pytest.raises(PermissionError):
+        inbox.lease(lease.job_token(job))
