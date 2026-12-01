@@ -727,3 +727,19 @@ tree, not cryptographic runtime attestation, a quota, or proof of native
 isolation. Existing historical reports without environment receipts remain
 readable. No automatic approval, runtime installation, or permission
 expansion is introduced.
+
+
+### Opt-in Linux ownership and export boundary tests
+
+Only in an isolated, disposable privileged Linux environment, run the
+reviewed tests with NEXUS_TEST_LINUX_UIDS=1. Do not run unreviewed branch
+code as root on the actual host. The new test_selfdev_linux_export.py
+exercises publication as a distinct non-root worker UID, reading as the
+maintenance UID with the dedicated supplementary reader group, denial
+of write/publication to maintenance, denial of all three operations to
+the application UID, and refusal of an unsafe summary mode. It uses
+temporary synthetic data and numeric UIDs/GIDs, not real service
+accounts, and removes its fixture. Ordinary unprivileged CI skips this
+opt-in test. This exercises kernel discretionary access control and the
+actual summary codec; it does not activate systemd, validate the
+configured host groups or establish Bubblewrap containment.
