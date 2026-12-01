@@ -260,3 +260,24 @@ unchanged. No raw logs, automatic root-cause claims, repairs, model
 training or promotion. Cleanup matches the original terminal summary
 independently of this optional metadata. Diagnostic codes are not proof
 of causal mechanisms or cryptographic attestation of a worker.
+
+
+### Pending correction review
+
+The independent MaintenanceController.propose_correction entry accepts a
+previous failed report and two separately reviewed source snapshots with
+their manifests and revision digests. The trusted maintainer must verify
+their origin, completeness, stable source contents and relationship to the
+actual revisions. It requires the explicit selfdev.correction.propose
+permission, an explicit rationale and risk, distinct revisions and roots,
+and 1–20 modified listed files inside the existing ledger path scope.
+The helper rejects additions, deletions, changed lockfiles, generated or
+private paths in the manifest, and any mismatch of listed source bytes.
+The pending proposal binds the baseline session and normalized report
+digest, both manifest digests, revisions and changed paths. No source is
+modified or generated. The existing ledger independently enforces scope and
+human review. The baseline report is supplied by a trusted caller; it is
+not independently fetched or authenticated here. Extra files outside the
+manifests, Git ancestry, executable artifacts, root cause, dependency
+changes beyond the three fixed lockfiles, and operational improvement are
+not attested. No agent route, auto-approval, execution, merge or promotion.

@@ -16,9 +16,10 @@ from nexus.selfdev_manual import ACTION as MANUAL_ACTION, review_interactively
 from nexus.selfdev_recovery import inspect_history
 from nexus.selfdev_retention import ACTION as CATALOG_ACTION, retention_report
 from nexus.selfdev_startup_service import StartupService
+from nexus.selfdev_correction import ACTION as CORRECTION_ACTION, submit_correction
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION})
 
 
 class MaintenanceController:
@@ -131,3 +132,9 @@ class MaintenanceController:
 
     def startup_results(self, limit=20):
         return self._startup_service().recent_results(limit)
+
+
+    def propose_correction(self, **inputs):
+        """Trusted maintenance submission only, never an execution grant."""
+        self.require(CORRECTION_ACTION)
+        return submit_correction(self, self._ledger, **inputs)
