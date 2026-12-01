@@ -281,3 +281,20 @@ not independently fetched or authenticated here. Extra files outside the
 manifests, Git ancestry, executable artifacts, root cause, dependency
 changes beyond the three fixed lockfiles, and operational improvement are
 not attested. No agent route, auto-approval, execution, merge or promotion.
+
+
+### Read-only correction comparison
+
+MaintenanceController.compare_correction requires explicit comparison and
+proposal-read permissions. The supplied baseline report and both manifests
+must match the pending correction's immutable provenance. The candidate
+report must identify the proposed revision and a distinct later session.
+All six validation categories are compared. Failed-to-passed is observed
+recovery, passed-to-failed is regression, and absent/unavailable checks
+remain unconfirmed. Only a complete passing candidate report can yield
+reported_recovery; incomplete, cancelled or blocked reports cannot.
+No review state changes or promotion are authorized. This compares supplied
+report metadata, not independently attested execution. It does not verify
+environment equivalence, manifest completeness, causal improvement or
+candidate report authenticity. The caller must independently obtain and
+review the reports and establish equivalent environments.

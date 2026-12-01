@@ -17,9 +17,10 @@ from nexus.selfdev_recovery import inspect_history
 from nexus.selfdev_retention import ACTION as CATALOG_ACTION, retention_report
 from nexus.selfdev_startup_service import StartupService
 from nexus.selfdev_correction import ACTION as CORRECTION_ACTION, submit_correction
+from nexus.selfdev_comparison import ACTION as COMPARISON_ACTION, compare_correction
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION})
 
 
 class MaintenanceController:
@@ -138,3 +139,14 @@ class MaintenanceController:
         """Trusted maintenance submission only, never an execution grant."""
         self.require(CORRECTION_ACTION)
         return submit_correction(self, self._ledger, **inputs)
+
+
+    def compare_correction(self, proposal_id, **inputs):
+        """Read-only comparison, never a review or execution grant."""
+        self.require(COMPARISON_ACTION)
+        proposal = self.read_proposal(proposal_id)
+        result = compare_correction(self, proposal, **inputs)
+        if self.read_proposal(proposal_id) != proposal:
+            raise ValueError("Proposal changed during comparison")
+        self.require(COMPARISON_ACTION)
+        return result
