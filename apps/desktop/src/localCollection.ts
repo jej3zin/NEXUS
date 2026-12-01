@@ -130,7 +130,34 @@ export function useLocalCollection<T extends { id: string }>(
     }
   }
 
+  async function applyExternal(payload: { id: string; base_digest: string; expected_digest: string }) {
+    if (name !== "notes" || operation.current || !ready.current || !snapshot || conflict || legacy) return null;
+    operation.current = true;
+    setSaving(true);
+    try {
+      const response = await invoke<unknown>("backend_workspace_vault_history", {
+        action: "apply", payload: { ...payload, expected_revision: snapshot.revision, confirmed: true },
+      });
+      const committed = parseCollectionSnapshot(response, limit, valid);
+      if (committed.revision !== snapshot.revision + 1 ||
+          !committed.items.some(item => item.id === payload.id)) throw new Error("Invalid synchronized snapshot");
+      setSnapshot(committed);
+      setConflict(false);
+      setError("");
+      return committed.items;
+    } catch {
+      ready.current = false;
+      setConflict(true);
+      setError("Não foi possível confirmar a sincronização. Recarregue as notas e revise o arquivo novamente.");
+      return null;
+    } finally {
+      operation.current = false;
+      setSaving(false);
+    }
+  }
+
   return {
+    applyExternal,
     items: snapshot?.items ?? [],
     save: (next: T[]) => write(next, false),
     refresh, conflict, error, saving, loading,

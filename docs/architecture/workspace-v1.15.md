@@ -192,3 +192,24 @@ preservação de cópias e comparação entre base, versão local e externa.
 O monitor não é um daemon, não usa rede externa e não monitora arquivos
 não registrados ou outros diretórios do Obsidian. Exportações antigas
 continuam preservadas; a publicação de uma nova versão é não destrutiva.
+
+
+## Aplicação transacional de alterações externas
+
+O esquema 9 registra a última base sincronizada de cada exportação sem
+alterar a base original. Em uma alteração exclusivamente externa, o
+painel oferece preparação e confirmação da sincronização. O backend
+revalida a revisão global da coleção, o SHA-256 dos bytes externos, a
+base compartilhada e as permissões Guardian. A revisão anterior da nota,
+a cópia exata do arquivo externo e a nova base são gravadas na mesma
+transação SQLite. Vínculos, etiquetas e identidade são preservados.
+Arquivos externos jamais são modificados por esta operação. Alterações
+concorrentes, arquivos ausentes/inválidos, notas arquivadas ou divergência
+dos dois lados impedem a aplicação. Uma segunda alteração externa usa
+a última base sincronizada, permitindo ciclos sucessivos sem falsos conflitos.
+
+A publicação de alterações locais permanece não destrutiva: cria uma
+nova exportação identificada pelo conteúdo, em vez de sobrescrever
+o arquivo Obsidian anterior. O monitor detecta automaticamente; o
+usuário confirma a aplicação de conteúdo. Não existe importação
+desassistida nem sincronização de diretórios arbitrários.

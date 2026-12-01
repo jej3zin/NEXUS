@@ -14,14 +14,16 @@ const labels: Record<ExportStatus, string> = {
   conflict: "Conflito de edição", missing: "Arquivo ausente", invalid: "Arquivo inválido ou inseguro",
 };
 
-export function WorkspaceVaultHistory({ note, disabled, onReview }: {
+export function WorkspaceVaultHistory({ note, disabled, onReview, onApply }: {
   note: SavedNote; disabled: boolean; onReview: (base: Content, external: Content) => void;
+  onApply: (base: string, digest: string) => Promise<boolean>;
 }) {
   const [entries, setEntries] = useState<ExportEntry[] | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const [pending, setPending] = useState<{ base: string; digest: string } | null>(null);
+  const [applyPending, setApplyPending] = useState<{ base: string; digest: string } | null>(null);
   async function call<T>(action: string, payload: object) {
     return invoke<T>("backend_workspace_vault_history", { action, payload });
   }
@@ -32,6 +34,7 @@ export function WorkspaceVaultHistory({ note, disabled, onReview }: {
     if (!Array.isArray(result.exports)) throw new Error("Invalid history");
     setEntries(result.exports);
     setPending(null);
+    setApplyPending(null);
   }
   async function run(action: () => Promise<void>) {
     if (running.current || disabled) return;
@@ -43,6 +46,7 @@ export function WorkspaceVaultHistory({ note, disabled, onReview }: {
     } catch (error) {
       setEntries(null);
       setPending(null);
+      setApplyPending(null);
       setStatus(String(error).includes("HTTP 409")
         ? "O arquivo mudou, já existe ou o limite foi atingido. Recarregue o histórico."
         : "Não foi possível concluir. Confira o vault e o Guardian e recarregue o histórico.");
@@ -60,7 +64,7 @@ export function WorkspaceVaultHistory({ note, disabled, onReview }: {
     {entries?.map(entry => <details key={entry.base_digest}>
       <summary>{labels[entry.status]} · {entry.base.title} · {new Date(entry.created_at).toLocaleString("pt-BR")}</summary>
       <p>{entry.filename}</p>
-      <h4>Base exportada</h4>
+      <h4>Base de sincronização</h4>
       <pre>{entry.base.markdown}</pre>
       {entry.external && <>
         <h4>Arquivo externo: {entry.external.title}</h4>
@@ -69,6 +73,19 @@ export function WorkspaceVaultHistory({ note, disabled, onReview }: {
           <button type="button" disabled={disabled || busy} onClick={() => {
             if (entry.external) onReview(entry.base, entry.external);
           }}>Comparar e revisar alteração externa</button>}
+        {entry.status === "external_changed" && entry.external_digest && <button type="button"
+          disabled={disabled || busy} onClick={() => {
+            if (entry.external_digest) setApplyPending({ base: entry.base_digest, digest: entry.external_digest });
+          }}>Preparar sincronização da alteração externa</button>}
+        {applyPending?.base === entry.base_digest && <div>
+          <p>Aplicar exatamente a alteração exibida à nota salva, preservando o conteúdo anterior e uma cópia do arquivo externo?</p>
+          <button type="button" disabled={disabled || busy} onClick={() => void run(async () => {
+            const applied = await onApply(applyPending.base, applyPending.digest);
+            setApplyPending(null);
+            if (!applied) throw new Error("Synchronization not confirmed");
+          })}>Confirmar sincronização externa</button>
+          <button type="button" disabled={disabled || busy} onClick={() => setApplyPending(null)}>Cancelar sincronização</button>
+        </div>}
         {entry.external_digest && <button type="button" disabled={disabled || busy} onClick={() => void run(async () => {
           await call("checkpoint", {
             id: note.id, base_digest: entry.base_digest, expected_digest: entry.external_digest, confirmed: true,

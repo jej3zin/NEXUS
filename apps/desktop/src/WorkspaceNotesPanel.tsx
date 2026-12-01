@@ -54,7 +54,7 @@ function isNote(value: unknown): value is Note {
 }
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
-  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate } = useLocalCollection("notes", activeNoteLimit + archivedNoteLimit, isNote);
+  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate, applyExternal } = useLocalCollection("notes", activeNoteLimit + archivedNoteLimit, isNote);
   const decisions = useLocalCollection("decisions", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [vaultPreview, setVaultPreview] = useState<{ note: Note; base: NoteContent; title: string; markdown: string }>();
@@ -260,6 +260,16 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     {selected && draft === selected && !conflict && !loading && <WorkspaceVaultHistory
       key={JSON.stringify([selected.id, selected.title, selected.markdown])}
       note={selected} disabled={saving || transferBusy}
+      onApply={async (base, externalDigest) => {
+        setTransferStatus("");
+        const committed = await applyExternal({ id: selected.id, base_digest: base, expected_digest: externalDigest });
+        if (!committed) return false;
+        const updated = committed.find(note => note.id === selected.id);
+        if (updated) setDraft(current => current === selected ? updated : current);
+        setVaultPreview(undefined);
+        setTransferStatus("Alteração externa aplicada com revisão e backup no SQLite.");
+        return true;
+      }}
       onReview={(base, external) => {
         setVaultPreview({ note: selected, base, title: external.title, markdown: external.markdown });
         setTransferStatus("Compare as versões antes de salvar. O arquivo externo não será alterado.");
