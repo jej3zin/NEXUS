@@ -21,6 +21,7 @@ def case(tmp_path, monkeypatch):
         import os
         os.chown(workspace, 1000, 1000)
     monkeypatch.setattr(worker, "missing_dependencies", lambda *args, **kwargs: ())
+    monkeypatch.setattr(worker, "require_worker_budget", lambda: None)
     return dict(rootfs=rootfs, workspace=workspace, guardian=Guardian())
 
 
@@ -87,3 +88,30 @@ def test_missing_dependencies(case, monkeypatch):
     report = worker.run_check_report("python-tests", **case)
     assert report.outcome == "unavailable"
     assert b"uv.lock" in report.output
+
+
+def test_missing_aggregate_budget(case, monkeypatch):
+    monkeypatch.setattr(worker.os, "access", lambda *args: True)
+    def deny():
+        raise PermissionError("No dedicated cgroup")
+    monkeypatch.setattr(worker, "require_worker_budget", deny)
+    monkeypatch.setattr(worker, "_supervise", lambda *args, **kwargs: pytest.fail("Unbounded execution"))
+    report = worker.run_check_report("python-tests", **case)
+    assert report.outcome == "unavailable"
+    assert b"resource limits" in report.output
+
+
+def test_budget_rechecked_during_execution(case, monkeypatch):
+    monkeypatch.setattr(worker.os, "access", lambda *args: True)
+    calls = []
+    def budget():
+        calls.append(1)
+        if len(calls) > 1:
+            raise PermissionError("Limit changed")
+    monkeypatch.setattr(worker, "require_worker_budget", budget)
+    def run(argv, **kwargs):
+        with pytest.raises(PermissionError):
+            kwargs["authorize"]()
+        return ProcessReport("cancelled")
+    monkeypatch.setattr(worker, "_supervise", run)
+    assert worker.run_check("python-tests", **case) == "cancelled"

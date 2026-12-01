@@ -10,6 +10,7 @@ import stat
 
 from nexus.selfdev_process import ProcessReport, _supervise
 from nexus.selfdev_dependency_preflight import missing_dependencies
+from nexus.selfdev_worker_budget import require_worker_budget
 from nexus.selfdev_validation_plan import CHECKS
 
 BWRAP = "/usr/bin/bwrap"
@@ -65,7 +66,14 @@ def run_check_report(name, *, rootfs, workspace, guardian, cancelled=lambda: Fal
     missing = missing_dependencies(name, rootfs=rootfs, workspace=workspace)
     if missing:
         return ProcessReport("unavailable", output=("Missing local prerequisites:\n" + "\n".join(missing)).encode("utf-8"))
-    return _supervise(argv, timeout=check.timeout_seconds, authorize=authorize, cancelled=cancelled)
+    def authorize_budgeted():
+        authorize()
+        require_worker_budget()
+    try:
+        authorize_budgeted()
+    except PermissionError:
+        return ProcessReport("unavailable", output=b"Dedicated worker resource limits unavailable")
+    return _supervise(argv, timeout=check.timeout_seconds, authorize=authorize_budgeted, cancelled=cancelled)
 
 
 def run_check(name, *, rootfs, workspace, guardian, cancelled=lambda: False):
