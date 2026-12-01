@@ -10,13 +10,17 @@ UID = 1200
 
 @pytest.fixture
 def session(monkeypatch):
-    monkeypatch.setattr(identity.os, "getresuid", lambda: (UID,) * 3)
-    monkeypatch.setattr(identity.pwd, "getpwuid", lambda uid: SimpleNamespace(pw_uid=uid, pw_name="maintainer"))
-    monkeypatch.setattr(identity.sys.stdin, "fileno", lambda: 0)
-    monkeypatch.setattr(identity.sys.stdout, "fileno", lambda: 1)
-    monkeypatch.setattr(identity.os, "isatty", lambda fd: True)
     metadata = {fd: SimpleNamespace(st_mode=stat.S_IFCHR | 0o600, st_uid=UID, st_rdev=8) for fd in (0, 1)}
-    monkeypatch.setattr(identity.os, "fstat", lambda fd: metadata[fd])
+    # Isolate test doubles in the target module, not the shared standard-library
+    # modules or pytest's captured streams. In particular pytest itself uses
+    # os.fstat while suspending and resuming capture during fixture setup.
+    monkeypatch.setattr(identity, "os", SimpleNamespace(
+        getresuid=lambda: (UID,) * 3, isatty=lambda fd: True,
+        fstat=lambda fd: metadata[fd]))
+    monkeypatch.setattr(identity, "pwd", SimpleNamespace(
+        getpwuid=lambda uid: SimpleNamespace(pw_uid=uid, pw_name="maintainer")))
+    monkeypatch.setattr(identity, "sys", SimpleNamespace(
+        stdin=SimpleNamespace(fileno=lambda: 0), stdout=SimpleNamespace(fileno=lambda: 1)))
     return metadata
 
 
@@ -50,3 +54,16 @@ def test_wrong_terminal(session, attribute, value):
     setattr(session[1], attribute, value)
     with pytest.raises(PermissionError):
         identity.maintenance_account(UID)
+
+
+def test_fixture_preserves_standard_library_capture(session, tmp_path):
+    import os
+    import pwd
+    import sys
+
+    assert identity.os is not os and identity.pwd is not pwd and identity.sys is not sys
+    path = tmp_path / "capture.txt"
+    path.write_bytes(b"capture")
+    with path.open("rb") as stream:
+        assert os.fstat(stream.fileno()).st_size == 7
+    assert identity.maintenance_account(UID) == "maintainer"
