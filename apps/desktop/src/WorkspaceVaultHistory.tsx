@@ -19,6 +19,7 @@ export function WorkspaceVaultHistory({ note, disabled, onReview, onApply }: {
   onApply: (base: string, digest: string) => Promise<boolean>;
 }) {
   const [entries, setEntries] = useState<ExportEntry[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
@@ -27,12 +28,17 @@ export function WorkspaceVaultHistory({ note, disabled, onReview, onApply }: {
   async function call<T>(action: string, payload: object) {
     return invoke<T>("backend_workspace_vault_history", { action, payload });
   }
-  async function load() {
-    const result = await call<{ exports: ExportEntry[] }>("history", {
-      id: note.id, title: note.title, markdown: note.markdown, confirmed: true,
+  async function load(next: string | null = null) {
+    const result = await call<{ exports: ExportEntry[]; next_cursor: string | null }>("history", {
+      id: note.id, title: note.title, markdown: note.markdown, confirmed: true, cursor: next,
     });
-    if (!Array.isArray(result.exports)) throw new Error("Invalid history");
-    setEntries(result.exports);
+    if (!Array.isArray(result.exports) || result.exports.length > 20 ||
+        (result.next_cursor !== null && (!/^[0-9a-f]{64}$/.test(result.next_cursor) ||
+          result.next_cursor === next || result.exports.at(-1)?.base_digest !== result.next_cursor))) {
+      throw new Error("Invalid history");
+    }
+    setEntries(previous => next ? [...(previous ?? []), ...result.exports] : result.exports);
+    setCursor(result.next_cursor);
     setPending(null);
     setApplyPending(null);
   }
@@ -45,6 +51,7 @@ export function WorkspaceVaultHistory({ note, disabled, onReview, onApply }: {
       await action();
     } catch (error) {
       setEntries(null);
+      setCursor(null);
       setPending(null);
       setApplyPending(null);
       setStatus(String(error).includes("HTTP 409")
@@ -95,7 +102,7 @@ export function WorkspaceVaultHistory({ note, disabled, onReview, onApply }: {
         })}>Criar cópia de segurança externa</button>}
       </>}
       {entry.status === "missing" && <button type="button" disabled={disabled || busy}
-        onClick={() => setPending({ base: entry.base_digest, digest: entry.base_digest })}>Preparar restauração da base</button>}
+        onClick={() => setPending({ base: entry.base_digest, digest: entry.base_digest })}>Preparar restauração da exportação original</button>}
       <h4>Cópias de segurança ({entry.checkpoints.length})</h4>
       {entry.checkpoints.map(checkpoint => <div key={checkpoint.digest}>
         <small>{new Date(checkpoint.created_at).toLocaleString("pt-BR")} · {checkpoint.digest.slice(0, 12)}</small>
@@ -112,5 +119,6 @@ export function WorkspaceVaultHistory({ note, disabled, onReview, onApply }: {
         <button type="button" disabled={disabled || busy} onClick={() => setPending(null)}>Cancelar</button>
       </div>}
     </details>)}
+    {cursor && <button type="button" disabled={disabled || busy} onClick={() => void run(() => load(cursor))}>Carregar mais exportações</button>}
   </details>;
 }

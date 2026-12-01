@@ -110,3 +110,28 @@ def test_workspace_vault_schema_seven_upgrade(tmp_path):
         assert db.execute("SELECT revision FROM workspace_collections").fetchone() == (1,)
         assert db.execute("SELECT count(*) FROM workspace_vault_exports").fetchone() == (0,)
         assert db.execute("SELECT count(*) FROM workspace_vault_checkpoints").fetchone() == (0,)
+
+
+def test_history_pagination_and_crlf_equivalence(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr("nexus.workspace_api.HISTORY_PAGE", 2)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        note = {"id": str(uuid4()), "title": "Nota", "markdown": "A\r\nB", "confirmed": True}
+        export = client.post(BASE + "export", json=note)
+        assert export.status_code == 200
+        assert client.post(BASE + "preview", json=note).json()["changed"] is False
+        assert client.post(BASE + "history", json=note).json()["exports"][0]["status"] == "unchanged"
+        for n in range(4):
+            assert client.post(BASE + "export", json={**note, "markdown": str(n)}).status_code == 200
+        seen = []
+        cursor = None
+        for size in (2, 2, 1):
+            result = client.post(BASE + "history", json={**note, "cursor": cursor})
+            assert result.status_code == 200
+            page = result.json()
+            assert len(page["exports"]) == size
+            seen.extend(item["base_digest"] for item in page["exports"])
+            cursor = page["next_cursor"]
+        assert cursor is None and len(set(seen)) == 5
+        assert client.post(BASE + "history", json={**note, "cursor": "f" * 64}).status_code == 404

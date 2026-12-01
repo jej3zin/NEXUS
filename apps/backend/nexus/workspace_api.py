@@ -45,6 +45,7 @@ def note_file(body: NoteExport):
 MAX_NOTE_BYTES = 32_404
 MAX_EXPORTS = 1000
 MAX_CHECKPOINTS = 2000
+HISTORY_PAGE = 20
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
@@ -55,7 +56,7 @@ def digest(raw):
 def sync_baseline(db, note_id, base, original):
     row = db.execute("SELECT checkpoint_digest FROM workspace_vault_sync WHERE note_id=? AND base_digest=?", (note_id, base)).fetchone()
     if row is None:
-        return original
+        return decode_note(note_id, original)[1]
     checkpoint = db.execute("SELECT content FROM workspace_vault_checkpoints WHERE note_id=? AND base_digest=? AND digest=?", (note_id, base, row[0])).fetchone()
     if checkpoint is None or digest(checkpoint[0]) != row[0]:
         raise HTTPException(503, "Invalid Workspace synchronization baseline")
@@ -172,7 +173,7 @@ def preview_note(request: Request, body: NoteExport):
                 raw = read_file(fd, name)
             edited, normalized = decode_note(body.id, raw)
             check_epoch(guardian, epoch)
-        return {**edited, "changed": normalized != original}
+        return {**edited, "changed": normalized != decode_note(body.id, original)[1]}
     except FileNotFoundError as error:
         raise HTTPException(404, "Export of this saved version not found") from error
     except (OSError, ValueError) as error:
@@ -199,9 +200,14 @@ def require_confirmation(body):
         raise HTTPException(403, "Explicit vault access required")
 
 
+class HistoryRequest(NoteExport):
+    cursor: Digest | None = None
+
+
 @router.post("/vault/history")
-def export_history(request: Request, body: NoteExport):
+def export_history(request: Request, body: HistoryRequest):
     _, current = note_file(body)
+    current = decode_note(body.id, current)[1]
     guardian = request.app.state.core.guardian
     note_id = str(body.id)
     result = []
@@ -209,10 +215,21 @@ def export_history(request: Request, body: NoteExport):
         guard(guardian, "workspace.preview")
         epoch = guardian.epoch
         with closing(connection(request)) as db:
-            rows = db.execute(
-                "SELECT base_digest,original,created_at FROM workspace_vault_exports WHERE note_id=? ORDER BY created_at DESC,base_digest",
-                (note_id,)).fetchall()
-            for base, original, created_at in rows:
+            if body.cursor is None:
+                rows = db.execute(
+                    "SELECT base_digest,original,created_at FROM workspace_vault_exports WHERE note_id=? ORDER BY created_at DESC,base_digest LIMIT ?",
+                    (note_id, HISTORY_PAGE + 1)).fetchall()
+            else:
+                cursor = db.execute("SELECT created_at FROM workspace_vault_exports WHERE note_id=? AND base_digest=?",
+                                    (note_id, body.cursor)).fetchone()
+                if cursor is None:
+                    raise HTTPException(404, "Unknown history cursor")
+                rows = db.execute(
+                    """SELECT base_digest,original,created_at FROM workspace_vault_exports
+                    WHERE note_id=? AND (created_at < ? OR (created_at=? AND base_digest>?))
+                    ORDER BY created_at DESC,base_digest LIMIT ?""",
+                    (note_id, cursor[0], cursor[0], body.cursor, HISTORY_PAGE + 1)).fetchall()
+            for base, original, created_at in rows[:HISTORY_PAGE]:
                 if digest(original) != base:
                     raise HTTPException(503, "Invalid stored export")
                 baseline = sync_baseline(db, note_id, base, original)
@@ -239,7 +256,7 @@ def export_history(request: Request, body: NoteExport):
                     item["status"] = "invalid"
                 result.append(item)
         check_epoch(guardian, epoch)
-    return {"exports": result}
+    return {"exports": result, "next_cursor": rows[HISTORY_PAGE - 1][0] if len(rows) > HISTORY_PAGE else None}
 
 
 @router.post("/vault/checkpoint")
@@ -343,6 +360,7 @@ def scan_exports(request: Request, body: ScanRequest):
                     try:
                         _, current = note_file(NoteExport(id=note_id, title=local["title"],
                                                          markdown=local["markdown"], confirmed=True))
+                        current = decode_note(note_id, current)[1]
                         with directory(request.app.state.advanced_memory) as fd:
                             external = read_file(fd, item["filename"])
                         _, normalized = decode_note(note_id, external)
@@ -403,6 +421,7 @@ def apply_external(request: Request, body: ApplyRequest):
                 raise HTTPException(409, "Restore archived note before synchronization")
             _, local = note_file(NoteExport(id=body.id, title=note["title"],
                                              markdown=note["markdown"], confirmed=True))
+            local = decode_note(body.id, local)[1]
             try:
                 with directory(request.app.state.advanced_memory) as fd:
                     raw = read_file(fd, filename(note_id, base))

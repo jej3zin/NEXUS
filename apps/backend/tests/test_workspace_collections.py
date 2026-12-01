@@ -89,3 +89,20 @@ def test_workspace_migration_from_schema_six_preserves_data(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT content FROM memories WHERE id='existing'").fetchone() == ("keep",)
         assert db.execute("SELECT count(*) FROM workspace_collections").fetchone() == (0,)
+
+
+def test_workspace_rejects_desktop_incompatible_unicode_and_lossy_integers(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        auth(client)
+        for name, items in (
+            ("notes", [{**NOTE, "title": "😀" * 51}]),
+            ("notes", [{**NOTE, "markdown": "😀" * 4001}]),
+            ("notes", [{**NOTE, "tags": "😀" * 121}]),
+            ("decisions", [{**DECISION, "rationale": "😀" * 1001}]),
+            ("tables", [{**TABLE, "name": "😀" * 31}]),
+            ("tables", [{**TABLE, "rows": [{"id": "row", "cells": ["A", 9007199254740993, False]}]}]),
+        ):
+            assert client.put(BASE + name, json={"expected_revision": 0, "items": items}).status_code == 422
+            assert client.get(BASE + name).json() == {"revision": 0, "items": []}
+        assert client.put(BASE + "notes", json={"expected_revision": 0, "items": [{**NOTE, "title": "😀" * 50}]}).status_code == 200

@@ -8,18 +8,26 @@ import sqlite3
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
 router = APIRouter(prefix="/api/v1/workspace/collections")
 Collection = Literal["notes", "decisions", "tables"]
 MAX_BYTES = 24 * 1024 * 1024
 MAX_REVISION = 2**53 - 1
-Identity = Annotated[str, Field(min_length=1, max_length=64)]
-Link = Annotated[str, Field(max_length=64)]
-Title = Annotated[str, Field(min_length=1, max_length=100)]
-Text = Annotated[str, Field(max_length=8000)]
-Name = Annotated[str, Field(min_length=1, max_length=60)]
+def utf16_limit(limit):
+    def validate(value):
+        if len(value.encode("utf-16-le")) > limit * 2:
+            raise ValueError("Text exceeds desktop limit")
+        return value
+    return AfterValidator(validate)
+
+
+Identity = Annotated[str, Field(min_length=1, max_length=64), utf16_limit(64)]
+Link = Annotated[str, Field(max_length=64), utf16_limit(64)]
+Title = Annotated[str, Field(min_length=1, max_length=100), utf16_limit(100)]
+Text = Annotated[str, Field(max_length=8000), utf16_limit(8000)]
+Name = Annotated[str, Field(min_length=1, max_length=60), utf16_limit(60)]
 
 
 class Contract(BaseModel):
@@ -33,7 +41,7 @@ class NoteContent(Contract):
     taskKey: Link = ""
     decisionId: Link = ""
     memoryId: Link = ""
-    tags: Annotated[str, Field(max_length=240)] = ""
+    tags: Annotated[str, Field(max_length=240), utf16_limit(240)] = ""
 
     @model_validator(mode="after")
     def check_content(self):
@@ -60,7 +68,7 @@ class Note(NoteContent):
 class Decision(Contract):
     id: Identity
     title: Title
-    rationale: Annotated[str, Field(max_length=2000)]
+    rationale: Annotated[str, Field(max_length=2000), utf16_limit(2000)]
 
     @model_validator(mode="after")
     def check_title(self):
@@ -106,7 +114,8 @@ class Table(Contract):
                     valid = type(cell) in (int, float)
                     if valid:
                         try:
-                            valid = math.isfinite(float(cell))
+                            number = float(cell)
+                            valid = math.isfinite(number) and (type(cell) is float or int(number) == cell)
                         except OverflowError:
                             valid = False
                 if not valid:
