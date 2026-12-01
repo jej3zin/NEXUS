@@ -34,6 +34,7 @@ from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_api import router as guardian_router
+from nexus.spectral_seal_api import router as spectral_seal_router
 from nexus.home_timeline import router as home_timeline_router
 from nexus.local_update_api import router as local_update_router
 from nexus.memory import MemoryStore
@@ -82,7 +83,7 @@ async def lifespan(app: FastAPI):
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
         allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
-                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
+                           "memory.write", "memory.delete", "guardian.read", "seals.verify", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
@@ -155,3 +156,5 @@ app.include_router(model_router)
 
 app.include_router(home_timeline_router)
 app.include_router(local_update_router)
+
+app.include_router(spectral_seal_router)

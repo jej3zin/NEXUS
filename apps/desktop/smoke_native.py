@@ -300,6 +300,37 @@ def main():
         wait.until(conditions.invisibility_of_element_located((By.XPATH, attachment_row)))
         print("Native Tauri chat accepted and removed a simulated file drop")
 
+        from hashlib import sha256
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+        artifact = b"NEXUS native seal fixture"
+        key = Ed25519PrivateKey.generate()
+        public = key.public_key().public_bytes_raw()
+        manifest = json.dumps({
+            "schema": "nexus.seal.v1",
+            "instance_id": "12345678-1234-1234-1234-123456789abc",
+            "generation": "NX-001",
+            "version": "1.0.0",
+            "created_at": "2026-11-30T00:00:00Z",
+            "sha256": sha256(artifact).hexdigest(),
+            "key_sha256": sha256(public).hexdigest(),
+        }, sort_keys=True, separators=(",", ":")).encode("ascii")
+        navigate("Impressão Espectral")
+        for name, contents in (
+            ("manifest", manifest), ("artifact", artifact), ("key", public),
+            ("signature", key.sign(b"NEXUS/Selo-de-Origem/v1\x00" + manifest)),
+        ):
+            fixture = Path(data) / (name + ".bin")
+            fixture.write_bytes(contents)
+            field = (By.CSS_SELECTOR, f"input[type=file][name='{name}']")
+            wait.until(conditions.presence_of_element_located(field)).send_keys(str(fixture))
+        click((By.XPATH, "//button[normalize-space()='Verificar integridade']"))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//*[@role='status']/strong[normalize-space()='Integridade confirmada']",
+        )))
+        print("Native Tauri verified a locally signed artifact")
+
+
 
 if __name__ == "__main__":
     main()

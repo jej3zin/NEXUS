@@ -20,6 +20,7 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const SealPanel = lazy(() => import("./SealPanel").then(module => ({ default: module.SealPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
 const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
 const AutonomyPreviewPanel = lazy(() => import("./AutonomyPreviewPanel").then(module => ({ default: module.AutonomyPreviewPanel })));
@@ -273,13 +274,12 @@ function App() {
       <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
       <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
     </SpectralOverview><IntegrationPanel/></>,
-    seal: <SpectralOverview kind="seal" title="Selo de Origem">
+    seal: <><SpectralOverview kind="seal" title="Selo de Origem">
       <dl className="spectral-metrics">
         <div><dt>Identidade pública</dt><dd>Indisponível nesta instalação.</dd></div>
         <div><dt>Linhagem espectral</dt><dd>Nenhum vínculo verificado.</dd></div>
       </dl>
-      <p>A verificação do selo ainda não está disponível no desktop.</p>
-    </SpectralOverview>,
+    </SpectralOverview><SealPanel/></>,
     settings: <ControlAtlas groups={[
       {id:"general",label:"Geral",content:<section><h2>Backend local</h2><p role="status">{status}</p>
         <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button></section>},
