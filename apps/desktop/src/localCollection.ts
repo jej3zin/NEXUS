@@ -107,7 +107,9 @@ export function useLocalCollection<T extends { id: string }>(
       });
       const committed = parseCollectionSnapshot(response, limit, valid);
       if (committed.revision !== snapshot.revision + 1) throw new Error("Unexpected committed revision");
-      setSnapshot(committed);
+      // The API persists exactly the submitted items. Keep their references so
+      // the note editor can recognize its just-saved, unchanged draft.
+      setSnapshot({ revision: committed.revision, items: next });
       setLegacy(null);
       setConflict(false);
       setError("");

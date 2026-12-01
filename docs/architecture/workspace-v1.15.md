@@ -6,6 +6,8 @@ Organizar documentos, notas, tabelas e conhecimento em um workspace local própr
 ## Escopo e checklist
 ### Implementação registrada
 - [x] Proposta de arquitetura e critérios documentados.
+- [x] Edição, busca, revisões, vínculos, tabelas tipadas, decisões e persistência SQLite implementadas.
+- [x] Importação explícita de coleções antigas e intercâmbio manual com vault implementados.
 
 ### Implementação prevista
 - [ ] Documentos e notas Markdown com edição, busca e versões
@@ -37,7 +39,7 @@ Organizar documentos, notas, tabelas e conhecimento em um workspace local própr
 - [ ] Smoke test controlado no Linux alvo, quando aplicável.
 - [ ] CI verde no HEAD final, com SHA e links dos resultados.
 
-Nenhum teste funcional executado nesta proposta.
+Testes de backend, contratos frontend e smoke nativo foram adicionados. Validar no HEAD final; a implementação não implica aprovação para merge.
 
 ## Critérios de aceitação e merge
 - [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
@@ -50,10 +52,9 @@ Rascunho — implementação em validação.
 
 ## Notas locais implementadas
 
-Criação, edição e pesquisa de até 50 notas Markdown ativas no armazenamento do
-WebView. A edição trabalha com texto Markdown. A primeira versão não
+Criação, edição e pesquisa de até 50 notas Markdown ativas no banco SQLite da Foundation. A edição trabalha com texto Markdown. A primeira versão não
 renderiza HTML, sincroniza vaults ou compartilha notas entre instalações.
-Cada nota conserva até três versões anteriores. Use **Versões anteriores** para carregar uma versão no editor e **Salvar nota** para confirmá-la. Notas criadas antes desse recurso são aceitas sem histórico. Notas podem ser vinculadas a projetos locais e filtradas pelo vínculo. Se o backend estiver indisponível, o identificador do projeto é preservado e a nota continua editável. Cada versão anterior também guarda o vínculo da época. O intercâmbio de arquivos é manual.
+Cada nota conserva até três versões anteriores. Use **Versões anteriores** para carregar uma versão no editor e **Salvar nota** para confirmá-la. Notas criadas antes desse recurso são aceitas sem histórico. Notas podem ser vinculadas a projetos locais e filtradas pelo vínculo. Se o backend estiver indisponível, o identificador do projeto é preservado e o rascunho pode ser editado, mas não gravado. Cada versão anterior também guarda o vínculo da época. O intercâmbio de arquivos é manual.
 
 Cada nota aceita até oito etiquetas de até 28 caracteres, separadas por
 vírgulas. A busca inclui as etiquetas e o filtro por etiqueta pode ser
@@ -63,7 +64,7 @@ acompanham as versões locais da nota.
 Use **Arquivar nota salva** para liberar uma vaga na lista ativa. Em
 **Notas arquivadas**, você pode consultar o texto ou restaurar a nota com
 seus vínculos e versões. O arquivo comporta até 50 notas e compartilha a
-cota de armazenamento do WebView com as notas ativas.
+limite total de 100 notas com as notas ativas.
 
 Em **Vínculo com memória**, busque uma memória existente do Foundation
 e selecione o resultado antes de salvar a nota. O Workspace armazena
@@ -111,7 +112,7 @@ O registro comporta até 50 decisões locais.
 Em **Tabelas do workspace**, crie uma tabela com colunas de texto,
 número ou sim/não. Os campos podem ficar em branco. Depois de criar a
 tabela, use **Novo registro** ou **Editar registro** e confirme em
-**Salvar registro**. As alterações são locais ao WebView. O limite é
+**Salvar registro**. As alterações são persistidas no SQLite local. O limite é
 de dez tabelas, seis colunas por tabela e trinta registros por tabela.
 
 ## Conflitos de edição local
@@ -122,11 +123,7 @@ Para notas, carregue a versão atual ou mantenha o rascunho como nova nota.
 Para decisões, atualizar a lista mantém o formulário aberto. Para tabelas,
 carregar a versão atual encerra a edição do registro aberto.
 
-Quando o WebView oferece a API Web Locks, as janelas da mesma origem
-executam a comparação e a gravação sob um bloqueio exclusivo por coleção.
-Em runtimes sem essa API, a comparação ainda detecta alterações já gravadas,
-mas duas gravações simultâneas podem concorrer. Conflitos com arquivos
-externos ao app são revisados pelo fluxo manual do vault descrito acima.
+O backend compara a revisão esperada e grava em uma transação SQLite. Em caso de revisão obsoleta, retorna HTTP 409. Não depende de Web Locks. Conflitos com arquivos externos ao app são revisados pelo fluxo manual do vault descrito acima.
 
 
 ## Persistência SQLite e migração do WebView
@@ -149,6 +146,4 @@ para localStorage quando o backend está indisponível. Os backups SQLite
 existentes passam a incluir as coleções. Exports Markdown permanecem arquivos
 separados do banco e requerem backup próprio.
 
-Esta seção substitui as descrições anteriores de persistência exclusivamente
-no WebView e de bloqueio por Web Locks. Validação do aplicativo nativo e
-fluxo completo de migração ainda pendentes.
+A validação do aplicativo nativo e do fluxo completo de migração é obrigatória antes do merge. A sincronização bidirecional automática e o backup de arquivos externos continuam fora da implementação comprovada.

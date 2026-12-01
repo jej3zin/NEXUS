@@ -297,8 +297,43 @@ def main():
         print("Native Tauri chat accepted and removed a simulated file drop")
 
 
+        legacy = {
+            "notes": [{"id": "4e3a0f30-c25d-4b8a-8d47-123456789abc",
+                       "title": "Nota antiga", "markdown": "Preservar original",
+                       "revisions": [{"title": "Revisão antiga", "markdown": "Anterior",
+                                      "savedAt": "2026-11-30T10:00:00.000Z"}]}],
+            "decisions": [{"id": "legacy-decision", "title": "Decisão antiga", "rationale": "Motivo"}],
+            "tables": [{"id": "legacy-table", "name": "Tabela antiga",
+                        "columns": [{"name": "Quantidade", "type": "number"}],
+                        "rows": [{"id": "legacy-row", "cells": [3]}]}],
+        }
+        for name, items in legacy.items():
+            browser.execute_script("localStorage.setItem(arguments[0], arguments[1])",
+                                   f"nexus.workspace.{name}.v1", json.dumps(items))
+
+        def workspace_snapshot(name):
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(Request(
+                f"http://127.0.0.1:8765/api/v1/workspace/collections/{name}",
+                headers=authorization,
+            ), timeout=5) as response:
+                return json.load(response)
+
         navigate("Workspace")
         notes = "//section[h2='Notas do workspace']"
+        click((By.XPATH, "//button[.='Importar notas antigas para SQLite']"))
+        wait.until(lambda _: workspace_snapshot("notes")["items"] == legacy["notes"])
+        click((By.XPATH, "//summary[.='Decisões do workspace']"))
+        click((By.XPATH, "//button[.='Importar decisões antigas para SQLite']"))
+        wait.until(lambda _: workspace_snapshot("decisions")["items"] == legacy["decisions"])
+        click((By.XPATH, "//button[.='Importar tabelas antigas para SQLite']"))
+        wait.until(lambda _: workspace_snapshot("tables")["items"] == legacy["tables"])
+        for name, items in legacy.items():
+            assert workspace_snapshot(name)["revision"] == 1
+            raw = browser.execute_script("return localStorage.getItem(arguments[0])",
+                                         f"nexus.workspace.{name}.v1")
+            assert json.loads(raw) == items
+        print("Native Tauri Workspace imported legacy collections into SQLite without deleting originals")
         title = wait.until(conditions.element_to_be_clickable((
             By.XPATH, notes + "//label[starts-with(., 'Título')]/input",
         )))
@@ -328,7 +363,17 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, notes + "//summary[.='Versões anteriores']",
         )))
-        print("Native Tauri Workspace vault edit reviewed and saved as a new local revision")
+        stored = workspace_snapshot("notes")
+        assert stored["revision"] == 3
+        assert len(stored["items"]) == 2
+        saved = next(note for note in stored["items"] if note["title"] == "Verificação do workspace")
+        assert saved["markdown"] == "Editada no vault"
+        assert saved["revisions"][0]["markdown"] == "Nota exportada pelo smoke"
+        assert legacy["notes"][0] in stored["items"]
+        assert json.loads(browser.execute_script(
+            "return localStorage.getItem('nexus.workspace.notes.v1')"
+        )) == legacy["notes"]
+        print("Native Tauri Workspace vault edit and revisions persisted in SQLite")
 
 
 if __name__ == "__main__":
