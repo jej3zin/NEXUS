@@ -743,3 +743,36 @@ accounts, and removes its fixture. Ordinary unprivileged CI skips this
 opt-in test. This exercises kernel discretionary access control and the
 actual summary codec; it does not activate systemd, validate the
 configured host groups or establish Bubblewrap containment.
+
+
+### Read-only native host preflight
+
+Before provisioning any service, run from a reviewed checkout as the ordinary
+Linux application user (without sudo):
+
+```sh
+python3 scripts/maintenance/native-preflight.py
+```
+
+The standard-library diagnostic emits a versioned JSON report. Exit 0 means
+only the sampled host prerequisites were met; exit 1 means at least one was
+blocked or unavailable. It checks Python 3.12+, non-root identity, fixed
+/usr/bin utilities, systemd PID 1 and running state, cgroup v2 controllers and
+mount read-only flag, a short real unprivileged user-namespace probe, and the
+minimum 1 GiB/4096 free inodes on /var/lib. A degraded systemd state is
+conservatively not considered ready. Subprocesses have fixed arguments and
+five-second timeouts. No install, account creation, network call, service
+activation, policy change or candidate execution. The cgroup mount check
+does not imply the user can write controller files. The disk threshold is
+a minimum observation, not enough capacity for every offline bundle.
+Namespace success for the application user does not prove the service
+worker can create namespaces under its actual systemd restrictions.
+
+Service activation, sandbox verification and job provisioning are always
+reported false by this diagnostic; they require independent operational
+evidence. Unit tests can be run without root:
+
+```sh
+python3 -m unittest discover -s scripts/maintenance -p test_native_preflight.py -v
+```
+
