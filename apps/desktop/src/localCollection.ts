@@ -1,13 +1,21 @@
 import { useRef, useState } from "react";
 
-export function useLocalCollection<T>(key: string, limit: number, valid: (value: unknown) => value is T) {
+export function validLocalCollection<T extends { id: string }>(
+  data: unknown, limit: number, valid: (value: unknown) => value is T,
+): data is T[] {
+  return Array.isArray(data) && data.length <= limit && data.every(valid) &&
+    data.every(item => typeof item.id === "string" && item.id.length > 0 && item.id.length <= 64) &&
+    new Set(data.map(item => item.id)).size === data.length;
+}
+
+export function useLocalCollection<T extends { id: string }>(key: string, limit: number, valid: (value: unknown) => value is T) {
   function read() {
     const raw = window.localStorage.getItem(key);
     const data: unknown = JSON.parse(raw ?? "[]");
-    if (!Array.isArray(data) || data.length > limit || !data.every(valid)) {
+    if (!validLocalCollection(data, limit, valid)) {
       throw new Error("Invalid local collection");
     }
-    return { items: data as T[], raw };
+    return { items: data, raw };
   }
 
   const [snapshot, setSnapshot] = useState(() => {
@@ -38,7 +46,7 @@ export function useLocalCollection<T>(key: string, limit: number, valid: (value:
 
   async function save(next: T[]) {
     if (saveInProgress.current) return false;
-    if (!snapshot || next.length > limit || !next.every(valid)) {
+    if (!snapshot || !validLocalCollection(next, limit, valid)) {
       setError("Dados inválidos, ilegíveis ou limite de armazenamento atingido.");
       return false;
     }
