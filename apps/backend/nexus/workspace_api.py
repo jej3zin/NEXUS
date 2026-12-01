@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from nexus.memory_vault import directory
-from nexus.workspace_collections import connection, guard, check_epoch
+from nexus.workspace_collections import connection, guard, check_epoch, snapshot
 
 router = APIRouter(prefix="/api/v1/workspace")
 
@@ -293,3 +293,63 @@ def restore(request: Request, body: RestoreRequest):
     except (OSError, ValueError) as error:
         raise HTTPException(503, "Vault recovery unavailable") from error
     return {"filename": name, "digest": body.checkpoint_digest}
+
+
+class ScanRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+    cursor: Annotated[str, Field(pattern=r"^(?:[0-9a-f-]{36}:[0-9a-f]{64})?$")] = ""
+
+
+SCAN_PAGE = 50
+
+
+@router.post("/vault/scan")
+def scan_exports(request: Request, body: ScanRequest):
+    """Read-only, bounded monitoring of registered exports against saved notes."""
+    require_confirmation(body)
+    guardian = request.app.state.core.guardian
+    after_id, _, after_base = body.cursor.partition(":")
+    result = []
+    with guardian.lock:
+        guard(guardian, "workspace.preview")
+        guard(guardian, "workspace.read")
+        epoch = guardian.epoch
+        with closing(connection(request)) as db:
+            saved = {note["id"]: note for note in snapshot(db, "notes")["items"]}
+            rows = db.execute(
+                """SELECT note_id,base_digest,original FROM workspace_vault_exports
+                WHERE (note_id,base_digest) > (?,?)
+                ORDER BY note_id,base_digest LIMIT ?""",
+                (after_id, after_base, SCAN_PAGE + 1),
+            ).fetchall()
+            for note_id, base, original in rows[:SCAN_PAGE]:
+                check_epoch(guardian, epoch)
+                if str(UUID(note_id)) != note_id or digest(original) != base:
+                    raise HTTPException(503, "Invalid tracked export")
+                local = saved.get(note_id)
+                item = {"id": note_id, "base_digest": base, "filename": filename(note_id, base),
+                        "title": local["title"] if local else "(nota não encontrada)",
+                        "archived": bool(local and local.get("archived")),
+                        "status": "orphan" if local is None else "missing"}
+                if local is not None:
+                    try:
+                        _, current = note_file(NoteExport(id=note_id, title=local["title"],
+                                                         markdown=local["markdown"], confirmed=True))
+                        with directory(request.app.state.advanced_memory) as fd:
+                            external = read_file(fd, item["filename"])
+                        _, normalized = decode_note(note_id, external)
+                        item["status"] = (
+                            "unchanged" if normalized == current
+                            else "local_changed" if normalized == original
+                            else "external_changed" if current == original
+                            else "conflict"
+                        )
+                    except FileNotFoundError:
+                        pass
+                    except (OSError, ValueError, HTTPException):
+                        item["status"] = "invalid"
+                result.append(item)
+        check_epoch(guardian, epoch)
+    next_cursor = ":".join(rows[SCAN_PAGE - 1][:2]) if len(rows) > SCAN_PAGE else None
+    return {"entries": result, "next_cursor": next_cursor}
