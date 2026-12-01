@@ -13,6 +13,25 @@ Registro inicial consolidado em 2026-12-01, por solicitação do fundador. Este 
 - [Roadmap NV2](07-Research/NEXUS-NV2.md)
 - [Ambiente técnico](02-Knowledge/Ambiente-Tecnico-do-Fundador.md)
 
+## Ampliação aprovada em 2026-12-01
+- [Objetivos-e-Ambicoes](01-Personal/Objetivos-e-Ambicoes.md)
+- [Principios-e-Valores](01-Personal/Principios-e-Valores.md)
+- [Perfil-de-Aprendizado](01-Personal/Perfil-de-Aprendizado.md)
+- [Preferencias-de-Decisao](01-Personal/Preferencias-de-Decisao.md)
+- [Feedback-do-Fundador](01-Personal/Feedback-do-Fundador.md)
+- [Limites-e-Privacidade](01-Personal/Limites-e-Privacidade.md)
+- [Constituicao-NEXUS](04-Decisions/Constituicao-NEXUS.md)
+- [Missao-Visao-e-Valores](03-Projects/Missao-Visao-e-Valores.md)
+- [Autoconhecimento](06-Agents/Autoconhecimento.md)
+- [Erros-e-Licoes-Aprendidas](05-Experiences/Erros-e-Licoes-Aprendidas.md)
+- [Hipoteses-e-Descobertas](07-Research/Hipoteses-e-Descobertas.md)
+- [Linhagem-NX](06-Agents/Linhagem-NX.md)
+- [Objetivos-de-Longo-Prazo](03-Projects/Objetivos-de-Longo-Prazo.md)
+- [Indicadores-de-Evolucao](06-Agents/Indicadores-de-Evolucao.md)
+- [Questoes-em-Aberto](07-Research/Questoes-em-Aberto.md)
+- [Classificacao-e-Metadados-de-Memoria](02-Knowledge/Classificacao-e-Metadados-de-Memoria.md)
+- [Ciclo-de-Aprendizado-Continuo](06-Agents/Ciclo-de-Aprendizado-Continuo.md)
+
 ## Organização
 00-Inbox: entradas provisórias; 01-Personal: perfil e preferências; 02-Knowledge: conhecimento verificável; 03-Projects: projetos; 04-Decisions: decisões; 05-Experiences: experiências e cronologia; 06-Agents: agentes; 07-Research: pesquisas; 99-Archive: registros históricos. Pastas sem conteúdo ainda podem ser criadas conforme necessidade. Os arquivos anteriores em 00-Inbox permanecem intactos.
 
