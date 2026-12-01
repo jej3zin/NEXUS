@@ -14,7 +14,7 @@ function displayCell(value: Cell) {
 }
 
 export function WorkspaceTablesPanel() {
-  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.tables.v1", tableLimits.tables, validWorkspaceTable);
+  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate } = useLocalCollection("tables", tableLimits.tables, validWorkspaceTable);
   const [tableId, setTableId] = useState("");
   const [tableName, setTableName] = useState("");
   const [columns, setColumns] = useState<Column[]>([newColumn()]);
@@ -74,6 +74,12 @@ export function WorkspaceTablesPanel() {
 
   return <section aria-busy={saving}>
     <h2>Tabelas do workspace</h2>
+    {loading && <p>Carregando tabelas do banco local…</p>}
+    {migrationCount > 0 && <div>
+      <p>Existem {migrationCount} tabelas antigas. Importe antes de salvar novas tabelas. A cópia original será mantida.</p>
+      <button disabled={saving || loading || conflict} onClick={() => void migrate()}>Importar tabelas antigas para SQLite</button>
+    </div>}
+    {error && !conflict && <button disabled={loading || saving} onClick={() => void refresh()}>Tentar carregar tabelas novamente</button>}
     <details>
       <summary>Nova tabela</summary>
       <form inert={saving} onSubmit={event => { event.preventDefault(); void createTable(); }}>
@@ -93,7 +99,7 @@ export function WorkspaceTablesPanel() {
         </div>)}
         <button type="button" disabled={columns.length >= tableLimits.columns}
           onClick={() => setColumns(previous => [...previous, newColumn()])}>Adicionar coluna</button>
-        <button disabled={items.length >= tableLimits.tables}>Criar tabela</button>
+        <button disabled={loading || saving || conflict || migrationCount > 0 || items.length >= tableLimits.tables}>Criar tabela</button>
       </form>
     </details>
     {items.length > 0 && <label>Tabela <select aria-label="Tabela do workspace" disabled={saving} value={tableId}
@@ -117,7 +123,7 @@ export function WorkspaceTablesPanel() {
         </table>
       </div>
       <form onSubmit={event => { event.preventDefault(); void saveRow(); }}>
-        <fieldset disabled={saving}>
+        <fieldset disabled={saving || loading || conflict}>
           <legend>{rowId ? "Editar registro" : "Novo registro"}</legend>
           {table.columns.map((column, index) => {
             const change = (value: string) => setInput(previous =>
@@ -136,8 +142,8 @@ export function WorkspaceTablesPanel() {
       </form>
     </>}
     {status && <p role="status">{status}</p>}
-    {conflict && <button type="button" disabled={saving} onClick={() => {
-      const current = refresh();
+    {conflict && <button type="button" disabled={saving || loading} onClick={async () => {
+      const current = await refresh();
       if (!current) return;
       const updated = current.find(item => item.id === tableId);
       if (updated) selectTable(updated);

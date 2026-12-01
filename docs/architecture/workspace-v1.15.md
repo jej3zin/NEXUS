@@ -46,7 +46,7 @@ Nenhum teste funcional executado nesta proposta.
 - [ ] Aprovação para merge.
 
 ## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+Rascunho — implementação em validação.
 
 ## Notas locais implementadas
 
@@ -127,3 +127,28 @@ executam a comparação e a gravação sob um bloqueio exclusivo por coleção.
 Em runtimes sem essa API, a comparação ainda detecta alterações já gravadas,
 mas duas gravações simultâneas podem concorrer. Conflitos com arquivos
 externos ao app são revisados pelo fluxo manual do vault descrito acima.
+
+
+## Persistência SQLite e migração do WebView
+
+As coleções de notas (incluindo arquivo, etiquetas, vínculos e até três revisões),
+decisões e tabelas usam a tabela versionada workspace_collections no banco
+Foundation. A migração transacional do esquema 6 para 7 não altera as
+memórias existentes. GET e PUT autenticados em /api/v1/workspace/collections/{name}
+usam os nomes fixos notes, decisions e tables. PUT exige expected_revision;
+a primeira versão é 1 e um conflito retorna HTTP 409 sem sobrescrever dados.
+As permissões workspace.read e workspace.write são auditadas pelo Guardian
+sem registrar conteúdo. A API valida os contratos, identidades, limites e tipos.
+
+Quando o banco ainda não contém uma coleção e existe uma cópia antiga no
+WebView, o painel pede importação explícita. O registro antigo não é excluído,
+e a gravação de novos dados fica bloqueada até a importação. Um banco
+já inicializado nunca é sobrescrito por essa cópia antiga. Se a importação
+falhar, recarregue para confirmar o estado real. Não há fallback de escrita
+para localStorage quando o backend está indisponível. Os backups SQLite
+existentes passam a incluir as coleções. Exports Markdown permanecem arquivos
+separados do banco e requerem backup próprio.
+
+Esta seção substitui as descrições anteriores de persistência exclusivamente
+no WebView e de bloqueio por Web Locks. Validação do aplicativo nativo e
+fluxo completo de migração ainda pendentes.
