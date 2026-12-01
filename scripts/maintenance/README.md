@@ -374,3 +374,26 @@ guarantee server admission or enforcement; the operator must constrain the
 Ollama server and coordinate concurrent use. The initial catalog lookup has
 a bounded ten-second deadline, with authorization checked before and after.
 No live Ollama or native service validation is established by this module.
+
+
+### Composed preparation and pending review
+
+The explicit maintenance entry prepare_routed_correction composes the
+existing reviewed local routing, bounded suggestion and private candidate
+materialization. It checks all four permissions before inference and
+retains a persistent stop-generation/epoch check during the workflow.
+The returned receipt binds baseline session and normalized summary,
+source and candidate manifests, selected model digest, edit digest,
+changed paths and private candidate directory. No Git revision is minted.
+
+After independently identifying and reviewing the actual candidate revision,
+a trusted maintainer can call submit_prepared_correction with the receipt,
+both source evidence sets, rationale and risk. The helper verifies receipt
+and manifest consistency, rechecks listed bytes and current ledger scope,
+and records a pending proposal whose provenance includes the receipt digest.
+It never changes the review state or authorizes execution. A preparation
+receipt is not a signature, authorization token or proof of Git ancestry;
+the caller must retain it and establish revision identity and manifest
+completeness. These explicit entries do not activate the daemon, invoke
+the worker or automatically persist the receipt. No candidate execution,
+independent comparison evidence or verified improvement is inferred.

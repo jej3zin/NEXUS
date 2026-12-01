@@ -22,9 +22,10 @@ from nexus.selfdev_candidate import ACTION as MATERIALIZE_ACTION, materialize_ca
 from nexus.selfdev_model_correction import ACTION as GENERATE_ACTION, suggest_correction
 from nexus.selfdev_model_route import ACTION as ROUTE_ACTION, suggest_routed
 from nexus.resources import admit, snapshot
+from nexus.selfdev_correction_workflow import ACTION as PREPARE_ACTION, prepare_correction, submit_prepared
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION, PREPARE_ACTION})
 
 
 class MaintenanceController:
@@ -204,3 +205,33 @@ class MaintenanceController:
                                     baseline=baseline, profiles=profiles, objective=objective,
                                     preference=preference, resources=lambda: snapshot(self._storage),
                                     check=check)
+
+
+    def _correction_check(self):
+        service = self._startup_service()
+        generation = service._stop_generation()
+        epoch = self._guardian.epoch
+
+        def check():
+            self._check_boundary()
+            if (self._guardian.epoch != epoch or self._guardian.status()["stopped"]
+                    or service._stop_generation() != generation):
+                raise PermissionError("Correction workflow revoked")
+        return check
+
+    async def prepare_routed_correction(self, *, source, manifest, path, baseline,
+                                         profiles, objective, preference="balanced"):
+        """Compose local suggestion and materialization under separate permissions."""
+        self.require(PREPARE_ACTION)
+        return await prepare_correction(self, source=source, destination=self._storage / "candidates",
+            manifest=manifest, allowed_paths=self._ledger.allowed_paths, path=path, baseline=baseline,
+            profiles=profiles, resources=lambda: snapshot(self._storage), objective=objective,
+            preference=preference, check=self._correction_check())
+
+    def submit_prepared_correction(self, *, prepared, source, base_manifest, baseline,
+                                    candidate_sha, rationale, risk):
+        """Record a pending review after independent revision identification."""
+        self.require(CORRECTION_ACTION)
+        return submit_prepared(self, self._ledger, prepared=prepared, source=source,
+            destination=self._storage / "candidates", base_manifest=base_manifest, baseline=baseline,
+            candidate_sha=candidate_sha, rationale=rationale, risk=risk, check=self._correction_check())
