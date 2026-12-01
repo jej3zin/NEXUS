@@ -7,6 +7,12 @@ from nexus import selfdev_startup_daemon as daemon
 from nexus.selfdev_startup import StartupJournal
 
 
+def ready_inbox(settings, stop):
+    inbox = daemon.create_inbox(settings, stop)
+    inbox.availability(b'a'*64)
+    return inbox
+
+
 @pytest.fixture
 def case(tmp_path):
     storage = tmp_path / 'private'
@@ -52,7 +58,7 @@ def test_inbox_persists_real_source_result(case, monkeypatch, modified, expected
     if modified:
         (settings.source / next(iter(case['manifest']))).write_bytes(b'modified')
     stop = Event()
-    inbox = daemon.create_inbox(settings, stop)
+    inbox = ready_inbox(settings, stop)
     inbox.validate()
     reports = StartupJournal(Path(case['storage']) / 'startup.db').recent_results()
     assert len(reports) == 1 and reports[0]['revision'] == case['revision']
@@ -69,14 +75,14 @@ def test_boundary_precedes_guardian_creation(case, monkeypatch):
     monkeypatch.setattr(daemon, 'check_maintenance_boundary', deny)
     settings = daemon.parse_settings(case)
     with pytest.raises(PermissionError):
-        daemon.create_inbox(settings, Event())
+        ready_inbox(settings, Event())
     assert not (settings.storage / 'guardian.db').exists()
 
 
 def test_inbox_reports_durable_results(case, monkeypatch):
     from threading import Event
     monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
-    inbox = daemon.create_inbox(daemon.parse_settings(case), Event())
+    inbox = ready_inbox(daemon.parse_settings(case), Event())
     inbox.validate()
     results = inbox.reports()
     assert len(results) == 1 and results[0]['state'] == 'incomplete'
@@ -88,7 +94,7 @@ def test_independent_worker_reports_join_timeline(case, monkeypatch):
     from uuid import uuid4
     monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
     settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1))
-    inbox = daemon.create_inbox(settings, Event())
+    inbox = ready_inbox(settings, Event())
     inbox.validate()
     # Supply an independently published terminal result, not a raw log.
     worker = dict(session=str(uuid4()), revision='b'*40, state='incomplete',
@@ -108,7 +114,7 @@ def test_missing_worker_export_keeps_inspection(case, monkeypatch):
     from threading import Event
     monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
     settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1))
-    inbox = daemon.create_inbox(settings, Event())
+    inbox = ready_inbox(settings, Event())
     inbox.validate()
     def missing(**kwargs):
         raise FileNotFoundError()
@@ -127,9 +133,9 @@ def test_automatic_worker_requires_opt_in_and_uid(case, monkeypatch):
     with pytest.raises(ValueError):
         daemon.parse_settings(dict(case, automatic_worker=True))
     worker = case['maintenance_uid'] + 1
-    daemon.create_inbox(daemon.parse_settings(dict(case, worker_uid=worker)), Event()).validate()
+    ready_inbox(daemon.parse_settings(dict(case, worker_uid=worker)), Event()).validate()
     assert not calls
-    daemon.create_inbox(daemon.parse_settings(dict(case, worker_uid=worker, automatic_worker=True)), Event()).validate()
+    ready_inbox(daemon.parse_settings(dict(case, worker_uid=worker, automatic_worker=True)), Event()).validate()
     assert calls == [case['revision']]
 
 
@@ -140,7 +146,7 @@ def test_failed_inspection_does_not_trigger_worker(case, monkeypatch):
     monkeypatch.setattr(daemon, 'signal_approved_job', lambda *a, **k: pytest.fail('unexpected request'))
     (Path(case['source']) / next(iter(case['manifest']))).write_bytes(b'changed')
     settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1, automatic_worker=True))
-    daemon.create_inbox(settings, Event()).validate()
+    ready_inbox(settings, Event()).validate()
 
 
 def test_external_stop_resume_revokes_live_grant(case, monkeypatch):
@@ -163,12 +169,48 @@ def test_external_stop_resume_revokes_live_grant(case, monkeypatch):
         authorize()
         arm(job)
     monkeypatch.setattr(daemon, 'signal_approved_job', signal)
-    inbox = daemon.create_inbox(settings, Event())
+    inbox = ready_inbox(settings, Event())
     inbox.validate()
     inbox.lease(lease.job_token(job))
     external = RuntimeGuardian(Path(case['storage'])/'guardian.db', Policy(allowed=frozenset({'guardian.stop','guardian.resume'})))
     external.set_stopped(True)
     external.set_stopped(False)
+    with pytest.raises(PermissionError):
+        inbox.lease(lease.job_token(job))
+    with pytest.raises(PermissionError):
+        inbox.lease(lease.job_token(job))
+
+
+def test_missing_heartbeat_blocks_startup(case, monkeypatch):
+    from threading import Event
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    inbox = daemon.create_inbox(daemon.parse_settings(case), Event())
+    with pytest.raises(PermissionError):
+        inbox.validate()
+    assert not inbox.reports()
+
+
+def test_disabled_agent_revokes_worker_grant(case, monkeypatch):
+    from threading import Event
+    from dataclasses import dataclass
+    from nexus import selfdev_worker_lease as lease
+    from nexus.selfdev_availability import DISABLED
+    @dataclass(frozen=True)
+    class Approved:
+        maintenance_uid: int
+        session: str = 'test'
+        revision: str = 'a'*40
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    settings = daemon.parse_settings(dict(case, worker_uid=case['maintenance_uid']+1, automatic_worker=True))
+    job = Approved(settings.maintenance_uid)
+    monkeypatch.setattr(lease, '_directory', lambda *args: (None, None))
+    monkeypatch.setattr(lease, '_read', lambda *args: lease._payload(job))
+    monkeypatch.setattr(daemon, 'signal_approved_job', lambda settings, *, authorize, arm: arm(job))
+    inbox = ready_inbox(settings, Event())
+    inbox.validate()
+    inbox.lease(lease.job_token(job))
+    inbox.availability(DISABLED)
+    inbox.availability(b'a'*64)
     with pytest.raises(PermissionError):
         inbox.lease(lease.job_token(job))
     with pytest.raises(PermissionError):

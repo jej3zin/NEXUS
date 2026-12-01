@@ -12,8 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
-from nexus.agent_controls import AgentControls
-from nexus.selfdev_startup_bridge import request_startup
+from nexus.selfdev_availability import watch_availability
 from nexus.selfdev_learning import watch_learning
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
@@ -94,17 +93,12 @@ async def lifespan(app: FastAPI):
     logger.info("NEXUS Foundation initialized")
     app.state.startup_validation_request = "pending"
 
-    async def request_validation():
-        # Availability is not a privilege grant. The independent service
-        # must authorize its own run and recheck cancellation separately.
-        try:
-            enabled = await asyncio.to_thread(lambda: AgentControls(app.state.db).enabled("developer"))
-            app.state.startup_validation_request = await request_startup() if enabled else "disabled"
-        except (OSError, sqlite3.Error, ValueError):
-            app.state.startup_validation_request = "unavailable"
-        logger.info("Startup validation request: %s", app.state.startup_validation_request)
+    def publish_startup_status(status):
+        if app.state.startup_validation_request != status:
+            app.state.startup_validation_request = status
+            logger.info("Startup validation request: %s", status)
 
-    startup_request = asyncio.create_task(request_validation())
+    startup_request = asyncio.create_task(watch_availability(app.state.db, publish_startup_status))
     learning_stop = Event()
     startup_learning = asyncio.create_task(watch_learning(app.state.db, app.state.core.guardian, learning_stop))
     try:

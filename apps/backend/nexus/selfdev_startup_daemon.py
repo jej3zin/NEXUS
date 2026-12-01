@@ -27,6 +27,7 @@ from nexus.selfdev_startup_provision import prepare_state
 from nexus.selfdev_worker_results import read_results, merge_results
 from nexus.selfdev_worker_trigger import ACTION as TRIGGER_ACTION, signal_approved_job
 from nexus.selfdev_worker_lease import WorkerGrant
+from nexus.selfdev_availability import AvailabilityGate
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
 STATE = Path('/var/lib/nexus-maintenance')
@@ -117,23 +118,28 @@ def create_inbox(settings, stop):
     service.require(ACTION)
     StartupJournal(service.database)
     grant = WorkerGrant()
+    availability = AvailabilityGate()
 
     def authorize():
         if stop.is_set():
             raise PermissionError('Service stopping')
         service.require(ACTION)
+        availability.require()
 
     def validate():
         authorize()
+        ticket = availability.require()
         generation = service._stop_generation()
         epoch = guardian.epoch
         result = service.validate_sources(str(uuid4()), settings.revision, root=settings.source,
-                                          manifest=dict(settings.manifest), cancelled=stop.is_set)
+                                          manifest=dict(settings.manifest),
+                                          cancelled=lambda: stop.is_set() or availability.cancelled(ticket))
         if result is not None:
             logger.info('Startup inspection finished: %s', result['state'])
             if settings.automatic_worker and result['state'] == 'incomplete':
                 def authorize_trigger():
                     authorize()
+                    availability.require(ticket)
                     guardian.require(TRIGGER_ACTION)
                     authorize()
                     if guardian.epoch != epoch or service._stop_generation() != generation:
@@ -158,7 +164,8 @@ def create_inbox(settings, stop):
 
     return StartupInbox(application_uid=settings.application_uid, authorize=authorize, validate=validate,
                         reports=reports, worker_uid=settings.worker_uid if settings.automatic_worker else None,
-                        lease=grant.require if settings.automatic_worker else None)
+                        lease=grant.require if settings.automatic_worker else None,
+                        availability=availability.update)
 
 
 async def serve(settings):

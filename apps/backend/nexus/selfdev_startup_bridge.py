@@ -84,6 +84,25 @@ async def request_reports():
         return None
 
 
+async def send_availability(token):
+    """Send only a fixed availability token; this cannot launch a job."""
+    async def exchange():
+        path, uid = _endpoint()
+        reader, writer = await asyncio.open_unix_connection(path)
+        try:
+            if _peer_uid(writer.get_extra_info('socket')) != uid:
+                return False
+            writer.write(b'H' + token)
+            await writer.drain()
+            return await reader.readexactly(1) == b'A'
+        finally:
+            writer.close()
+    try:
+        return await asyncio.wait_for(exchange(), timeout=1.0)
+    except (OSError, ValueError, TimeoutError, asyncio.IncompleteReadError):
+        return False
+
+
 class StartupInbox:
     """Trusted daemon-side handler, not a daemon or deployment provisioner.
 
@@ -91,7 +110,7 @@ class StartupInbox:
     The callback is installed by the independent maintainer; no client data
     reaches it. Cross-process deduplication remains the journal's job.
     """
-    def __init__(self, *, application_uid, validate, authorize, reports=None, worker_uid=None, lease=None):
+    def __init__(self, *, application_uid, validate, authorize, reports=None, worker_uid=None, lease=None, availability=None):
         if type(application_uid) is not int or application_uid <= 0 or application_uid == os.getuid():
             raise ValueError('Distinct non-root application identity required')
         self.application_uid = application_uid
@@ -103,6 +122,7 @@ class StartupInbox:
         self.worker_uid = worker_uid
         self.lease = lease
         self.leasing = False
+        self.availability = availability
 
     async def _run(self):
         try:
@@ -134,6 +154,15 @@ class StartupInbox:
             if uid != self.application_uid:
                 return
             request = await asyncio.wait_for(reader.readexactly(1), timeout=1.0)
+            if request == b'H' and self.availability is not None:
+                token = await asyncio.wait_for(reader.readexactly(64), timeout=0.75)
+                try:
+                    self.availability(token)
+                except ValueError:
+                    return
+                writer.write(b'A')
+                await asyncio.wait_for(writer.drain(), timeout=0.75)
+                return
             if request == REPORT_REQUEST:
                 if self.reading or self.reports is None:
                     payload = b''
