@@ -48,6 +48,7 @@ def test_local_seal_integrity_and_authorization(tmp_path, monkeypatch):
 def test_local_identity_custody_signing_rotation_and_revocation(tmp_path, monkeypatch):
     from base64 import b64decode
     import json
+    from nexus.spectral_key_protection import MAGIC
 
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     root = tmp_path / "nexus/foundation"
@@ -77,7 +78,7 @@ def test_local_identity_custody_signing_rotation_and_revocation(tmp_path, monkey
         state = root / "seal-identity/identity.json"
         assert state.parent.stat().st_mode & 0o777 == 0o700
         assert state.stat().st_mode & 0o777 == 0o600
-        assert b64decode(json.loads(state.read_bytes())["encrypted_key"]).startswith(b"-----BEGIN ENCRYPTED PRIVATE KEY-----")
+        assert b64decode(json.loads(state.read_bytes())["encrypted_key"]).startswith(MAGIC)
         assert client.post(base + "/identity", json=create).status_code == 409
         assert client.post(base + "/sign", headers=headers, content=sign_payload(next_password)).status_code == 422
         assert client.post(base + "/sign", headers={**headers, "X-Nexus-Confirmed": "false"},

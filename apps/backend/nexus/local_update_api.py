@@ -5,6 +5,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 import sqlite3
 
 from nexus.intelligence import authorize
+from nexus.isolation import isolated_probe
 from nexus.local_update_status import monitor_status, recent_events, state_dir
 
 router = APIRouter(prefix='/api/v1/local-update')
@@ -27,3 +28,19 @@ def timeline(request: Request, limit: int = Query(200, ge=1, le=1000), since: da
         return {'days': 7, 'events': recent_events(state_dir(), limit, since=since)}
     except (OSError, sqlite3.Error):
         raise HTTPException(503, 'Local update journal unavailable')
+
+
+
+@router.get("/isolation-probe")
+def isolation_probe(request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "linux.diagnostics.read")
+        epoch = guardian.epoch
+    available = isolated_probe()
+    try:
+        return guardian.commit_if_current(epoch, lambda: {
+            "available": available, "scope": "fixed_bubblewrap_probe",
+        })
+    except PermissionError as error:
+        raise HTTPException(403, "Isolation diagnostic revoked") from error

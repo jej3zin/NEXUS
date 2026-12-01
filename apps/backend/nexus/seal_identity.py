@@ -12,10 +12,11 @@ import stat
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
 
-from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from nexus.spectral_key_protection import protect_key, unlock_key
 from nexus.spectral_seal import DOMAIN, canonical_manifest, verify_seal
+from nexus.spectral_trust import PublicBinding
 
 MAX_HISTORY = 32
 MAX_STATE = 32 * 1024
@@ -32,21 +33,18 @@ def _public(key):
 
 
 def _protect(key, passphrase):
-    return b64encode(key.private_bytes(
-        serialization.Encoding.PEM,
-        serialization.PrivateFormat.PKCS8,
-        serialization.BestAvailableEncryption(passphrase),
-    )).decode("ascii")
+    return b64encode(protect_key(key, passphrase)).decode("ascii")
 
 
 def _unlock(state, passphrase):
-    private_key = serialization.load_pem_private_key(b64decode(state["encrypted_key"], validate=True), passphrase)
-    if not isinstance(private_key, Ed25519PrivateKey):
-        raise ValueError("Unexpected identity key format")
     active = state["keys"][-1]
-    if _public(private_key).hex() != active["public_key"]:
+    key = unlock_key(
+        b64decode(state["encrypted_key"], validate=True), passphrase,
+        expected_fingerprint=active["fingerprint"],
+    )
+    if _public(key).hex() != active["public_key"]:
         raise ValueError("Identity key does not match public record")
-    return private_key
+    return key
 
 
 def _entry(key):
@@ -79,7 +77,24 @@ class SealIdentity:
             raw = handle.read(MAX_STATE + 1)
         if len(raw) > MAX_STATE:
             raise ValueError("Oversized signing identity")
-        return json.loads(raw)
+        state = json.loads(raw)
+        if not isinstance(state, dict) or set(state) != {"instance_id", "encrypted_key", "keys"}:
+            raise ValueError("Invalid signing identity")
+        keys = state["keys"]
+        if not isinstance(keys, list) or not 1 <= len(keys) <= MAX_HISTORY:
+            raise ValueError("Invalid signing key history")
+        seen = set()
+        for index, key in enumerate(keys):
+            if not isinstance(key, dict) or key.get("status") not in {"active", "retired", "revoked"}:
+                raise ValueError("Invalid signing key record")
+            if key["status"] == "active" and index != len(keys) - 1:
+                raise ValueError("Historical key cannot sign")
+            binding = PublicBinding(key["fingerprint"], state["instance_id"], key["status"] == "revoked")
+            public = bytes.fromhex(key["public_key"])
+            if len(public) != 32 or sha256(public).hexdigest() != binding.key_sha256 or binding.key_sha256 in seen:
+                raise ValueError("Invalid public key history")
+            seen.add(binding.key_sha256)
+        return state
 
     @contextmanager
     def _exclusive(self):

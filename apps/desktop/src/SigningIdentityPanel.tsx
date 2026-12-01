@@ -71,9 +71,9 @@ export function SigningIdentityPanel({visible}: {visible: boolean}) {
       if (action === "sign") {
         const file = form.get("artifact");
         const password = new TextEncoder().encode(passphrase);
-        if (!(file instanceof File) || file.size > maxArtifact || password.length < 12 || password.length > 256) {
+        if (!(file instanceof File) || file.size > maxArtifact || password.length < 16 || password.length > 256) {
           password.fill(0);
-          throw new Error("Escolha um arquivo de até 16 MiB e uma frase secreta válida.");
+          throw new Error("Escolha um arquivo de até 16 MiB e uma frase secreta de 16 a 256 bytes.");
         }
         const artifact = await file.arrayBuffer();
         const payload = new Uint8Array(2 + password.length + artifact.byteLength);
@@ -132,10 +132,10 @@ export function SigningIdentityPanel({visible}: {visible: boolean}) {
           sign: "Assinar arquivo local"}[action]}</legend>
         {action === "sign" && <label>Arquivo até 16 MiB <input type="file" name="artifact" required/></label>}
         {action === "revoke" && <p>Chave selecionada · <code>{target}</code></p>}
-        <label>Frase secreta <input type="password" name="passphrase" required minLength={12} maxLength={256}
+        <label>Frase secreta <input type="password" name="passphrase" required minLength={16} maxLength={256}
           autoComplete={action === "create" ? "new-password" : "current-password"}/></label>
         {action === "rotate" && <label>Nova frase secreta <input type="password" name="newPassphrase"
-          required minLength={12} maxLength={256} autoComplete="new-password"/></label>}
+          required minLength={16} maxLength={256} autoComplete="new-password"/></label>}
         <button type="submit">{busy ? "Processando…" : "Revisar e confirmar"}</button>
         <button type="button" onClick={() => setAction(undefined)}>Cancelar</button>
       </fieldset>

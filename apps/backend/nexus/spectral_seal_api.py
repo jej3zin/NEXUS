@@ -90,8 +90,8 @@ class Revocation(IdentityControl):
 
 def _password(secret):
     value = secret.get_secret_value().encode("utf-8")
-    if not 12 <= len(value) <= 256:
-        raise HTTPException(422, "Passphrase must contain 12 to 256 UTF-8 bytes")
+    if not 16 <= len(value) <= 256:
+        raise HTTPException(422, "Passphrase must contain 16 to 256 UTF-8 bytes")
     return value
 
 
@@ -108,7 +108,7 @@ def _perform(operation):
         raise HTTPException(409, str(error)) from error
     except ValueError as error:
         raise HTTPException(422, "Passphrase rejected or identity data invalid") from error
-    except (OSError, TypeError) as error:
+    except (OSError, TypeError, VerificationUnavailable) as error:
         raise HTTPException(503, "Signing identity unavailable") from error
 
 
@@ -157,7 +157,7 @@ async def sign(request: Request):
     identity, publish = _authority(request, "seals.sign")
     payload = await _bounded_request(request, 2 + 256 + MAX_ARTIFACT, "application/octet-stream")
     end = 2 + int.from_bytes(payload[:2], "big")
-    if not 14 <= end <= min(258, len(payload)):
+    if not 18 <= end <= min(258, len(payload)):
         raise HTTPException(422, "Invalid signing data")
     if len(payload) - end > MAX_ARTIFACT:
         raise HTTPException(413, "Artifact exceeds size limit")

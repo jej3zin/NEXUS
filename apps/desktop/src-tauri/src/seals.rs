@@ -54,7 +54,7 @@ pub(crate) async fn backend_sign_seal(request: Request<'_>) -> Result<serde_json
     let InvokeBody::Raw(payload) = request.body() else {
         return Err("Dados binários do selo esperados.".into());
     };
-    if payload.len() < 14 || payload.len() > 2 + 256 + MAX_ARTIFACT {
+    if payload.len() < 18 || payload.len() > 2 + 256 + MAX_ARTIFACT {
         return Err("O tamanho dos dados de assinatura é inválido.".into());
     }
     seal_response(
@@ -75,8 +75,8 @@ pub(crate) async fn backend_seal_identity(
     fingerprint: Option<String>,
 ) -> Result<serde_json::Value, String> {
     let client = intelligence_client()?;
-    let passphrase = passphrase.filter(|value| (12..=256).contains(&value.len()));
-    let new_passphrase = new_passphrase.filter(|value| (12..=256).contains(&value.len()));
+    let passphrase = passphrase.filter(|value| (16..=256).contains(&value.len()));
+    let new_passphrase = new_passphrase.filter(|value| (16..=256).contains(&value.len()));
     let valid_fingerprint = fingerprint.as_ref().is_some_and(|value|
         value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit()));
     let request = match action.as_str() {

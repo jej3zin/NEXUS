@@ -18,6 +18,7 @@ export function ForgePanel({visible, status, available, events}: {
   const [report, setReport] = useState<{local: Monitor; remote: Monitor}>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [probe, setProbe] = useState<boolean>();
   const [filter, setFilter] = useState("");
   const pending = useRef(false);
 
@@ -43,6 +44,23 @@ export function ForgePanel({visible, status, available, events}: {
     }
   }
 
+  async function testIsolation() {
+    if (pending.current) return;
+    pending.current = true;
+    setBusy(true);
+    setError("");
+    setProbe(undefined);
+    try {
+      const result = await invoke<{available: boolean}>("backend_update_status", {probe: true});
+      setProbe(result.available);
+    } catch {
+      setError("Não foi possível executar o diagnóstico fixo de isolamento.");
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+
   useEffect(() => {if (visible) void refresh();}, [visible]);
   const local = report?.local;
   const filtered = events.filter(event => !filter || event.event === filter);
@@ -59,6 +77,10 @@ export function ForgePanel({visible, status, available, events}: {
         </div>
       </dl>
       <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar estado do monitor</button>
+      <button type="button" disabled={busy} onClick={() => void testIsolation()}>Testar Bubblewrap local</button>
+      {probe !== undefined && <p role="status">{probe ?
+        "O diagnóstico fixo do Bubblewrap passou. A validação de candidatos exige evidência separada." :
+        "Bubblewrap indisponível ou bloqueado neste ambiente."}</p>}
       {error && <p role="alert">{error}</p>}
       {local?.base_sha && <p>Base · <code>{local.base_sha}</code></p>}
       {local?.head_sha && <p>Revisão observada · <code>{local.head_sha}</code></p>}

@@ -153,9 +153,10 @@ pub(crate) async fn backend_resource_reservation(reserve_mib: u32) -> Result<ser
 }
 
 #[tauri::command]
-pub(crate) async fn backend_update_status() -> Result<serde_json::Value, String> {
+pub(crate) async fn backend_update_status(probe: Option<bool>) -> Result<serde_json::Value, String> {
+    let path = if probe == Some(true) { "isolation-probe" } else { "status" };
     let response = intelligence_client()?
-        .get("http://127.0.0.1:8765/api/v1/local-update/status")
+        .get(format!("http://127.0.0.1:8765/api/v1/local-update/{path}"))
         .timeout(std::time::Duration::from_secs(5))
         .bearer_auth(local_token()?)
         .send()
