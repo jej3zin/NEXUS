@@ -489,3 +489,26 @@ security may remain unconfirmed. No improvement_verified, runtime
 equivalence or promotion_authorized claim is elevated. The export file is
 owned by the trusted worker, not cryptographically attested, and comparison
 does not execute a candidate, prove causal improvement or alter the ledger.
+
+
+### Draft a reviewable experience from worker recovery evidence
+
+The explicit MaintenanceController.draft_recovery_learning method requires
+selfdev.correction.learn, proposal-read and both comparison permissions.
+It reads the current pending proposal and redoes the comparison from the
+independent worker export; no caller-supplied comparison result is accepted.
+Only worker-scope reported recovery with matching environment inventories
+and all three worker categories confirmed can produce a draft. The result
+contains the existing LearningStore proposal fields (kind, content, source,
+confidence), deterministic draft/comparison digests and an explicit review
+requirement. It uses fixed vocabulary and validated identifiers, not raw
+logs, source, model output or rationale. Confidence 0.5 is an uncalibrated
+review placeholder. Unconfirmed categories and absence of verified causal
+improvement or operational equivalence remain explicit.
+
+The maintainer can submit the returned proposal through the existing
+application learning flow after independent review. No automatic transfer,
+persistence, deduplication of imports, memory write, approval, training
+or promotion occurs here. Digests bind the draft bytes, not authenticity
+of the worker or proof of improvement. The maintenance controller retains
+its independent identity and never opens the application's learning database.

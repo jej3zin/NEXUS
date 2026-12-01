@@ -24,9 +24,10 @@ from nexus.selfdev_model_route import ACTION as ROUTE_ACTION, suggest_routed
 from nexus.resources import admit, snapshot
 from nexus.selfdev_correction_workflow import ACTION as PREPARE_ACTION, prepare_correction, submit_prepared
 from nexus.selfdev_exported_comparison import ACTION as EXPORTED_ACTION, compare_exported
+from nexus.selfdev_recovery_learning import ACTION as LEARN_ACTION, draft_recovery_learning
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION, PREPARE_ACTION, EXPORTED_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION, ROUTE_ACTION, PREPARE_ACTION, EXPORTED_ACTION, LEARN_ACTION})
 
 
 class MaintenanceController:
@@ -256,5 +257,25 @@ class MaintenanceController:
             raise ValueError("Proposal changed during comparison")
         check()
         self.require(EXPORTED_ACTION)
+        check()
+        return result
+
+
+    def draft_recovery_learning(self, proposal_id, *, worker_uid, baseline_session,
+                                candidate_session, base_manifest, candidate_manifest):
+        """Prepare a learning proposal; never write to the application database."""
+        self.require(LEARN_ACTION)
+        check = self._correction_check()
+        check()
+        if worker_uid in (self._maintenance_uid, self._agent_uid, 0):
+            raise PermissionError("Independent validation worker required")
+        proposal = self.read_proposal(proposal_id)
+        result = draft_recovery_learning(self, proposal, worker_uid=worker_uid,
+            baseline_session=baseline_session, candidate_session=candidate_session,
+            base_manifest=base_manifest, candidate_manifest=candidate_manifest)
+        if self.read_proposal(proposal_id) != proposal:
+            raise ValueError("Proposal changed during learning preparation")
+        check()
+        self.require(LEARN_ACTION)
         check()
         return result
