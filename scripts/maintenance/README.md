@@ -869,3 +869,46 @@ the client group. Run only in a disposable privileged Linux environment
 with NEXUS_TEST_LINUX_UIDS=1. No host accounts or services are changed by
 the test. This is evidence of declarative provisioning and Linux DAC,
 not of native service activation, ACL safety or sandbox containment.
+
+
+### Stage the reviewed maintenance release
+
+The staging utility collects only the fixed maintenance package, launchers,
+systemd units and account/directory templates from the exact locally present
+Git commit selected by the administrator. Run the reviewed utility as an
+ordinary user, using a trusted local repository and a new absolute destination
+under a protected directory owned by that user. For example (replace the
+placeholder with the independently reviewed full commit ID):
+
+```sh
+python3 scripts/maintenance/stage-maintenance.py \
+  --repository "$HOME/NEXUS" \
+  --reviewed-commit REVIEWED_FULL_COMMIT_ID \
+  --destination "$HOME/nexus-maintenance-stage"
+```
+
+The 45-file allowlist excludes the application, development tools, user
+data, configuration secrets, approved job markers and candidate runtime
+image. The staging helper verifies Git blob identity, regular-file type,
+size and completeness, refuses symbolic refs and existing destinations,
+and writes a private install-layout tree plus release-manifest.json with
+SHA-256 hashes. It reads Git objects, not the worktree, and invokes only
+local Git plumbing with transports disabled. A failed staging operation
+can leave private partial output; inspect it and select a new destination
+instead of overwriting it.
+
+The manifest is evidence of staged bytes, NOT independent approval or a
+signed release. Before privileged installation, the administrator must
+independently verify the commit and manifest, inspect the actual protected
+installation paths and copy only reviewed bytes with the required root
+ownership and group-readable runtime modes. Do not run the staging helper
+as root. This does not copy anything into live /opt or /etc, create users,
+install Python or other dependencies, enable services, generate approvals
+or provision the worker's offline rootfs, source or dependency catalogs.
+The fixed module allowlist must be updated and verified when service imports
+change. Integration of installed launchers still requires native validation.
+
+Test with an ordinary Linux user and local Git:
+```sh
+python3 -m unittest discover -s scripts/maintenance -p test_stage_maintenance.py -v
+```
