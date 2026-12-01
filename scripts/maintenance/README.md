@@ -822,3 +822,50 @@ normal live maintenance authorization and runtime digest measurement.
 Revocation and disk checks are cooperative; a partial staging tree can
 remain after failure, and no quota, installer, or native operational
 attestation is introduced.
+
+
+### Declarative account and directory provisioning
+
+The optional nexus-maintenance.sysusers.conf and
+nexus-maintenance.tmpfiles.conf are administrator-reviewed templates for
+a **fresh disposable deployment**. They do not install or activate units.
+The former declares two non-login service identities and separate client,
+configuration, request-reader and result-reader groups. The latter sets
+root-owned configuration/runtime parent directories to 0750, the private
+worker jobs directory to 0700, and the directional request/result exchange
+directories to 2750 with their respective reader groups. The state and socket
+directories remain managed by the existing systemd units.
+
+Before applying anything, independently inspect existing users, groups,
+membership, ACLs, links, directories and ownership. These templates are not
+an account collision detector or migration tool. Sysusers can reuse existing
+accounts; tmpfiles can adjust an existing directory's metadata. Do not use
+them to repair an untrusted or previously provisioned live installation.
+They must come from the reviewed trusted package, not the agent checkout.
+
+On a disposable deployment, the administrator may install the reviewed
+templates as /etc/sysusers.d/nexus-maintenance.conf and
+/etc/tmpfiles.d/nexus-maintenance.conf and explicitly apply those named
+configurations using systemd-sysusers and systemd-tmpfiles --create,
+respectively. Inspect the resulting account database, supplementary groups
+and directory metadata before proceeding. No application user is enrolled
+by the templates; separately approve membership in nexus-maintenance-client
+only, never in the config, worker, request or result groups. The service
+accounts must have the declared minimal supplementary memberships; check
+the effective identities and groups under the actual units.
+
+The reviewed root-owned runtime and approved input trees, configuration
+files (root-owned mode 0640, nexus-maintenance-config group), independently
+approved job digest/marker, offline dependency catalogs and live approval
+still require separate provisioning. No automatic installation, policy
+expansion, approval, worker start, or recurring job creation is introduced.
+
+The opt-in test_provision_templates.py invokes the real systemd-sysusers
+and systemd-tmpfiles tools with an isolated temporary --root, verifies
+identities, groups and directory metadata, reapplies the configuration and
+checks preservation of a synthetic existing file. It probes permissions
+with real non-root numeric UIDs/GIDs, including application membership in
+the client group. Run only in a disposable privileged Linux environment
+with NEXUS_TEST_LINUX_UIDS=1. No host accounts or services are changed by
+the test. This is evidence of declarative provisioning and Linux DAC,
+not of native service activation, ACL safety or sandbox containment.
