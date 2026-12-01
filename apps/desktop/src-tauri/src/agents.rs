@@ -28,6 +28,9 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
  let req = match action.as_str() {
   "list" => client.get(base),
   "propose" => client.post(base).json(&payload),
+  "import-recovery" if item.is_empty() && payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true)
+    && payload.get("record").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty() && s.len() <= 16384) =>
+   client.post(format!("{base}/import-recovery")).timeout(std::time::Duration::from_secs(10)).json(&payload),
   "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
   _ => return Err("Invalid learning action".into())
  };

@@ -575,3 +575,20 @@ and inspect the underlying evidence. A compromised application account
 can still fabricate data. No causal improvement, training or deployment
 is inferred. A stop after the final transactional authorization check
 is not a hard cross-process cancellation guarantee.
+
+
+### Desktop recovery-learning import
+
+The Learning panel includes an expandable manual recovery import. Paste
+the two-field archive JSON and its independently obtained record digest,
+preview the declared experience, then confirm import to the pending queue.
+Editing either input invalidates the preview. The desktop preserves the
+original JSON text (including duplicate keys, which the backend rejects),
+bounds UTF-8 bytes and validates the declared archive structure, IDs and
+non-promotion flags. Preview does not recompute the canonical digest or
+authenticate origin. The existing backend_learning Tauri command adds a
+fixed loopback import-recovery action with explicit confirmation and a
+bounded record size and request timeout. The backend remains authoritative
+for all permissions, digest checking, deduplication and persistence.
+Existing learning review remains separate; import never invokes approval
+or memoryChanged. No new file access, agent tool or automatic transfer.
