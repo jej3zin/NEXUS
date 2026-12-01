@@ -124,7 +124,9 @@ def cleanup_completed_job(job, *, guardian):
         row = journal.get(session)
         if row['state'] not in TERMINAL or row['revision'] != job.revision:
             raise PermissionError('Completed revision required')
-        if project_reports([row])[0] not in read_results(worker_uid=job.worker_uid):
+        exported = [{k: v for k, v in report.items() if k != 'diagnostics'}
+                    for report in read_results(worker_uid=job.worker_uid)]
+        if project_reports([row])[0] not in exported:
             raise PermissionError('Durable exported evidence required')
         target = JOBS / session
         count = _inspect(target, job.worker_uid)

@@ -148,3 +148,12 @@ def test_missing_workspace_refuses_partial_layout(case):
     with pytest.raises(ValueError, match='layout'):
         cleanup.cleanup_completed_job(job, guardian=guardian)
     assert target.exists()
+
+
+def test_cleanup_accepts_export_with_diagnostics(case, monkeypatch):
+    job, guardian, journal, target, outside = case
+    summary = project_reports([journal.get(job.session)])[0]
+    summary['diagnostics'] = {'python-tests':'timeout'}
+    monkeypatch.setattr(cleanup, 'read_results', lambda **kwargs: [summary])
+    cleanup.cleanup_completed_job(job, guardian=guardian)
+    assert not target.exists() and outside.exists()

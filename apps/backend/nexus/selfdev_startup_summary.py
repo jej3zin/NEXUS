@@ -4,6 +4,7 @@ import json
 import re
 
 from nexus.selfdev_startup import CHECKS, OUTCOMES, TERMINAL, _session
+from nexus.selfdev_diagnostics import validate_diagnostics
 
 LIMIT = 20
 MAX_BYTES = 32 * 1024
@@ -42,6 +43,8 @@ def project_reports(records):
         results.append(dict(session=session, revision=revision, state=state,
                             started=started.isoformat(), ended=ended.isoformat(),
                             checks=dict(checks)))
+        if "diagnostics" in row:
+            results[-1]["diagnostics"] = validate_diagnostics(row["diagnostics"], checks)
     return results
 
 

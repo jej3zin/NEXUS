@@ -14,7 +14,8 @@ from uuid import UUID
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus.selfdev_boundary import check_maintenance_boundary
 from nexus.selfdev_dependency_manifest import parse_catalog, verify_dependencies
-from nexus.selfdev_startup_artifacts import WRITE_ACTION
+from nexus.selfdev_startup_artifacts import WRITE_ACTION, READ_ACTION as ARTIFACT_READ
+from nexus.selfdev_diagnostics import collect_diagnostics
 from nexus.selfdev_startup_daemon import _root_parents
 from nexus.selfdev_startup_integrity import MAX_FILES, _relative
 from nexus.selfdev_startup_provision import prepare_state
@@ -128,7 +129,7 @@ def export_job_results(job):
                                    agent_uid=job.application_uid, storage=STATE)
 
     boundary()
-    guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({READ_ACTION, EXPORT_ACTION})))
+    guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({READ_ACTION, EXPORT_ACTION, ARTIFACT_READ})))
     service = StartupService(guardian, storage=STATE, check_boundary=boundary)
 
     def authorize():
@@ -140,6 +141,10 @@ def export_job_results(job):
     records = service.recent_results(LIMIT)
     if not any(row['session'] == job.session and row['revision'] == job.revision for row in records):
         raise ValueError('No durable terminal result for approved job')
+    for row in records:
+        diagnostics = collect_diagnostics(row, service.read_artifact)
+        if diagnostics:
+            row["diagnostics"] = diagnostics
     publish_results(records, worker_uid=job.worker_uid, authorize=authorize)
 
 

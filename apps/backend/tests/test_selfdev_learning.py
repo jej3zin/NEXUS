@@ -137,3 +137,14 @@ def test_watcher_uses_local_reports(case, monkeypatch):
     monkeypatch.setattr(learning, 'observe_failures', record)
     asyncio.run(asyncio.wait_for(learning.watch_learning(*case, stop), timeout=3))
     assert len(rows(case)) == 1
+
+
+def test_diagnostic_hint_uses_fixed_text(case):
+    row = report()
+    row['diagnostics'] = {'python-tests':'timeout'}
+    assert observe(case,[row]) == 1
+    content = rows(case)[0][2]
+    assert 'python-tests: timeout' in content
+    assert 'A causa não foi estabelecida' in content
+    assert 'medição de tempo e recursos' in content
+    assert 'private log' not in content

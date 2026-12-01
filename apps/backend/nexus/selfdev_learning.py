@@ -16,6 +16,7 @@ from uuid import NAMESPACE_URL, uuid5
 from nexus.selfdev_startup_bridge import request_reports
 from nexus.selfdev_startup_summary import project_reports
 from nexus.selfdev_startup import CHECKS
+from nexus.selfdev_diagnostics import HINTS
 
 PREFIX = 'selfdev:startup:'
 MAX_PENDING = 20
@@ -46,6 +47,8 @@ def _candidates(reports, now):
                    "A causa não foi estabelecida. Reproduzir a falha em ambiente isolado, "
                    "revisar evidências e validar uma correção antes de propor promoção. "
                    "Este registro não autoriza mudanças nem comprova melhoria.")
+        for name, code in sorted(row.get("diagnostics", {}).items()):
+            content += f" Evidência de {name}: {code}. {HINTS[code]}"
         result.append((identifier, content, PREFIX + row['session']))
     return result
 

@@ -123,3 +123,18 @@ def test_live_lease_required_before_provision(case, monkeypatch):
     with pytest.raises(PermissionError, match='live maintenance'):
         entry.run_job(entry.parse_job(case[0]))
     assert not list(entry.STATE.iterdir()) and not case[1]
+
+
+def test_export_includes_only_safe_negative_diagnostics(case, monkeypatch):
+    data, seen = case
+    job = entry.parse_job(data)
+    def run(name, **kwargs):
+        return ProcessReport('timeout', -9, b'secret log') if name == 'python-tests' else ProcessReport('passed', 0)
+    monkeypatch.setattr(fullstack, 'run_check_report', run)
+    result = entry.run_job(job)
+    assert result['state'] == 'failed'
+    published = []
+    monkeypatch.setattr(entry, 'publish_results', lambda records, **kwargs: published.extend(records))
+    entry.export_job_results(job)
+    assert published[0]['diagnostics'] == {'python-tests':'timeout'}
+    assert 'secret log' not in str(published)

@@ -244,3 +244,19 @@ for native containment. A filesystem failure can leave partial removal and
 requires manual recovery. Do not retry an abandoned or partial job through
 this entry. Cleanup does not purge journal records or raw artifacts, provide
 disk quotas, or automatically reclaim failed preparation staging.
+
+
+### Conservative failure diagnostics
+
+The worker export may include an optional diagnostics mapping for failed
+categories only. Each key is a fixed check name and each value is one of
+timeout, signal, nonzero_exit or failure_without_exit. Codes are derived
+from existing digest-checked process evidence under a separate artifact
+read permission, not from log text. Missing or invalid evidence does not
+produce a diagnosis. The summary protocol validates the mapping; the
+learning observer appends fixed review recommendations to new pending
+observations. Existing proposal deduplication and human review remain
+unchanged. No raw logs, automatic root-cause claims, repairs, model
+training or promotion. Cleanup matches the original terminal summary
+independently of this optional metadata. Diagnostic codes are not proof
+of causal mechanisms or cryptographic attestation of a worker.
