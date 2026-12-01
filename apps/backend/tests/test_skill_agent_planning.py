@@ -46,6 +46,7 @@ def test_agent_discovers_and_invokes_approved_skill(tmp_path, monkeypatch):
         assert json.loads(tool["content"])["output"] == {"text":"hello world"}
         return httpx.Response(200,json={"message":{"content":"hello world"}})
     monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "supports_local_attachment", AsyncMock(return_value=True))
     monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
     result = asyncio.run(planning.execute(tasks,memory,guardian,task,"local",skills))
     assert result["state"] == "completed" and result["result"] == "hello world"
