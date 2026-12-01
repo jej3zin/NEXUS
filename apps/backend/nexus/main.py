@@ -36,6 +36,7 @@ from nexus.agent_scheduler import supervise_scheduled_tasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_api import router as guardian_router
+from nexus.evolution_api import router as evolution_router
 from nexus.backups_api import router as backups_router, scheduled_backup
 from nexus.spectral_seal_api import router as spectral_seal_router
 from nexus.home_timeline import router as home_timeline_router
@@ -177,3 +178,4 @@ app.include_router(local_update_router)
 
 app.include_router(spectral_seal_router)
 app.include_router(backups_router)
+app.include_router(evolution_router)

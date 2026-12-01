@@ -1,5 +1,6 @@
 import {useRef, useState, type ReactNode} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {ModelComparisonReview, type EvolutionReview} from "./ModelComparisonReview";
 import {SpectralOverview} from "./SpectralViews";
 
 const tabs = ["Inteligência", "Modelos", "Evolução", "Validação"] as const;
@@ -17,6 +18,8 @@ export function EvolutionPanel({status, version, model, intelligence, models, on
 }) {
   const [tab, setTab] = useState<Tab>("Inteligência");
   const [reports, setReports] = useState<({label: string; evidence?: Evidence})[]>();
+  const [review, setReview] = useState<EvolutionReview>();
+  const [reviewError, setReviewError] = useState("");
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
 
@@ -24,15 +27,22 @@ export function EvolutionPanel({status, version, model, intelligence, models, on
     if (pending.current) return;
     pending.current = true;
     setBusy(true);
+    setReviewError("");
     try {
-      setReports(await Promise.all(specialists.map(async ({agent, label}) => {
-        try {
-          const evidence = await invoke<Evidence>("backend_agents", {action: "evidence", agent, goal: "", task: ""});
-          return {label, evidence};
-        } catch {
-          return {label};
-        }
-      })));
+      const [execution, comparison] = await Promise.all([
+        Promise.all(specialists.map(async ({agent, label}) => {
+          try {
+            const evidence = await invoke<Evidence>("backend_agents", {action: "evidence", agent, goal: "", task: ""});
+            return {label, evidence};
+          } catch {
+            return {label};
+          }
+        })),
+        invoke<EvolutionReview>("backend_evolution_review").catch(() => undefined),
+      ]);
+      setReports(execution);
+      setReview(comparison);
+      if (!comparison) setReviewError("A revisão de comparações locais está indisponível.");
     } finally {
       pending.current = false;
       setBusy(false);
@@ -63,6 +73,7 @@ export function EvolutionPanel({status, version, model, intelligence, models, on
       <h2>Evidências de execução</h2>
       <p>As contagens vêm do histórico dos especialistas. A avaliação de melhoria cognitiva exige comparação controlada.</p>
       <button type="button" disabled={busy} onClick={() => void refresh()}>Consultar evidências locais</button>
+      {reviewError && <p role="status">{reviewError}</p>}
       {reports && <dl className="spectral-metrics">{reports.map(report => <div key={report.label}>
         <dt>{report.label}</dt>
         {report.evidence ? <>
@@ -71,6 +82,7 @@ export function EvolutionPanel({status, version, model, intelligence, models, on
           <dd>Melhoria cognitiva · {report.evidence.model_improvement_verified ? "Verificada" : "Sem avaliação conclusiva"}</dd>
         </> : <dd>Histórico indisponível</dd>}
       </div>)}</dl>}
+      {review && <ModelComparisonReview review={review}/>}
     </section>}
   </>;
 }

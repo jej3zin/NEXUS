@@ -167,3 +167,25 @@ pub(crate) async fn backend_update_status(probe: Option<bool>) -> Result<serde_j
     }
     response.json().await.map_err(|_| "Invalid update monitor response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_evolution_review() -> Result<serde_json::Value, String> {
+    let mut response = intelligence_client()?
+        .get("http://127.0.0.1:8765/api/v1/evolution/review")
+        .timeout(std::time::Duration::from_secs(5))
+        .bearer_auth(local_token()?)
+        .send()
+        .await
+        .map_err(|_| "Revisão local indisponível.")?;
+    if !response.status().is_success() {
+        return Err("Revisão local indisponível ou bloqueada pelo Guardian.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Evidência incompleta.")? {
+        if bytes.len().saturating_add(chunk.len()) > 128 * 1024 {
+            return Err("Evidência excede o limite local.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "Evidência inválida.".into())
+}

@@ -5,8 +5,8 @@ from fastapi import APIRouter, HTTPException, Query, Request
 import sqlite3
 
 from nexus.intelligence import authorize
-from nexus.isolation import isolated_probe
-from nexus.local_update_status import monitor_status, recent_events, state_dir
+from nexus.isolation import isolation_diagnostics
+from nexus.local_update_status import candidate_validation, monitor_status, recent_events, state_dir
 
 router = APIRouter(prefix='/api/v1/local-update')
 
@@ -15,7 +15,9 @@ router = APIRouter(prefix='/api/v1/local-update')
 def status(request: Request):
     authorize(request, 'guardian.read')
     root = state_dir()
-    return {'local': monitor_status(root), 'remote': monitor_status(root, remote=True),
+    local = monitor_status(root)
+    return {'local': local, 'remote': monitor_status(root, remote=True),
+            'candidate_validation': candidate_validation(root, local),
             'automatic_installation_enabled': False}
 
 
@@ -37,10 +39,10 @@ def isolation_probe(request: Request):
     with guardian.lock:
         authorize(request, "linux.diagnostics.read")
         epoch = guardian.epoch
-    available = isolated_probe()
+    diagnostic = isolation_diagnostics()
     try:
         return guardian.commit_if_current(epoch, lambda: {
-            "available": available, "scope": "fixed_bubblewrap_probe",
+            **diagnostic, "scope": "fixed_bubblewrap_probe",
         })
     except PermissionError as error:
         raise HTTPException(403, "Isolation diagnostic revoked") from error

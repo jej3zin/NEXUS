@@ -1,5 +1,6 @@
 """Exercise the packaged Foundation desktop through its native WebDriver."""
 
+import argparse
 import json
 import os
 from contextlib import ExitStack, contextmanager
@@ -57,10 +58,93 @@ def wait_for_service(url, process, *, headers=None):
     raise RuntimeError(f"Service did not become ready at {url} within 20 seconds") from last_error
 
 
+def verify_live_ollama(browser, click, composer, navigate, opener, headers, model, comparison):
+    with opener.open("http://127.0.0.1:11434/api/version", timeout=5) as response:
+        provider_version = json.load(response)["version"]
+    api = "http://127.0.0.1:8765/api/v1/"
+
+    def request(path, payload=None, timeout=10):
+        raw = json.dumps(payload).encode() if payload is not None else None
+        with opener.open(Request(api + path, data=raw, headers=headers), timeout=timeout) as response:
+            return json.load(response)
+
+    installed = {entry["name"]: entry["digest"] for entry in request("model-router/catalog")["installed"]}
+    if model not in installed or comparison is not None and comparison not in installed:
+        raise RuntimeError("Install the explicitly selected Ollama models before validating offline")
+
+    navigate("Início")
+    model_selector = (By.CSS_SELECTOR, "select[aria-label='Modelo do chat']")
+    wait = WebDriverWait(browser, 90)
+    select = Select(wait.until(conditions.element_to_be_clickable(model_selector)))
+    wait.until(lambda _driver: any(option.get_attribute("value") == model for option in select.options))
+    select.select_by_value(model)
+    field = wait.until(conditions.element_to_be_clickable(composer))
+    field.clear()
+    field.send_keys("Reply with a single word confirming that the local connection works.")
+    started = time.monotonic()
+    click((By.CSS_SELECTOR, "button[aria-label='Enviar mensagem']"))
+    def completed(driver):
+        errors = driver.find_elements(By.CSS_SELECTOR, ".chat-dock[data-generating='false'] .chat-error")
+        if errors:
+            raise RuntimeError("Native Ollama generation failed: " + errors[0].text)
+        return conditions.visibility_of_element_located((
+            By.CSS_SELECTOR, ".chat-turn .chat-message.assistant > p",
+        ))(driver)
+
+    reply = wait.until(completed)
+    if not reply.text.strip():
+        raise RuntimeError("Ollama produced an empty chat response")
+    print(json.dumps({
+        "evidence": "native_ollama_chat", "provider_version": provider_version, "model": model,
+        "digest": installed[model], "elapsed_ms": round((time.monotonic() - started) * 1000),
+    }, sort_keys=True), flush=True)
+
+    if comparison is not None:
+        for agent in ("planner", "archivist", "reviewer"):
+            started = time.monotonic()
+            report = request(f"agents/evaluations/{agent}", {
+                "baseline": model, "candidate": comparison, "suite": "specialist-exact-v3", "confirmed": True,
+            }, timeout=135)
+            if report["id"] not in {item["id"] for item in request(f"agents/evidence/{agent}")["comparisons"]}:
+                raise RuntimeError("Local evaluation was not persisted")
+            fields = ("id", "agent", "suite", "baseline", "candidate", "total",
+                      "baseline_passed", "candidate_passed", "gains", "losses", "options", "methodology", "budget_exhausted")
+            print(json.dumps({"evidence": "local_model_comparison", "provider_version": provider_version,
+                              "elapsed_ms": round((time.monotonic() - started) * 1000),
+                              **{name: report[name] for name in fields}}, sort_keys=True), flush=True)
+        review = request("evolution/review")
+        selected = next((item for item in review["comparisons"]
+                         if item["baseline"]["digest"] == installed[model]
+                         and item["candidate"]["digest"] == installed[comparison]), None)
+        if selected is None or set(selected["specialists"]) != {"planner", "archivist", "reviewer"}:
+            raise RuntimeError("The release review did not resolve the three stored comparisons")
+        print(json.dumps({"evidence": "evolution_review", "suite": review["criteria"],
+                          "comparison_status": selected["comparison_status"],
+                          "promotion_status": review["promotion_status"]}, sort_keys=True), flush=True)
+        navigate("Núcleo Evolutivo")
+        click((By.XPATH, "//button[normalize-space()='Validação']"))
+        click((By.XPATH, "//button[normalize-space()='Consultar evidências locais']"))
+        comparison_row = (By.XPATH, "//details/summary[contains(., ' → ')]")
+        wait.until(conditions.text_to_be_present_in_element(comparison_row, f"{model} → {comparison}"))
+        click(comparison_row)
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, f"//details[@open]//code[.='{installed[comparison]}']",
+        )))
+        print("Native Tauri rendered persisted model comparison and exact model digest")
+
+
+
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("application", type=Path)
+    parser.add_argument("--ollama-model", help="Also exercise native chat with this installed local model")
+    parser.add_argument("--compare-model", help="Also compare the two installed models across the three specialist suites")
+    args = parser.parse_args()
+    if args.compare_model and (not args.ollama_model or args.compare_model == args.ollama_model):
+        parser.error("--compare-model requires a distinct --ollama-model")
     desktop = Path(__file__).resolve().parent
     backend = desktop.parent / "backend"
-    application = Path(sys.argv[1]).resolve(strict=True)
+    application = args.application.resolve(strict=True)
     with socket.socket() as proxy_socket, socket.socket() as native_socket:
         proxy_socket.bind(("127.0.0.1", 0))
         native_socket.bind(("127.0.0.1", 0))
@@ -166,6 +250,13 @@ def main():
             By.XPATH, "//section[h2='Diagnóstico Linux']//dt[.='Banco SQLite']/following-sibling::dd[1]",
         ), "Presente"))
         print("Native Tauri health, plugin listing and Linux diagnostics passed")
+
+        navigate("Forja Evolutiva")
+        isolation_button = (By.XPATH, "//button[normalize-space()='Testar Bubblewrap local']")
+        click(isolation_button)
+        isolation_status = (By.XPATH, "//dt[.='Ambiente experimental']/following-sibling::dd[@role='status']")
+        wait.until(lambda driver: "pendente" not in driver.find_element(*isolation_status).text.lower())
+        print("Native Tauri rendered the fixed Bubblewrap diagnostic")
 
         navigate("Núcleo Evolutivo")
         backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
@@ -396,6 +487,8 @@ def main():
             By.XPATH, "//h2[.='Escudo Espectral']/following-sibling::p[@role='status'][1]",
         ), "Guardian ativo"))
         print("Native Tauri exercised Eclipse containment and recovery")
+        if args.ollama_model:
+            verify_live_ollama(browser, click, composer, navigate, local, headers, args.ollama_model, args.compare_model)
 
 
 

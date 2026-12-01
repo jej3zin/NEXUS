@@ -173,7 +173,7 @@ class ComparisonInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
     baseline: str=Field(min_length=1,max_length=200)
     candidate: str=Field(min_length=1,max_length=200)
-    suite: Literal["specialist-exact-v1","specialist-exact-v2"]="specialist-exact-v1"
+    suite: Literal["specialist-exact-v1","specialist-exact-v2","specialist-exact-v3"]="specialist-exact-v1"
     confirmed: StrictBool
 
 

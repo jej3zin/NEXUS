@@ -1,11 +1,14 @@
 """Explicitly requested local benchmark using the existing generation semaphore."""
 import asyncio
 import json
+import platform
+import re
+from time import monotonic
 from dataclasses import dataclass
 from typing import Callable
 
 from nexus.resources import snapshot
-from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
+from nexus.specialist_evaluation import BOUNDED_SUITE, SUITE, SYSTEM_PROMPT, fixtures_for, score, record
 
 
 @dataclass(frozen=True)
@@ -14,12 +17,27 @@ class Provider:
     generation: asyncio.Semaphore
     installed: Callable
     supports_local: Callable
+    version: Callable | None = None
 
 
 def local_provider():
     from nexus.intelligence import client, generation, supports_local_attachment
     from nexus.model_providers import OllamaCatalog
-    return Provider(client, generation, OllamaCatalog().installed, supports_local_attachment)
+    async def version():
+        async with client() as connection:
+            async with connection.stream("GET", "/api/version") as response:
+                response.raise_for_status()
+                data = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=1024):
+                    data.extend(chunk)
+                    if len(data) > 4096:
+                        raise ValueError("Ollama version response too large")
+        value = json.loads(data).get("version")
+        if not isinstance(value, str) or not re.fullmatch(r"[0-9A-Za-z.+-]{1,80}", value):
+            raise ValueError("Invalid Ollama version")
+        return value
+
+    return Provider(client, generation, OllamaCatalog().installed, supports_local_attachment, version)
 
 
 async def compare(store, guardian, agent, baseline, candidate, *, provider=None, suite=SUITE):
@@ -84,7 +102,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         guardian.require("chat.generate")
         async with c.stream("POST", "/api/chat", json={
             "model": model, "stream": False, "keep_alive": 0, "options": options,
-            "messages": [{"role": "system", "content": "NEXUS synthetic specialist test. Follow the exact answer format. No tools."},
+            "messages": [{"role": "system", "content": SYSTEM_PROMPT},
                          {"role": "user", "content": question}], "tools": [],
         }) as response:
             response.raise_for_status()
@@ -94,11 +112,16 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
                 if len(data) > 65536:
                     raise ValueError("Benchmark response too large")
         document = json.loads(data)
-        if document.get("done") is not True or document.get("done_reason", "stop") != "stop":
-            raise ValueError("Incomplete or truncated benchmark response")
+        if document.get("done") is not True:
+            raise ValueError("Incomplete benchmark response")
+        reason = document.get("done_reason", "stop")
+        if reason != "stop" and not (suite == BOUNDED_SUITE and reason == "length"):
+            raise ValueError("Truncated or invalid benchmark response")
         value = document["message"]
         if not isinstance(value, dict) or not isinstance(value.get("content"), str):
             raise ValueError("Invalid benchmark response")
+        if reason == "length":
+            return None
         if value.get("tool_calls"):
             return ""
         return value["content"]
@@ -106,6 +129,8 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     async with asyncio.timeout(profile["timeout_seconds"]):
         async with provider.generation:
             check()
+            started = monotonic()
+            engine = await bounded(provider.version()) if provider.version is not None else None
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}
             async with provider.client() as c:
@@ -117,7 +142,15 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
                         answers[model].append(await bounded(answer(c, model, question)))
             if await bounded(identities()) != initial:
                 raise PermissionError("Model identity changed")
+            if provider.version is not None and await bounded(provider.version()) != engine:
+                raise PermissionError("Provider version changed")
             check()
+            methodology = {"provider": "ollama", "provider_version": engine,
+                           "architecture": platform.machine(), "system": platform.system(),
+                           "elapsed_ms": round((monotonic() - started) * 1000)} if engine else None
+            budget_exhausted = {side: [answer is None for answer in answers[model]]
+                                for side, model in (("baseline", baseline), ("candidate", candidate))}
             return record(store, guardian, agent, ticket, epoch, initial[baseline], initial[candidate],
                           options, score(agent, answers[baseline], suite=suite),
-                          score(agent, answers[candidate], suite=suite), suite=suite)
+                          score(agent, answers[candidate], suite=suite), suite=suite, methodology=methodology,
+                          budget_exhausted=budget_exhausted)

@@ -4,21 +4,51 @@ import {SpectralOverview} from "./SpectralViews";
 
 type Monitor = {state: string; checked_at?: string; stale?: boolean; base_sha?: string; head_sha?: string; dirty?: boolean};
 type Diagnostics = {tools: {bwrap: boolean}; data: {database: boolean}};
+type IsolationProbe = {available: boolean; reason: string; checks: Record<string, boolean | null>};
+type UpdateReport = {local: Monitor; candidate_validation?: {state: string; recorded_at?: string}};
 type JournalEntry = {id: number; timestamp: string; actor: string; event: string; head_sha: string};
 const states: Record<string, string> = {
   up_to_date: "Atualizado", review_required: "Revisão necessária", blocked: "Bloqueado",
   disabled: "Desativado", manual_required: "Ação manual necessária", network_denied: "Rede negada",
   unavailable: "Indisponível", invalid: "Relatório inválido",
 };
+const probeStates: Record<string, string> = {
+  verified: "O diagnóstico fixo do Bubblewrap passou.",
+  bubblewrap_missing: "Bubblewrap indisponível.",
+  user_namespace_unavailable: "O sistema bloqueou a criação do namespace de usuário.",
+  system_python_missing: "Python do sistema indisponível para o diagnóstico.",
+  probe_timed_out: "O diagnóstico excedeu o tempo limite.",
+  guest_checks_failed: "O diagnóstico encontrou falhas de isolamento.",
+};
+const probeChecks: Record<string, string> = {
+  network_namespace: "Namespace de rede separado",
+  no_external_interface: "Interfaces de rede restritas ao loopback",
+  readonly_system: "Sistema montado em modo somente leitura",
+  host_marker_hidden: "Arquivo de teste do host inacessível",
+  session_socket_hidden: "Diretório de sessão do host inacessível",
+  environment_cleared: "Variável de teste do host ausente",
+};
+const validationStates: Record<string, string> = {
+  stale_monitor: "Monitor desatualizado",
+  dirty_worktree: "Há alterações locais na árvore de trabalho",
+  journal_unavailable: "Registro de validação indisponível",
+  no_evidence: "Sem validação registrada para esta base e revisão",
+  validation_started: "Validação iniciada",
+  validation_passed: "O registro local informa que a validação passou",
+  validation_failed: "Validação reprovada",
+  blocked: "Validação bloqueada",
+  cancelled: "Validação cancelada",
+  incomplete_evidence: "Registro de validação incompleto",
+};
 
 export function ForgePanel({visible, status, available, events, context}: {
   visible: boolean; status: string; available: boolean; events: JournalEntry[]; context?: {sha: string};
 }) {
   const [diagnostics, setDiagnostics] = useState<Diagnostics>();
-  const [report, setReport] = useState<{local: Monitor; remote: Monitor}>();
+  const [report, setReport] = useState<UpdateReport>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [probe, setProbe] = useState<boolean>();
+  const [probe, setProbe] = useState<IsolationProbe>();
   const [revision, setRevision] = useState("");
   const [filter, setFilter] = useState("");
   const pending = useRef(false);
@@ -30,7 +60,7 @@ export function ForgePanel({visible, status, available, events, context}: {
     setError("");
     try {
       const [monitor, system] = await Promise.allSettled([
-        invoke<{local: Monitor; remote: Monitor}>("backend_update_status"),
+        invoke<UpdateReport>("backend_update_status"),
         invoke<Diagnostics>("backend_linux_diagnostics"),
       ]);
       setDiagnostics(system.status === "fulfilled" ? system.value : undefined);
@@ -52,8 +82,7 @@ export function ForgePanel({visible, status, available, events, context}: {
     setError("");
     setProbe(undefined);
     try {
-      const result = await invoke<{available: boolean}>("backend_update_status", {probe: true});
-      setProbe(result.available);
+      setProbe(await invoke<IsolationProbe>("backend_update_status", {probe: true}));
     } catch {
       setError("Não foi possível executar o diagnóstico fixo de isolamento.");
     } finally {
@@ -65,6 +94,8 @@ export function ForgePanel({visible, status, available, events, context}: {
   useEffect(() => {if (visible) void refresh();}, [visible]);
   useEffect(() => {if (context) {setRevision(context.sha); setFilter("");}}, [context]);
   const local = report?.local;
+  const validation = report?.candidate_validation;
+  const completedChecks = Object.entries(probe?.checks ?? {}).filter(([, result]) => result !== null);
   const filtered = events.filter(event => (!filter || event.event === filter) && (!revision || event.head_sha === revision));
 
   return <>
@@ -74,19 +105,29 @@ export function ForgePanel({visible, status, available, events, context}: {
         <div><dt>Monitor de alterações</dt><dd>{local ? states[local.state] ?? local.state : "Indisponível"}
           {local?.stale && " · verificação desatualizada"}</dd>
           {local?.checked_at && <dd>{new Date(local.checked_at).toLocaleString("pt-BR")}</dd>}</div>
-        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda sem evidência nesta instalação.</dd>
+        <div><dt>Ambiente experimental</dt><dd role="status">{probe ? probeStates[probe.reason] ??
+          "Bubblewrap indisponível ou bloqueado neste ambiente." : "Diagnóstico de isolamento pendente."}</dd>
           {diagnostics && <dd>Bubblewrap · {diagnostics.tools.bwrap ? "Encontrado" : "Indisponível"}</dd>}
         </div>
       </dl>
       <button type="button" disabled={busy} onClick={() => void refresh()}>Atualizar estado do monitor</button>
       <button type="button" disabled={busy} onClick={() => void testIsolation()}>Testar Bubblewrap local</button>
-      {probe !== undefined && <p role="status">{probe ?
-        "O diagnóstico fixo do Bubblewrap passou. A validação de candidatos exige evidência separada." :
-        "Bubblewrap indisponível ou bloqueado neste ambiente."}</p>}
+      {completedChecks.length > 0 && <details>
+        <summary>Verificações de isolamento</summary>
+        <ul>{completedChecks.map(([name, passed]) => <li key={name}>
+          {probeChecks[name] ?? name} · {passed ? "Passou" : "Falhou"}
+        </li>)}</ul>
+      </details>}
       {error && <p role="alert">{error}</p>}
       {local?.base_sha && <p>Base · <code>{local.base_sha}</code></p>}
       {local?.head_sha && <p>Revisão observada · <code>{local.head_sha}</code></p>}
       {local?.dirty && <p>O monitor encontrou alterações locais.</p>}
+      {validation && validation.state !== "no_candidate" && <p>
+        Validação da revisão · {validationStates[validation.state] ?? "Estado indisponível"}
+        {validation.recorded_at && <> · <time dateTime={validation.recorded_at}>
+          {new Date(validation.recorded_at).toLocaleString("pt-BR")}
+        </time></>}
+      </p>}
     </SpectralOverview>
     <section>
       <h2>Registro de atualizações</h2>
