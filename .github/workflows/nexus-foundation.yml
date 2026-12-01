@@ -29,6 +29,43 @@ jobs:
             python -m pytest -v
             uv lock
           fi
+      - name: Test maintenance staging and isolated release imports
+        working-directory: .
+        timeout-minutes: 3
+        run: |
+          python -B -m unittest discover -s scripts/maintenance -p 'test_*.py' -v
+          parent="$(mktemp -d "$RUNNER_TEMP/nexus-maintenance.XXXXXX")"
+          release="$parent/release"
+          # CI checks the exact checkout, not an administrator approval.
+          python -B scripts/maintenance/stage-maintenance.py \
+            --repository "$GITHUB_WORKSPACE" \
+            --reviewed-commit "$(git rev-parse HEAD)" \
+            --destination "$release"
+          python -I -S -B - "$release" <<'PY'
+          import hashlib
+          import importlib
+          import json
+          from pathlib import Path
+          import sys
+
+          root = Path(sys.argv[1]).resolve(strict=True)
+          manifest = json.loads((root / 'release-manifest.json').read_text())
+          assert manifest['installed'] is False and manifest['approval_granted'] is False
+          for name, entry in manifest['files'].items():
+              data = (root / name).read_bytes()
+              assert len(data) == entry['bytes'], name
+              assert hashlib.sha256(data).hexdigest() == entry['sha256'], name
+          backend = root / 'opt/nexus-maintenance/backend'
+          sys.path.insert(0, str(backend))
+          for source in sorted((backend / 'nexus').glob('*.py')):
+              name = 'nexus' if source.stem == '__init__' else 'nexus.' + source.stem
+              module = importlib.import_module(name)
+              assert Path(module.__file__).resolve() == source, name
+          for name in ('launch.py', 'launch-worker.py', 'launch-prepare.py', 'launch-cleanup.py'):
+              path = root / 'opt/nexus-maintenance' / name
+              compile(path.read_bytes(), str(path), 'exec')
+          print(f"Maintenance release checked: {len(manifest['files'])} files; isolated imports OK")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-python-lock
