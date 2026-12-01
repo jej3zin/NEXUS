@@ -29,6 +29,7 @@ from nexus.selfdev_worker_budget import require_worker_budget
 from nexus.selfdev_worker_trigger import require_request
 from nexus.selfdev_worker_lease import WorkerLease
 from nexus.selfdev_runtime_identity import runtime_digest
+from nexus.selfdev_environment import preflight_environment
 
 CONFIG = Path('/etc/nexus-maintenance/worker.json')
 STATE = Path('/var/lib/nexus-validation-worker')
@@ -112,6 +113,9 @@ def run_job(job):
 
     guardian = RuntimeGuardian(STATE / 'guardian.db', Policy(allowed=frozenset({ACTION, WORKER_ACTION, WRITE_ACTION})))
     service = StartupService(guardian, storage=STATE, check_boundary=boundary)
+    environment = None
+    cancelled = lease.cancelled
+    catalogs = {group: dict(entries) for group, entries in job.dependencies}
     if job.runtime_sha256 is not None:
         generation = service._stop_generation()
         epoch = guardian.epoch
@@ -123,7 +127,14 @@ def run_job(job):
 
         if runtime_digest(ROOTFS, authorize=authorize_runtime) != job.runtime_sha256:
             raise PermissionError('Approved runtime digest mismatch')
-    catalogs = {group: dict(entries) for group, entries in job.dependencies}
+        environment = preflight_environment(job.runtime_sha256, dict(job.manifest), catalogs)
+
+        def cancelled():
+            try:
+                return (lease.cancelled() or guardian.epoch != epoch
+                        or service._stop_generation() != generation)
+            except PermissionError:
+                return True
 
     def dependencies(check, authorize):
         verify_dependencies(workspaces[check.name], check.category, catalogs[check.category],
@@ -131,7 +142,7 @@ def run_job(job):
 
     return service.validate_fullstack(job.session, job.revision, rootfs=ROOTFS,
                                       workspaces=workspaces, manifest=dict(job.manifest),
-                                      verify_dependencies=dependencies, cancelled=lease.cancelled)
+                                      verify_dependencies=dependencies, cancelled=cancelled, environment=environment)
 
 
 def export_job_results(job):

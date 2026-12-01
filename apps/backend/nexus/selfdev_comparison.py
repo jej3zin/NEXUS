@@ -5,6 +5,7 @@ from datetime import datetime
 from nexus.selfdev_correction import _digest, _manifest
 from nexus.selfdev_startup import CHECKS
 from nexus.selfdev_startup_summary import project_reports
+from nexus.selfdev_environment import compare_inventory
 
 ACTION = 'selfdev.correction.compare'
 
@@ -29,6 +30,7 @@ def compare_correction(guardian, proposal, *, baseline, candidate, base_manifest
             or set(before) != set(after)
             or sorted(name for name in before if before[name] != after[name]) != payload['paths']):
         raise ValueError('Manifests do not match the proposed correction')
+    inventory_matches = compare_inventory(base, new, before, after)
     changes = {}
     for check in CHECKS:
         old = base['checks'].get(check, 'unavailable')
@@ -53,9 +55,12 @@ def compare_correction(guardian, proposal, *, baseline, candidate, base_manifest
         assessment = 'inconclusive'
     else:
         assessment = 'reported_recovery'
+    if inventory_matches is False and assessment == "reported_recovery":
+        assessment = "inconclusive"
     guardian.require(ACTION)
     return dict(proposal_id=proposal['id'], proposal_digest=proposal['digest'],
                 baseline_session=base['session'], candidate_session=new['session'],
                 candidate_summary_sha256=_digest(new), checks=changes, assessment=assessment,
+                environment_inventory_matches=inventory_matches,
                 environment_equivalence_verified=False, improvement_verified=False,
                 promotion_authorized=False)

@@ -10,6 +10,8 @@ import re
 import sqlite3
 from uuid import UUID
 
+from nexus.selfdev_environment import validate_environment
+
 CHECKS = ("integrity", "backend", "frontend", "desktop", "integration", "security")
 OUTCOMES = frozenset({"passed", "failed", "unavailable"})
 TERMINAL = frozenset({"passed", "failed", "incomplete", "blocked", "cancelled"})
@@ -37,6 +39,9 @@ class StartupJournal:
                 session TEXT PRIMARY KEY, revision TEXT NOT NULL,
                 state TEXT NOT NULL, started TEXT NOT NULL,
                 ended TEXT, checks TEXT NOT NULL DEFAULT '{}')""")
+            db.execute("""CREATE TABLE IF NOT EXISTS selfdev_startup_environment (
+                session TEXT PRIMARY KEY REFERENCES selfdev_startup(session),
+                receipt TEXT NOT NULL)""")
             db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS selfdev_startup_single_run
                 ON selfdev_startup(state) WHERE state = 'running'""")
 
@@ -53,23 +58,33 @@ class StartupJournal:
             raise KeyError(session)
         result = dict(row)
         result["checks"] = json.loads(result["checks"])
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='selfdev_startup_environment'").fetchone():
+            receipt = db.execute("SELECT receipt FROM selfdev_startup_environment WHERE session=?", (session,)).fetchone()
+            if receipt is not None:
+                result["environment"] = validate_environment(json.loads(receipt[0]))
         return result
 
-    def start(self, session, revision):
+    def start(self, session, revision, *, environment=None):
         session = _session(session)
         if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", revision):
             raise ValueError("Expected full revision digest")
+        environment = validate_environment(environment) if environment is not None else None
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             existing = db.execute("SELECT revision FROM selfdev_startup WHERE session=?", (session,)).fetchone()
             if existing is not None:
                 if existing["revision"] != revision:
                     raise ValueError("Session revision changed")
+                if self._record(db, session).get("environment") != environment:
+                    raise ValueError("Session environment changed")
                 return False
             if db.execute("SELECT 1 FROM selfdev_startup WHERE state='running'").fetchone():
                 return False
             db.execute("INSERT INTO selfdev_startup(session,revision,state,started) VALUES(?,?,?,?)",
                        (session, revision, "running", _now()))
+            if environment is not None:
+                db.execute("INSERT INTO selfdev_startup_environment VALUES (?,?)",
+                           (session, json.dumps(environment, sort_keys=True)))
             return True
 
     def finish(self, session, checks, *, interruption=None):

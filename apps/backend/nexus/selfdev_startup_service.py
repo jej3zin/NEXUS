@@ -71,7 +71,7 @@ class StartupService:
     def validate(self, session, revision, checks, *, cancelled=lambda: False):
         return self._validate(session, revision, lambda journal, guard: checks, cancelled=cancelled)
 
-    def _validate(self, session, revision, factory, *, cancelled, extra_actions=()):
+    def _validate(self, session, revision, factory, *, cancelled, extra_actions=(), environment=None):
         with self.guardian.lock:
             self._check_storage()
             stop_generation = self._stop_generation()
@@ -97,7 +97,7 @@ class StartupService:
         checks = factory(journal, guard)
         return run_startup(journal, guard, session,
                            revision, checks, cancelled=cancelled,
-                           before_write=self._check_storage)
+                           before_write=self._check_storage, environment=environment)
 
     def validate_sources(self, session, revision, *, root, manifest, cancelled=lambda: False):
         """Trusted source inspection only; other check categories stay unavailable."""
@@ -106,7 +106,7 @@ class StartupService:
                              {"integrity": lambda: source_integrity_outcome(root, snapshot)},
                              cancelled=cancelled)
 
-    def validate_fullstack(self, session, revision, *, rootfs, workspaces, manifest, verify_dependencies, cancelled=lambda: False):
+    def validate_fullstack(self, session, revision, *, rootfs, workspaces, manifest, verify_dependencies, cancelled=lambda: False, environment=None):
         """Opt-in trusted maintenance path; no automatic provisioning or activation."""
         self.require(ACTION)
         rootfs, workspaces = prepare_workspaces(rootfs, workspaces, self.database.parent)
@@ -120,7 +120,7 @@ class StartupService:
                                   journal, guard, session, revision, rootfs=rootfs, workspaces=workspaces,
                                   check_storage=self._check_storage, cancelled=cancelled, manifest=snapshot,
                                   verify_dependencies=verify_dependencies),
-                              cancelled=cancelled, extra_actions=(WORKER_ACTION, WRITE_ACTION))
+                              cancelled=cancelled, extra_actions=(WORKER_ACTION, WRITE_ACTION), environment=environment)
 
     def read_artifact(self, session, name):
         return StartupArtifacts(StartupJournal(self.database, initialize=False), self,

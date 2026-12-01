@@ -89,3 +89,37 @@ def test_revocation_before_return(case):
     case[0].require = require
     with pytest.raises(PermissionError):
         compare(case)
+
+
+def with_environment(case):
+    from nexus.selfdev_environment import preflight_environment
+    _, proposal, inputs = case
+    for row, manifest in ((inputs['baseline'], inputs['base_manifest']), (inputs['candidate'], inputs['candidate_manifest'])):
+        row['environment'] = preflight_environment('f'*64, manifest, {})
+    provenance = json.loads(proposal['payload']['provenance'])
+    provenance['baseline_summary_sha256'] = _digest(inputs['baseline'])
+    proposal['payload']['provenance'] = json.dumps(provenance)
+    proposal['digest'] = _digest(proposal['payload'])
+
+
+def test_matching_inventory_not_equivalence(case):
+    with_environment(case)
+    result = compare(case)
+    assert result['environment_inventory_matches'] is True
+    assert result['assessment'] == 'reported_recovery'
+    assert not result['environment_equivalence_verified'] and not result['improvement_verified']
+
+
+def test_different_runtime_prevents_positive_assessment(case):
+    with_environment(case)
+    case[2]['candidate']['environment']['runtime_sha256'] = 'e'*64
+    result = compare(case)
+    assert result['environment_inventory_matches'] is False
+    assert result['assessment'] == 'inconclusive'
+
+
+def test_environment_source_binding(case):
+    with_environment(case)
+    case[2]['candidate']['environment']['source_manifest_sha256'] = 'e'*64
+    with pytest.raises(ValueError, match='source mismatch'):
+        compare(case)

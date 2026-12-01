@@ -5,6 +5,7 @@ import re
 
 from nexus.selfdev_startup import CHECKS, OUTCOMES, TERMINAL, _session
 from nexus.selfdev_diagnostics import validate_diagnostics
+from nexus.selfdev_environment import validate_environment
 
 LIMIT = 20
 MAX_BYTES = 32 * 1024
@@ -43,6 +44,8 @@ def project_reports(records):
         results.append(dict(session=session, revision=revision, state=state,
                             started=started.isoformat(), ended=ended.isoformat(),
                             checks=dict(checks)))
+        if "environment" in row:
+            results[-1]["environment"] = validate_environment(row["environment"])
         if "diagnostics" in row:
             results[-1]["diagnostics"] = validate_diagnostics(row["diagnostics"], checks)
     return results

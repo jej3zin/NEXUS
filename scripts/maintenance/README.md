@@ -441,3 +441,27 @@ The current preflight measures once before the session, not after each
 check; an independently stable runtime is required. The result is not yet
 recorded in a durable environment receipt or compared between sessions.
 No improvement or promotion may be inferred from this preflight.
+
+
+### Durable environment inventory receipt
+
+A worker job with a matching approved runtime_sha256 now attaches four
+SHA-256 values to its startup session: measured runtime, source manifest,
+approved dependency catalogs and fixed validation plan. The journal writes
+the receipt atomically with the initial session record, before checks run,
+and does not allow the receipt to change on session reuse. The bounded
+summary protocol exports only these digests; existing sessions and jobs
+without runtime measurement continue to work without a receipt. A worker
+preflight also preserves its stop-generation/epoch check during execution.
+
+Correction comparison binds each receipt's source manifest digest to the
+corresponding proposed manifest and compares the other three digests.
+A mismatch makes a reported recovery inconclusive. Missing receipts are
+reported as unknown, not matching. Equal digests establish inventory
+consistency only: the dependency digests describe approved catalogs, not a
+measurement proving all dependency checks completed; the plan digest does
+not attest the sandbox wrapper, host tools or kernel. Runtime measurement
+is preflight, and the source and dependency checks retain their own
+validation requirements. Receipts are not signatures, proof of execution
+or equivalent operating environments. No verified improvement, promotion
+or deployment authorization follows from them.

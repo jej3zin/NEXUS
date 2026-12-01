@@ -37,7 +37,7 @@ def exclusive_session(database):
         os.close(fd)
 
 
-def run_startup(journal, guardian, session, revision, checks, *, cancelled=lambda: False, before_write=lambda: None):
+def run_startup(journal, guardian, session, revision, checks, *, cancelled=lambda: False, before_write=lambda: None, environment=None):
     """Run trusted checks synchronously; call from a supervised background worker.
 
     Return None when another worker owns the lock or this session already exists.
@@ -54,7 +54,7 @@ def run_startup(journal, guardian, session, revision, checks, *, cancelled=lambd
         if abandoned:
             journal.finish(abandoned["session"], abandoned["checks"], interruption="cancelled")
         before_write()
-        if not journal.start(session, revision):
+        if not journal.start(session, revision, environment=environment):
             return None
         results = {}
         interruption = None

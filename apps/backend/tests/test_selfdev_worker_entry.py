@@ -167,3 +167,26 @@ def test_approved_runtime_digest_verified_before_checks(case, monkeypatch):
 def test_invalid_runtime_digest_denied(case):
     with pytest.raises(ValueError, match='runtime digest'):
         entry.parse_job(dict(case[0], runtime_sha256='bad'))
+
+
+def test_environment_persisted_and_exported_for_measured_job(case, monkeypatch):
+    data, seen = case
+    data['runtime_sha256'] = 'a'*64
+    def measure(root, *, authorize):
+        authorize()
+        return 'a'*64
+    monkeypatch.setattr(entry, 'runtime_digest', measure)
+    job = entry.parse_job(data)
+    result = entry.run_job(job)
+    env = result['environment']
+    assert env['runtime_sha256'] == 'a'*64
+    assert StartupJournal(entry.STATE/'startup.db', initialize=False).get(job.session)['environment'] == env
+    published = []
+    monkeypatch.setattr(entry, 'publish_results', lambda records, **kwargs: published.extend(records))
+    entry.export_job_results(job)
+    assert published[0]['environment'] == env and len(seen) == 6
+
+
+def test_legacy_job_does_not_export_environment(case):
+    result = entry.run_job(entry.parse_job(case[0]))
+    assert 'environment' not in result
