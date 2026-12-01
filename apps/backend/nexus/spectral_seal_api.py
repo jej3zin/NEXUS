@@ -15,7 +15,10 @@ MAX_REQUEST = HEADER_BYTES + MAX_MANIFEST + MAX_ARTIFACT
 
 @router.post("/verify")
 async def verify(request: Request):
-    authorize(request, "seals.verify")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "seals.verify")
+        epoch = guardian.epoch
     if request.headers.get("content-type") != "application/octet-stream":
         raise HTTPException(415, "Expected binary seal data")
 
@@ -29,6 +32,9 @@ async def verify(request: Request):
     if not HEADER_BYTES < manifest_end <= min(HEADER_BYTES + MAX_MANIFEST, len(payload)):
         raise HTTPException(422, "Invalid seal data")
 
+    if len(payload) - manifest_end > MAX_ARTIFACT:
+        raise HTTPException(413, "Artifact exceeds size limit")
+
     try:
         result = await run_in_threadpool(
             verify_seal, bytes(payload[HEADER_BYTES:manifest_end]), bytes(payload[manifest_end:]),
@@ -39,4 +45,9 @@ async def verify(request: Request):
     except VerificationUnavailable as error:
         raise HTTPException(503, "Seal verification unavailable") from error
 
-    return {**asdict(result), "integrity_valid": result.integrity_valid, "trust": result.trust}
+    try:
+        return guardian.commit_if_current(epoch, lambda: {
+            **asdict(result), "integrity_valid": result.integrity_valid, "trust": result.trust,
+        })
+    except PermissionError as error:
+        raise HTTPException(403, "Seal verification revoked") from error

@@ -33,8 +33,12 @@ def _migrate_specialist_evaluations(db: sqlite3.Connection) -> None:
     create_domain(db, "specialist_evaluations")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations}
-SCHEMA_VERSION = 6
+def _migrate_agent_scheduling(db: sqlite3.Connection) -> None:
+    create_domain(db, "agent_scheduling")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_agent_scheduling}
+SCHEMA_VERSION = 7
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 

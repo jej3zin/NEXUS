@@ -110,6 +110,13 @@ class RuntimeGuardian:
             self._sync_stop_directory()
             self._stopped.clear()
 
+    def commit_if_current(self, epoch, publish):
+        """Serialize a short publication with stop and resume."""
+        with self._control_lock:
+            if self._stopped.is_set() or self.epoch != epoch:
+                raise PermissionError("Authorization changed")
+            return publish()
+
     def _sync_stop_directory(self):
         descriptor = os.open(self._stop_path.parent, os.O_RDONLY | os.O_DIRECTORY)
         try:

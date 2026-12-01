@@ -20,6 +20,7 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const BackupsPanel = lazy(() => import("./BackupsPanel").then(module => ({ default: module.BackupsPanel })));
 const SealPanel = lazy(() => import("./SealPanel").then(module => ({ default: module.SealPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
 const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
@@ -254,7 +255,7 @@ function App() {
       <p>Backend local · {status}</p>
       <p>Geração NX e evidências de promoção indisponíveis.</p>
     </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
-    guardian: <GuardianPanel/>,
+    guardian: <GuardianPanel visible={page === "guardian"}/>,
     monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
     identity: <AvatarPanel/>,
     forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
@@ -291,9 +292,7 @@ function App() {
       {id:"privacy",label:"Privacidade",content:<section><h2>Permissões e integrações</h2>
         <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
         <button type="button" onClick={()=>navigate("portal")}>Abrir Portal Espectral</button></section>},
-      {id:"storage",label:"Armazenamento",content:<section><h2>Armazenamento local</h2>
-        <p>SQLite · nexus/foundation/nexus.db</p>
-        <p>O desktop ainda não oferece agendamento de backups.</p></section>},
+      {id:"storage",label:"Armazenamento",content:<BackupsPanel visible={page === "settings"}/>},
       {id:"startup",label:"Inicialização",content:<section><h2>Inicialização</h2>
         <p>A inicialização automática não é configurável pelo Foundation.</p></section>},
       {id:"maintenance",label:"Manutenção",content:<section><h2>Diagnóstico local</h2>

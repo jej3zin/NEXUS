@@ -38,6 +38,10 @@ SCHEMA_OBJECTS = {
     "agents": (
         """CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)""",
     ),
+    "agent_scheduling": (
+        """CREATE TABLE IF NOT EXISTS agent_scheduling (
+        task_id TEXT PRIMARY KEY, priority INTEGER NOT NULL CHECK(priority BETWEEN 0 AND 3), scheduled_at TEXT)""",
+    ),
     "agent_execution_audit": (
         """CREATE TABLE IF NOT EXISTS agent_execution_events (
         id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, agent TEXT NOT NULL,

@@ -1,4 +1,4 @@
-import {TimelinePanel, type TimelineEvent} from "./TimelinePanel";
+import {TimelinePanel, timelineStart, type TimelineEvent} from "./TimelinePanel";
 import {memoryChanged} from "./memoryChanged";
 import {useEffect,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
@@ -11,7 +11,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  const [list,setList]=useState(readNotices);
  const [timeline,setTimeline]=useState<TimelineEvent[]>([]);
  const [timelineError,setTimelineError]=useState("");
- useEffect(()=>{if(!open)return;let alive=true,busy=false;async function refresh(){if(busy||document.hidden)return;busy=true;try{const data=await invoke<{events:typeof timeline}>("backend_home_timeline");if(alive){setTimeline(data.events);setTimelineError("");}}catch{if(alive)setTimelineError("Timeline local indisponível.");}finally{busy=false;}}void refresh();const timer=window.setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[open]);
+ useEffect(()=>{if(!open)return;let alive=true,busy=false;async function refresh(){if(busy||document.hidden)return;busy=true;try{const data=await invoke<{events:typeof timeline}>("backend_home_timeline", {since:timelineStart()});if(alive){setTimeline(data.events);setTimelineError("");}}catch{if(alive)setTimelineError("Timeline local indisponível.");}finally{busy=false;}}void refresh();const timer=window.setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[open]);
  const [prefs,setPrefs]=useState(readNoticePrefs);
  const [now,setNow]=useState(Date.now);
  const [storageError,setStorageError]=useState(false);

@@ -6,6 +6,7 @@ export type TimelineEvent = {
   category: string;
   action: string;
   source: string;
+  group?: string | null;
 };
 
 type UpdateEvent = {id: number; timestamp: string; actor: string; event: string; head_sha: string};
@@ -19,6 +20,7 @@ const categories: Record<string, string> = {
   skill: "Habilidades",
   research: "Pesquisa",
   guardian: "Segurança e autorizações",
+  task: "Tarefas",
 };
 
 const milestones = [
@@ -29,6 +31,10 @@ const milestones = [
 
 function localDay(date: Date) {
   return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+}
+
+export function timelineStart(today = new Date()) {
+  return new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).toISOString();
 }
 
 export function TimelinePanel({events, updates, updateAvailable, error}: {
@@ -48,7 +54,7 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
   const dayKeys = new Set(days.map(localDay));
   const selectedDay = dayKeys.has(day) ? day : "";
   const search = query.trim().toLocaleLowerCase();
-  const records = [
+  const candidates = [
     ...events.map(event => ({...event, actor: "", revision: ""})),
     ...updates.map(event => ({
       id: `update:${event.id}`,
@@ -58,18 +64,22 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
       source: "Registro de atualizações",
       actor: event.actor === "user" ? "Usuário" : event.actor === "nexus" ? "NEXUS" : "",
       revision: event.head_sha,
+      group: `update:${event.head_sha}`,
     })),
-  ].filter(event => {
+  ].sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp) || left.id.localeCompare(right.id));
+  const records = candidates.filter(event => {
     const eventDay = localDay(new Date(event.timestamp));
     if (!dayKeys.has(eventDay) || (selectedDay && selectedDay !== eventDay)) return false;
     if (actor && event.actor !== actor) return false;
     if (category && event.category !== category) return false;
     return [categories[event.category], event.action, event.source, event.actor, event.revision]
       .some(value => value?.toLocaleLowerCase().includes(search));
-  }).sort((left, right) => Date.parse(right.timestamp) - Date.parse(left.timestamp) || left.id.localeCompare(right.id));
+  });
 
-  const selectedIndex = records.findIndex(event => event.id === investigated);
-  const selectedEvent = records[selectedIndex];
+  const selectedEvent = candidates.find(event => event.id === investigated);
+  const group = selectedEvent?.group;
+  const sequence = group ? candidates.filter(event => event.group === group) : records;
+  const selectedIndex = sequence.findIndex(event => event.id === investigated);
 
   return <details>
     <summary>Ecos do Tempo · últimos 7 dias</summary>
@@ -108,12 +118,19 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
       <h3>Ressonância Temporal</h3>
       <p><time dateTime={selectedEvent.timestamp}>{new Date(selectedEvent.timestamp).toLocaleString()}</time>
         {" · "}{selectedEvent.action}{" · "}{selectedEvent.actor || "Responsável não registrado"}</p>
-      <p>O registro disponível não contém vínculos documentados para este acontecimento.</p>
+      {group && sequence.length > 1 ? <>
+        <p>Registros com a mesma referência. A lista mostra a ordem dos acontecimentos.</p>
+        <ul>{sequence.map(event => <li key={event.id}>
+          <button type="button" aria-pressed={event.id === investigated} onClick={() => setInvestigated(event.id)}>
+            {new Date(event.timestamp).toLocaleString("pt-BR")} · {event.action}
+          </button>
+        </li>)}</ul>
+      </> : <p>O registro disponível não contém outros acontecimentos com a mesma referência.</p>}
       <div className="timeline-toolbar" role="group" aria-label="Navegação cronológica">
-        <button type="button" disabled={selectedIndex >= records.length - 1}
-          onClick={() => setInvestigated(records[selectedIndex + 1].id)}>Acontecimento mais antigo</button>
-        <button type="button" disabled={selectedIndex === 0}
-          onClick={() => setInvestigated(records[selectedIndex - 1].id)}>Acontecimento mais recente</button>
+        <button type="button" disabled={selectedIndex < 0 || selectedIndex >= sequence.length - 1}
+          onClick={() => setInvestigated(sequence[selectedIndex + 1].id)}>Acontecimento mais antigo</button>
+        <button type="button" disabled={selectedIndex <= 0}
+          onClick={() => setInvestigated(sequence[selectedIndex - 1].id)}>Acontecimento mais recente</button>
         <button type="button" onClick={() => setInvestigated("")}>Fechar investigação</button>
       </div>
     </section>}

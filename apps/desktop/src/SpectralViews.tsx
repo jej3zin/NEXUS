@@ -36,6 +36,6 @@ export function ControlAtlas({groups}: {groups: {id: string; label: string; cont
         })}
       </div>
     </section>
-    {groups.map(group => <div className="foundation-panels" hidden={selected !== group.id} key={group.id}>{group.content}</div>)}
+    <div className="foundation-panels" key={selected}>{groups.find(group => group.id === selected)?.content}</div>
   </>;
 }

@@ -1,3 +1,4 @@
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 from typing import Literal
 from fastapi import APIRouter, Request, HTTPException
@@ -31,6 +32,37 @@ def submit(body: TaskInput, request: Request):
 class TaskControl(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmed: StrictBool
+
+
+class TaskSchedule(TaskControl):
+    priority: int = Field(strict=True, ge=0, le=3)
+    scheduled_at: datetime | None
+
+
+@router.put("/tasks/{task}/schedule")
+def schedule(task: UUID, body: TaskSchedule, request: Request):
+    if not body.confirmed:
+        raise HTTPException(403, "Explicit confirmation required")
+    scheduled = body.scheduled_at
+    if scheduled is not None:
+        now = datetime.now(timezone.utc)
+        if scheduled.tzinfo is None or not now < scheduled <= now + timedelta(days=365):
+            raise HTTPException(422, "Schedule must be within the next year and include a time zone")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "agents.write")
+        if scheduled is not None:
+            authorize(request, "agents.run")
+        epoch = guardian.epoch
+        try:
+            result = guardian.commit_if_current(epoch, lambda: request.app.state.agents.set_schedule(
+                str(task), body.priority, scheduled.astimezone(timezone.utc).isoformat() if scheduled else None,
+            ))
+        except PermissionError as error:
+            raise HTTPException(403, "Task schedule revoked") from error
+    if result is None:
+        raise HTTPException(409, "Task schedule is no longer editable")
+    return result
 
 
 @router.post("/tasks/{task}/pause")

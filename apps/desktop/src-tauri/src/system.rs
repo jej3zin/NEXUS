@@ -21,13 +21,16 @@ pub(crate) async fn backend_resources() -> Result<serde_json::Value, String> {
 }
 
 #[tauri::command]
-pub(crate) async fn backend_integrations(action: String, enabled: bool, query: String) -> Result<serde_json::Value,String> {
+pub(crate) async fn backend_integrations(action: String, enabled: bool, query: String, expected_authenticated: Option<bool>) -> Result<serde_json::Value,String> {
  let client=intelligence_client()?;
  let base="http://127.0.0.1:8765/api/v1/integrations";
  let req=match action.as_str(){
  "list"=>client.get(base),
  "toggle"=>client.post(format!("{base}/memory-search/toggle")).json(&serde_json::json!({"enabled":enabled})),
- "github"=>client.post(format!("{base}/github-public/read")).json(&serde_json::json!({"confirmed":enabled})),
+ "github-preview"=>client.get(format!("{base}/github-public/preview")),
+ "github"=>client.post(format!("{base}/github-public/read")).json(&serde_json::json!({
+    "confirmed":enabled,"expected_authenticated":expected_authenticated
+ })),
  "invoke"=>client.post(format!("{base}/memory-search/invoke")).json(&serde_json::json!({"query":query})),
  _=>return Err("Invalid integration action".into())
  };
@@ -90,9 +93,10 @@ pub(crate) async fn desktop_notification(title: String, message: String, categor
 }
 
 #[tauri::command]
-pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String> {
- let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/home/timeline?limit=200")
-  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Timeline unavailable")?;
+pub(crate) async fn backend_home_timeline(since: Option<String>) -> Result<serde_json::Value, String> {
+ let mut request = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/home/timeline?limit=200");
+ if let Some(since) = since { request = request.query(&[("since", since)]); }
+ let mut response = request.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Timeline unavailable")?;
  if !response.status().is_success() { return Err("Timeline unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Timeline interrupted")? {
@@ -100,4 +104,46 @@ pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String>
   bytes.extend_from_slice(&chunk);
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid timeline".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_backups(create: bool) -> Result<serde_json::Value, String> {
+    let client = intelligence_client()?;
+    let url = "http://127.0.0.1:8765/api/v1/backups";
+    let request = if create {
+        client.post(url).json(&serde_json::json!({"confirmed": true}))
+    } else {
+        client.get(url)
+    };
+    let response = request
+        .timeout(std::time::Duration::from_secs(40))
+        .bearer_auth(local_token()?)
+        .send()
+        .await
+        .map_err(|_| "Serviço de cópia local indisponível.")?;
+    match response.status().as_u16() {
+        200 | 201 => response.json().await.map_err(|_| "Resposta inválida.".into()),
+        403 => Err("Operação bloqueada pelo Guardian.".into()),
+        409 => Err("Já há uma cópia em andamento ou o limite de dez cópias foi atingido.".into()),
+        _ => Err("Não foi possível acessar as cópias locais.".into()),
+    }
+}
+
+#[tauri::command]
+pub(crate) async fn backend_resource_reservation(reserve_mib: u32) -> Result<serde_json::Value, String> {
+    if !(512..=32768).contains(&reserve_mib) {
+        return Err("Reserva de memória inválida.".into());
+    }
+    let response = intelligence_client()?
+        .put("http://127.0.0.1:8765/api/v1/resources/reservation")
+        .timeout(std::time::Duration::from_secs(5))
+        .bearer_auth(local_token()?)
+        .json(&serde_json::json!({"confirmed":true, "reserve_mib":reserve_mib}))
+        .send()
+        .await
+        .map_err(|_| "Reserva de memória indisponível.")?;
+    if !response.status().is_success() {
+        return Err("Reserva não aplicada. Confira o limite do sistema e a política do Guardian.".into());
+    }
+    response.json().await.map_err(|_| "Resposta inválida.".into())
 }
