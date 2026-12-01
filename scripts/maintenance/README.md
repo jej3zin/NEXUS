@@ -298,3 +298,25 @@ report metadata, not independently attested execution. It does not verify
 environment equivalence, manifest completeness, causal improvement or
 candidate report authenticity. The caller must independently obtain and
 review the reports and establish equivalent environments.
+
+
+### Materializing a candidate from bounded text edits
+
+The independent MaintenanceController.materialize_correction helper requires
+explicit selfdev.correction.materialize permission and a separately provisioned
+private candidates directory under maintenance storage. It accepts a stable
+source root, an independently reviewed manifest and a bounded list of text edits
+with exactly path, before and after fields. Only existing listed files in the
+ledger scope may be changed, with one edit per file and a unique exact original
+fragment, including overlapping matches. Supported suffixes are .py, .rs, .ts,
+.tsx, .js, .jsx and .css. At most 20 edits, 256 KiB per text fragment, 2 MiB
+combined edit bytes and the existing 64 MiB source/output limits apply.
+All listed files are copied into a new private source-only directory and
+verified, including unchanged files. A failure can leave private incomplete
+staging for explicit recovery, but returns no candidate. The source is never
+modified. The result includes base and candidate manifest SHA-256 digests and
+changed paths, but has no Git revision, execution result or approval. A trusted
+maintainer must independently establish the actual candidate revision and
+complete manifest before submitting or validating the correction.
+This is a materializer, not model-driven generation, a syntax checker,
+a code safety guarantee, or an automatic Git/installation workflow.

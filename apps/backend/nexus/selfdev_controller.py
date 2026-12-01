@@ -18,9 +18,10 @@ from nexus.selfdev_retention import ACTION as CATALOG_ACTION, retention_report
 from nexus.selfdev_startup_service import StartupService
 from nexus.selfdev_correction import ACTION as CORRECTION_ACTION, submit_correction
 from nexus.selfdev_comparison import ACTION as COMPARISON_ACTION, compare_correction
+from nexus.selfdev_candidate import ACTION as MATERIALIZE_ACTION, materialize_candidate
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION})
 
 
 class MaintenanceController:
@@ -150,3 +151,11 @@ class MaintenanceController:
             raise ValueError("Proposal changed during comparison")
         self.require(COMPARISON_ACTION)
         return result
+
+
+    def materialize_correction(self, *, source, manifest, edits):
+        """Prepare a private candidate, not a Git revision or execution grant."""
+        self.require(MATERIALIZE_ACTION)
+        return materialize_candidate(self, source=source, manifest=manifest,
+                                     edits=edits, allowed_paths=self._ledger.allowed_paths,
+                                     destination=self._storage / "candidates")
