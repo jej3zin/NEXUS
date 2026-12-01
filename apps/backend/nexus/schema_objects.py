@@ -1,4 +1,4 @@
-"""Version 5 persistent SQLite objects, in dependency order."""
+"""Version 8 persistent SQLite objects, in dependency order."""
 
 SCHEMA_OBJECTS = {
     "guardian": (
@@ -27,6 +27,10 @@ SCHEMA_OBJECTS = {
         """CREATE TABLE IF NOT EXISTS agent_availability (kind TEXT, name TEXT, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), PRIMARY KEY(kind,name))""",
         """CREATE TABLE IF NOT EXISTS agent_availability_epoch (agent TEXT PRIMARY KEY, revision INTEGER NOT NULL)""",
     ),
+    "agent_profiles": (
+        """CREATE TABLE IF NOT EXISTS agent_profiles (agent TEXT PRIMARY KEY, profile TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS agent_profile_events (id INTEGER PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, revision INTEGER NOT NULL)""",
+    ),
     "projects": (
         """CREATE TABLE IF NOT EXISTS strategic_projects (
         id TEXT PRIMARY KEY, objective TEXT NOT NULL, state TEXT NOT NULL,
@@ -44,6 +48,26 @@ SCHEMA_OBJECTS = {
     ),
     "agents": (
         """CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)""",
+    ),
+    "agent_execution_audit": (
+        """CREATE TABLE IF NOT EXISTS agent_execution_events (
+        id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, agent TEXT NOT NULL,
+        state TEXT NOT NULL, timestamp TEXT NOT NULL)""",
+        """CREATE TRIGGER IF NOT EXISTS agent_task_created AFTER INSERT ON agent_tasks
+        BEGIN
+            INSERT INTO agent_execution_events(task_id,agent,state,timestamp)
+            VALUES(NEW.id,NEW.agent,NEW.state,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
+            DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
+        END""",
+        """CREATE TRIGGER IF NOT EXISTS agent_task_transition AFTER UPDATE OF state ON agent_tasks
+        WHEN OLD.state != NEW.state BEGIN
+            INSERT INTO agent_execution_events(task_id,agent,state,timestamp)
+            VALUES(NEW.id,NEW.agent,NEW.state,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
+            DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
+        END""",
+    ),
+    "specialist_evaluations": (
+        """CREATE TABLE IF NOT EXISTS specialist_evaluations (id TEXT PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, report TEXT NOT NULL)""",
     ),
     "integrations": (
         """CREATE TABLE IF NOT EXISTS integration_manifests (id TEXT PRIMARY KEY, manifest TEXT NOT NULL)""",
