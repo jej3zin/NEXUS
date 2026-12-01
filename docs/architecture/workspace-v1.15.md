@@ -147,3 +147,29 @@ existentes passam a incluir as coleções. Exports Markdown permanecem arquivos
 separados do banco e requerem backup próprio.
 
 A validação do aplicativo nativo e do fluxo completo de migração é obrigatória antes do merge. A sincronização bidirecional automática e o backup de arquivos externos continuam fora da implementação comprovada.
+
+
+## Histórico de exportações e recuperação de arquivos Obsidian
+
+O esquema Foundation 8 mantém a base Markdown imutável de cada exportação
+registrada, independentemente do limite de três revisões da nota. A consulta
+explícita ao histórico compara a base, a nota local salva e o arquivo do
+vault: iguais, alteração local, alteração externa, conflito, ausente ou
+inválido. Nenhum arquivo é sobrescrito automaticamente.
+
+No histórico, o usuário pode revisar o conteúdo externo no editor, registrar
+uma cópia de segurança do arquivo exatamente como foi lido (verificada por
+SHA-256), ou restaurar a base/cópia de segurança se o arquivo estiver ausente.
+Uma alteração após a consulta exige nova leitura antes de criar a cópia.
+A restauração usa criação exclusiva e recusa arquivos existentes, links
+simbólicos e substituições. As cópias registradas ficam no SQLite e entram
+no backup padrão do banco. O limite global é de 1.000 bases e 2.000 cópias;
+não há exclusão automática. Um erro durante a exportação pode deixar uma
+base registrada sem arquivo; o histórico permite recuperá-la.
+
+Exportações anteriores ao esquema 8 não aparecem automaticamente: ao
+exportar novamente a versão local correspondente, a base é registrada e
+o arquivo já existente é preservado (HTTP 409). Arquivos antigos sem uma
+versão local conhecida e alterações nunca capturadas exigem backup manual.
+A integração continua local e supervisionada; não há monitoramento em
+segundo plano nem sincronização automática de todo o vault Obsidian.

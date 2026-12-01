@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { WorkspaceMemoryLink } from "./WorkspaceMemoryLink";
+import { WorkspaceVaultHistory } from "./WorkspaceVaultHistory";
 import { useLocalCollection } from "./localCollection";
 
 import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
@@ -256,6 +257,13 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       }}>Preparar cópia da versão do vault</button>
       <button onClick={() => setVaultPreview(undefined)}>Fechar prévia</button>
     </div>}
+    {selected && draft === selected && !conflict && !loading && <WorkspaceVaultHistory
+      key={JSON.stringify([selected.id, selected.title, selected.markdown])}
+      note={selected} disabled={saving || transferBusy}
+      onReview={(base, external) => {
+        setVaultPreview({ note: selected, base, title: external.title, markdown: external.markdown });
+        setTransferStatus("Compare as versões antes de salvar. O arquivo externo não será alterado.");
+      }}/>}
     {transferStatus && <p role="status">{transferStatus}</p>}
     <label>Buscar notas <input maxLength={100} value={query} onChange={event => setQuery(event.target.value)}/></label>
     <label>Filtrar notas por projeto <select aria-label="Filtrar notas por projeto" value={projectFilter ?? ":all"} onChange={event =>
