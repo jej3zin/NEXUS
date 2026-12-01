@@ -16,6 +16,7 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException,
 )
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -140,7 +141,11 @@ def main():
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".core-sphere")))
         draft = browser.find_element(*composer)
         assert draft.get_attribute("value") == "Rascunho do smoke"
-        draft.clear()
+        # WebKit clear() can fail after navigation even when the draft is visible.
+        # Focus through the native click helper, then use actual keyboard input.
+        click(composer)
+        browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
         navigate("Configurações")
 
         health = (By.XPATH, "//section[h2='Backend local']//*[@role='status']")
