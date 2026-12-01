@@ -167,3 +167,26 @@ queue, or guarantee of delivery is provided. Do not remove an existing
 request or reuse a UUID as an automatic retry mechanism. The request is
 not a cryptographic signature or proof of source completeness. The unit
 and path have been statically checked, not activated on the target host.
+
+
+### Supervised learning from validation failures
+
+The Foundation lifecycle polls the independent local summary channel once
+per minute when the programming area and developer are enabled. Terminal
+failed reports from the previous seven days may create pending experience
+proposals in the existing Foundation learning queue. Each proposal identifies
+the reported revision, session, failed categories and unconfirmed checks,
+without raw logs or inferred root causes. A conservative confidence of 0.5
+is a review marker, not a measured probability. Deduplication is by revision
+and set of failed categories, including already reviewed proposals. The
+observer inserts at most three per poll and twenty pending startup
+observations; rejected observations are not automatically regenerated.
+The existing Guardian learning.write action and availability controls apply.
+No new policy grants, schema changes, direct memory writes, auto-approval,
+repairs, model training or promotion are provided.
+
+The observer is not exposed through a public HTTP write route. Its reports
+come from the same independent summary protocol as the Timeline. These are
+observations of reported failures, not cryptographic attestation or verified
+root-cause analysis. Lifecycle integration and the existing human review
+experience still require full application validation.

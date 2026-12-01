@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 import secrets
 import stat
+from threading import Event
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
@@ -13,6 +14,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
 from nexus.agent_controls import AgentControls
 from nexus.selfdev_startup_bridge import request_startup
+from nexus.selfdev_learning import watch_learning
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
 from nexus.advanced_memory import AdvancedMemory
@@ -103,10 +105,16 @@ async def lifespan(app: FastAPI):
         logger.info("Startup validation request: %s", app.state.startup_validation_request)
 
     startup_request = asyncio.create_task(request_validation())
+    learning_stop = Event()
+    startup_learning = asyncio.create_task(watch_learning(app.state.db, app.state.core.guardian, learning_stop))
     try:
         yield
     finally:
+        learning_stop.set()
+        startup_learning.cancel()
         startup_request.cancel()
+        with suppress(asyncio.CancelledError):
+            await startup_learning
         with suppress(asyncio.CancelledError):
             await startup_request
         app.state.metacognition.clear()
