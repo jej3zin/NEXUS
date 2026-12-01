@@ -22,8 +22,11 @@ from nexus.selfdev_startup_integrity import MAX_FILES, _relative
 from nexus.selfdev_startup_runner import ACTION
 from nexus.selfdev_startup_service import StartupService, READ_ACTION
 from nexus.selfdev_startup_summary import LIMIT
+from nexus.selfdev_startup import StartupJournal
+from nexus.selfdev_startup_provision import prepare_state
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
+STATE = Path('/var/lib/nexus-maintenance')
 MAX_CONFIG_BYTES = 4 * 1024 * 1024
 logger = logging.getLogger(__name__)
 
@@ -98,6 +101,7 @@ def create_inbox(settings, stop):
     guardian = RuntimeGuardian(settings.storage / 'guardian.db', Policy(allowed=frozenset({ACTION, READ_ACTION})))
     service = StartupService(guardian, storage=settings.storage, check_boundary=boundary)
     service.require(ACTION)
+    StartupJournal(service.database)
 
     def authorize():
         if stop.is_set():
@@ -164,7 +168,12 @@ async def serve(settings):
 def main():
     os.umask(0o077)
     logging.basicConfig(level=logging.INFO)
-    asyncio.run(serve(load_settings()))
+    settings = load_settings()
+    if settings.storage != STATE:
+        raise ValueError("Expected system maintenance state directory")
+    prepare_state(settings.storage, maintenance_uid=settings.maintenance_uid,
+                  application_uid=settings.application_uid)
+    asyncio.run(serve(settings))
 
 
 if __name__ == '__main__':
