@@ -18,6 +18,7 @@ from selenium.common.exceptions import (
     ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException,
 )
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.remote.file_detector import UselessFileDetector
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
@@ -118,8 +119,9 @@ def verify_live_ollama(browser, click, composer, navigate, opener, headers, mode
     select = Select(wait.until(conditions.element_to_be_clickable(model_selector)))
     wait.until(lambda _driver: any(option.get_attribute("value") == model for option in select.options))
     select.select_by_value(model)
-    field = wait.until(conditions.element_to_be_clickable(composer))
-    field.clear()
+    click(composer)
+    field = browser.find_element(*composer)
+    field.send_keys(Keys.CONTROL, "a")
     field.send_keys("Reply with a single word confirming that the local connection works.")
     started = time.monotonic()
     click((By.CSS_SELECTOR, "button[aria-label='Enviar mensagem']"))
