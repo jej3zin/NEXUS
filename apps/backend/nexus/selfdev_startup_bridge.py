@@ -110,7 +110,7 @@ class StartupInbox:
     The callback is installed by the independent maintainer; no client data
     reaches it. Cross-process deduplication remains the journal's job.
     """
-    def __init__(self, *, application_uid, validate, authorize, reports=None, worker_uid=None, lease=None, availability=None):
+    def __init__(self, *, application_uid, validate, authorize, reports=None, worker_uid=None, lease=None, availability=None, prepare=None):
         if type(application_uid) is not int or application_uid <= 0 or application_uid == os.getuid():
             raise ValueError('Distinct non-root application identity required')
         self.application_uid = application_uid
@@ -123,10 +123,11 @@ class StartupInbox:
         self.lease = lease
         self.leasing = False
         self.availability = availability
+        self.prepare = prepare
 
-    async def _run(self):
+    async def _run(self, validation):
         try:
-            await asyncio.to_thread(self.validate)
+            await asyncio.to_thread(validation)
         except Exception:
             logger.warning('Independent startup validation failed')
 
@@ -187,8 +188,13 @@ class StartupInbox:
                 if self.active is not None and not self.active.done():
                     reply = b'B'
                 else:
-                    self.active = asyncio.create_task(self._run())
-                    reply = b'A'
+                    try:
+                        validation = self.prepare() if self.prepare is not None else self.validate
+                    except PermissionError:
+                        reply = b'D'
+                    else:
+                        self.active = asyncio.create_task(self._run(validation))
+                        reply = b'A'
             writer.write(reply)
             await asyncio.wait_for(writer.drain(), timeout=1.0)
         except (OSError, TimeoutError, asyncio.IncompleteReadError):

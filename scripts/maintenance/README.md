@@ -592,3 +592,20 @@ bounded record size and request timeout. The backend remains authoritative
 for all permissions, digest checking, deduplication and persistence.
 Existing learning review remains separate; import never invokes approval
 or memoryChanged. No new file access, agent tool or automatic transfer.
+
+
+### Startup admission generation binding
+
+The daemon captures the availability ticket, persistent Guardian stop
+generation and Guardian epoch when preparing an accepted socket request,
+before scheduling its validation thread. That specific admission is
+checked before starting source inspection, during cancellation polling
+and before worker-trigger authorization. Disable/re-enable, token change,
+heartbeat expiry or maintenance stop/resume invalidates the old admission;
+a new independently authorized request is needed. The socket protocol
+and one-active-request behavior are unchanged. A legacy direct invocation
+captures a fresh admission at invocation time. This closes the queued
+request rebinding race, not every cross-process race or an ability to
+interrupt an individual synchronous filesystem read. Application
+availability remains an advisory veto with heartbeat latency, not
+human authentication or an execution grant.

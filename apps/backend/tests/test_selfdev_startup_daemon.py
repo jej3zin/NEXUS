@@ -215,3 +215,27 @@ def test_disabled_agent_revokes_worker_grant(case, monkeypatch):
         inbox.lease(lease.job_token(job))
     with pytest.raises(PermissionError):
         inbox.lease(lease.job_token(job))
+
+
+@pytest.mark.parametrize('change', ['disable_reenable', 'guardian_stop_resume'])
+def test_prepared_request_cannot_rebind_after_revocation(case, monkeypatch, change):
+    from threading import Event
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.selfdev_availability import DISABLED
+    monkeypatch.setattr(daemon, 'check_maintenance_boundary', lambda **kwargs: None)
+    settings = daemon.parse_settings(case)
+    inbox = ready_inbox(settings, Event())
+    accepted = inbox.prepare()
+    if change == 'disable_reenable':
+        inbox.availability(DISABLED)
+        inbox.availability(b'a'*64)
+    else:
+        external = RuntimeGuardian(settings.storage/'guardian.db',
+                                   Policy(allowed=frozenset({'guardian.stop','guardian.resume'})))
+        external.set_stopped(True)
+        external.set_stopped(False)
+    with pytest.raises(PermissionError):
+        accepted()
+    assert not inbox.reports()
+    inbox.prepare()()
+    assert len(inbox.reports()) == 1

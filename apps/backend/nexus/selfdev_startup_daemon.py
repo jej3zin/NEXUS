@@ -28,6 +28,7 @@ from nexus.selfdev_worker_results import read_results, merge_results
 from nexus.selfdev_worker_trigger import ACTION as TRIGGER_ACTION, signal_approved_job
 from nexus.selfdev_worker_lease import WorkerGrant
 from nexus.selfdev_availability import AvailabilityGate
+from nexus.selfdev_startup_admission import capture_admission, require_admission, admission_cancelled
 
 CONFIG = Path('/etc/nexus-maintenance/startup.json')
 STATE = Path('/var/lib/nexus-maintenance')
@@ -121,29 +122,26 @@ def create_inbox(settings, stop):
     availability = AvailabilityGate()
 
     def authorize():
-        if stop.is_set():
-            raise PermissionError('Service stopping')
-        service.require(ACTION)
-        availability.require()
+        return capture_admission(service, guardian, availability, stop, ACTION)
 
-    def validate():
-        authorize()
-        ticket = availability.require()
-        generation = service._stop_generation()
-        epoch = guardian.epoch
+    def prepare():
+        ticket = authorize()
+        return lambda: validate(ticket)
+
+    def validate(ticket=None):
+        if ticket is None:
+            ticket = authorize()
+        require_admission(ticket, service, guardian, availability, stop, ACTION)
         result = service.validate_sources(str(uuid4()), settings.revision, root=settings.source,
                                           manifest=dict(settings.manifest),
-                                          cancelled=lambda: stop.is_set() or availability.cancelled(ticket))
+                                          cancelled=lambda: admission_cancelled(ticket, service, guardian, availability, stop))
         if result is not None:
             logger.info('Startup inspection finished: %s', result['state'])
             if settings.automatic_worker and result['state'] == 'incomplete':
                 def authorize_trigger():
-                    authorize()
-                    availability.require(ticket)
+                    require_admission(ticket, service, guardian, availability, stop, ACTION)
                     guardian.require(TRIGGER_ACTION)
-                    authorize()
-                    if guardian.epoch != epoch or service._stop_generation() != generation:
-                        raise PermissionError('Maintenance authorization changed')
+                    require_admission(ticket, service, guardian, availability, stop, ACTION)
                 try:
                     signal_approved_job(settings, authorize=authorize_trigger,
                                         arm=lambda job: grant.arm(job, authorize_trigger))
@@ -165,7 +163,7 @@ def create_inbox(settings, stop):
     return StartupInbox(application_uid=settings.application_uid, authorize=authorize, validate=validate,
                         reports=reports, worker_uid=settings.worker_uid if settings.automatic_worker else None,
                         lease=grant.require if settings.automatic_worker else None,
-                        availability=availability.update)
+                        availability=availability.update, prepare=prepare)
 
 
 async def serve(settings):
