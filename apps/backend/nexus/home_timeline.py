@@ -1,9 +1,12 @@
 """Read-only, bounded timeline from authoritative local records."""
 from contextlib import closing
+import asyncio
 from datetime import datetime, timedelta, timezone
 import sqlite3
 from fastapi import APIRouter, HTTPException, Query, Request
 from nexus.intelligence import authorize
+from nexus.selfdev_startup_bridge import request_reports
+from nexus.selfdev_startup_timeline import startup_timeline, combine_events
 
 router = APIRouter(prefix="/api/v1/home")
 
@@ -45,9 +48,12 @@ def recent_events(path, limit=200, now=None):
 
 
 @router.get("/timeline")
-def timeline(request: Request, limit: int = Query(200, ge=1, le=500)):
-    authorize(request, "guardian.read")
+async def timeline(request: Request, limit: int = Query(200, ge=1, le=500)):
+    await asyncio.to_thread(authorize, request, "guardian.read")
     try:
-        return {"days": 7, "events": recent_events(request.app.state.db, limit)}
+        events = await asyncio.to_thread(recent_events, request.app.state.db, limit)
     except (sqlite3.Error, OSError):
         raise HTTPException(503, "Local timeline unavailable")
+    summary, startup = startup_timeline(await request_reports())
+    return {"days": 7, "events": combine_events(events, startup, limit),
+            "startup_validation": summary}
