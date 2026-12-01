@@ -38,8 +38,9 @@ npm run tauri -- dev
 ## Validar e recuperar
 
 Na raiz do repositório, `bash scripts/validate-foundation.sh` roda os testes do
-backend e do frontend e compila o frontend. Use `--native` para incluir o build
-e o smoke test da janela Tauri em um Linux com os pré-requisitos instalados.
+backend e do frontend e compila o frontend. Use `--native` para incluir os testes
+Rust do transporte de chat (incluindo a interrupção pelo Guardian), o build e o
+smoke test da janela Tauri em um Linux com os pré-requisitos instalados.
 
 Consulte o [guia de instalação e recuperação](docs/guides/mvp-installation-recovery.md)
 para backup e rollback e a [documentação da Beta](docs/architecture/beta-v0.9.md)
