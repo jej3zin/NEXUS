@@ -154,10 +154,14 @@ pub(crate) async fn backend_resource_reservation(reserve_mib: u32) -> Result<ser
 
 #[tauri::command]
 pub(crate) async fn backend_update_status(probe: Option<bool>) -> Result<serde_json::Value, String> {
-    let path = if probe == Some(true) { "isolation-probe" } else { "status" };
+    let (path, timeout_secs) = if probe == Some(true) {
+        ("isolation-probe", 8)
+    } else {
+        ("status", 5)
+    };
     let response = intelligence_client()?
         .get(format!("http://127.0.0.1:8765/api/v1/local-update/{path}"))
-        .timeout(std::time::Duration::from_secs(5))
+        .timeout(std::time::Duration::from_secs(timeout_secs))
         .bearer_auth(local_token()?)
         .send()
         .await
