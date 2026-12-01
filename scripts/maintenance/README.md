@@ -320,3 +320,31 @@ maintainer must independently establish the actual candidate revision and
 complete manifest before submitting or validating the correction.
 This is a materializer, not model-driven generation, a syntax checker,
 a code safety guarantee, or an automatic Git/installation workflow.
+
+
+### Local model correction suggestion (explicit trusted invocation)
+
+MaintenanceController.suggest_correction accepts a reviewed failed summary,
+an independently supplied source manifest, a selected existing scoped file,
+a maintainer objective and an explicitly approved installed model name and
+digest. The adapter uses only fixed loopback Ollama API paths, with no proxy,
+redirects, downloads, tools or raw logs. It verifies the catalog digest and
+local completion metadata before and after inference, checks response model
+name and requires one completed JSON replacement with a unique original
+fragment. One UTF-8 source file of at most 4096 bytes, 512 output tokens,
+4096 requested context tokens, two requested CPU threads, 60-second client
+deadline and bounded responses are conservative initial limits. The
+controller checks the existing local memory admission floor and Guardian
+epoch/persistent stop generation. Cancellation closes pending client I/O;
+it does not prove server-side generation has stopped. Model output has no
+authority and materialization is a separate explicitly permitted operation.
+
+This is not automatically invoked by the maintenance daemon, which retains
+PrivateNetwork. A trusted independent operator must provision a reviewed
+offline Ollama service reachable in the invocation's namespace, enforce
+server-side network and resource limits, and coordinate concurrent model use.
+A loopback endpoint and reported digest/capabilities are not server or model
+attestation; no live provider or Model Router integration is demonstrated.
+The source may contain sensitive information: the maintainer must review
+the selected file before inference. No automatic correction, Git change,
+execution, learning promotion or approval occurs.

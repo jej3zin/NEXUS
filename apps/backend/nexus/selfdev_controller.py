@@ -19,9 +19,11 @@ from nexus.selfdev_startup_service import StartupService
 from nexus.selfdev_correction import ACTION as CORRECTION_ACTION, submit_correction
 from nexus.selfdev_comparison import ACTION as COMPARISON_ACTION, compare_correction
 from nexus.selfdev_candidate import ACTION as MATERIALIZE_ACTION, materialize_candidate
+from nexus.selfdev_model_correction import ACTION as GENERATE_ACTION, suggest_correction
+from nexus.resources import admit
 
 READ_ACTION = "selfdev.proposal.read"
-ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION})
+ACTIONS = frozenset({READ_ACTION, REVIEW_ACTION, INVENTORY_ACTION, MANUAL_ACTION, BACKUP_ACTION, ARCHIVE_ACTION, CATALOG_ACTION, CORRECTION_ACTION, COMPARISON_ACTION, MATERIALIZE_ACTION, GENERATE_ACTION})
 
 
 class MaintenanceController:
@@ -159,3 +161,23 @@ class MaintenanceController:
         return materialize_candidate(self, source=source, manifest=manifest,
                                      edits=edits, allowed_paths=self._ledger.allowed_paths,
                                      destination=self._storage / "candidates")
+
+
+    async def suggest_correction(self, *, source, manifest, path, baseline, model, digest, objective):
+        """Explicit local inference only; materialization needs separate permission."""
+        self.require(GENERATE_ACTION)
+        service = self._startup_service()
+        generation = service._stop_generation()
+        epoch = self._guardian.epoch
+
+        def check():
+            self._check_boundary()
+            if (self._guardian.epoch != epoch or self._guardian.status()["stopped"]
+                    or service._stop_generation() != generation):
+                raise PermissionError("Correction generation revoked")
+
+        admit(self._storage)
+        return await suggest_correction(self, source=source, manifest=manifest,
+                                        allowed_paths=self._ledger.allowed_paths, path=path,
+                                        baseline=baseline, model=model, digest=digest,
+                                        objective=objective, check=check)
