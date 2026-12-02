@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listWorkspaceProjects, ProjectsPanel, type ProjectSummary } from "./ProjectsPanel";
 import { WorkspaceNotesPanel } from "./WorkspaceNotesPanel";
 import { WorkspaceTablesPanel } from "./WorkspaceTablesPanel";
+import { StrategicCompassPanel } from "./StrategicCompassPanel";
 import { WorkspaceVaultMonitor } from "./WorkspaceVaultMonitor";
 
 export function WorkspacePanel({ visible }: { visible: boolean }) {
@@ -20,6 +21,7 @@ export function WorkspacePanel({ visible }: { visible: boolean }) {
 
   return <>
     <ProjectsPanel projects={projects} refreshProjects={refreshProjects}/>
+    <StrategicCompassPanel projects={projects}/>
     <WorkspaceVaultMonitor visible={visible}/>
     <WorkspaceNotesPanel projects={projects}/>
     <WorkspaceTablesPanel/>

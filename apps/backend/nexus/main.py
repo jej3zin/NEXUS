@@ -49,6 +49,7 @@ VERSION = "1.0.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    app.state.strategy_session = secrets.token_hex(16)
     root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nexus" / "foundation"
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if not root.is_absolute() or root.is_symlink() or root.stat().st_uid != os.getuid():
@@ -163,6 +164,9 @@ app.include_router(model_router)
 
 app.include_router(home_timeline_router)
 app.include_router(local_update_router)
+
+from nexus.strategic_alignment import router as strategy_router
+app.include_router(strategy_router)
 
 from nexus.workspace_api import router as workspace_router
 app.include_router(workspace_router)
