@@ -479,6 +479,14 @@ def main():
         wait.until(conditions.visibility_of_element_located((By.XPATH, agenda + "//p[.='Nenhum disparo registrado.']")))
         print("Native Tauri Agenda persistence, reminder controls and history passed")
 
+        navigate("Pulso Vital")
+        report = "//section[@aria-label='Relatório de manutenção']"
+        click((By.XPATH, report + "//button[.='Gerar relatório']"))
+        wait.until(conditions.visibility_of_element_located((By.XPATH, report + "//h4[starts-with(., 'Revisão de ')]")))
+        click((By.XPATH, report + "//button[.='Monitorar enquanto este painel estiver visível']"))
+        click((By.XPATH, report + "//button[.='Pausar monitoramento']"))
+        print("Native Tauri maintenance report and monitoring controls passed")
+
 
 if __name__ == "__main__":
     main()
