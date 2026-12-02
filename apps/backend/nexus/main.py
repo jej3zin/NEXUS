@@ -34,6 +34,8 @@ from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_api import router as guardian_router
+from nexus.home_timeline import router as home_timeline_router
+from nexus.local_update_api import router as local_update_router
 from nexus.memory import MemoryStore
 from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
@@ -79,7 +81,7 @@ async def lifespan(app: FastAPI):
     app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
-        allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "memory.read",
+        allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
@@ -151,5 +153,11 @@ app.include_router(advanced_memory_router)
 
 app.include_router(model_router)
 
+app.include_router(home_timeline_router)
+app.include_router(local_update_router)
+
 from nexus.workspace_api import router as workspace_router
 app.include_router(workspace_router)
+
+from nexus.workspace_collections import router as workspace_collections_router
+app.include_router(workspace_collections_router)

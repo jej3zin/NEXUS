@@ -115,8 +115,10 @@ function AvatarWardrobe({ profileId }: { profileId: string }) {
     }
   }
 
-  return <div aria-busy={saving}>
+  return <div className="spectral-overview identity-studio" aria-busy={saving}>
+    <div className="identity-mirror">
     <div className={`nexus-avatar nexus-avatar--${draft.preset}`} aria-hidden="true" />
+    <span>Espelho Virtual</span></div><div>
     <p><strong>Prévia do NEXUS</strong>{draft.nickname.trim() && <> · {draft.nickname.trim()}</>}</p>
     <fieldset disabled={saving}>
       <legend>Armário</legend>
@@ -164,5 +166,5 @@ function AvatarWardrobe({ profileId }: { profileId: string }) {
     {status && <p role="status">{status}</p>}
     {error && <p role="alert">{error}</p>}
     {collectionError && <p role="alert">{collectionError}</p>}
-  </div>;
+  </div></div>;
 }
