@@ -107,9 +107,9 @@ def test_explicit_retry_budget(setup):
         if attempt==1:
             with pytest.raises(PermissionError):
                 store.reconcile(g,p,"execute",False)
-            store.reconcile(g,p,"execute",True)
+            store.reconcile(g,p,"execute",True,store.get(g,p)["recovery"]["retry"].get("execute"))
     with pytest.raises(ValueError):
-        store.reconcile(g,p,"execute",True)
+        store.reconcile(g,p,"execute",True,store.get(g,p)["recovery"]["retry"].get("execute"))
 
 
 def test_recovery_requires_resume_and_retry(setup):
@@ -123,10 +123,10 @@ def test_recovery_requires_resume_and_retry(setup):
     assert state["state"]=="paused" and state["tasks"][0]["state"]=="interrupted"
     with pytest.raises(ValueError):
         reopened.run(g,skills,p,"execute",True,lambda _:None)
-    reopened.transition(g,p,"resume",True,skills)
+    reopened.transition(g,p,"resume",True,skills,reopened.get(g,p)["recovery"]["resume"])
     with pytest.raises(ValueError):
         reopened.run(g,skills,p,"execute",True,lambda _:None)
-    reopened.reconcile(g,p,"execute",True)
+    reopened.reconcile(g,p,"execute",True,reopened.get(g,p)["recovery"]["retry"].get("execute"))
     assert reopened.run(g,skills,p,"execute",True,lambda _:None)["tasks"][0]["attempts"]==2
 
 
@@ -138,8 +138,8 @@ def test_pause_during_execution_discards_result(setup,monkeypatch):
     def interrupted(*args,**kwargs):
         result=real(*args,**kwargs)
         store.transition(g,p,"pause",True)
-        store.transition(g,p,"resume",True,skills)
-        store.reconcile(g,p,"execute",True)
+        store.transition(g,p,"resume",True,skills,store.get(g,p)["recovery"]["resume"])
+        store.reconcile(g,p,"execute",True,store.get(g,p)["recovery"]["retry"].get("execute"))
         with pytest.raises(ValueError,match="busy"):
             store.run(g,skills,p,"execute",True,lambda _:None)
         return result
@@ -175,7 +175,7 @@ def test_cancel_preserves_completed_tasks(setup):
     assert state["state"]=="cancelled"
     assert [t["state"] for t in state["tasks"]]==["completed","cancelled"]
     with pytest.raises(ValueError):
-        store.transition(g,p,"resume",True,skills)
+        store.transition(g,p,"resume",True,skills,store.get(g,p)["recovery"]["resume"])
 
 
 def test_guardian_denial(setup):
@@ -234,7 +234,7 @@ def test_revision_checkpoint_and_supersession(setup):
     child=store.create(g,"Revised",[task("next")],meta,learning)
     assert child["plan"]["feedback_digest"]
     assert store.get(g,parent)["state"]=="paused"
-    store.transition(g,parent,"resume",True,skills)
+    store.transition(g,parent,"resume",True,skills,store.get(g,parent)["recovery"]["resume"])
     store.transition(g,parent,"pause",True,skills)
     with pytest.raises(ValueError):
         store.transition(g,child["id"],"approve",True,skills)
@@ -244,7 +244,7 @@ def test_revision_checkpoint_and_supersession(setup):
     assert previous["state"]=="superseded" and previous["completed"]==1
     assert store.get(g,child["id"])["completed"]==0
     with pytest.raises(ValueError):
-        store.transition(g,parent,"resume",True,skills)
+        store.transition(g,parent,"resume",True,skills,store.get(g,parent)["recovery"]["resume"])
 
 
 def test_batch_revocation_between_tasks(setup,monkeypatch):
@@ -255,7 +255,7 @@ def test_batch_revocation_between_tasks(setup,monkeypatch):
     def interrupted(*args,**kwargs):
         result=original(*args,**kwargs)
         store.transition(g,p,"pause",True,skills)
-        store.transition(g,p,"resume",True,skills)
+        store.transition(g,p,"resume",True,skills,store.get(g,p)["recovery"]["resume"])
         return result
     monkeypatch.setattr(store,"_run",interrupted)
     with pytest.raises(PermissionError):
@@ -311,3 +311,46 @@ def test_agent_reenabled_mid_batch_is_not_automatically_run(setup, monkeypatch):
     result = store.get(guardian, ident)
     assert result["attempts_used"] == 1
     assert result["tasks"][1]["state"] == "pending"
+
+
+def test_recovery_receipts_invalidate_on_restart_and_guardian_stop(setup):
+    store, guardian, skills = setup
+    ident = project(setup, [task("first"), task("other")])
+    store.transition(guardian, ident, "approve", True, skills)
+    store.finish(guardian, ident, "first", "Registrado", True)
+    store.transition(guardian, ident, "pause", True)
+    review = store.get(guardian, ident)["recovery"]
+    assert review["completed"] == ["first"]
+    reopened = ProjectStore(store.path)
+    with pytest.raises(ValueError):
+        reopened.transition(guardian, ident, "resume", True, skills, review["resume"])
+    with pytest.raises(ValueError, match="checkpoint"):
+        reopened.transition(guardian, ident, "resume", True, skills, "ç" * 64)
+    reopened_receipt = reopened.get(guardian, ident)["recovery"]["resume"]
+    guardian.set_stopped(True)
+    guardian.set_stopped(False)
+    with pytest.raises(ValueError):
+        reopened.transition(guardian, ident, "resume", True, skills, reopened_receipt)
+    fresh = reopened.get(guardian, ident)["recovery"]
+    assert fresh["state_sha256"] == review["state_sha256"]
+    resumed = reopened.transition(guardian, ident, "resume", True, skills, fresh["resume"])
+    assert resumed["completed"] == 1 and resumed["attempts_used"] == 0
+    with pytest.raises(ValueError):
+        reopened.transition(guardian, ident, "resume", True, skills, fresh["resume"])
+
+
+def test_second_store_does_not_interrupt_live_project(setup, monkeypatch):
+    owner, guardian, skills = setup
+    ident = project(setup, [skill_task()])
+    owner.transition(guardian, ident, "approve", True, skills)
+    original = skills.run
+    def observe(*args, **kwargs):
+        peer = ProjectStore(owner.path)
+        live = peer.get(guardian, ident)
+        assert live["state"] == "active" and live["tasks"][0]["state"] == "running"
+        with pytest.raises(ValueError, match="busy"):
+            peer.run(guardian, skills, ident, "execute", True, lambda _: None)
+        return original(*args, **kwargs)
+    monkeypatch.setattr(skills, "run", observe)
+    result = owner.run(guardian, skills, ident, "execute", True, lambda _: None)
+    assert result["attempts_used"] == 1 and result["tasks"][0]["state"] == "awaiting_review"
