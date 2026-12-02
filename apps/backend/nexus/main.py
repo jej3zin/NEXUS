@@ -9,6 +9,7 @@ import stat
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from nexus.agenda_scheduler import ReminderScheduler, router as agenda_reminder_router
 from nexus.core import Core
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
@@ -81,15 +82,19 @@ async def lifespan(app: FastAPI):
     app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
     app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
-        allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
+        allowed=frozenset({"health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
         approval_required=frozenset({"system.execute", "files.write", "network.external"})
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
+    app.state.agenda_scheduler = ReminderScheduler(app.state.db, app.state.core.guardian)
+    app.state.agenda_scheduler.thread.start()
     try:
         yield
     finally:
+        app.state.agenda_scheduler.closed.set()
+        app.state.agenda_scheduler.thread.join()
         app.state.metacognition.clear()
         logger.info("NEXUS Foundation stopped")
 
@@ -136,6 +141,7 @@ app.include_router(agents_router)
 app.include_router(learning_router)
 
 app.include_router(resources_router)
+app.include_router(agenda_reminder_router)
 
 app.include_router(integrations_router)
 

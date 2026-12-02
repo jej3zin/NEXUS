@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master]
+    branches: [master, 'feature/workspace-v1.15.0']
   workflow_dispatch:
 
 permissions:
