@@ -20,6 +20,16 @@ def snapshot(root):
         load = None
     return {"cpu":{"logical":os.cpu_count(),"load":load},"ram":ram,"disk":{"total":disk.total,"free":disk.free}}
 
+def npu_count(accel=Path("/sys/class/accel")):
+    """Count recognized Linux compute-accelerator drivers; unknown stays unknown."""
+    try:
+        devices = [entry for entry in accel.iterdir() if entry.name.startswith("accel") and entry.name[5:].isdigit()]
+        drivers = [(device / "device/driver").resolve(strict=True).name for device in devices]
+        recognized = sum(driver in {"intel_vpu", "ivpu", "amdxdna"} for driver in drivers)
+        return recognized if recognized or not devices else None
+    except OSError:
+        return None
+
 def gpu_snapshot():
     executable = "/usr/bin/nvidia-smi"
     if not Path(executable).is_file():

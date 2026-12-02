@@ -173,3 +173,29 @@ pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String>
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid timeline".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_compute(action: String, peer: Option<String>, id: Option<String>,
+    confirmed: Option<bool>) -> Result<serde_json::Value, String> {
+    let client = intelligence_client()?;
+    let base = "http://127.0.0.1:8765/api/v1/compute";
+    let req = match action.as_str() {
+        "peers" => client.get(format!("{base}/peers")),
+        "run" if confirmed == Some(true) => client.post(format!("{base}/jobs"))
+            .json(&serde_json::json!({"peer":peer, "id":id, "confirmed":true})),
+        "cancel" => {
+            let key = id.ok_or("Missing job identifier")?;
+            if key.len() != 36 || !key.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+                return Err("Invalid job identifier".into());
+            }
+            client.post(format!("{base}/jobs/{key}/cancel"))
+        },
+        _ => return Err("Invalid compute action".into()),
+    };
+    let response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(16))
+        .send().await.map_err(|_| "Compute service unavailable")?;
+    if !response.status().is_success() {
+        return Err(format!("Compute request failed (HTTP {})", response.status().as_u16()));
+    }
+    response.json().await.map_err(|_| "Invalid compute response".into())
+}
