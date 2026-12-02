@@ -73,3 +73,13 @@ O protocolo atual faz uma execução por caso e nenhum aquecimento. A taxa
 de tokens usa somente tempo de geração. RAM total descreve o equipamento.
 Os dados históricos anteriores continuam consultáveis. O registro só é
 publicado após concluir a comparação e reconfirmar as permissões.
+
+### Mapa de Competências (issue #110)
+
+O mapa na área de evidências desenha um eixo para cada dimensão registrada
+para o especialista. A tabela acessível permite consultar os valores
+exatos para referência e candidato. O seletor usa as comparações retidas
+no histórico local. Uma dimensão ausente naquela versão da suíte aparece
+como **Não avaliada**. O método identifica somente acertos nos casos
+sintéticos observados. Vincular esses relatórios a uma geração NX depende
+da revisão e promoção da linhagem.

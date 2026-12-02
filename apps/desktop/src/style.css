@@ -453,3 +453,10 @@ button:disabled { cursor: not-allowed; }
   color: var(--nx-core);
   background: var(--nx-interface);
 }
+
+.competency-map figure { margin: 1rem 0; }
+.competency-map svg { display: block; width: min(100%, 18rem); }
+.competency-map .map-ring, .competency-map .map-axis { fill: none; stroke: var(--nx-line); }
+.competency-map .map-base { fill: none; stroke: var(--nx-text); stroke-width: 1.5; }
+.competency-map .map-candidate { fill: var(--nx-interface); }
+.competency-map text { font: 9px system-ui; fill: var(--nx-text); }
