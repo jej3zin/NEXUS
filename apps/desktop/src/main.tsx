@@ -245,7 +245,7 @@ function App() {
   const agentSelectionSeq=useRef(0);
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/></>,
+    tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/></>,
     workspace: <ProjectsPanel/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
@@ -357,7 +357,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
   </div></main>;
 }
 

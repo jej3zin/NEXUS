@@ -48,7 +48,8 @@ pub(crate) async fn backend_advanced_memory(action: String, item: String, payloa
   "export" | "preview" | "import" | "acknowledge" if valid && confirmed => client.post(format!("{base}/records/{item}/vault/{action}")).json(&payload),
   _ => return Err("Invalid advanced memory action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(100)).send().await.map_err(|_| "Memory unavailable")?;
+ let timeout = if action=="rebuild" || action=="hybrid" { 190 } else { 100 };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Memory unavailable")?;
  if !response.status().is_success() { return Err("Memory action denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Memory response interrupted")? {

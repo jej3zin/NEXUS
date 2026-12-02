@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
+from nexus.router_schema import GROUPS as ROUTER_GROUPS
 from nexus.schema_objects import SCHEMA_OBJECTS, create_domain
 
 
@@ -76,6 +77,13 @@ def check_current_objects(db: sqlite3.Connection) -> None:
     for name, definition in EXPECTED_OBJECTS.items():
         if name not in objects or _normalized(objects[name]) != definition:
             raise ValueError(f"Incompatible Foundation schema object: {name}")
+    # Historical Foundation snapshots can predate optional provider storage.
+    # Once present, its complete table and invalidation-trigger definitions matter.
+    for group in ROUTER_GROUPS.values():
+        if objects.keys() & group.keys():
+            for name, statement in group.items():
+                if name not in objects or _normalized(objects[name]) != _normalized(statement):
+                    raise ValueError(f"Incompatible provider storage object: {name}")
     if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() not in ((0,), (1,)):
         raise ValueError("Invalid Foundation Guardian schema")
 

@@ -100,7 +100,8 @@ class ConsultationTurn(BaseModel):
 
 class PlanInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
-    model: str = Field(min_length=1,max_length=200)
+    model: str | None = Field(...,min_length=1,max_length=200)
+    provider: Literal["ollama","llamacpp","localai"] = "ollama"
     conversation: StrictBool=False
     history: list[ConsultationTurn]=Field(default_factory=list,max_length=3)
     confirmed: StrictBool=False
@@ -114,14 +115,22 @@ async def plan(task: UUID, body: PlanInput, request: Request):
     if body.conversation:
         authorize(request,"agents.read")
     try:
+        if body.provider != "ollama" and body.model is not None:
+            raise ValueError("Alternate provider requires reviewed auto selection")
+        options = {}
+        if body.model is None:
+            from nexus.model_router_api import model_catalog, local_provider
+            options = {"catalog": model_catalog(request, body.provider), "root": request.app.state.db.parent}
+            if body.provider != "ollama":
+                options["provider"] = local_provider(request, body.provider, True)
         return await execute(request.app.state.agents, request.app.state.memory,
                              request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory,
-                             conversation=body.conversation,history=[t.model_dump() for t in body.history])
+                             conversation=body.conversation,history=[t.model_dump() for t in body.history], **options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
         raise HTTPException(409,"Task or model unavailable")
-    except (httpx.HTTPError, TimeoutError, KeyError, TypeError):
+    except (httpx.HTTPError, TimeoutError, KeyError, TypeError, AttributeError, OSError, RuntimeError):
         raise HTTPException(503,"Local planning failed")
 
 

@@ -122,3 +122,19 @@ def test_incompatible_v2_table_rolls_back_entire_migration(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone() == (2,)
         assert db.execute("SELECT name FROM sqlite_schema WHERE name='guardian_state'").fetchone() is None
+
+
+def test_provider_cache_schema_checked_only_when_present(tmp_path):
+    from nexus import router_schema
+
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        router_schema.initialize(db, "vectors")
+        router_schema.initialize(db, "localai")
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("DROP TRIGGER routed_vector_revise")
+    with pytest.raises(ValueError, match="provider storage"):
+        check_schema(path)

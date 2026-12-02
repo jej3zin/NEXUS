@@ -1,4 +1,5 @@
 import json
+import pytest
 import httpx
 from fastapi.testclient import TestClient
 from nexus.main import app
@@ -61,3 +62,47 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
         body.pop("routing")
         assert c.post("/api/v1/chat", json=body).status_code == 200
         assert calls[-1]["options"]["num_ctx"] == 2048
+
+
+@pytest.mark.parametrize("mode", ["wrong_model", "tools", "oversized", "changed_digest", "memory_revoked"])
+def test_routed_stream_rejects_untrusted_provider_output(tmp_path, monkeypatch, mode):
+    from dataclasses import replace
+    from nexus import model_router_api, resources
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+    digest = "a" * 64
+    previews = []
+    async def preview(body, request):
+        previews.append(body)
+        ident = "b" * 64 if mode == "changed_digest" and len(previews) >= 3 else digest
+        return {"selected": {"identity": "local:latest@" + ident}}
+    monkeypatch.setattr(model_router_api, "preview", preview)
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
+        item = {"model":"local:latest", "message":{"content":"untrusted final"}, "done":True}
+        if mode == "wrong_model":
+            item["model"] = "different"
+        elif mode == "tools":
+            item["message"]["tool_calls"] = [{"function":{"name":"memory_search"}}]
+        elif mode == "oversized":
+            item["message"]["content"] = "x" * (intelligence.MAX_LINE_BYTES + 1)
+        elif mode == "memory_revoked":
+            g = app.state.core.guardian
+            g.policy = replace(g.policy, allowed=g.policy.allowed - {"memory.read"})
+        return httpx.Response(200, content=(json.dumps(item) + "\n").encode())
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url=intelligence.OLLAMA, transport=httpx.MockTransport(handler)))
+    with TestClient(app, base_url="http://127.0.0.1") as c:
+        c.headers["Authorization"] = "Bearer " + app.state.token
+        body = {"model":"local:latest", "message":"hello", "routing":{
+            "digest":digest, "context_tokens":4096, "task":"chat", "preference":"balanced"}}
+        if mode == "memory_revoked":
+            body["memory_query"] = "local"
+        response = c.post("/api/v1/chat", json=body)
+        assert response.status_code == 200
+        chunks = [json.loads(line) for line in response.text.splitlines()]
+        assert chunks[-1]["done"] is True and chunks[-1]["error"]
+        assert not any("content" in chunk for chunk in chunks)
+        if mode == "changed_digest":
+            assert len(previews) == 3

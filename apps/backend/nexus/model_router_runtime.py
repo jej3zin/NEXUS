@@ -1,0 +1,186 @@
+"""Bounded local inference, explicit fallback and isolated embedding spaces."""
+import asyncio
+import json
+import math
+from time import monotonic
+from typing import Protocol
+
+import httpx
+
+from nexus.intelligence import client, generation
+from nexus.model_providers import OllamaCatalog
+from nexus.model_router import hardware_budget, identity, route
+from nexus.resources import snapshot, gpu_snapshot
+
+
+class Provider(Protocol):
+    async def installed(self) -> list[dict]: ...
+    async def generate(self, name: str, prompt: str, context: int, output: int) -> dict: ...
+    async def embed(self, name: str, text: str, context: int) -> list[float]: ...
+
+
+class OllamaProvider(OllamaCatalog):
+    provider_id = "ollama"
+
+    async def _post(self, endpoint, payload):
+        async with client() as c:
+            async with c.stream("POST", endpoint, json=payload) as response:
+                response.raise_for_status()
+                raw = bytearray()
+                async for chunk in response.aiter_bytes(chunk_size=4096):
+                    raw.extend(chunk)
+                    if len(raw) > 1048576:
+                        raise ValueError("Inference response too large")
+        value = json.loads(raw)
+        if not isinstance(value, dict) or value.get("error"):
+            raise ValueError("Invalid local inference response")
+        return value
+
+    async def generate(self, name, prompt, context, output):
+        value = await self._post("/api/chat", {
+            "model": name, "stream": False, "keep_alive": 0,
+            "messages": [{"role": "user", "content": prompt}],
+            "options": {"num_ctx": context, "num_predict": output},
+        })
+        if value.get("done") is not True or value.get("model") not in (None, name):
+            raise ValueError("Incomplete or mismatched inference")
+        message = value.get("message")
+        if not isinstance(message, dict) or message.get("tool_calls"):
+            raise ValueError("Unexpected tool request")
+        text = message.get("content")
+        if not isinstance(text, str) or not text.strip() or len(text) > 65536:
+            raise ValueError("Invalid generated text")
+        effective = value.get("context_length")
+        if effective is not None and (type(effective) is not int or effective != context):
+            raise ValueError("Context mismatch")
+        return {"text": text, "effective_context": effective}
+
+    async def embed(self, name, text, context):
+        value = await self._post("/api/embed", {
+            "model": name, "input": text, "truncate": False, "keep_alive": 0,
+            "options": {"num_ctx": context},
+        })
+        if value.get("model") not in (None, name):
+            raise ValueError("Mismatched embedding model")
+        vectors = value.get("embeddings")
+        if not isinstance(vectors, list) or len(vectors) != 1:
+            raise ValueError("Expected exactly one embedding")
+        vector = vectors[0]
+        if not isinstance(vector, list) or not 1 <= len(vector) <= 16384:
+            raise ValueError("Invalid embedding dimensions")
+        if any(type(x) not in (int, float) or abs(x) > 1e10 or not math.isfinite(x) for x in vector):
+            raise ValueError("Invalid embedding values")
+        return vector
+
+
+def check(g, epoch, action):
+    with g.lock:
+        if g.epoch != epoch:
+            raise PermissionError("Inference revoked")
+        for permission in ("models.read", "resources.read", action):
+            g.require(permission)
+
+
+async def guarded(g, epoch, action, operation):
+    """Cancel local HTTP work on revocation; never return revoked output."""
+    check(g, epoch, action)
+    pending = asyncio.create_task(operation())
+    try:
+        while not pending.done():
+            await asyncio.wait({pending}, timeout=0.1)
+            if g.epoch != epoch or g.status()["stopped"]:
+                raise PermissionError("Inference revoked")
+        check(g, epoch, action)
+        return pending.result()
+    finally:
+        if not pending.done():
+            pending.cancel()
+        await asyncio.gather(pending, return_exceptions=True)
+
+
+async def candidates(g, catalog, root, provider, epoch, action, task, context,
+                     preference, pinned=None):
+    installed = await guarded(g, epoch, action, provider.installed)
+    with g.lock:
+        check(g, epoch, action)
+        profiles = [row["profile"] for row in catalog.list(g)]
+        if pinned is not None:
+            profiles = [p for p in profiles if identity(p["name"], p["digest"]) == pinned]
+        budget = hardware_budget(snapshot(root), gpu_snapshot())
+        result = route(profiles, installed, budget, task, context, preference)
+        return ([result["selected"]] + result["alternatives"]) if result["selected"] else []
+
+
+def retryable(error):
+    if isinstance(error, httpx.HTTPStatusError):
+        return error.response.status_code in (429, 502, 503, 504)
+    return isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout))
+
+
+async def generate_local(g, catalog, root, prompt, task, context, output,
+                         preference, max_attempts, provider=None, pinned=None):
+    provider = provider if provider is not None else OllamaProvider()
+    if type(max_attempts) is not int or not 1 <= max_attempts <= 3 or (pinned is not None and max_attempts != 1):
+        raise ValueError("Invalid fallback budget")
+    if generation.locked():
+        raise RuntimeError("Inference busy")
+    epoch = g.epoch
+    action = "chat.generate"
+    async with generation, asyncio.timeout(180):
+        choices = await candidates(g, catalog, root, provider, epoch, action, task, context, preference, pinned)
+        attempts = []
+        for candidate in choices[:max_attempts]:
+            ident = candidate["identity"]
+            live = await candidates(g, catalog, root, provider, epoch, action, task, context, preference, ident)
+            if not live:
+                attempts.append({"identity": ident, "outcome": "no_longer_admitted"})
+                continue
+            before = snapshot(root).get("ram")
+            gpu_before = gpu_snapshot()
+            start = monotonic()
+            try:
+                result = await guarded(g, epoch, action, lambda: provider.generate(
+                    live[0]["profile"]["name"], prompt, context, output))
+            except httpx.HTTPError as error:
+                if not retryable(error):
+                    raise
+                attempts.append({"identity": ident, "outcome": "provider_unavailable"})
+                continue
+            elapsed = round((monotonic() - start) * 1000, 2)
+            if not await candidates(g, catalog, root, provider, epoch, action, task, context, preference, ident):
+                raise ValueError("Model changed during inference")
+            attempts.append({"identity": ident, "outcome": "completed", "elapsed_ms": elapsed})
+            after = snapshot(root).get("ram")
+            gpu_after = gpu_snapshot()
+            check(g, epoch, action)
+            return {**result, "system_resources": {"ram_before": before, "ram_after": after, "gpu_before": gpu_before, "gpu_after": gpu_after, "peak_measured": False}, "identity": ident, "attempts": attempts,
+                    "elapsed_ms": elapsed, "provider": getattr(provider, "provider_id", "ollama"), "estimates_only": True}
+        raise RuntimeError("No admitted inference candidate completed")
+
+
+async def embed_local(g, catalog, root, name, digest, text, context,
+                      expected_dimensions=None, provider=None):
+    """Never substitute a model: vectors from distinct spaces cannot be merged."""
+    provider = provider if provider is not None else OllamaProvider()
+    ident = identity(name, digest)
+    epoch = g.epoch
+    action = "models.embed"
+    if generation.locked():
+        raise RuntimeError("Inference busy")
+    async with generation, asyncio.timeout(90):
+        live = await candidates(g, catalog, root, provider, epoch, action,
+                                "embedding", context, "balanced", ident)
+        if not live:
+            raise ValueError("Embedding identity unavailable")
+        start = monotonic()
+        vector = await guarded(g, epoch, action, lambda: provider.embed(name, text, context))
+        if not await candidates(g, catalog, root, provider, epoch, action, "embedding", context, "balanced", ident):
+            raise ValueError("Model changed during embedding")
+        dimensions = len(vector)
+        if expected_dimensions is not None and dimensions != expected_dimensions:
+            raise ValueError("Embedding dimensions changed")
+        check(g, epoch, action)
+        return {"embedding": vector, "identity": ident, "dimensions": dimensions,
+                "provider": getattr(provider, "provider_id", "ollama"),
+                "space": getattr(provider, "provider_id", "ollama") + ":embed:v1:" + ident + ":" + str(dimensions),
+                "elapsed_ms": round((monotonic() - start) * 1000, 2)}

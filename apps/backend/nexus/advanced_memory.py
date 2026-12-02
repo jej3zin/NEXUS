@@ -39,6 +39,8 @@ class AdvancedMemory:
         self.path=path
         with closing(self.connect()) as db,db:
             initialize_domain(db, "advanced_memory")
+            from nexus.routed_memory_vectors import initialize
+            initialize(db)
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)
@@ -280,6 +282,7 @@ class AdvancedMemory:
         with g.lock,closing(self.connect()) as db,db:
             g.require("memory.write")
             count=db.execute("DELETE FROM memory_vectors").rowcount
+            count+=db.execute("DELETE FROM routed_memory_vectors").rowcount
             return {"removed":count}
 
     def delete(self,g,memory_id,expected_digest,expected_revision,confirmed):

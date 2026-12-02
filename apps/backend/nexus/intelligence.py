@@ -22,6 +22,8 @@ STYLE_GUIDANCE = {
     "concise": "Answer concisely and keep essential qualifications.",
     "step_by_step": "Use ordered steps when helpful and keep essential qualifications.",
 }
+MAX_STREAM_BYTES = 1048576
+MAX_LINE_BYTES = 65536
 STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
 CANCELED_CHUNK = json.dumps({"error": "Generation canceled", "reason": "user_cancel", "done": True}) + "\n"
 active_generations: dict[UUID, Event] = {}
@@ -29,6 +31,28 @@ active_generations: dict[UUID, Event] = {}
 def client():
     return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
                              timeout=httpx.Timeout(60, connect=3))
+
+async def bounded_lines(response):
+    """Frame NDJSON before decoding; cap each line and the entire response."""
+    buffer = bytearray()
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > MAX_STREAM_BYTES:
+            raise ValueError("Provider stream too large")
+        buffer.extend(chunk)
+        while b"\n" in buffer:
+            end = buffer.index(b"\n")
+            if end > MAX_LINE_BYTES:
+                raise ValueError("Provider frame too large")
+            line = bytes(buffer[:end])
+            del buffer[:end + 1]
+            yield line.decode("utf-8")
+        if len(buffer) > MAX_LINE_BYTES:
+            raise ValueError("Provider frame too large")
+    if buffer:
+        yield bytes(buffer).decode("utf-8")
+
 
 class ChatTurn(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -38,6 +62,7 @@ class ChatTurn(BaseModel):
 
 class RouteSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    provider: Literal["ollama","llamacpp","localai"] = "ollama"
     digest: str = Field(min_length=64, max_length=71)
     context_tokens: int = Field(ge=1, le=1048576, strict=True)
     task: Literal["chat", "planning", "coding", "reasoning"]
@@ -175,6 +200,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     images = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
     with guardian.lock:
         authorize(request, "chat.generate")
+        authorize(request, "models.read")
         if has_images:
             authorize(request, "vision.analyze")
         if has_documents:
@@ -204,14 +230,18 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         admit(request.app.state.db.parent)
     except (RuntimeError, OSError):
         raise HTTPException(503, "Insufficient local resources")
-    try:
-        available = await await_interruptible(models(), interrupted)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        raise HTTPException(503, "Local model provider unavailable")
-    if body.model.endswith((":cloud", "-cloud")):
+    provider_id = body.routing.provider if body.routing is not None else "ollama"
+    if provider_id == "ollama":
+        try:
+            available = await await_interruptible(models(), interrupted)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(503, "Local model provider unavailable")
+        if body.model not in available:
+            raise HTTPException(400, "Model not installed locally")
+    if body.model.casefold().endswith((":cloud", "-cloud")):
         raise HTTPException(415, "Cloud models are not allowed")
-    if body.model not in available:
-        raise HTTPException(400, "Model not installed locally")
+    if attachments and provider_id != "ollama":
+        raise HTTPException(415, "Attachments require a compatible local Ollama model")
     document_text = None
     if attachments:
         try:
@@ -254,11 +284,14 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             except (RuntimeError, OSError) as error:
                 raise HTTPException(503, "Local document extractor unavailable") from error
     if body.routing is not None:
-        from nexus.model_router_api import preview, Preview
+        from nexus.model_router_api import preview, Preview, local_provider
         from nexus.model_router import identity
+        choice = body.routing
+        async def route_preview():
+            params = Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference)
+            return await preview(params, request) if provider_id == "ollama" else await preview(params, request, provider_id)
         try:
-            choice = body.routing
-            result = await await_interruptible(preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request), interrupted)
+            result = await await_interruptible(route_preview(), interrupted)
             selected = result["selected"]
             if not selected or selected["identity"] != identity(body.model, choice.digest):
                 raise HTTPException(409, "Recommendation no longer available; review routing again")
@@ -307,6 +340,23 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         current["images"] = images
     messages.append(current)
 
+    def check_stream():
+        if canceled.is_set():
+            raise MediaCanceled()
+        with guardian.lock:
+            if guardian.epoch != epoch:
+                raise PermissionError("Generation revoked")
+            guardian.require("chat.generate")
+            guardian.require("models.read")
+            if has_images:
+                guardian.require("vision.analyze")
+            if has_documents:
+                guardian.require("documents.read")
+            if body.routing is not None:
+                guardian.require("resources.read")
+            if body.memory_query is not None:
+                guardian.require("memory.read")
+
     async def stream():
         if generation.locked():
             yield json.dumps({"error": "Generation already running", "done": True}) + "\n"
@@ -320,6 +370,64 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                     if canceled.is_set():
                         yield CANCELED_CHUNK
                         return
+                    if body.routing is not None:
+                        try:
+                            current = await await_interruptible(route_preview(), interrupted)
+                            if not current["selected"] or current["selected"]["identity"] != identity(body.model, choice.digest):
+                                raise HTTPException(409, "Recommendation changed")
+                            with guardian.lock:
+                                if guardian.epoch != epoch:
+                                    raise PermissionError("Routing revoked")
+                                guardian.require("chat.generate")
+                                if body.memory_query is not None:
+                                    guardian.require("memory.read")
+                        except (HTTPException, PermissionError, ValueError):
+                            yield json.dumps({"error": "Routing revoked or recommendation changed", "reason": "route_revalidation", "done": True}) + "\n"
+                            return
+                    if provider_id != "ollama":
+                        from nexus.model_router_runtime import guarded, candidates
+                        from nexus.model_router_api import model_catalog
+                        provider = local_provider(request, provider_id, True)
+                        ident = identity(body.model, choice.digest)
+                        live = await await_interruptible(candidates(guardian, model_catalog(request, provider_id),
+                            request.app.state.db.parent, provider, epoch, "chat.generate",
+                            choice.task, choice.context_tokens, choice.preference, ident), interrupted)
+                        if not live:
+                            raise ValueError("Reviewed model no longer available")
+                        with guardian.lock:
+                            if guardian.epoch != epoch:
+                                raise PermissionError("Routing revoked")
+                            if body.memory_query is not None:
+                                guardian.require("memory.read")
+                        result = await await_interruptible(guarded(guardian, epoch, "chat.generate",
+                            lambda: provider.complete_messages(body.model, messages, min(1024, max(1, choice.context_tokens-1)))), interrupted)
+                        # Recheck identity and authorization before releasing any content.
+                        live = await await_interruptible(candidates(guardian, model_catalog(request, provider_id),
+                            request.app.state.db.parent, provider, epoch, "chat.generate",
+                            choice.task, choice.context_tokens, choice.preference, ident), interrupted)
+                        if not live:
+                            raise ValueError("Reviewed model no longer available")
+                        with guardian.lock:
+                            if guardian.epoch != epoch:
+                                raise PermissionError("Routing revoked")
+                            guardian.require("chat.generate")
+                            if body.memory_query is not None:
+                                guardian.require("memory.read")
+                        if await request.is_disconnected():
+                            return
+                        if canceled.is_set():
+                            yield CANCELED_CHUNK
+                            return
+                        check_stream()
+                        if excerpts:
+                            yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
+                        if guardian.epoch != epoch or guardian.status()["stopped"]:
+                            yield STOPPED_CHUNK
+                            return
+                        check_stream()
+                        yield json.dumps({"content": result["content"], "done": True}) + "\n"
+                        return
+                    check_stream()
                     async with client() as c:
                         async with AsyncExitStack() as stack:
                             response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
@@ -328,9 +436,10 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                             "keep_alive": 0
                             })), interrupted)
                             response.raise_for_status()
-                            if excerpts and not guardian.status()["stopped"] and guardian.epoch == epoch:
+                            check_stream()
+                            if excerpts:
                                 yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
-                            lines = response.aiter_lines()
+                            lines = bounded_lines(response)
                             while True:
                                 if guardian.status()["stopped"] or guardian.epoch != epoch:
                                     yield STOPPED_CHUNK
@@ -367,9 +476,12 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                         await asyncio.gather(pending, return_exceptions=True)
                                 if not line:
                                     continue
+                                check_stream()
                                 item = json.loads(line)
-                                if item.get("error"):
+                                if not isinstance(item, dict) or item.get("error"):
                                     raise ValueError("Provider error")
+                                if item.get("model") not in (None, body.model) or item.get("message", {}).get("tool_calls"):
+                                    raise ValueError("Unexpected model or tool request")
                                 content = item.get("message", {}).get("content", "")
                                 if not isinstance(content, str):
                                     raise ValueError("Invalid content")
@@ -382,13 +494,20 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                             yield json.dumps({"error": "Context differs from request", "reason": "context_mismatch", "done": True}) + "\n"
                                             return
                                         chunk["effective_context"] = effective
+                                if done and body.routing is not None:
+                                    current = await route_preview()
+                                    if not current["selected"] or current["selected"]["identity"] != identity(body.model, choice.digest):
+                                        raise ValueError("Model changed during generation")
+                                check_stream()
                                 yield json.dumps(chunk) + "\n"
                                 if done:
                                     return
                             raise ValueError("Incomplete stream")
             except MediaCanceled:
                 yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError, sqlite3.Error):
+            except PermissionError:
+                yield STOPPED_CHUNK
+            except (HTTPException, httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, TimeoutError, sqlite3.Error, OSError, RuntimeError):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")

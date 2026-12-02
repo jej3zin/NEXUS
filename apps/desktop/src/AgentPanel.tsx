@@ -13,6 +13,8 @@ const filters = [
 ];
 export function AgentPanel({model,selection,visible=true}:{model:string;selection?:{name:string;seq:number};visible?:boolean}){
  const [agent,setAgent]=useState("planner");
+ const [autoModel,setAutoModel]=useState(false);
+ const [autoProvider,setAutoProvider]=useState("ollama");
  const [goal,setGoal]=useState("");
  const [tasks,setTasks]=useState<Task[]>([]);
  const [filter,setFilter]=useState(0);
@@ -48,7 +50,7 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
   if(execution.current||control.current)return;
   execution.current=true;setBusy(true);setError("");
   try{
-   if(action!=="list")await invoke("backend_agents",{action,agent,goal:action==="plan"?model:goal,task});
+   if(action!=="list")await invoke("backend_agents",{action,agent,goal:action==="plan"?(autoModel?"":model):goal,task,provider:action==="plan"&&autoModel?autoProvider:"ollama"});
    if(action==="submit")setGoal("");
   }catch{setError("Operação interrompida, negada ou indisponível. Consulte o estado da tarefa.");}
   finally{execution.current=false;if(alive.current){setBusy(false);void refresh(agent);}}
@@ -66,7 +68,7 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
  const selected=filtered.find(task=>task.id===selectedTask);
  return <section ref={panel}>
   <h2>Tarefas do especialista</h2>
-  <label>Agente <select disabled={busy||controlBusy} value={agent} onChange={e=>setAgent(e.target.value)}>
+  <label><input type="checkbox" checked={autoModel} disabled={busy} onChange={e=>setAutoModel(e.target.checked)}/>Selecionar modelo revisado automaticamente</label>{autoModel&&<label>Provedor local <select disabled={busy} value={autoProvider} onChange={e=>setAutoProvider(e.target.value)}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>}<label>Agente <select disabled={busy||controlBusy} value={agent} onChange={e=>setAgent(e.target.value)}>
     <option value="planner">Planejador</option><option value="archivist">Arquivista</option><option value="reviewer">Revisor</option>
   </select></label>
   <label>Objetivo <textarea disabled={busy} maxLength={4000} value={goal} onChange={e=>setGoal(e.target.value)}/></label>
@@ -99,7 +101,7 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
    {selected.result&&<p>{selected.result}</p>}
    <div>
     <button disabled={busy||controlBusy||selected.state!=="queued"} onClick={()=>void run("run",selected.id)}>Plano básico</button>
-    <button disabled={busy||controlBusy||!model||selected.state!=="queued"} onClick={()=>void run("plan",selected.id)}>Planejar com IA</button>
+    <button disabled={busy||controlBusy||(!autoModel&&!model)||selected.state!=="queued"} onClick={()=>void run("plan",selected.id)}>Planejar com IA</button>
     <button disabled={controlBusy||!["queued","running"].includes(selected.state)} onClick={()=>void change("pause",selected.id)}>Pausar</button>
     <button disabled={controlBusy||busy||selected.state!=="paused"} onClick={()=>void change("resume",selected.id)}>Recolocar na fila</button>
     <button disabled={controlBusy||!["queued","running","paused","pausing","stopping"].includes(selected.state)}
