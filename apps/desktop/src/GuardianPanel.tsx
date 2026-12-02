@@ -1,3 +1,5 @@
+import { SpectralFigure } from "./SpectralViews";
+import { notify } from "./notifications";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -62,6 +64,12 @@ export function GuardianPanel() {
     try {
       const status = await invoke<{ stopped: boolean; persistenceUnconfirmed?: boolean }>("backend_guardian", { action });
       setStopped(status.stopped);
+      if (action === "stop" && status.stopped) {
+        notify("warning", "Guardian bloqueado", "Operações protegidas foram bloqueadas nesta sessão.", { source: "guardian", critical: true });
+      }
+      if (action === "resume" && !status.stopped) {
+        notify("success", "Guardian retomado", "Operações permitidas foram retomadas.", { source: "guardian" });
+      }
       if (action === "stop") setPersistenceUnconfirmed(status.persistenceUnconfirmed === true);
       if (!status.stopped) setPersistenceUnconfirmed(false);
     } catch {
@@ -95,8 +103,9 @@ export function GuardianPanel() {
     }
   }
 
-  return <section>
-    <h2>Guardian — Segurança</h2>
+  return <><section className="spectral-overview">
+    <SpectralFigure kind="shield" state={stopped === null ? "unknown" : stopped ? "stopped" : "active"}/>
+    <div><h2>Escudo Espectral</h2>
     <p role="status">{stopped === null ? "Não verificado" : stopped ? "Bloqueado" : "Ativo"}</p>
     <button disabled={busy} onClick={() => void update("status")}>Atualizar</button>
     <button disabled={busy} onClick={() => void update("stop")}>Bloquear operações</button>
@@ -108,6 +117,7 @@ export function GuardianPanel() {
       Use Bloquear operações para tentar gravar novamente.
     </p>}
     {error && <p role="alert">{error}</p>}
+    </div></section><section>
     <details>
       <summary>Política de permissões</summary>
       <button disabled={busy || policyBusy} onClick={() => void readPolicy()}>
@@ -141,5 +151,5 @@ export function GuardianPanel() {
     {audit.map(event => <p key={event.id}>{event.timestamp} — {event.action}: {event.decision}</p>)}
     {next !== undefined &&
       <button disabled={busy} onClick={() => void loadOlder()}>Carregar eventos anteriores</button>}
-  </section>;
+  </section></>;
 }

@@ -348,6 +348,40 @@ html { scroll-padding-top: 74px; }
   border-color: var(--purple-bright);
   background: #191125;
 }
+
+/* DA-001 — shared control materials and keyboard accessibility. */
+:root { color-scheme: dark; accent-color: var(--nx-spectral); }
+button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible,
+.topbar .main-nav button:focus-visible, .topbar .settings-trigger:focus-visible {
+  outline: 2px solid var(--nx-core);
+  outline-offset: 3px;
+}
+button:disabled { cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: .01ms !important; scroll-behavior: auto !important; }
+}
+
+/* Shared surfaces; retain component-specific semantic colors and layouts. */
+.foundation-panels > section { background: var(--nx-surface); border-radius: 14px; }
+.foundation-panels button:not(.memory-node):not(.agent-point), .chat-settings button { border-radius: 10px; }
+.foundation-panels button:not(:disabled):not(.memory-node):not(.agent-point):hover, .chat-settings button:not(:disabled):hover { border-color: var(--nx-interface); }
+.chat-message { border: 1px solid var(--nx-line); border-radius: 14px; }
+.chat-input-wrap { border-radius: 18px; }
+.chat-input-wrap:focus-within { border-color: var(--nx-interface); }
+.memory-graph-viewport { border-radius: 14px; }
+/* Compatibility home: purely decorative old agent labels are replaced by a spectral ring.
+   The full UX-001–007 implementation has distinct .spectral-home selectors. */
+.home-view .core-stage { width: min(300px, 65vw); height: auto; aspect-ratio: 1; margin: 0 auto 1rem; }
+.home-view .agent-connections, .home-view .agent-node { display: none; }
+.home-view .core-sphere { width: 58%; height: 58%; border: 1px solid var(--nx-spectral); animation: none; box-shadow: 0 0 16px #a15bf455; }
+.home-view .core-sphere span { display: none; }
+.home-view .core-sphere::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--nx-core); box-shadow: 0 0 12px var(--nx-core); }
+.home-view .core-orbit { width: 75%; height: 75%; border-color: #a15bf455; }
+.home-view .orbit-two { width: 92%; height: 92%; border-color: #a15bf433; }
+.home-view .ambient-one { width: 100%; height: 100%; }
+.home-view .ambient-two { width: 80%; height: 80%; }
+.home-view .core-halo { width: 60%; height: 60%; }
+
 .workspace-table-scroll { overflow-x: auto; margin: .75rem 0; }
 .workspace-table-scroll table { width: 100%; border-collapse: collapse; text-align: left; }
 .workspace-table-scroll caption { text-align: left; padding: .35rem 0; font-weight: 600; }
