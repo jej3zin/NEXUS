@@ -457,6 +457,28 @@ def main():
         assert fresh.read_bytes() == raw_external and exports[0].read_bytes() == external
         print("Native Tauri Workspace transactional external synchronization passed")
 
+        navigate("Órbita Operacional")
+        agenda = "//section[h2='Agenda local']"
+        title = (By.XPATH, agenda + "//form[not(@inert)]//label[starts-with(., 'Evento')]/input")
+        wait.until(conditions.element_to_be_clickable(title)).send_keys("Revisão da Agenda")
+        date_field = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
+        browser.execute_script("""
+            const field = arguments[0];
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "2030-05-20");
+            field.dispatchEvent(new Event("input", {bubbles: true}));
+            field.dispatchEvent(new Event("change", {bubbles: true}));
+        """, date_field)
+        click((By.XPATH, agenda + "//button[.='Adicionar evento']"))
+        wait.until(lambda _: any(item["title"] == "Revisão da Agenda" for item in workspace_snapshot("agenda")["items"]))
+        browser.refresh()
+        navigate("Órbita Operacional")
+        wait.until(conditions.visibility_of_element_located((By.XPATH, agenda + "//button[@aria-label='Editar Revisão da Agenda']")))
+        click((By.XPATH, agenda + "//button[.='Iniciar avisos desta sessão']"))
+        click((By.XPATH, agenda + "//button[.='Pausar avisos desta sessão']"))
+        click((By.XPATH, agenda + "//button[.='Consultar histórico de disparos']"))
+        wait.until(conditions.visibility_of_element_located((By.XPATH, agenda + "//p[.='Nenhum disparo registrado.']")))
+        print("Native Tauri Agenda persistence, reminder controls and history passed")
+
 
 if __name__ == "__main__":
     main()

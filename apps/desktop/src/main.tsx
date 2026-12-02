@@ -20,6 +20,7 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+import { useAgendaReminders } from "./AgendaSessionReminders";
 const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
 const AgendaPanel = lazy(() => import("./AgendaPanel").then(module => ({ default: module.AgendaPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
@@ -91,6 +92,7 @@ function readScale() {
 }
 
 function App() {
+  const agendaReminders = useAgendaReminders();
   const [{ page, visited }, setNavigation] = useState<{ page: Page; visited: ReadonlySet<Page> }>(
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
@@ -247,7 +249,7 @@ function App() {
   const agentSelectionSeq=useRef(0);
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"}/></>,
+    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
     workspace: <WorkspacePanel visible={page === "workspace"}/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,

@@ -9,7 +9,7 @@ import stat
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from nexus.agenda_scheduler import router as agenda_reminder_router
+from nexus.agenda_scheduler import ReminderScheduler, router as agenda_reminder_router
 from nexus.core import Core
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
@@ -89,9 +89,13 @@ async def lifespan(app: FastAPI):
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
+    app.state.agenda_scheduler = ReminderScheduler(app.state.db, app.state.core.guardian)
+    app.state.agenda_scheduler.thread.start()
     try:
         yield
     finally:
+        app.state.agenda_scheduler.closed.set()
+        app.state.agenda_scheduler.thread.join()
         app.state.metacognition.clear()
         logger.info("NEXUS Foundation stopped")
 

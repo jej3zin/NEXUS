@@ -107,7 +107,7 @@ pub(crate) async fn backend_workspace_vault_history(
 pub(crate) async fn backend_agenda_reminders(
     action: String, payload: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    if !matches!(action.as_str(), "start" | "claim") || payload.to_string().len() > 256 {
+    if !matches!(action.as_str(), "start" | "claim" | "pause" | "history" | "status") || payload.to_string().len() > 256 {
         return Err("Pedido de lembretes inválido.".into());
     }
     let response = intelligence_client()?
