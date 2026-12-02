@@ -68,8 +68,20 @@ pub(crate) async fn backend_database_backup(confirmed: bool) -> Result<serde_jso
 }
 
 #[tauri::command]
-pub(crate) async fn backend_database_backups(filename: Option<String>) -> Result<serde_json::Value, String> {
+pub(crate) async fn backend_database_backups(filename: Option<String>, retention: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
  let base = "http://127.0.0.1:8765/api/v1/resources/database-backups";
+ if let Some(body) = retention {
+  let base = "http://127.0.0.1:8765/api/v1/resources/backup-retention";
+  let action = if body.get("filename").is_some() {
+   if body["confirmed"].as_bool() != Some(true) { return Err("Confirmation required".into()); }
+   "remove"
+  } else { "preview" };
+  if filename.is_some() || body.to_string().len() > 512 { return Err("Invalid retention request".into()); }
+  let response = intelligence_client()?.post(format!("{base}/{action}")).json(&body)
+   .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Retention unavailable")?;
+  if !response.status().is_success() { return Err(format!("Retention failed (HTTP {})", response.status().as_u16())); }
+  return response.json().await.map_err(|_| "Invalid retention response".into());
+ }
  let url = match filename {
   None => base.to_owned(),
   Some(name) if name.len() == 59 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-.".contains(&byte)) =>

@@ -1,3 +1,4 @@
+import { BackupRetention } from "./BackupRetention";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
@@ -137,6 +138,7 @@ export function DatabaseCheckPanel() {
       <button disabled={maintenanceBusy} onClick={() => void prepareRecovery(snapshot.filename)}
         aria-label={`Preparar recuperação de ${snapshot.filename}`}>Preparar recuperação</button>
     </li>)}</ul>}
+    <BackupRetention disabled={maintenanceBusy} onChange={() => {setSnapshots(undefined); setInspection("");}}/>
     {inspection && <p role="status">{inspection}</p>}
   </section>;
 }
