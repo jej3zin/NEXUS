@@ -1,0 +1,76 @@
+use super::{intelligence_client, local_token};
+
+#[tauri::command]
+pub(crate) async fn backend_models() -> Result<serde_json::Value, String> {
+ let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/models").bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err("Models unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_chat(
+ model: String,
+ message: String,
+ history: Option<Vec<serde_json::Value>>,
+ memory_query: Option<String>,
+ routing: Option<serde_json::Value>,
+ style: Option<String>,
+ attachment: Option<serde_json::Value>,
+ attachments: Option<Vec<serde_json::Value>>,
+ request_id: Option<String>,
+ on_chunk: tauri::ipc::Channel<serde_json::Value>,
+) -> Result<(), String> {
+ if attachment.as_ref().is_some_and(|value| value.get("data").and_then(|data| data.as_str()).is_none_or(|data| data.len() > 2_796_204)) { return Err("Invalid attachment or attachment too large".into()); }
+ let attachments = attachments.unwrap_or_default();
+ if attachments.len() > 4 || (attachment.is_some() && !attachments.is_empty()) { return Err("Invalid attachments".into()); }
+ let mut total = 0usize;
+ for item in &attachments {
+    let data = item.get("data").and_then(|v| v.as_str()).ok_or("Invalid attachment")?;
+    total = total.saturating_add(data.len());
+ }
+ if total > 2_796_216 { return Err("Combined attachments too large".into()); }
+ if request_id.as_ref().is_some_and(|id| !valid_request_id(id)) { return Err("Invalid request identifier".into()); }
+ if model.is_empty() || model.len() > 800 || message.is_empty() || message.len() > 64000 { return Err("Invalid input".into()); }
+ let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/chat").timeout(std::time::Duration::from_secs(320)).bearer_auth(local_token()?).json(&serde_json::json!({"model": model, "message": message, "history": history.unwrap_or_default(), "memory_query": memory_query, "attachment": attachment, "attachments": attachments, "request_id": request_id, "routing": routing, "style": style.as_deref().unwrap_or("standard")})).send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() { return Err(format!("Generation unavailable (HTTP {})", response.status().as_u16())); }
+ super::chat_stream::forward(response, |item| {
+    on_chunk.send(item).map_err(|_| "Client disconnected".to_owned())
+ }).await
+}
+
+fn valid_request_id(id: &str) -> bool {
+ id.len() == 36 && id.bytes().enumerate().all(|(i,b)| if [8,13,18,23].contains(&i) { b == b'-' } else { b.is_ascii_hexdigit() })
+}
+
+#[tauri::command]
+pub(crate) async fn backend_chat_cancel(request_id: String) -> Result<serde_json::Value,String> {
+ if !valid_request_id(&request_id) { return Err("Invalid request identifier".into()); }
+ let response = intelligence_client()?.post(format!("http://127.0.0.1:8765/api/v1/chat/{request_id}/cancel")).bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Cancellation unavailable")?;
+ if !response.status().is_success() { return Err(format!("Cancellation unavailable (HTTP {})",response.status().as_u16())); }
+ response.json().await.map_err(|_| "Invalid cancellation response".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_model_router(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/model-router";
+ let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
+ let req = match action.as_str() {
+  "adapters" => client.get("http://127.0.0.1:8765/api/v1/adapters"),
+  "adapter-models" if confirmed && matches!(payload["provider"].as_str(), Some("ollama" | "llama-cpp" | "localai")) =>
+    client.post("http://127.0.0.1:8765/api/v1/adapters/models").json(&payload),
+  "catalog" => client.get(format!("{base}/catalog")),
+  "save" if confirmed => client.post(format!("{base}/profiles")).json(&payload),
+  "remove" if confirmed => client.post(format!("{base}/profiles/remove")).json(&payload),
+  "preview" => client.post(format!("{base}/preview")).json(&payload),
+  _ => return Err("Invalid model routing action".into())
+ };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Model router unavailable")?;
+ if !response.status().is_success() { return Err(format!("Model router unavailable (HTTP {}).",response.status().as_u16())); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Model catalog response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 1048576 { return Err("Model catalog response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid model catalog response".into())
+}

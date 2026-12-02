@@ -1,0 +1,99 @@
+import {useState} from "react";
+import {invoke} from "@tauri-apps/api/core";
+
+export type ProjectSummary={id:string;objective:string;state:string};
+type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
+type Project=ProjectSummary&{tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
+type Event={id:number;task_key:string|null;action:string;timestamp:string};
+export async function listWorkspaceProjects() {
+ const projects = await invoke<ProjectSummary[]>("backend_projects", {
+  action: "list", project: "", key: "", payload: {},
+ });
+ if (!Array.isArray(projects) || !projects.every(item =>
+  typeof item?.id === "string" && typeof item.objective === "string" && typeof item.state === "string"
+ )) throw new Error("Invalid project list");
+ return projects;
+}
+export function getWorkspaceProject(id: string) {
+ return invoke<Project>("backend_projects", {action:"get",project:id,key:"",payload:{}});
+}
+
+const initialTasks=JSON.stringify([{key:"prepare",title:"Preparar requisitos",acceptance:"Requisitos conferidos",depends_on:[],kind:"manual",arguments:{}},{key:"review",title:"Revisar entrega",acceptance:"Entrega validada",depends_on:["prepare"],kind:"manual",arguments:{}}],null,2);
+
+export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummary[];refreshProjects:()=>Promise<void>}){
+ const [objective,setObjective]=useState("");
+ const [definition,setDefinition]=useState(initialTasks);
+ const [plan,setPlan]=useState("{}");
+ const [model,setModel]=useState("");
+ const [feedback,setFeedback]=useState("");
+ const [cognitionCase,setCognitionCase]=useState("");
+ const [batchKeys,setBatchKeys]=useState<string[]>([]);
+ const [selected,setSelected]=useState<Project|null>(null);
+ const [events,setEvents]=useState<Event[]>([]);
+ const [note,setNote]=useState("");
+ const [status,setStatus]=useState("");
+ const [busy,setBusy]=useState(false);
+ async function call<T>(action:string,project="",key="",payload:unknown={}){
+  return invoke<T>("backend_projects",{action,project,key,payload});
+ }
+ async function load(id:string){
+  setSelected(await getWorkspaceProject(id));setBatchKeys([]);
+  setEvents(await call<Event[]>("audit",id));
+ }
+ async function run(action:string,id="",key=""){
+  if(busy)return;
+  if(["approve","pause","resume","cancel","run","accept","retry","batch","preview"].includes(action)&&!window.confirm("Confirmar "+action+" para o projeto selecionado"+(key?" / "+key:"")+"?"))return;
+  setBusy(true);setStatus("");
+  try {
+   if(action==="create"){
+    const created=await call<Project>("create","","",{objective,tasks:JSON.parse(definition),plan:JSON.parse(plan)});
+    setSelected(created);setEvents(await call<Event[]>("audit",created.id));
+   }else if(action==="preview"){
+    const result=await call<{tasks:unknown;plan:Record<string,unknown>}>("preview","","",{objective,model,feedback_id:feedback||null,cognition_case_id:cognitionCase||null,confirmed:true});
+    const existing=JSON.parse(plan);setDefinition(JSON.stringify(result.tasks,null,2));setPlan(JSON.stringify({...result.plan,parent:existing.parent??null,reason:existing.reason??"",feedback_id:feedback||null},null,2));
+   }else if(action==="get"){await load(id);}
+   else if(action!=="list"){
+    await call(action,id,key,action==="accept"?{confirmed:true,note}:action==="batch"?{confirmed:true,keys:batchKeys}:{confirmed:true});
+    await load(id);
+    if(action==="accept")setNote("");
+   }
+   await refreshProjects();setStatus("Operação concluída.");
+  }catch{
+   setStatus("Operação indisponível ou negada. Atualize o projeto para verificar o estado real antes de repetir.");
+   if(id){try{await load(id);}catch{/* preserve last known state */}}
+  }finally{setBusy(false);}
+ }
+ return <section><h2>Projetos e planejamento estratégico</h2><p>Projetos locais com dependências, aprovação explícita e execução supervisionada. Nenhuma tarefa é executada em segundo plano.</p>
+ <label>Objetivo <textarea maxLength={2000} value={objective} disabled={busy} onChange={e=>setObjective(e.target.value)}/></label>
+ <label>Grafo de tarefas (JSON, até 30) <textarea maxLength={50000} value={definition} disabled={busy} onChange={e=>setDefinition(e.target.value)}/></label>
+ <label>Modelo Ollama local <input maxLength={200} disabled={busy} value={model} onChange={e=>setModel(e.target.value)}/></label>
+ <label>UUID de aprendizado aprovado (opcional) <input disabled={busy} value={feedback} onChange={e=>setFeedback(e.target.value)}/></label>
+ <label>UUID de caso cognitivo revisado (opcional) <input maxLength={36} disabled={busy} value={cognitionCase} onChange={e=>setCognitionCase(e.target.value)}/></label>
+ <button disabled={busy||!objective.trim()||!model.trim()} onClick={()=>run("preview")}>Gerar proposta estratégica local</button>
+ <label>Metadados do plano (JSON: alternatives, risks, assumptions, milestones, max_attempts, parent, reason, feedback_id) <textarea maxLength={16000} disabled={busy} value={plan} onChange={e=>setPlan(e.target.value)}/></label>
+ <button disabled={busy||!objective.trim()} onClick={()=>run("create")}>Criar projeto em rascunho</button>
+ <button disabled={busy} onClick={()=>run("list")}>Atualizar projetos</button>
+ <p role="status">{status}</p>
+ {projects.map(p=><p key={p.id}><button disabled={busy} onClick={()=>run("get",p.id)}>{p.objective} — {p.state}</button></p>)}
+ {selected&&<article><h3>{selected.objective}</h3><p>{selected.state} · {selected.completed}/{selected.total} tarefas aceitas ({selected.progress_percent}%)</p><progress value={selected.completed} max={selected.total}/>
+ <p>Tentativas utilizadas: {selected.attempts_used}/{selected.plan.max_attempts}</p>
+ <p>Plano anterior: {selected.plan.parent||"nenhum"}</p>
+ {selected.plan.alternatives.map((x,i)=><p key={i}>Alternativa: {x}</p>)}{selected.plan.risks.map((x,i)=><p key={i}>Risco: {x}</p>)}{selected.plan.assumptions.map((x,i)=><p key={i}>Hipótese: {x}</p>)}{selected.milestones.map(m=><p key={m.key}>Marco: {m.key} — {m.completed?"concluído":"pendente"}</p>)}
+ <button disabled={busy||selected.state!=="paused"} onClick={()=>{setObjective(selected.objective);setDefinition(JSON.stringify(selected.tasks.map(t=>t.definition),null,2));setPlan(JSON.stringify({alternatives:selected.plan.alternatives,risks:selected.plan.risks,assumptions:selected.plan.assumptions,milestones:selected.milestones.map(m=>m.key),max_attempts:selected.plan.max_attempts,parent:selected.id,reason:"",feedback_id:null},null,2));setStatus("Revise o grafo e preencha reason; os resultados antigos não serão aceitos automaticamente.");}}>Preparar revisão vinculada</button>
+ <button disabled={busy||batchKeys.length===0||selected.state!=="active"} onClick={()=>run("batch",selected.id)}>Executar lote selecionado ({batchKeys.length}/3)</button>
+ <button disabled={busy||selected.state!=="draft"} onClick={()=>run("approve",selected.id)}>Aprovar plano</button>
+ <button disabled={busy||selected.state!=="active"} onClick={()=>run("pause",selected.id)}>Pausar</button>
+ <button disabled={busy||selected.state!=="paused"} onClick={()=>run("resume",selected.id)}>Retomar</button>
+ <button disabled={busy||!["draft","active","paused"].includes(selected.state)} onClick={()=>run("cancel",selected.id)}>Cancelar projeto</button>
+ <label>Nota de aceitação <textarea maxLength={1000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label>
+ {selected.tasks.map(t=><article key={t.key}><h4>{t.definition.title}</h4><p>{t.key} · {t.state} · {t.attempts}/2 tentativas</p><p>Critério: {t.definition.acceptance}</p><p>Dependências: {t.definition.depends_on.join(", ")||"nenhuma"}</p><p>{t.ready?"Pronta":t.state==="pending"?"Aguardando dependências ou aprovação":""}</p>
+ {t.definition.kind!=="manual"&&<pre>{JSON.stringify(t.definition.arguments,null,2)}</pre>}
+ {t.result!==null&&<pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{JSON.stringify(t.result,null,2)}</pre>}
+ <label><input type="checkbox" checked={batchKeys.includes(t.key)} disabled={busy||!t.ready||t.definition.kind==="manual"||(!batchKeys.includes(t.key)&&batchKeys.length>=3)} onChange={e=>setBatchKeys(old=>e.target.checked?[...old,t.key]:old.filter(k=>k!==t.key))}/> Incluir no lote</label>
+ <button disabled={busy||!t.ready||t.definition.kind==="manual"} onClick={()=>run("run",selected.id,t.key)}>Executar tarefa</button>
+ <button disabled={busy||selected.state!=="active"||!note.trim()||!(t.state==="awaiting_review"||(t.ready&&t.definition.kind==="manual"))} onClick={()=>run("accept",selected.id,t.key)}>Aceitar resultado</button>
+ <button disabled={busy||!["active","paused"].includes(selected.state)||!["failed","interrupted"].includes(t.state)||t.attempts>=2} onClick={()=>run("retry",selected.id,t.key)}>Autorizar nova tentativa</button>
+ </article>)}
+ <h4>Histórico recente</h4>{events.map(e=><p key={e.id}>{e.timestamp} · {e.task_key||"projeto"} · {e.action}</p>)}</article>}
+ </section>;
+}
