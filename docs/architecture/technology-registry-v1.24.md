@@ -12,6 +12,6 @@ revogar uma revisão exige justificativa, confirmação e a ação Guardian
 `technology.review`. O registro usa o digest da ficha completa e o número
 da última decisão para detectar edição concorrente ou mudança de versão.
 A revisão anterior continua acessível no histórico paginado. A consulta
-usa `technology.read`. A migração SQLite 9 → 10 cria o histórico local.
+usa `technology.read`. A migração SQLite 10 → 11 cria o histórico local.
 Os endpoints de catálogo, histórico e decisões ficam em
 `/api/v1/technology-registry`. A instalação de provedores segue separada.

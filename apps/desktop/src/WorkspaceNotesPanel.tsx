@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { WorkspaceMemoryLink } from "./WorkspaceMemoryLink";
 import { WorkspaceVaultHistory } from "./WorkspaceVaultHistory";
-import { useLocalCollection } from "./localCollection";
+import { useWorkspaceCollection } from "./workspaceCollection";
 
 import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
 
@@ -54,8 +54,8 @@ function isNote(value: unknown): value is Note {
 }
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
-  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate, applyExternal } = useLocalCollection("notes", activeNoteLimit + archivedNoteLimit, isNote);
-  const decisions = useLocalCollection("decisions", 50, isDecision);
+  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate, applyExternal } = useWorkspaceCollection("notes", activeNoteLimit + archivedNoteLimit, isNote);
+  const decisions = useWorkspaceCollection("decisions", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [vaultPreview, setVaultPreview] = useState<{ note: Note; base: NoteContent; title: string; markdown: string }>();
   const [transferStatus, setTransferStatus] = useState("");
