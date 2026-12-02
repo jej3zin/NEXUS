@@ -83,3 +83,25 @@ def test_recovery_prepares_separate_copy_with_guardian_stopped(tmp_path, monkeyp
             assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,)
         assert not app.state.core.guardian.status()["stopped"]
         assert client.post(path, json={"confirmed": True}).status_code == 409
+
+
+def test_retention_preserves_latest_and_rejects_stale_preview(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    base = "/api/v1/resources/"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        for _ in range(2):
+            assert client.post(base + "database-backup", json={"confirmed": True}).status_code == 201
+        preview = base + "backup-retention/preview"
+        remove = base + "backup-retention/remove"
+        plan = client.post(preview, json={"keep": 1}).json()
+        body = {"keep": 1, "revision": plan["revision"], "confirmed": True, "filename": plan["protected"][0]}
+        assert client.post(remove, json=body).status_code == 409
+        body["filename"] = plan["eligible"][0]["filename"]
+        assert client.post(remove, json={**body, "confirmed": False}).status_code == 403
+        assert client.post(base + "database-backup", json={"confirmed": True}).status_code == 201
+        assert client.post(remove, json=body).status_code == 409
+        body["revision"] = client.post(preview, json={"keep": 1}).json()["revision"]
+        assert client.post(remove, json=body).json() == {"removed": body["filename"]}
+        assert client.post(remove, json=body).status_code == 409
+        assert len(client.get(base + "database-backups").json()["items"]) == 2
