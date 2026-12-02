@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseCollectionSnapshot, validLocalCollection } from "./localCollection";
+import { parseCollectionSnapshot, validLocalCollection } from "./workspaceCollection";
 
 type Item = { id: string; title: string };
 function isItem(value: unknown): value is Item {
