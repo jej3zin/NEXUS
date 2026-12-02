@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
     printf 'Usage: %s [--native]\n' "$0"
     printf 'Run the Foundation backend tests and desktop frontend checks locally.\n'
-    printf 'Use --native to also build and smoke-test the Tauri application on Linux.\n'
+    printf 'Use --native to also run Rust chat stream regression tests, build and smoke-test Tauri on Linux.\n'
     printf 'Set CARGO_TARGET_DIR to choose where the native build is stored.\n'
 }
 
@@ -70,9 +70,12 @@ if "$native"; then
         cd "$desktop"
         uv pip install --python "$backend_python" 'selenium>=4.30,<5'
         build_flags=(--no-bundle)
+        rust_test_flags=()
         if [[ -f src-tauri/Cargo.lock ]]; then
             build_flags+=(-- --locked)
+            rust_test_flags+=(--locked)
         fi
+        CARGO_TARGET_DIR="$cargo_target" cargo test "${rust_test_flags[@]}" --manifest-path src-tauri/Cargo.toml chat_stream::tests::
         CARGO_TARGET_DIR="$cargo_target" npm run tauri -- build "${build_flags[@]}"
         xvfb-run -a "$backend_python" smoke_native.py "$cargo_target/release/nexus-desktop"
     )
