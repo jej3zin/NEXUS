@@ -125,10 +125,15 @@ class RuntimeGuardian:
     def status(self):
         return {"stopped": self._stopped.is_set()}
 
-    def audit(self, limit: int = 100):
+    def audit(self, limit: int = 100, *, decision: str | None = None, action: str | None = None, before_id: int | None = None):
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute("SELECT * FROM guardian_audit ORDER BY id DESC LIMIT ?", (max(1,min(limit,100)),))]
+            return [dict(row) for row in db.execute(
+                """SELECT * FROM guardian_audit
+                   WHERE (? IS NULL OR id < ?) AND (? IS NULL OR decision=?) AND (? IS NULL OR action=?)
+                   ORDER BY id DESC LIMIT ?""",
+                (before_id, before_id, decision, decision, action, action, max(1, min(limit, 100))),
+            )]
 
     def approve(self, action: str, scope: str) -> str:
         # Trusted controller only; not exposed to models or HTTP clients.

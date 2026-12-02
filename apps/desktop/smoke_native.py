@@ -457,6 +457,48 @@ def main():
         assert fresh.read_bytes() == raw_external and exports[0].read_bytes() == external
         print("Native Tauri Workspace transactional external synchronization passed")
 
+        navigate("Tarefas")
+        agenda = "//section[h2='Agenda local']"
+        browser.find_element(By.XPATH, agenda + "//input[not(@type)]").send_keys("Evento do smoke")
+        date_input = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
+        browser.execute_script("""
+            const input = arguments[0];
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")
+                .set.call(input, "2030-05-16");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        """, date_input)
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, agenda + "//button[.='Adicionar evento']",
+        ))).click()
+        browser.refresh()
+        navigate("Tarefas")
+        remove_event = (By.XPATH, agenda + "//button[@aria-label='Remover evento Evento do smoke']")
+        wait.until(conditions.element_to_be_clickable(remove_event)).click()
+        wait.until(conditions.invisibility_of_element_located(remove_event))
+
+        navigate("Monitor")
+        check_section = "//section[h2='Integridade do banco local']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, check_section + "//button[.='Verificar SQLite']",
+        ))).click()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, check_section + "//*[@role='status']",
+        ), "verificação rápida do SQLite passou"))
+
+        navigate("Guardian")
+        security = "//section[h2='Guardian — Segurança']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//label[starts-with(., 'Ação exata')]/input",
+        ))).send_keys("guardian.read")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//button[.='Aplicar filtros']",
+        ))).click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
+        )))
+        print("Native Tauri agenda, SQLite and Guardian audit passed")
+
 
 if __name__ == "__main__":
     main()
