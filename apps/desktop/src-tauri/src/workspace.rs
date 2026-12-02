@@ -52,7 +52,7 @@ pub(crate) async fn backend_workspace_collection(
     action: String,
     payload: Option<serde_json::Value>,
 ) -> Result<serde_json::Value, String> {
-    if !matches!(name.as_str(), "notes" | "decisions" | "tables") {
+    if !matches!(name.as_str(), "notes" | "decisions" | "tables" | "agenda") {
         return Err("Invalid workspace collection".into());
     }
     let url = format!("http://127.0.0.1:8765/api/v1/workspace/collections/{name}");

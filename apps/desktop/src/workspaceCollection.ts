@@ -9,9 +9,10 @@ export function validLocalCollection<T extends { id: string }>(
     new Set(data.map(item => item.id)).size === data.length;
 }
 
-type CollectionName = "notes" | "decisions" | "tables";
+type CollectionName = "notes" | "decisions" | "tables" | "agenda";
 const keys = {
   notes: "nexus.workspace.notes.v1",
+  agenda: "nexus.agenda.v1",
   decisions: "nexus.workspace.decisions.v1",
   tables: "nexus.workspace.tables.v1",
 } as const;

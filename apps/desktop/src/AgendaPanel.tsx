@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
 import { getWorkspaceProject, listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
-import { useLocalCollection } from "./localCollection";
+import { useWorkspaceCollection } from "./workspaceCollection";
 
 const firstDate = "2000-01-01";
 const lastDate = "2099-12-31";
@@ -16,6 +16,8 @@ type AgendaItem = {
   taskKey?: string;
   calendarUid?: string;
   reminder?: boolean;
+  notify?: boolean;
+  priority?: "high" | "normal" | "low";
   acknowledged?: string[];
   repeat?: { frequency: "daily" | "weekly"; count: number };
 };
@@ -43,6 +45,8 @@ function isAgendaItem(value: unknown): value is AgendaItem {
       value.taskKey.length > 64 || !("projectId" in value && value.projectId))) return false;
   if ("calendarUid" in value && (typeof value.calendarUid !== "string" ||
       !value.calendarUid || value.calendarUid.length > 255 || /[\x00-\x1f\x7f]/.test(value.calendarUid))) return false;
+  if ("priority" in value && !["high","normal","low"].some(item => item === value.priority)) return false;
+  if ("notify" in value && typeof value.notify !== "boolean") return false;
   if ("reminder" in value && typeof value.reminder !== "boolean") return false;
   if ("acknowledged" in value && (!Array.isArray(value.acknowledged) ||
       value.acknowledged.length > maxOccurrences ||
@@ -89,7 +93,9 @@ function reminderDate(item: AgendaItem, now: Date) {
 }
 
 export function AgendaPanel({ visible }: { visible: boolean }) {
-  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.agenda.v1", 100, isAgendaItem);
+  const {items, save, refresh, conflict, error, saving, loading, migrate, migrationCount} =
+    useWorkspaceCollection("agenda", 100, isAgendaItem);
+  const unavailable = saving || loading || conflict || migrationCount > 0;
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [projectLoadFailed, setProjectLoadFailed] = useState(false);
   const [projectId, setProjectId] = useState("");
@@ -138,6 +144,8 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   const [date, setDate] = useState("");
   const [timezone, setTimezone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const [frequency, setFrequency] = useState<Recurrence>("once");
+  const [notification, setNotification] = useState(false);
+  const [priority, setPriority] = useState<NonNullable<AgendaItem["priority"]>>("normal");
   const [reminder, setReminder] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -154,7 +162,9 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   const [count, setCount] = useState("2");
   const eventTimezone = timezone.trim();
   const timezoneValid = validTimezone(eventTimezone);
-  const sorted = [...items].sort((left, right) => left.date.localeCompare(right.date));
+  const rank = { high: 0, normal: 1, low: 2 };
+  const sorted = [...items].sort((left, right) => left.date.localeCompare(right.date)
+    || rank[left.priority ?? "normal"] - rank[right.priority ?? "normal"]);
 
   const projectNames = new Map(projects.map(project => [project.id, project.objective]));
   const projectOptions = new Map(projectNames);
@@ -183,6 +193,8 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     setFrequency("once");
     setCount("2");
     setReminder(false);
+    setNotification(false);
+    setPriority("normal");
   }
 
   function editEvent(item: AgendaItem) {
@@ -196,6 +208,8 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     setFrequency(item.repeat?.frequency ?? "once");
     setCount(String(item.repeat?.count ?? 2));
     setReminder(Boolean(item.reminder));
+    setNotification(Boolean(item.notify));
+    setPriority(item.priority ?? "normal");
     titleInput.current?.focus();
   }
 
@@ -205,7 +219,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     const existing = items.find(item => item.id === editingId);
     if (editingId && !existing) return;
     const item: AgendaItem = {
-      id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder,
+      id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder, notify: notification, priority,
     };
     if (projectId) {
       item.projectId = projectId;
@@ -227,8 +241,8 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     }
   }
 
-  function loadCurrentAgenda() {
-    const current = refresh();
+  async function loadCurrentAgenda() {
+    const current = await refresh();
     if (current && editingId) {
       resetForm();
       setFormStatus("Agenda atualizada. Selecione o evento novamente para editar.");
@@ -287,6 +301,10 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   return <section aria-busy={saving}>
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
+    {loading && <p role="status">Carregando a Agenda…</p>}
+    {migrationCount > 0 && <div><p>{migrationCount} eventos encontrados nesta janela.</p>
+      <button disabled={saving || loading || conflict} onClick={() => void migrate()}>Importar eventos para SQLite</button>
+    </div>}
     <button type="button" disabled={saving || !items.length} onClick={downloadCalendar}>Exportar calendário (.ics)</button>
     <input ref={calendarInput} type="file" accept=".ics,text/calendar" hidden onChange={event => {
       const file = event.target.files?.[0];
@@ -304,7 +322,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
       <ul>{importable.map(event => <li key={event.id}>{event.title} · <time dateTime={event.date}>{event.date}</time>
         {event.repeat && ` · ${event.repeat.count} ocorrências ${event.repeat.frequency === "daily" ? "diárias" : "semanais"}`}
       </li>)}</ul>
-      <button type="button" disabled={saving || !importable.length || items.length + importable.length > 100}
+      <button type="button" disabled={unavailable || !importable.length || items.length + importable.length > 100}
         onClick={() => void importCalendar()}>Confirmar importação</button>
       <button type="button" disabled={saving} onClick={() => setPendingImport([])}>Cancelar importação</button>
     </div>}
@@ -322,7 +340,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
           }}>Marcar como visto</button>
       </li>)}</ul>
     </div>}
-    <form inert={saving} onSubmit={event => { event.preventDefault(); void submitEvent(); }}>
+    <form inert={unavailable} onSubmit={event => { event.preventDefault(); void submitEvent(); }}>
       <label>Evento <input ref={titleInput} maxLength={100} required value={title} onChange={event => setTitle(event.target.value)}/></label>
       <label>Data <input type="date" required min={firstDate} max={lastDate} value={date} onChange={event => setDate(event.target.value)}/></label>
       <label>Fuso horário <input required maxLength={100} value={timezone} aria-invalid={!timezoneValid} aria-describedby="agenda-timezone" onChange={event => setTimezone(event.target.value)}/></label>
@@ -347,6 +365,9 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
         {currentTasks?.failed && <p role="status">Tarefas indisponíveis. O vínculo salvo pode ser mantido ou removido.</p>}
       </>}
       {projectLoadFailed && <p role="status">Lista de projetos indisponível. Os vínculos salvos continuam na Agenda.</p>}
+      <label>Prioridade <select value={priority} onChange={event => setPriority(event.target.value as typeof priority)}>
+        <option value="high">Alta</option><option value="normal">Normal</option><option value="low">Baixa</option>
+      </select></label>
       <label>Repetição <select value={frequency} onChange={event => setFrequency(event.target.value as Recurrence)}>
         <option value="once">Uma vez</option>
         <option value="daily">Diária</option>
@@ -356,12 +377,14 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
         value={count} onChange={event => setCount(event.target.value)}/></label>}
       <label><input type="checkbox" checked={reminder}
         onChange={event => setReminder(event.target.checked)}/> Lembrar na Agenda no dia do evento</label>
-      <button disabled={saving || !title.trim() || !date || !timezoneValid}>{editingId ? "Salvar alterações" : "Adicionar evento"}</button>
+      <label><input type="checkbox" checked={notification} disabled={!reminder}
+        onChange={event => setNotification(event.target.checked)}/> Avisar também na central enquanto o NEXUS estiver aberto</label>
+      <button disabled={unavailable || !title.trim() || !date || !timezoneValid}>{editingId ? "Salvar alterações" : "Adicionar evento"}</button>
       {editingId && <button type="button" onClick={() => { resetForm(); setFormStatus(""); }}>Cancelar edição</button>}
     </form>
     {formStatus && <p role="status">{formStatus}</p>}
     {error && <p role="alert">{error}</p>}
-    {conflict && <button disabled={saving} onClick={loadCurrentAgenda}>
+    {(conflict || error) && <button disabled={saving || loading} onClick={() => void loadCurrentAgenda()}>
       {editingId ? "Descartar edição e carregar agenda atual" : "Carregar agenda atual"}
     </button>}
     <label>Filtrar eventos por projeto <select value={projectFilter}
@@ -376,6 +399,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
       const repeat = item.repeat;
       return <li key={item.id}>
         <time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
+        {item.priority && item.priority !== "normal" && <> · Prioridade {item.priority === "high" ? "alta" : "baixa"}</>}
         {item.projectId && <> · {projectOptions.get(item.projectId)}</>}
         {item.taskKey && <> · Tarefa {item.taskKey}</>}
         {repeat && <details>
