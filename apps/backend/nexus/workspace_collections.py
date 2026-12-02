@@ -11,8 +11,10 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
+from nexus.agenda_events import AgendaEvent
+
 router = APIRouter(prefix="/api/v1/workspace/collections")
-Collection = Literal["notes", "decisions", "tables"]
+Collection = Literal["notes", "decisions", "tables", "agenda"]
 MAX_BYTES = 24 * 1024 * 1024
 MAX_REVISION = 2**53 - 1
 def utf16_limit(limit):
@@ -124,6 +126,7 @@ class Table(Contract):
 
 
 ADAPTERS = {
+    "agenda": TypeAdapter(Annotated[list[AgendaEvent], Field(max_length=100)]),
     "notes": TypeAdapter(Annotated[list[Note], Field(max_length=100)]),
     "decisions": TypeAdapter(Annotated[list[Decision], Field(max_length=50)]),
     "tables": TypeAdapter(Annotated[list[Table], Field(max_length=10)]),
@@ -167,9 +170,13 @@ def check_epoch(guardian, epoch):
         raise HTTPException(403, "Workspace access revoked")
 
 
+def storage_table(name):
+    return "agenda_collection" if name == "agenda" else "workspace_collections"
+
+
 def snapshot(db, name):
     row = db.execute(
-        "SELECT revision, items FROM workspace_collections WHERE name=?", (name,)
+        f"SELECT revision, items FROM {storage_table(name)} WHERE name=?", (name,)
     ).fetchone()
     if row is None:
         return {"revision": 0, "items": []}
@@ -185,7 +192,7 @@ def snapshot(db, name):
 def read_collection(name: Collection, request: Request):
     guardian = request.app.state.core.guardian
     with guardian.lock:
-        guard(guardian, "workspace.read")
+        guard(guardian, "agenda.read" if name == "agenda" else "workspace.read")
         epoch = guardian.epoch
         with closing(connection(request)) as db:
             result = snapshot(db, name)
@@ -196,7 +203,7 @@ def read_collection(name: Collection, request: Request):
 def commit_collection(name, request, raw_body):
     guardian = request.app.state.core.guardian
     with guardian.lock:
-        guard(guardian, "workspace.write")
+        guard(guardian, "agenda.write" if name == "agenda" else "workspace.write")
         epoch = guardian.epoch
         try:
             body = SaveRequest.model_validate_json(raw_body)
@@ -211,7 +218,7 @@ def commit_collection(name, request, raw_body):
             check_epoch(guardian, epoch)
             revision = body.expected_revision + 1
             db.execute(
-                """INSERT INTO workspace_collections(name,revision,items,updated_at)
+                f"""INSERT INTO {storage_table(name)}(name,revision,items,updated_at)
                 VALUES (?,?,?,?) ON CONFLICT(name) DO UPDATE SET
                 revision=excluded.revision,items=excluded.items,updated_at=excluded.updated_at""",
                 (name, revision, raw, datetime.now(timezone.utc).isoformat()),
