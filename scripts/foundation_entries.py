@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Manage the Foundation desktop entry for the current user."""
 
+import fcntl
 import os
 from pathlib import Path
 import stat
@@ -27,29 +28,64 @@ def user_root(variable, default):
     return root
 
 
-def update(path, content):
+def entry_state(path):
     try:
-        meta = path.lstat()
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return "off"
+    except OSError:
+        return "foreign"
+    try:
+        meta = os.fstat(fd)
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                or meta.st_nlink != 1 or meta.st_size > 16384):
+            return "foreign"
+        with os.fdopen(fd, "rb", closefd=False) as handle:
+            raw = handle.read(16385)
+        if len(raw) > 16384 or MARKER not in raw.decode("utf-8").splitlines():
+            return "foreign"
+        return "on"
+    except (OSError, UnicodeError):
+        return "foreign"
+    finally:
+        os.close(fd)
+
+
+def update(path, content):
+    if content is not None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
     except FileNotFoundError:
         if content is None:
             return
-    else:
-        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_size > 16384
-                or MARKER not in path.read_text().splitlines()):
+        raise
+    try:
+        # The installer and the running launcher may both change this entry.
+        fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        state = entry_state(path)
+        if state == "foreign":
             raise ValueError(f"Entrada existente não reconhecida: {path}")
-    if content is None:
-        path.unlink()
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
-        pending = Path(handle.name)
-        try:
-            handle.write(content)
-            handle.flush()
-            os.fsync(handle.fileno())
-            os.replace(pending, path)
-        finally:
-            pending.unlink(missing_ok=True)
+        if content is None:
+            if state == "on":
+                path.unlink()
+                os.fsync(directory)
+            return
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+            pending = Path(handle.name)
+            try:
+                handle.write(content)
+                handle.flush()
+                os.fsync(handle.fileno())
+                if state == "off":
+                    os.link(pending, path)
+                else:
+                    os.replace(pending, path)
+            finally:
+                pending.unlink(missing_ok=True)
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def desktop_entry(binary):
@@ -65,12 +101,4 @@ def autostart_path():
 
 
 def autostart_state():
-    path = autostart_path()
-    try:
-        meta = path.lstat()
-    except FileNotFoundError:
-        return "off"
-    if stat.S_ISREG(meta.st_mode) and meta.st_uid == os.getuid() and meta.st_size <= 16384:
-        if MARKER in path.read_text().splitlines():
-            return "on"
-    return "foreign"
+    return entry_state(autostart_path())

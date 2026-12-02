@@ -112,3 +112,45 @@ def test_unowned_autostart_entry_is_preserved(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         update(target, None)
     assert target.read_text() == "[Desktop Entry]\nName=Outra entrada\n"
+
+
+@pytest.mark.parametrize("kind", ["fifo", "symlink", "hardlink", "binary", "oversized"])
+def test_autostart_reports_and_preserves_foreign_entries(tmp_path, monkeypatch, kind):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    from foundation_entries import MARKER, autostart_path, autostart_state, update
+    target = autostart_path()
+    target.parent.mkdir()
+    donor = tmp_path / "original"
+    donor.write_text(MARKER)
+    if kind == "fifo":
+        os.mkfifo(target)
+    elif kind == "symlink":
+        target.symlink_to(donor)
+    elif kind == "hardlink":
+        os.link(donor, target)
+    elif kind == "binary":
+        target.write_bytes(b"\xff")
+    else:
+        target.write_text(MARKER + "\n" + "x" * 16384)
+    identity = target.lstat()
+    assert autostart_state() == "foreign"
+    for content in (None, MARKER):
+        with pytest.raises(ValueError):
+            update(target, content)
+        assert os.path.samestat(identity, target.lstat())
+    assert donor.read_text() == MARKER
+
+
+def test_diagnostics_available_before_install(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    monkeypatch.setattr(launcher, "BACKEND", tmp_path / "missing-backend")
+    monkeypatch.setattr(launcher.shutil, "which", lambda _: None)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    assert launcher.lifecycle_diagnostics(tmp_path / "missing-desktop") == {
+        "backend_python_executable": False, "desktop_executable": False,
+        "graphical_display_present": False, "autostart": "off", "systemd_user_unit": None,
+    }
+    assert list(tmp_path.iterdir()) == []

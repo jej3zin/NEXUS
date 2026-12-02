@@ -14,7 +14,7 @@ Escopo aprovado: instância única, autostart opcional, carregamento espectral, 
 | Splash | Espectro roxo oficial, etapas reais e mensagens de falha; não simular progresso. | Pendente |
 | Watchdog | Detectar saída ou falha de saúde; recuperar somente falhas recuperáveis com tentativas limitadas e backoff; não reiniciar após desligamento intencional. | Após a primeira inicialização saudável, watchdog verifica a cada 10 s; saída ou três falhas seguidas acionam até duas recuperações do backend mantendo a janela |
 | Reiniciar | Reiniciar os dois componentes sem terminal, com desligamento ordenado e sem sessões duplicadas. | Configurações → Inicialização envia pedido confirmado ao supervisor local |
-| Recuperação | Diagnóstico local, acesso aos logs sem segredos, versão anterior e reparo autorizado; não modificar dados silenciosamente. | Pendente |
+| Recuperação | Diagnóstico local, acesso aos logs sem segredos, versão anterior e reparo autorizado; não modificar dados silenciosamente. | Diagnóstico do launcher disponível. Reparo e reversão pendentes |
 | Recursos | Liberar processos e recursos próprios, incluindo descendentes, e verificar ausência de órfãos; preservar serviços externos. | Limpeza de grupos de processos no launcher; supervisão robusta pendente |
 | Atualização | Verificar integridade, executar validação isolada, preservar configuração e dados, promover versão autorizada e reverter falhas com migrações compatíveis. | Pendente |
 | systemd --user | Unidade/scope da sessão com controle por cgroup, encerramento de descendentes mesmo se supervisor falhar; sem root, sem restart após saída voluntária. | Atalho usa unidade transitória com KillMode=mixed e Restart=no; ensaio real pendente |
@@ -45,3 +45,13 @@ e permite alterar o início no login quando o aplicativo usa um binário
 compilado. O estado da opção vem do arquivo XDG do usuário. Uma entrada
 externa com o mesmo nome é preservada. Reinício requer confirmação. A
 bandeja e suas artes finais seguem pendentes.
+
+
+## Diagnosticar a inicialização no Linux
+
+Na raiz do repositório, execute `python3 scripts/launch-foundation.py --diagnose`.
+Se o atalho usa outro executável, acrescente `--binary /caminho/para/nexus-desktop`.
+O comando informa se o Python do backend e o desktop são executáveis, se há
+uma sessão gráfica no ambiente atual e qual é o estado da entrada de autostart.
+Em `systemd_user_unit`, `LoadState=not-found` pode ser normal após o término
+da unidade transitória. O valor `null` indica que a consulta não obteve estado.

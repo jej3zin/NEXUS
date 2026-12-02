@@ -86,11 +86,12 @@ def healthy(port, token_path):
     connection = None
     try:
         fd = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd) as token_file:
+        with os.fdopen(fd, "rb") as token_file:
             meta = os.fstat(token_file.fileno())
-            if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+            if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                    or meta.st_mode & 0o077 or meta.st_nlink != 1 or meta.st_size not in (64, 65)):
                 return False
-            token = token_file.read(65).strip()
+            token = token_file.read(66).removesuffix(b"\n").decode("ascii")
         if len(token) != 64 or any(c not in "0123456789abcdef" for c in token):
             return False
         connection = http.client.HTTPConnection(HOST, port, timeout=1)
@@ -302,21 +303,63 @@ def launch_menu(directory, binary):
     return result.returncode
 
 
+def lifecycle_diagnostics(binary):
+    from foundation_entries import autostart_state
+
+    def executable(path):
+        return path.is_file() and os.access(path, os.X_OK)
+
+    service = {}
+    systemctl = shutil.which("systemctl")
+    if systemctl:
+        # Query only enumerated service states. Avoid environment, command
+        # lines and journal messages, which can contain user data.
+        fields = ("LoadState", "ActiveState", "SubState", "Result")
+        try:
+            result = subprocess.run(
+                [systemctl, "--user", "show", "nexus-foundation-session.service",
+                 "--property=" + ",".join(fields)],
+                capture_output=True, text=True, timeout=3, check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        else:
+            for row in result.stdout.splitlines():
+                key, sep, value = row.partition("=")
+                if sep and key in fields and len(value) <= 40 and value.isascii() and value.replace("-", "").isalnum():
+                    service[key] = value
+    try:
+        autostart = autostart_state()
+    except (OSError, ValueError):
+        autostart = "unknown"
+    return {
+        "backend_python_executable": executable(BACKEND / ".venv/bin/python"),
+        "desktop_executable": executable(binary),
+        "graphical_display_present": bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")),
+        "autostart": autostart,
+        "systemd_user_unit": service or None,
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description="Iniciar e encerrar o NEXUS Foundation como um aplicativo.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dev", action="store_true", help="Usar Tauri dev (dependências já instaladas).")
     mode.add_argument("--binary", type=Path, help="Caminho de um executável Tauri já compilado.")
     parser.add_argument("--menu", action="store_true", help="Iniciar na sessão gráfica com supervisão systemd de usuário quando disponível.")
+    parser.add_argument("--diagnose", action="store_true", help="Mostrar diagnóstico local em JSON sem iniciar a sessão.")
     args = parser.parse_args()
     if args.menu and args.dev:
         parser.error("O atalho gráfico usa o binário compilado.")
     if sys.platform != "linux":
         parser.error("Este launcher é exclusivo para Linux.")
+    binary = (args.binary or DESKTOP / "src-tauri/target/release/nexus-desktop").resolve()
+    if args.diagnose:
+        print(json.dumps(lifecycle_diagnostics(binary), indent=2))
+        return 0
     python = BACKEND / ".venv/bin/python"
     if not python.is_file() or not os.access(python, os.X_OK):
         parser.error("Backend não instalado: execute uv sync --locked em apps/backend.")
-    binary = (args.binary or DESKTOP / "src-tauri/target/release/nexus-desktop").resolve()
     if not args.dev and (not binary.is_file() or not os.access(binary, os.X_OK)):
         parser.error("Desktop não compilado: execute npm run tauri -- build --no-bundle em apps/desktop.")
     desktop = ["npm", "run", "tauri", "--", "dev"] if args.dev else [str(binary)]
