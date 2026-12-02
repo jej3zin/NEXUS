@@ -20,6 +20,7 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const GridSimulationPanel = lazy(() => import("./GridSimulationPanel").then(module => ({ default: module.GridSimulationPanel })));
 const DeviceCapabilitiesPanel = lazy(() => import("./DeviceCapabilitiesPanel").then(module => ({ default: module.DeviceCapabilitiesPanel })));
 const FederationExchangePanel = lazy(() => import("./FederationExchangePanel").then(module => ({ default: module.FederationExchangePanel })));
 const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
@@ -280,7 +281,7 @@ function App() {
       <p>Geração NX e evidências de promoção indisponíveis.</p>
     </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DeviceCapabilitiesPanel visible={page === "monitor"}/><DatabaseCheckPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DeviceCapabilitiesPanel visible={page === "monitor"}/><DatabaseCheckPanel/><GridSimulationPanel/></>,
     identity: <AvatarPanel/>,
     forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
       <dl className="spectral-metrics">

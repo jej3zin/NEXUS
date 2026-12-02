@@ -436,3 +436,20 @@ button:disabled { cursor: not-allowed; }
 .home-view .ambient-one { width: 100%; height: 100%; }
 .home-view .ambient-two { width: 80%; height: 80%; }
 .home-view .core-halo { width: 60%; height: 60%; }
+
+.simulation-map {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  max-width: 24rem;
+  gap: 2px;
+}
+.simulation-map button {
+  aspect-ratio: 1;
+  padding: 0;
+  margin: 0;
+  font-family: monospace;
+}
+.simulation-map button[aria-pressed="true"] {
+  color: var(--nx-core);
+  background: var(--nx-interface);
+}
