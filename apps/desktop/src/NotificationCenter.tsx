@@ -1,3 +1,4 @@
+import {memoryChanged} from "./memoryChanged";
 import {useEffect,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {Bell,CheckCircle,AlertTriangle,XCircle,Sparkles,ShieldAlert,Info,X} from "lucide-react";
@@ -62,6 +63,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
    const rows=await invoke<typeof proposals>("backend_learning",{action:"list",item:"",payload:{}});
    const verified=rows.find(row=>row.id===id);
    if(verified?.state!==decision){setReviewError("Decisão ainda não confirmada pelo backend.");return;}
+   if(decision==="approved")memoryChanged();
    setProposals(rows.filter(p=>p.state==="pending"));
    setList(old=>old.map(n=>n.source==="learning:"+id?{...n,resolved:decision,dismissed:true,read:true}:n));
   }catch{setReviewError("Não foi possível confirmar a decisão. Atualize a central antes de tentar novamente.");}
