@@ -50,7 +50,7 @@ def mock_transport(monkeypatch, data=None, after=None):
             self.endpoint = endpoint
 
         async def request(self, guardian, approval, **kwargs):
-            guardian.require("network.external", scope=self.endpoint, approval=approval)
+            guardian.require("network.external", scope=self.endpoint, approval=approval, consumer=kwargs["consumer"])
             calls.append(self.endpoint)
             if after:
                 after(guardian, len(calls))

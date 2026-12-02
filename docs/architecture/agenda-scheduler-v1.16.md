@@ -1,62 +1,9 @@
-# NEXUS NEXUS Agenda & Scheduler — proposta v1.16.0
-
-## Objetivo
-Gerenciar calendário, recorrência, tarefas e notificações contextuais de forma local e controlada.
-
-## Escopo e checklist
-### Implementação registrada
-- [x] Proposta de arquitetura e critérios documentados.
-- [x] Eventos locais de dia inteiro com fuso IANA explícito por evento.
-
-### Implementação prevista
-- [ ] Calendário e agenda com timezone explícito e eventos persistentes
-- [ ] Recorrência, prioridades, lembretes e dependências de tarefas
-- [ ] Scheduler local com limites, pausa, retomada e prevenção de duplicação
-- [ ] Notificações contextuais configuráveis e histórico
-- [ ] Integração com projetos, agentes e importação/exportação de calendário
-- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
-
-### Pendências / limites conhecidos
-- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
-- Não confundir proposta com capacidade disponível.
-
-## Requisitos técnicos e dependências
-- PR #27 e dependências anteriores concluídas e mescladas; atualizar base após merge.
-- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
-
-## Arquivos principais
-- `docs/architecture/agenda-scheduler-v1.16.md` — arquivo de arquitetura desta PR.
-- Módulos, APIs, SDK, interface e testes a definir durante implementação.
-
-## Segurança
-- [ ] Sem envio de mensagens, reserva ou alteração externa sem autorização; automações opt-in, revogáveis e sem reativação após parada.
-- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
-
-## Testes e evidências
-- [ ] Timezones e horário de verão, recorrência, reinício, cancelamento, duplicação e permissões.
-- [ ] Testes unitários, integração, segurança e regressão.
-- [ ] Smoke test controlado no Linux alvo, quando aplicável.
-- [ ] CI verde no HEAD final, com SHA e links dos resultados.
-
-As validações locais do Foundation cobrem o backend, o frontend e o build web. O smoke nativo e os resultados do GitHub Actions são acompanhados na PR #28.
-
-## Critérios de aceitação e merge
-- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
-- [ ] Casos negativos e limites de segurança validados.
-- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
-- [ ] Aprovação para merge.
-
-## Estado
-Rascunho com implementação parcial. As etapas pendentes estão no checklist.
-
-## Feedback sonoro de tarefas e notificações
-Prever eventos estruturados de conclusão de tarefas e notificações que possam acionar feedback visual e, quando habilitado, som convencional ou voz do avatar (#25). Evitar reprodução duplicada para o mesmo evento, limitar interrupções, respeitar silêncio e preferências do usuário (#31). O áudio não é condição para concluir tarefas ou receber notificações; evitar expor conteúdo sensível em voz alta por padrão. Requisito registrado; implementação pendente.
+# Agenda e agendador local do NEXUS Foundation v1.16.0
 
 ## Agenda local implementada
 
-O painel registra até 100 eventos de dia inteiro no armazenamento local
-do WebView. Exibe datas ordenadas e o fuso IANA registrado para cada evento. O formulário sugere o fuso do sistema e permite escolher outro.
-A Agenda fica na área **Tarefas**. A data civil não muda ao viajar.
+O painel registra até 100 eventos de dia inteiro na coleção SQLite da Foundation. Eventos de versões anteriores podem ser importados do WebView. Exibe datas ordenadas e o fuso IANA registrado para cada evento. O formulário sugere o fuso do sistema e permite escolher outro.
+A Agenda fica na **Órbita Operacional**. A data civil não muda ao viajar.
 Eventos podem ocorrer uma vez ou formar séries diárias e semanais de
 até 52 ocorrências. Abra a série para consultar as datas. A remoção
 da série retira todas as suas ocorrências. **Editar** permite corrigir
@@ -70,7 +17,7 @@ ocorrência, conforme o fuso do evento. Pausar, reativar ou marcar
 como visto é persistido localmente. Em séries, o reconhecimento vale
 só para aquela ocorrência. Eventos anteriores ao recurso podem receber
 lembretes pelo botão **Ativar lembretes**. O painel não emite avisos do
-sistema nem recupera lembretes de dias anteriores.
+sistema diretamente. Os avisos da central e a recuperação são configurados separadamente.
 
 **Exportar calendário (.ics)** prepara um arquivo iCalendar com os
 eventos de dia inteiro e suas séries. As datas permanecem civis, sem
@@ -88,6 +35,8 @@ Agendamentos cancelados ou concluídos não podem ser retomados.
 O aplicativo web grava cada lembrete no histórico. O aviso no desktop é
 opcional na criação e fica desmarcado por padrão no formulário. A API
 preserva o comportamento anterior quando o cliente omite a preferência.
+
+## Intercâmbio e vínculos da Agenda Foundation
 
 **Importar calendário (.ics)** abre uma prévia antes de gravar. A Agenda
 aceita arquivos UTF-8 de até 128 KiB com eventos de dia inteiro e séries
@@ -123,11 +72,39 @@ eventos de um mesmo dia.
 Para receber avisos fora da página da Agenda, marque **Avisar também
 na central** no evento e use **Iniciar avisos desta sessão**. O Foundation
 consulta eventos pendentes a cada minuto enquanto a sessão estiver ativa.
-O Guardian registra `agenda.notify`. Parada, perda de comunicação ou
-reinício do backend exigem reativação. A central respeita as preferências
+O Guardian registra `agenda.notify`. A parada do Guardian ou o reinício do backend exigem reativação. A central respeita as preferências
 de silêncio e canais, e recebe somente a contagem de eventos.
 
 Cada ocorrência é reservada em transação no SQLite antes de publicar o
 aviso. Duas janelas compartilham o registro. Se o aplicativo encerrar
 entre a reserva e a exibição, o aviso pode não aparecer na central. O
 lembrete continua acessível na Agenda até ser marcado como visto.
+
+## Lembretes com a janela fechada
+
+Ao iniciar os avisos, marque a opção de registro em segundo plano para que
+o backend confira a Agenda a cada minuto mesmo após fechar o desktop. Ao
+reabrir o desktop, a central recebe a contagem acumulada. O histórico mostra
+os 50 disparos mais recentes dos últimos 60 dias. Cada registro indica a
+reserva da ocorrência. A exibição pelo sistema depende da sessão gráfica.
+
+No Linux, o backend pode ficar em uma unidade transitória do usuário. Com a
+porta 8765 livre e as dependências instaladas, execute na raiz do checkout:
+
+```sh
+systemd-run --user --collect --unit=nexus-foundation-backend \
+  --working-directory="$PWD/apps/backend" \
+  "$PWD/apps/backend/.venv/bin/python" -m uvicorn nexus.main:app --host 127.0.0.1 --port 8765
+```
+
+Para encerrar, use `systemctl --user stop nexus-foundation-backend`.
+O serviço e o desktop usam o mesmo perfil local. Depois de reiniciar o
+backend, o usuário precisa iniciar os avisos novamente. A política padrão
+considera o dia civil atual. A opção de recuperação inclui também os sete
+dias anteriores no fuso de cada evento. Lembretes já registrados ou marcados
+como vistos são ignorados. A pausa invalida o identificador da sessão.
+
+Ao vincular uma tarefa, a Agenda mostra as dependências e o agente responsável
+quando houver. O agendador consulta o projeto antes de registrar a ocorrência.
+A tarefa precisa pertencer a um projeto ativo e ter as dependências concluídas.
+A integração é informativa e preserva o controle de execução do projeto.

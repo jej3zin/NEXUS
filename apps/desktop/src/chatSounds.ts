@@ -1,3 +1,4 @@
+import {playWave, soundVolume} from "./profileSounds";
 export type ChatSound = "send" | "attach" | "remove" | "cancel";
 export type ChatSoundPreferences = {enabled:boolean;volume:number};
 export const defaultChatSound: ChatSoundPreferences={enabled:true,volume:35};
@@ -19,6 +20,8 @@ export function playChatSound(kind:ChatSound,prefs:ChatSoundPreferences,suppress
  try{quiet=JSON.parse(localStorage.getItem("nexus.notifications.preferences.v1")??"null")?.quiet===true;}catch{}
  if(quiet||performance.now()-last<100)return;
  last=performance.now();
+ const volume=prefs.volume*soundVolume()/100;
+ if(playWave("interaction",volume))return;
  try{
   context??=new AudioContext();
   const ctx=context;
@@ -26,7 +29,7 @@ export function playChatSound(kind:ChatSound,prefs:ChatSoundPreferences,suppress
    const oscillator=ctx.createOscillator(),gain=ctx.createGain();
    oscillator.type="sine";oscillator.frequency.setValueAtTime(notes[kind][0],now);
    oscillator.frequency.exponentialRampToValueAtTime(notes[kind][1],now+.065);
-   gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.04*prefs.volume/100,now+.008);
+   gain.gain.setValueAtTime(.0001,now);gain.gain.exponentialRampToValueAtTime(.04*volume/100,now+.008);
    gain.gain.exponentialRampToValueAtTime(.0001,now+.09);
    oscillator.connect(gain).connect(ctx.destination);
    oscillator.onended=()=>{oscillator.disconnect();gain.disconnect();};

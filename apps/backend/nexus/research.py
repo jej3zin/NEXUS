@@ -129,8 +129,8 @@ class ResearchEngine:
                     guardian.require("research.capture")
                     if guardian.epoch != epoch:
                         raise PermissionError("Research revoked")
-                    approval = guardian.approve("network.external", endpoint)
-                result = await ExternalTransport(endpoint).request(guardian, approval)
+                    approval = guardian.approve("network.external", endpoint, consumer="research.metadata")
+                result = await ExternalTransport(endpoint).request(guardian, approval, consumer="research.metadata")
                 if not isinstance(result, dict):
                     raise ValueError("Invalid GitHub response")
                 return result
@@ -218,8 +218,8 @@ async def capture_document(engine, guardian, key, *, confirmed):
         with guardian.lock:
             guardian.require("research.capture")
             epoch = guardian.epoch
-            approval = guardian.approve("network.external", url)
-        raw = await ExternalTransport(url).request(guardian, approval, text_response=True)
+            approval = guardian.approve("network.external", url, consumer="research.document")
+        raw = await ExternalTransport(url).request(guardian, approval, text_response=True, consumer="research.document")
         if not isinstance(raw, bytes) or not 0 < len(raw) <= MAX_BYTES:
             raise ValueError("Documentation size limit")
         content = raw.decode("utf-8")

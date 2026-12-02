@@ -1,60 +1,35 @@
-# NEXUS Advanced Guardian — proposta v1.18.0
+# Guardian do Foundation v1.18.0
 
-## Objetivo
-Aprimorar proteção defensiva, privacidade, criptografia e permissões granulares do sistema.
+## Permissões e aprovações
 
-## Escopo e checklist
-### Implementação registrada
-- [x] Proposta de arquitetura e critérios documentados.
+O Guardian nega ações desconhecidas. Uma aprovação vale para uma ação,
+um recurso e o componente que solicitou acesso. A consulta de metadados
+de pesquisa, a leitura do documento e o adaptador GitHub usam identidades
+distintas definidas pelo backend. Apenas o controlador pode emitir
+aprovações. A primeira tentativa de consumo invalida o comprovante, inclusive
+quando o recurso ou o componente diverge.
 
-### Implementação prevista
-- [ ] Políticas por identidade, ferramenta, recurso, duração e risco
-- [ ] Gestão segura de credenciais e chaves com rotação e revogação
-- [ ] Proteção de dados em repouso e trânsito conforme modelo de ameaça
-- [ ] Validação de entradas, integridade, isolamento e proteção contra conteúdo malicioso
-- [ ] Auditoria rastreável, análise defensiva de vulnerabilidades e testes de segurança
-- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
+A validade máxima é de 60 segundos, ou 15 segundos para execução de
+sistema e escrita de arquivos. O bloqueio global invalida as aprovações
+pendentes mesmo após retomar. Reiniciar o backend também as descarta.
+Cada perfil admite um processo de API, para que duas instâncias não
+tomem decisões independentes sobre a mesma parada.
 
-### Pendências / limites conhecidos
-- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
-- Não confundir proposta com capacidade disponível.
+## Limites da proteção local
 
-## Requisitos técnicos e dependências
-- PR #29 e dependências anteriores concluídas e mescladas; atualizar base após merge.
-- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
-
-## Arquivos principais
-- `docs/architecture/advanced-guardian-v1.18.md` — arquivo de arquitetura desta PR.
-- Módulos, APIs, SDK, interface e testes a definir durante implementação.
-
-## Segurança
-- [ ] Somente sistemas autorizados; negar por padrão, impedir escalada, não registrar segredos, manter stop independente e evitar operações ofensivas autônomas.
-- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
-
-## Testes e evidências
-- [ ] Testes de negação, revogação, vazamento, corrupção, isolamento, rotação de chaves e recuperação.
-- [ ] Testes unitários, integração, segurança e regressão.
-- [ ] Smoke test controlado no Linux alvo, quando aplicável.
-- [ ] CI verde no HEAD final, com SHA e links dos resultados.
-
-Nenhum teste funcional executado nesta proposta.
-
-## Critérios de aceitação e merge
-- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
-- [ ] Casos negativos e limites de segurança validados.
-- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
-- [ ] Aprovação para merge.
-
-## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+O token autentica clientes da API local. Permissões do sistema operacional
+protegem o arquivo do token no Linux. Um processo com acesso à conta do
+usuário pode ler dados privados dessa conta. O SQLite e suas cópias
+continuam dependendo da proteção do volume para criptografia em repouso.
+O histórico do Guardian registra o horário, a ação e a decisão. A auditoria
+local pode ser modificada por quem tiver acesso de escrita ao banco.
 
 ## Auditoria com filtros
 
 O painel Guardian filtra eventos por decisão e ação exata. A API de auditoria
 local continua exigindo autenticação e `guardian.read`. Os filtros são
 aplicados antes do limite, para localizar decisões antigas mesmo entre
-eventos recentes de outros tipos. As políticas e permissões não mudam.
-Criptografia, rotação de chaves e políticas granulares seguem pendentes.
+eventos recentes de outros tipos.
 
 **Carregar eventos anteriores** percorre a auditoria com os filtros
 aplicados, em lotes de até 100 registros. A API usa o identificador

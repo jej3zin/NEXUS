@@ -127,6 +127,16 @@ def main():
 
             wait.until(interact, message=f"Native click unavailable: {locator!r}")
 
+        def select_by_keyboard(locator, value):
+            # Native WebKit can reject clicks on options in a closed select.
+            element = wait.until(conditions.element_to_be_clickable(locator))
+            browser.execute_script("arguments[0].scrollIntoView({block: 'center'})", element)
+            values = [option.get_attribute("value") for option in Select(element).options]
+            index = values.index(value)
+            element.send_keys(Keys.HOME, *([Keys.ARROW_DOWN] * index))
+            wait.until(lambda driver: driver.find_element(*locator).get_attribute("value") == value,
+                       message=f"Native select did not change to {value!r}")
+
         def navigate(label):
             click((
                 By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
@@ -214,7 +224,7 @@ def main():
         navigate("Estúdio de Identidade")
         avatar = "//section[.//h2='Avatar do NEXUS']"
         avatar_select = (By.XPATH, avatar + "//label[starts-with(normalize-space(.), 'Forma')]/select")
-        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
+        select_by_keyboard(avatar_select, "ana")
         click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
         browser.refresh()
         navigate("Estúdio de Identidade")
@@ -223,7 +233,16 @@ def main():
             By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
         ))
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
-        print("Native Tauri avatar persistence and reset passed")
+        name = wait.until(conditions.element_to_be_clickable((By.XPATH, avatar + "//label[starts-with(., 'Novo perfil')]/input")))
+        name.send_keys("Teste local")
+        click((By.XPATH, avatar + "//button[.='Criar perfil']"))
+        selector = (By.XPATH, avatar + "//label[starts-with(., 'Perfil do Armário')]/select")
+        wait.until(lambda driver: driver.find_element(*selector).get_attribute("value") != "default")
+        select_by_keyboard(avatar_select, "arthur")
+        click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
+        select_by_keyboard(selector, "default")
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
+        print("Native Tauri avatar persistence, reset and wardrobe profile isolation passed")
 
         navigate("Órbita Operacional")
         agent_settings = "//section[header/h2='Constelação de Inteligências']"
@@ -458,37 +477,38 @@ def main():
         assert fresh.read_bytes() == raw_external and exports[0].read_bytes() == external
         print("Native Tauri Workspace transactional external synchronization passed")
 
-        navigate("Tarefas")
+        navigate("Órbita Operacional")
         agenda = "//section[h2='Agenda local']"
-        browser.find_element(By.XPATH, agenda + "//input[not(@type)]").send_keys("Evento do smoke")
-        date_input = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
+        title = (By.XPATH, agenda + "//form[not(@inert)]//label[starts-with(., 'Evento')]/input")
+        wait.until(conditions.element_to_be_clickable(title)).send_keys("Revisão da Agenda")
+        date_field = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
         browser.execute_script("""
-            const input = arguments[0];
-            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")
-                .set.call(input, "2030-05-16");
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            input.dispatchEvent(new Event("change", { bubbles: true }));
-        """, date_input)
-        wait.until(conditions.element_to_be_clickable((
-            By.XPATH, agenda + "//button[.='Adicionar evento']",
-        ))).click()
+            const field = arguments[0];
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "2030-05-20");
+            field.dispatchEvent(new Event("input", {bubbles: true}));
+            field.dispatchEvent(new Event("change", {bubbles: true}));
+        """, date_field)
+        click((By.XPATH, agenda + "//button[.='Adicionar evento']"))
+        wait.until(lambda _: any(item["title"] == "Revisão da Agenda" for item in workspace_snapshot("agenda")["items"]))
         browser.refresh()
-        navigate("Tarefas")
-        remove_event = (By.XPATH, agenda + "//button[@aria-label='Remover evento Evento do smoke']")
-        wait.until(conditions.element_to_be_clickable(remove_event)).click()
-        wait.until(conditions.invisibility_of_element_located(remove_event))
+        navigate("Órbita Operacional")
+        wait.until(conditions.visibility_of_element_located((By.XPATH, agenda + "//button[@aria-label='Editar Revisão da Agenda']")))
+        click((By.XPATH, agenda + "//button[.='Iniciar avisos desta sessão']"))
+        click((By.XPATH, agenda + "//button[.='Pausar avisos desta sessão']"))
+        click((By.XPATH, agenda + "//button[.='Consultar histórico de disparos']"))
+        wait.until(conditions.visibility_of_element_located((By.XPATH, agenda + "//p[.='Nenhum disparo registrado.']")))
+        print("Native Tauri Agenda persistence, reminder controls and history passed")
 
-        navigate("Monitor")
-        check_section = "//section[h2='Integridade do banco local']"
-        wait.until(conditions.element_to_be_clickable((
-            By.XPATH, check_section + "//button[.='Verificar SQLite']",
-        ))).click()
-        wait.until(conditions.text_to_be_present_in_element((
-            By.XPATH, check_section + "//*[@role='status']",
-        ), "verificação rápida do SQLite passou"))
+        navigate("Pulso Vital")
+        report = "//section[@aria-label='Relatório de manutenção']"
+        click((By.XPATH, report + "//button[.='Gerar relatório']"))
+        wait.until(conditions.visibility_of_element_located((By.XPATH, report + "//h4[starts-with(., 'Revisão de ')]")))
+        click((By.XPATH, report + "//button[.='Monitorar enquanto este painel estiver visível']"))
+        click((By.XPATH, report + "//button[.='Pausar monitoramento']"))
+        print("Native Tauri maintenance report and monitoring controls passed")
 
         navigate("Guardian")
-        security = "//section[h2='Guardian — Segurança']"
+        security = "//section[h3='Auditoria recente']"
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, security + "//label[starts-with(., 'Ação exata')]/input",
         ))).send_keys("guardian.read")
@@ -498,7 +518,8 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
         )))
-        print("Native Tauri agenda, SQLite and Guardian audit passed")
+        print("Native Tauri Guardian audit passed")
+
 
 
 if __name__ == "__main__":

@@ -41,3 +41,29 @@ def test_linked_token_is_rejected(tmp_path):
     with pytest.raises(PermissionError):
         rotate_token(root)
     assert alias.read_bytes() == target.read_bytes()
+
+
+def test_profile_cannot_host_two_independent_guardians(tmp_path):
+    with backend_credential(tmp_path, serving=True):
+        with pytest.raises(BlockingIOError), backend_credential(tmp_path, serving=True):
+            pass
+    with backend_credential(tmp_path, serving=True):
+        pass
+
+
+def test_old_native_client_is_rejected_after_rotation(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+    from nexus.local_credentials import data_root
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        first_instance = app.state.core.guardian.instance
+        old = {"Authorization": "Bearer " + app.state.token}
+        assert client.get("/health", headers=old).status_code == 200
+        with pytest.raises(RuntimeError):
+            rotate_token(data_root())
+    rotate_token(data_root())
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        assert app.state.core.guardian.instance != first_instance
+        assert client.get("/health", headers=old).status_code == 401
+        assert client.get("/health", headers={"Authorization":"Bearer "+app.state.token}).status_code == 200

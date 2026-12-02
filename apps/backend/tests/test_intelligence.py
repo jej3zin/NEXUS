@@ -1,10 +1,17 @@
 import json
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 from nexus.main import app
 from nexus import intelligence
 
-def test_intelligence(tmp_path, monkeypatch):
+@pytest.mark.parametrize(("mode", "expected_options"), [
+    ("balanced", {"num_ctx": 2048, "num_predict": 1024}),
+    ("economy", {"num_ctx": 2048, "num_predict": 512, "num_thread": 2}),
+    ("performance", {"num_ctx": 4096, "num_predict": 1024}),
+])
+def test_intelligence(tmp_path, monkeypatch, mode, expected_options):
+    monkeypatch.setenv("NEXUS_SESSION_MODE", mode)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     def handler(request):
         assert request.url.host == "127.0.0.1"
@@ -12,6 +19,7 @@ def test_intelligence(tmp_path, monkeypatch):
             return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
         assert request.url.path == "/api/chat"
         assert json.loads(request.content)["stream"] is True
+        assert json.loads(request.content)["options"] == expected_options
         return httpx.Response(200, text='{"message":{"content":"hello"},"done":false}\n{"done":true}\n')
     monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
         base_url=intelligence.OLLAMA, transport=httpx.MockTransport(handler)))

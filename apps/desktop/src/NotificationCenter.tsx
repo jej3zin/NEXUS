@@ -1,3 +1,5 @@
+import {playWave,soundVolume} from "./profileSounds";
+import {appearanceVoice} from "./avatarPreferences";
 import {TimelinePanel, type TimelineEvent} from "./TimelinePanel";
 import {memoryChanged} from "./memoryChanged";
 import {useEffect,useState} from "react";
@@ -33,10 +35,12 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  useEffect(()=>{const deadline=list.filter(n=>!pending(n)&&!n.dismissed&&n.at+noticeDurations[n.category]>now).map(n=>n.at+noticeDurations[n.category]);if(!deadline.length)return;const timer=window.setTimeout(()=>setNow(Date.now()),Math.max(1,Math.min(...deadline)-Date.now()));return()=>clearTimeout(timer);},[list,now]);
  useEffect(()=>{const n=list[0];if(!n||n.id===lastSound)return;setLastSound(n.id);if(Date.now()-n.at>1500||prefs.quiet||music||communication)return;
   if(prefs.native)void invoke("desktop_notification",{title:n.title,message:n.message,category:n.category}).catch(()=>setChannelError("Canal nativo indisponível."));
-  if(prefs.voice&&n.category!=="info")void invoke<{stopped:boolean}>("backend_guardian",{action:"status"}).then(g=>{if(g.stopped!==false)return;return invoke<{synthesis:boolean}>("voice_capabilities").then(c=>{if(c.synthesis)return invoke("voice_speak",{voice:"pt-BR",rate:100,volume:65,text:n.title.slice(0,120)});});}).catch(()=>setChannelError("Canal de voz local indisponível, bloqueado ou ocupado."));
+  if(prefs.voice&&n.category!=="info")void invoke<{stopped:boolean}>("backend_guardian",{action:"status"}).then(g=>{if(g.stopped!==false)return;return invoke<{synthesis:boolean}>("voice_capabilities").then(c=>{if(c.synthesis)return invoke("voice_speak",{voice:appearanceVoice(),rate:100,volume:65,text:n.title.slice(0,120)});});}).catch(()=>setChannelError("Canal de voz local indisponível, bloqueado ou ocupado."));
   if(!prefs.sound)return;
+  const volume=soundVolume();
+  if(playWave(n.category==="success"?"completion":"notice",volume))return;
   // Local, non-network notification tone. Playback may be blocked until user interaction.
-  try{const ctx=new AudioContext();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=n.category==="error"?320:660;g.gain.setValueAtTime(.035,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.15);o.connect(g).connect(ctx.destination);o.onended=()=>void ctx.close();void ctx.resume().then(()=>{o.start();o.stop(ctx.currentTime+.16);}).catch(()=>void ctx.close());}catch{/* audio unavailable */}
+  try{const ctx=new AudioContext();const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=n.category==="error"?320:660;g.gain.setValueAtTime(.035*volume/100,ctx.currentTime);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+.15);o.connect(g).connect(ctx.destination);o.onended=()=>void ctx.close();void ctx.resume().then(()=>{o.start();o.stop(ctx.currentTime+.16);}).catch(()=>void ctx.close());}catch{/* audio unavailable */}
  },[list,lastSound,prefs.quiet,prefs.sound,prefs.native,prefs.voice,music,communication]);
  useEffect(()=>{
   let alive=true,busy=false;

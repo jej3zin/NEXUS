@@ -1,7 +1,7 @@
 """Manage the Foundation bearer in the private POSIX data directory."""
 
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import os
 from pathlib import Path
@@ -39,7 +39,9 @@ def read_token(directory):
                 or meta.st_nlink != 1):
             raise PermissionError("Unsafe Foundation token")
         raw = handle.read(67)
-    token = raw.strip()
+    token = raw.removesuffix(b"\n")
+    if raw.endswith(b"\r\n"):
+        token = token[:-1]
     if len(raw) > 66 or not re.fullmatch(b"[0-9a-f]{64}", token):
         raise ValueError("Invalid Foundation token")
     return token.decode("ascii")
@@ -69,7 +71,23 @@ def publish_token(directory, *, replace):
 
 
 @contextmanager
-def backend_credential(root):
+def private_lock(directory, name):
+    """Acquire a nonblocking lease in an already opened private directory."""
+    import fcntl
+    fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
+    try:
+        meta = os.fstat(fd)
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                or meta.st_mode & 0o077 or meta.st_nlink != 1):
+            raise PermissionError("Unsafe Foundation lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def backend_credential(root, *, serving=False):
     import fcntl
     with token_directory(root, create=True) as directory:
         try:
@@ -85,7 +103,10 @@ def backend_credential(root):
                 publish_token(directory, replace=False)
             fcntl.flock(directory, fcntl.LOCK_SH)
         # Read after acquiring the lifetime lock, including after a downgrade.
-        yield read_token(directory)
+        # Stop, approvals and in-flight revocations belong to one API process.
+        # Native clients still share it, and token status remains readable.
+        with private_lock(directory, ".backend.lock") if serving else nullcontext():
+            yield read_token(directory)
 
 
 def rotate_token(root):

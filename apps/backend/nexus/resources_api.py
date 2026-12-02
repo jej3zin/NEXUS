@@ -1,5 +1,5 @@
 from time import monotonic
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -18,6 +18,8 @@ from nexus.database_backup import copy_database
 from nexus.intelligence import authorize
 from nexus.linux_diagnostics import inventory
 from nexus.maintenance_check import database_report
+from nexus.local_credentials import private_lock
+from nexus.maintenance_plan import arch_updates, update_plan
 from nexus.resources import snapshot, gpu_snapshot
 
 router = APIRouter(prefix="/api/v1/resources")
@@ -83,7 +85,21 @@ def database_check(request: Request):
     return result
 
 
-_backup_lock = Lock()
+@contextmanager
+def snapshot_operation(directory):
+    # Serializes independent Foundation backend processes using this profile.
+    with ExitStack() as stack:
+        try:
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            stack.enter_context(private_lock(fd, ".maintenance.lock"))
+        except BlockingIOError as error:
+            raise HTTPException(409, "Another snapshot operation is running") from error
+        except OSError as error:
+            raise HTTPException(503, "Snapshot lock unavailable") from error
+        yield fd
+
+
 _backup_name = re.compile(r"backup-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.db")
 _backup_limit = 20
 
@@ -163,25 +179,27 @@ def database_backup(request: Request, body: BackupRequest):
         with guardian.lock:
             if guardian.epoch != epoch or guardian.status()["stopped"]:
                 raise PermissionError("Backup revoked")
+            if not os.path.samestat(before, snapshot_stat(source)):
+                raise PermissionError("Backup source changed")
             yield
 
-    if not _backup_lock.acquire(blocking=False):
-        raise HTTPException(409, "A backup is already running")
-    try:
-        source = request.app.state.db
-        if sum(1 for path in source.parent.glob("backup-*.db") if _backup_name.fullmatch(path.name)) >= _backup_limit:
-            raise HTTPException(409, "Managed backup limit reached")
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        target = source.with_name(f"backup-{stamp}-{uuid4().hex}.db")
-        copy_database(source, target, publication=publication)
-    except PermissionError as error:
-        raise HTTPException(403, "Backup denied or revoked") from error
-    except TimeoutError as error:
-        raise HTTPException(504, "Backup timed out") from error
-    except (OSError, sqlite3.Error, ValueError) as error:
-        raise HTTPException(503, "Backup unavailable") from error
-    finally:
-        _backup_lock.release()
+    with snapshot_operation(request.app.state.db.parent):
+        try:
+            source = request.app.state.db
+            before = snapshot_stat(source)
+            if sum(1 for path in source.parent.glob("backup-*.db") if _backup_name.fullmatch(path.name)) >= _backup_limit:
+                raise HTTPException(409, "Managed backup limit reached")
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            target = source.with_name(f"backup-{stamp}-{uuid4().hex}.db")
+            copy_database(source, target, publication=publication,
+                          cancelled=lambda: guardian.epoch != epoch or guardian.status()["stopped"])
+        except PermissionError as error:
+            raise HTTPException(403, "Backup denied or revoked") from error
+        except TimeoutError as error:
+            raise HTTPException(504, "Backup timed out") from error
+        except (OSError, sqlite3.Error, ValueError) as error:
+            raise HTTPException(503, "Backup unavailable") from error
+
     return {"filename": target.name, "directory": str(target.parent)}
 
 
@@ -196,42 +214,40 @@ def prepare_database_recovery(request: Request, filename: str, body: BackupReque
 
     if not _backup_name.fullmatch(filename):
         raise HTTPException(404, "Managed backup not found")
-    if not _backup_lock.acquire(blocking=False):
-        raise HTTPException(409, "A snapshot operation is already running")
+    with snapshot_operation(request.app.state.db.parent):
+        try:
+            directory = request.app.state.db.parent
+            source = directory / filename
+            target = directory / ("recovery-" + filename.removeprefix("backup-"))
+            before = snapshot_stat(source)
+            if sum(1 for _ in directory.glob("recovery-*.db")) >= _backup_limit:
+                raise HTTPException(409, "Recovery copy limit reached")
 
-    try:
-        directory = request.app.state.db.parent
-        source = directory / filename
-        target = directory / ("recovery-" + filename.removeprefix("backup-"))
-        before = snapshot_stat(source)
-        if sum(1 for _ in directory.glob("recovery-*.db")) >= _backup_limit:
-            raise HTTPException(409, "Recovery copy limit reached")
+            @contextmanager
+            def publication():
+                with guardian.lock:
+                    if guardian.epoch != epoch or guardian.status()["stopped"]:
+                        raise PermissionError("Recovery revoked")
+                    after = snapshot_stat(source)
+                    if (before.st_ino, before.st_dev, before.st_size, before.st_ctime_ns) != (
+                        after.st_ino, after.st_dev, after.st_size, after.st_ctime_ns
+                    ):
+                        raise HTTPException(409, "Backup changed during recovery")
+                    yield
 
-        @contextmanager
-        def publication():
-            with guardian.lock:
-                if guardian.epoch != epoch or guardian.status()["stopped"]:
-                    raise PermissionError("Recovery revoked")
-                after = snapshot_stat(source)
-                if (before.st_ino, before.st_dev, before.st_size, before.st_ctime_ns) != (
-                    after.st_ino, after.st_dev, after.st_size, after.st_ctime_ns
-                ):
-                    raise HTTPException(409, "Backup changed during recovery")
-                yield
+            copy_database(source, target, publication=publication, recovery_copy=True,
+                          cancelled=lambda: guardian.epoch != epoch or guardian.status()["stopped"])
+        except FileNotFoundError as error:
+            raise HTTPException(404, "Managed backup unavailable") from error
+        except FileExistsError as error:
+            raise HTTPException(409, "A recovery copy already exists") from error
+        except PermissionError as error:
+            raise HTTPException(403, "Recovery denied or revoked") from error
+        except TimeoutError as error:
+            raise HTTPException(504, "Recovery timed out") from error
+        except (OSError, sqlite3.Error, ValueError) as error:
+            raise HTTPException(503, "Recovery copy unavailable") from error
 
-        copy_database(source, target, publication=publication, recovery_copy=True)
-    except FileNotFoundError as error:
-        raise HTTPException(404, "Managed backup unavailable") from error
-    except FileExistsError as error:
-        raise HTTPException(409, "A recovery copy already exists") from error
-    except PermissionError as error:
-        raise HTTPException(403, "Recovery denied or revoked") from error
-    except TimeoutError as error:
-        raise HTTPException(504, "Recovery timed out") from error
-    except (OSError, sqlite3.Error, ValueError) as error:
-        raise HTTPException(503, "Recovery copy unavailable") from error
-    finally:
-        _backup_lock.release()
     return {"filename": target.name, "directory": str(target.parent)}
 
 
@@ -246,7 +262,7 @@ class RetentionRemoval(RetentionRequest):
     confirmed: StrictBool
 
 
-def retention_plan(directory, keep, epoch):
+def retention_plan(directory, keep, epoch, instance):
     records = []
     for path in directory.glob("backup-*.db"):
         if not _backup_name.fullmatch(path.name):
@@ -257,7 +273,7 @@ def retention_plan(directory, keep, epoch):
             continue
         records.append((info.st_mtime_ns, path.name, info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size))
     records.sort(reverse=True)
-    digest = sha256(json.dumps([keep, epoch, records], separators=(",", ":")).encode("ascii")).hexdigest()
+    digest = sha256(json.dumps([instance, keep, epoch, records], separators=(",", ":")).encode("ascii")).hexdigest()
     return {
         "revision": digest,
         "protected": [row[1] for row in records[:keep]],
@@ -268,7 +284,7 @@ def retention_plan(directory, keep, epoch):
 @router.post("/backup-retention/preview")
 def preview_retention(request: Request, body: RetentionRequest):
     with backup_read(request) as directory:
-        return retention_plan(directory, body.keep, request.app.state.core.guardian.epoch)
+        return retention_plan(directory, body.keep, request.app.state.core.guardian.epoch, request.app.state.maintenance_instance)
 
 
 @router.post("/backup-retention/remove")
@@ -281,27 +297,62 @@ def remove_retained_backup(request: Request, body: RetentionRemoval):
             raise HTTPException(403, "Explicit removal confirmation required")
     if not _backup_name.fullmatch(body.filename):
         raise HTTPException(422, "Invalid backup name")
-    if not _backup_lock.acquire(blocking=False):
-        raise HTTPException(409, "Another snapshot operation is running")
+    with snapshot_operation(request.app.state.db.parent) as directory_fd:
+        try:
+            directory = request.app.state.db.parent
+            plan = retention_plan(directory, body.keep, epoch, request.app.state.maintenance_instance)
+            if plan["revision"] != body.revision or not any(row["filename"] == body.filename for row in plan["eligible"]):
+                raise HTTPException(409, "Retention preview changed or file protected")
+            newest = directory / plan["protected"][0]
+            report = database_report(newest, snapshot=True)
+            if report.get("status") != "ok" or report.get("schema") != "ok":
+                raise HTTPException(409, "Newest protected backup must pass verification")
+            with guardian.lock:
+                if guardian.epoch != epoch or guardian.status()["stopped"]:
+                    raise HTTPException(403, "Retention revoked")
+                if retention_plan(directory, body.keep, epoch, request.app.state.maintenance_instance)["revision"] != body.revision:
+                    raise HTTPException(409, "Backups changed during verification")
+                os.unlink(body.filename, dir_fd=directory_fd)
+                os.fsync(directory_fd)
+            return {"removed": body.filename}
+        except FileNotFoundError as error:
+            raise HTTPException(409, "Backup changed") from error
+        except OSError as error:
+            raise HTTPException(503, "Retention operation unavailable") from error
+
+
+@router.get("/maintenance-report")
+def maintenance_report(request: Request, session: str | None = None):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        epoch = guardian.epoch
+        current_session = f"{request.app.state.maintenance_instance}-{epoch}"
+        if session is not None and session != current_session:
+            raise HTTPException(403, "Monitoring session expired")
+        for permission in ("resources.read", "linux.diagnostics.read", "guardian.read"):
+            authorize(request, permission)
+    directory = request.app.state.db.parent
+    current = database_report(request.app.state.db)
+    backups = retention_plan(directory, 1, epoch, request.app.state.maintenance_instance)["protected"]
+    backup = None
+    if backups:
+        path = directory / backups[0]
+        try:
+            before = snapshot_stat(path)
+            checked = database_report(path, snapshot=True)
+            after = snapshot_stat(path)
+            backup = {"filename": path.name, "verified": checked.get("status") == checked.get("schema") == "ok"
+                      and (before.st_dev,before.st_ino,before.st_ctime_ns) == (after.st_dev,after.st_ino,after.st_ctime_ns)}
+        except OSError:
+            backup = {"filename": path.name, "verified": False}
     try:
-        directory = request.app.state.db.parent
-        plan = retention_plan(directory, body.keep, epoch)
-        if plan["revision"] != body.revision or not any(row["filename"] == body.filename for row in plan["eligible"]):
-            raise HTTPException(409, "Retention preview changed or file protected")
-        newest = directory / plan["protected"][0]
-        report = database_report(newest, snapshot=True)
-        if report.get("status") != "ok" or report.get("schema") != "ok":
-            raise HTTPException(409, "Newest protected backup must pass verification")
-        with guardian.lock:
-            if guardian.epoch != epoch or guardian.status()["stopped"]:
-                raise HTTPException(403, "Retention revoked")
-            if retention_plan(directory, body.keep, epoch)["revision"] != body.revision:
-                raise HTTPException(409, "Backups changed during verification")
-            (directory / body.filename).unlink()
-        return {"removed": body.filename}
-    except FileNotFoundError as error:
-        raise HTTPException(409, "Backup changed") from error
-    except OSError as error:
-        raise HTTPException(503, "Retention operation unavailable") from error
-    finally:
-        _backup_lock.release()
+        system = inventory(directory)
+    except (OSError, NotImplementedError):
+        system = None
+    update = update_plan()
+    packages = arch_updates()
+    with guardian.lock:
+        if guardian.epoch != epoch or guardian.status()["stopped"]:
+            raise HTTPException(403, "Maintenance review revoked")
+    return {"session": current_session, "checked_at": datetime.now(timezone.utc).isoformat(), "database":current, "backup":backup,
+            "inventory":system, "update":update, "packages":packages}

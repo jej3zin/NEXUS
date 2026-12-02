@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AVATAR_DEFAULT, AVATAR_KEY, decodeAvatar, DEFAULT_PROFILE, isProfileId, profileKey } from "./avatarPreferences";
+import { AVATAR_DEFAULT, AVATAR_KEY, decodeAvatar, exportAppearance, importAppearance, DEFAULT_PROFILE, isProfileId, profileKey } from "./avatarPreferences";
 
 describe("avatar preferences", () => {
   it("accepts only supported preset and nickname data", () => {
@@ -35,4 +35,12 @@ describe("profile storage keys", () => {
     expect(profileKey(AVATAR_KEY, DEFAULT_PROFILE)).toBe(AVATAR_KEY);
     expect(profileKey(AVATAR_KEY, first)).not.toBe(profileKey(AVATAR_KEY, second));
   });
+});
+
+it("round trips only portable appearance preferences", () => {
+  const avatar = { preset: "ana", nickname: "Lua", voice: "pt-BR" } as const;
+  expect(importAppearance(exportAppearance(avatar))).toEqual(avatar);
+  for (const patch of [{version: 2}, {voice: "https://outside"}, {color: "red"}, {preset: "__proto__"}]) {
+    expect(() => importAppearance(JSON.stringify({version: 1, ...avatar, ...patch}))).toThrow();
+  }
 });
