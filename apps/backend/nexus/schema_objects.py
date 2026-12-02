@@ -1,6 +1,13 @@
 """Version 3 persistent SQLite objects, in dependency order."""
 
 SCHEMA_OBJECTS = {
+    "technology_reviews": (
+        """CREATE TABLE IF NOT EXISTS technology_reviews (
+        event INTEGER PRIMARY KEY, technology TEXT NOT NULL, revision TEXT NOT NULL,
+        digest TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN ('in_review','reviewed','revoked')),
+        rationale TEXT NOT NULL, created_at TEXT NOT NULL)""",
+        """CREATE INDEX IF NOT EXISTS technology_review_lookup ON technology_reviews(technology,digest,event)""",
+    ),
     "agenda": (
         """CREATE TABLE IF NOT EXISTS agenda_collection (
         name TEXT PRIMARY KEY CHECK(name='agenda'),
