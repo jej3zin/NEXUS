@@ -147,3 +147,37 @@ Snapshot master [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5
 Prioridades iniciais: recuperar diagnóstico de CI; verificar lacunas das versões #13–26 e #32 contra implementações posteriores (especialmente #57/#64, #39/#86, #60, #63); conferir memória, previsão, multimodalidade e computação distribuída no escopo aprovado; resolver sincronização de versões dos manifests; confirmar importação operacional do vault #104 e critérios das issues fechadas. Preservar correções já comprovadas e dependências #71/#83/#118. Nenhuma prioridade inicial é declaração de defeito definitivo sem verificação no código atual.
 
 **Status:** exigências aprovadas pelo proprietário e registradas; todos os itens de implementação e testes permanecem pendentes até evidência. Esta especificação não executa nem habilita os mecanismos descritos.
+
+
+## 9. Auditoria 01 — Foundation v0.1.0 (#2)
+
+**Data:** 02/12/2026. **Baseline de runtime:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be). **Origem:** #2, merge 50b5023273e97e5e8868f0334713f5483e3d0084. Avaliação do Foundation atual, não downgrade para o código histórico.
+
+| Requisito original | Rastreabilidade no baseline | Evidência e estado |
+|---|---|---|
+| FastAPI e lifecycle | apps/backend/nexus/main.py, tests/test_health.py e test_http_integration.py | Presente; startup/shutdown real e HTTP não executados nesta rodada. |
+| SQLite | apps/backend/nexus/schema.py, SCHEMA_VERSION=10, migrations 1–9, check_schema | Inspeção confirma transação e checagem de objetos; migração de bancos históricos, rollback e recuperação ainda precisam ser executados no candidato. |
+| Core/eventos | apps/backend/nexus/core.py, tests/test_core.py | 2 testes pytest passaram em cópia isolada com hashes idênticos ao baseline; não certifica concorrência nem integração runtime. |
+| Guardian deny-by-default | core.py, guardian.py (Policy e RuntimeGuardian), main.py | Teste unitário do Guardian inicial passou; inspeção confirma política runtime separada, auditoria e revogação. Revisar e testar RuntimeGuardian na etapa #6; isolamento completo não certificado. |
+| API autenticada local | main.py, local_credentials.py, tests/test_health.py, test_http_integration.py | Inspeção confirma bearer, rejeição de Origin, TrustedHost e credenciais privadas; testes HTTP reais pendentes. Não assumir isolamento de processos do mesmo usuário. |
+| Desktop e health | src/health.ts, src/health.test.ts, src/main.tsx, src-tauri/src/system.rs e main.rs | Contrato estático 1.0.0 consistente, IPC registrado, loopback fixo, timeout 3s e bearer. 6 asserções equivalentes aos casos de health.test.ts passaram via Node assert, não Vitest. Build e smoke Tauri pendentes. |
+| Lockfiles | apps/backend/uv.lock, apps/desktop/package-lock.json, apps/desktop/src-tauri/Cargo.lock | Presença confirmada; instalação congelada e verificação de ausência de alterações nos locks pendentes. Workflow mantém fallback sem lock: avaliar remoção na revisão da CI, sem alterar workflow nesta etapa. |
+| CI | .github/workflows/nexus-foundation.yml | Workflow existente; dois runs do baseline falharam (4 jobs), logs indisponíveis conforme seção 8.2; causa desconhecida. |
+| Separação do legado | README.md, apps/backend/README.md, apps/desktop/README.md e foundation-transition.md | Corrigida documentação obsoleta na branch desta PR; não alterados código nem dados legados. Validar separação e lifecycle nas #71/#118. |
+
+### Evidências reproduzidas nesta rodada
+
+- Python 3.13.5, `python -m pytest -q test_core.py`: **2 passed in 0.05s**. Arquivos reproduzidos em diretório temporário e conferidos por `git hash-object`: core.py `506fd20ff86a89623fe3a2c21dc9f3cb5605eb8b`, test_core.py `93cdece2a238796d9170fb0d0d69885a7f5d411a`. Testes do Guardian inicial, não do RuntimeGuardian.
+- Node 22.16.0 / TypeScript 5.8.3: `tsc --strict --target ES2020 --module commonjs health.ts`, seguido de Node assert: **6 asserções aprovadas** (resposta válida e cinco inválidas). Hash health.ts `28669695ee7272b36d82abceb261849a8e62fe9a`. Não executado Vitest, build web completo ou IPC real.
+- Lockfile blobs no baseline: Python `499d01dddbc537fc4e75a0a6fb76df7aa323a160`, npm `bb8e83a344119c584833e8853f3b3a56511c310f`, Cargo `f03d40673213f19d060dd0a671ee990debdd179c`. Presença comprovada; conteúdo integral e instalação ainda não validados.
+- Correção documental em [foundation-transition.md](foundation-transition.md), commit [49d7513](https://github.com/jej3zin/NEXUS/commit/49d7513d37b14037cb336acb16744396a7f48164): preserva contexto histórico da #2 e declara política atual oficial, separação de dados e gate #129.
+
+### Pendências da etapa 01
+
+- [ ] Obter checkout integral do SHA candidato e instalar dependências bloqueadas; rodar testes completos backend/frontend/Rust e smoke nativo.
+- [ ] Executar HTTP real (auth/Host/Origin, saúde, erros e reinício), migração de schemas históricos e preservação de dados, inclusive banco incompatível.
+- [ ] Diagnosticar os quatro jobs falhos, validar contratos e locks sem fallback silencioso, registrar resultados no SHA final.
+- [ ] Validar isolamento e permissões efetivas em conjunto com #6/#40 e lifecycle #71/#118; não confundir presença de política com sandbox comprovado.
+- [ ] Executar teste nativo no EndeavourOS, com evidência de startup/shutdown e separação do legado; revalidar após integração.
+
+**Parecer da etapa:** implementação original preservada e evoluída no código inspecionado, pendência histórica de presença de lockfiles resolvida; instalação reproduzível ainda não comprovada. Uma inconsistência documental corrigida. Nenhum defeito de runtime declarado resolvido nesta rodada. Homologação bloqueada pela ausência da validação integrada, CI verde e ambiente Linux alvo. Próxima etapa de inventário: Intelligence v0.2.0 (#4), sem dispensar as pendências da #2.
