@@ -35,6 +35,28 @@ npm ci
 npm run tauri -- dev
 ```
 
+## Iniciar e encerrar juntos (Linux)
+
+Após instalar as dependências acima, compile o desktop uma vez com
+`npm run tauri -- build --no-bundle` em `apps/desktop`. Na raiz do repositório:
+
+```bash
+python3 scripts/launch-foundation.py
+```
+
+Para desenvolvimento, use `python3 scripts/launch-foundation.py --dev` com
+as dependências npm já instaladas. Não execute o backend separadamente:
+a porta 8765 precisa estar livre. O launcher abre o desktop somente depois
+de a API autenticada e o SQLite responderem saudáveis, encerra os dois grupos
+de processos quando um termina e trata SIGINT, SIGTERM e SIGHUP. Ele não
+encerra Ollama, o legado nem processos externos. O encerramento normal
+permite que o Uvicorn finalize requisições; existe um limite de espera.
+Os comandos separados acima continuam úteis para diagnóstico.
+O launcher é o ponto de entrada desta integração; a abertura direta do
+binário Tauri ainda não inicia o backend. Empacotamento e atalho gráfico
+devem posteriormente apontar para o launcher. Encerramento forçado do
+próprio launcher com SIGKILL não permite executar sua limpeza.
+
 ## Validar e recuperar
 
 Na raiz do repositório, `bash scripts/validate-foundation.sh` roda os testes do
