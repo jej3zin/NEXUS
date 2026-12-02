@@ -9,7 +9,7 @@ export function ResourcesPanel({ visible }: { visible: boolean }){
   if(!visible)return;
   let active=true, busy=false;
   async function refresh(){
-   if(busy)return;
+   if(!active || busy || document.hidden)return;
    busy=true;
    try{const value=await invoke<Resources>("backend_resources");if(active){setData(value);setError("");}}
    catch{if(active){setData(null);setError("Monitoramento indisponível.");}}
@@ -17,7 +17,8 @@ export function ResourcesPanel({ visible }: { visible: boolean }){
   }
   void refresh();
   const timer=setInterval(refresh,5000);
-  return ()=>{active=false;clearInterval(timer);};
+  document.addEventListener("visibilitychange",refresh);
+  return ()=>{active=false;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
  },[visible]);
  const gib=(n:number)=>(n/1073741824).toFixed(1);
  return <>
