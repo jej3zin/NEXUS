@@ -1,7 +1,8 @@
 from uuid import UUID
 from typing import Literal
 from fastapi import APIRouter, Request, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool, ConfigDict
+from nexus.guardian import Decision
 from nexus.intelligence import authorize
 from nexus.resources import admit
 
@@ -26,6 +27,44 @@ def submit(body: TaskInput, request: Request):
         raise HTTPException(409,"Agent or area disabled")
     except ValueError:
         raise HTTPException(422,"Invalid task or queue full")
+
+class TaskControl(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+
+
+@router.post("/tasks/{task}/pause")
+def pause(task: UUID, body: TaskControl, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403, "Explicit confirmation required")
+    with request.app.state.core.guardian.lock:
+        authorize(request, "agents.cancel")
+        store=request.app.state.agents
+        if not store.pause(str(task)):
+            raise HTTPException(409, "Task not pausable")
+        return store.get(str(task))
+
+
+@router.post("/tasks/{task}/resume")
+def resume(task: UUID, body: TaskControl, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403, "Explicit confirmation required")
+    with request.app.state.core.guardian.lock:
+        authorize(request, "agents.write")
+        store=request.app.state.agents
+        if not store.resume(str(task)):
+            raise HTTPException(409, "Task not resumable or specialist disabled")
+        return store.get(str(task))
+
+
+@router.get("/history/{agent}")
+def history(agent: str, request: Request):
+    authorize(request, "agents.read")
+    try:
+        return request.app.state.agents.history(agent)
+    except ValueError:
+        raise HTTPException(404, "Unknown specialist")
+
 
 @router.get("/tasks")
 def tasks(request: Request):
@@ -53,14 +92,28 @@ def cancel(task: UUID, request: Request):
 from nexus.agent_planning import execute
 import httpx
 
+class ConsultationTurn(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    user: str=Field(min_length=1,max_length=1000)
+    assistant: str=Field(min_length=1,max_length=1000)
+
+
 class PlanInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
     model: str | None = Field(...,min_length=1,max_length=200)
     provider: Literal["ollama","llamacpp","localai"] = "ollama"
+    conversation: StrictBool=False
+    history: list[ConsultationTurn]=Field(default_factory=list,max_length=3)
+    confirmed: StrictBool=False
 
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
     check_resources(request)
+    if body.conversation and not body.confirmed:
+        raise HTTPException(403,"Explicit consultation required")
+    if body.conversation:
+        authorize(request,"agents.read")
     try:
         if body.provider != "ollama" and body.model is not None:
             raise ValueError("Alternate provider requires reviewed auto selection")
@@ -71,7 +124,8 @@ async def plan(task: UUID, body: PlanInput, request: Request):
             if body.provider != "ollama":
                 options["provider"] = local_provider(request, body.provider, True)
         return await execute(request.app.state.agents, request.app.state.memory,
-                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory, **options)
+                             request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory,
+                             conversation=body.conversation,history=[t.model_dump() for t in body.history], **options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
@@ -85,11 +139,107 @@ class AvailabilityInput(BaseModel):
     name: str
     enabled: bool = Field(strict=True)
 
+class ProfileInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    confirmed: StrictBool
+    expected_revision: int=Field(ge=0,strict=True)
+    profile: dict
+
+
+class ComparisonInput(BaseModel):
+    model_config=ConfigDict(extra="forbid")
+    baseline: str=Field(min_length=1,max_length=200)
+    candidate: str=Field(min_length=1,max_length=200)
+    suite: Literal["specialist-exact-v1","specialist-exact-v2"]="specialist-exact-v1"
+    confirmed: StrictBool
+
+
+@router.post("/evaluations/{agent}")
+async def evaluate_specialist(agent: str, body: ComparisonInput, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403,"Explicit evaluation required")
+    authorize(request,"agents.run")
+    check_resources(request)
+    from nexus.specialist_benchmark import compare
+    try:
+        return await compare(request.app.state.agents,request.app.state.core.guardian,agent,body.baseline,body.candidate,suite=body.suite)
+    except PermissionError:
+        raise HTTPException(403,"Evaluation denied or revoked")
+    except ValueError:
+        raise HTTPException(409,"Invalid model selection or generation busy")
+    except (httpx.HTTPError,TimeoutError,KeyError,TypeError,AttributeError,OSError):
+        raise HTTPException(503,"Local comparison failed")
+
+
+@router.get("/evidence/{agent}")
+def evidence(agent: str, request: Request):
+    authorize(request,"agents.read")
+    try:
+        with request.app.state.core.guardian.lock:
+            from nexus.specialist_evaluation import history
+            result=request.app.state.agents.execution_evidence(agent)
+            result["comparisons"]=history(request.app.state.agents,agent)
+            return result
+    except ValueError:
+        raise HTTPException(404,"Unknown specialist")
+
+
+@router.get("/profiles/{agent}")
+def read_profile(agent: str, request: Request):
+    authorize(request,"agents.read")
+    guardian=request.app.state.core.guardian
+    controls=request.app.state.agents.controls
+    try:
+        with guardian.lock:
+            result=controls.profile(agent)
+            required={"memory_search":("memory.read",),"research_plan":("research.read",),
+                      "skill_list":("skills.read",),"skill_run":("skills.run",)}
+            result["guardian_allowed"]=[tool for tool,actions in required.items()
+                if all(guardian.policy.evaluate(action)==Decision.ALLOW for action in ("agents.run",*actions))]
+            result["history"]=controls.profile_history(agent)
+            return result
+    except ValueError:
+        raise HTTPException(404,"Unknown specialist")
+
+
+@router.put("/profiles/{agent}")
+def write_profile(agent: str, body: ProfileInput, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403,"Explicit confirmation required")
+    with request.app.state.core.guardian.lock:
+        authorize(request,"agents.read")
+        authorize(request,"agents.write")
+        try:
+            request.app.state.agents.controls.configure(agent,body.profile,body.expected_revision)
+            return read_profile(agent,request)
+        except ValueError:
+            raise HTTPException(409,"Invalid or stale specialist profile")
+
+
+@router.get("/collaboration-activity")
+def collaboration_activity(request: Request):
+    authorize(request,"projects.read")
+    try:
+        return request.app.state.projects.collaboration_activity(request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403,"Collaboration activity denied")
+
+
+@router.get("/collaborations")
+def collaborations(request: Request):
+    authorize(request,"projects.read")
+    try:
+        return request.app.state.projects.collaborations(request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403, "Collaboration history denied")
+
+
 @router.get("/availability")
 def availability(request: Request):
     authorize(request, "agents.read")
     store = request.app.state.agents
-    return {"areas": store.controls.list(), "running": [t for t in store.list() if t["state"] in {"running", "stopping"}]}
+    activity=store.activity()
+    return {"areas": store.controls.list(), "running": [t for t in activity if t["state"] in {"running","stopping","pausing"}], "activity":activity}
 
 @router.put("/availability")
 def change_availability(body: AvailabilityInput, request: Request):

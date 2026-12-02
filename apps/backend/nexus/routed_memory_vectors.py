@@ -3,6 +3,7 @@ import asyncio
 from contextlib import closing
 import json
 
+from nexus.router_schema import initialize as initialize_router_storage
 from nexus.advanced_memory import digest, text
 from nexus.intelligence import generation
 from nexus.memory_vectors import normalized, snapshot, WINDOW, PREFIX
@@ -13,19 +14,7 @@ MAX_SPACES = 4
 
 
 def initialize(db):
-    db.execute("""CREATE TABLE IF NOT EXISTS routed_memory_vectors (
-        space TEXT NOT NULL, memory_id TEXT NOT NULL, digest TEXT NOT NULL,
-        vector TEXT NOT NULL, PRIMARY KEY(space,memory_id))""")
-    for name, event, table, predicate in (
-        ("delete", "DELETE", "memories", ""),
-        ("revise", "UPDATE OF content", "memories", ""),
-        ("archive_insert", "INSERT", "memory_metadata", "WHEN NEW.layer='archived'"),
-        ("archive_update", "UPDATE OF layer", "memory_metadata", "WHEN NEW.layer='archived'"),
-    ):
-        column = "OLD.id" if table == "memories" else "NEW.memory_id"
-        db.execute(f"""CREATE TRIGGER IF NOT EXISTS routed_vector_{name} AFTER {event}
-            ON {table} {predicate} BEGIN DELETE FROM routed_memory_vectors
-            WHERE memory_id={column}; END""")
+    initialize_router_storage(db, "vectors")
 
 
 async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False):

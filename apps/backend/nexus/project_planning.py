@@ -6,6 +6,10 @@ from nexus.intelligence import client, models, generation
 from nexus.resources import admit
 from nexus.projects import validate_graph, validate_plan, bounded
 
+# Non-streaming Ollama responses may take several minutes on CPU-only systems.
+PREVIEW_READ_TIMEOUT = 240
+PREVIEW_TOTAL_TIMEOUT = 300
+
 
 def preview_schema(allow_skills):
     """Constrain Ollama's decoding, independently of the strict validator."""
@@ -110,7 +114,7 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                             "model":selected_model,"stream":False,"format":schema,"keep_alive":0,
                             "options":{"num_predict":1800,"num_ctx":4096,"temperature":0},
                             "messages":messages
-                        }, timeout=httpx.Timeout(150, connect=3)) as response:
+                        }, timeout=httpx.Timeout(PREVIEW_READ_TIMEOUT, connect=3, write=60, pool=60)) as response:
                             response.raise_for_status()
                             raw=bytearray()
                             async for chunk in response.aiter_bytes(chunk_size=4096):
@@ -143,7 +147,7 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
 
     task=asyncio.create_task(work())
     try:
-        async with asyncio.timeout(180):
+        async with asyncio.timeout(PREVIEW_TOTAL_TIMEOUT):
             while not task.done():
                 await asyncio.wait({task},timeout=0.1)
                 check()

@@ -4,7 +4,7 @@ from nexus.model_router import hardware_budget, identity, route
 from nexus.resources import snapshot, gpu_snapshot
 
 
-async def planning_selection(guardian, catalog, root, epoch, action, pinned=None, provider=None):
+async def planning_selection(guardian, catalog, root, epoch, action, pinned=None, provider=None, context_tokens=4096):
     """Choose the best reviewed planning profile or revalidate an existing identity.
 
     Caller holds the shared generation semaphore. A pinned identity must still
@@ -25,7 +25,7 @@ async def planning_selection(guardian, catalog, root, epoch, action, pinned=None
         if pinned is not None:
             profiles = [p for p in profiles if identity(p["name"], p["digest"]) == pinned]
         budget = hardware_budget(snapshot(root), gpu_snapshot())
-        result = route(profiles, installed, budget, "planning", 4096, "balanced")
+        result = route(profiles, installed, budget, "planning", context_tokens, "balanced")
         if result["selected"] is None:
             raise ValueError("No admitted reviewed planning model")
         return result["selected"]

@@ -12,7 +12,11 @@ import time
 from urllib.request import ProxyHandler, Request, build_opener
 
 from selenium import webdriver
+from selenium.common.exceptions import (
+    ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException,
+)
 from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
 from selenium.webdriver.common.options import ArgOptions
 from selenium.webdriver.support import expected_conditions as conditions
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -33,24 +37,24 @@ def service(command, cwd, environment):
                     process.wait()
 
 
-def wait_for_service(url, process):
+def wait_for_service(url, process, *, headers=None):
     opener = build_opener(ProxyHandler({}))
     deadline = time.monotonic() + 20
     last_error = None
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise RuntimeError(
-                f"WebDriver exited with status {process.returncode} before responding at {url}"
+                f"Service exited with status {process.returncode} before responding at {url}"
             ) from last_error
         try:
-            with opener.open(url, timeout=1) as response:
+            with opener.open(Request(url, headers=headers or {}), timeout=1) as response:
                 if response.status == 200:
                     return
         except OSError as error:
             # The proxy can accept connections before WebKitWebDriver is ready.
             last_error = error
         time.sleep(0.1)
-    raise RuntimeError(f"WebDriver did not become ready at {url} within 20 seconds") from last_error
+    raise RuntimeError(f"Service did not become ready at {url} within 20 seconds") from last_error
 
 
 def main():
@@ -78,6 +82,9 @@ def main():
                 raise RuntimeError("Foundation backend failed to initialize")
             time.sleep(0.1)
 
+        authorization = {"Authorization": "Bearer " + token_file.read_text().strip()}
+        wait_for_service("http://127.0.0.1:8765/health", api, headers=authorization)
+
         driver = stack.enter_context(service(
             ["tauri-driver", "--port", str(driver_port), "--native-port", str(native_port)],
             desktop,
@@ -91,38 +98,78 @@ def main():
         stack.callback(browser.quit)
         wait = WebDriverWait(browser, 20)
 
-        def navigate(label):
-            wait.until(conditions.element_to_be_clickable((
-                By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
-            ))).click()
+        def click(locator):
+            # WebKit may consider an off-screen element displayed and enabled.
+            # Center it away from the sticky header and wait for a real hit
+            # before using the native WebDriver click (never a JS click).
+            def interact(driver):
+                try:
+                    element = driver.find_element(*locator)
+                    if not element.is_displayed() or not element.is_enabled():
+                        return False
+                    ready = driver.execute_script("""
+                        const el = arguments[0];
+                        el.scrollIntoView({block: "center", inline: "nearest", behavior: "auto"});
+                        const rect = el.getBoundingClientRect();
+                        const x = rect.left + rect.width / 2;
+                        const y = rect.top + rect.height / 2;
+                        if (rect.width <= 0 || rect.height <= 0 ||
+                            x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+                        const hit = document.elementFromPoint(x, y);
+                        return hit === el || el.contains(hit);
+                    """, element)
+                    if not ready:
+                        return False
+                    element.click()
+                    return True
+                except (ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException):
+                    return False
 
-        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".core-sphere")))
-        wait.until(conditions.visibility_of_element_located((
-            By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']",
-        )))
+            wait.until(interact, message=f"Native click unavailable: {locator!r}")
+
+        def navigate(label):
+            click((
+                By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
+            ))
+
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
+        wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
+        navigate("Configurações")
+        wait.until(conditions.visibility_of_element_located((By.XPATH, "//h1[.='Atlas de Controle']")))
+        navigate("Início")
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        draft = browser.find_element(*composer)
+        assert draft.get_attribute("value") == "Rascunho do smoke"
+        # WebKit clear() can fail after navigation even when the draft is visible.
+        # Focus through the native click helper, then use actual keyboard input.
+        click(composer)
+        browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
         navigate("Configurações")
 
         health = (By.XPATH, "//section[h2='Backend local']//*[@role='status']")
         health_button = (By.XPATH, "//button[normalize-space()='Verificar conexão']")
-        wait.until(conditions.element_to_be_clickable(health_button)).click()
+        click(health_button)
         wait.until(conditions.text_to_be_present_in_element(health, "Operacional"))
 
+        navigate("Portal Espectral")
         plugins_button = (By.XPATH, "//button[normalize-space()='Atualizar plugins']")
-        wait.until(conditions.element_to_be_clickable(plugins_button)).click()
+        click(plugins_button)
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//section[h2='Integrações']//p[contains(., 'memory-search') and contains(., 'Desativado')]",
         )))
-        navigate("Monitor")
+        navigate("Pulso Vital")
         diagnostics_button = (By.XPATH, "//button[normalize-space()='Consultar diagnóstico Linux']")
-        wait.until(conditions.element_to_be_clickable(diagnostics_button)).click()
+        click(diagnostics_button)
         wait.until(conditions.text_to_be_present_in_element((
             By.XPATH, "//section[h2='Diagnóstico Linux']//dt[.='Banco SQLite']/following-sibling::dd[1]",
         ), "Presente"))
         print("Native Tauri health, plugin listing and Linux diagnostics passed")
 
-        navigate("Cognição")
+        navigate("Núcleo Evolutivo")
         backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
-        wait.until(conditions.element_to_be_clickable(backtest_button)).click()
+        click(backtest_button)
         backtest_output = (By.XPATH, "//section[h2='Cognição e evidências']/pre")
         wait.until(conditions.text_to_be_present_in_element(backtest_output, "abstain"))
         print("Native Tauri predictive backtest passed")
@@ -130,25 +177,25 @@ def main():
         ideation_goal = (By.XPATH, "//section[h2='Roteiro de ideias']//input")
         wait.until(conditions.element_to_be_clickable(ideation_goal)).send_keys("Organizar notas")
         ideation_button = (By.XPATH, "//button[normalize-space()='Preparar roteiro']")
-        wait.until(conditions.element_to_be_clickable(ideation_button)).click()
+        click(ideation_button)
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//section[h2='Roteiro de ideias']//h4[.='Recombinar']",
         )))
         print("Native Tauri ideation worksheet passed")
 
         chat_settings = (By.CSS_SELECTOR, ".chat-settings > summary")
-        wait.until(conditions.element_to_be_clickable(chat_settings)).click()
+        click(chat_settings)
         style_input = (By.CSS_SELECTOR, "select[aria-label='Estilo de resposta']")
         Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("concise")
         browser.refresh()
         wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "concise")
-        wait.until(conditions.element_to_be_clickable(chat_settings)).click()
+        click(chat_settings)
         Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("standard")
         browser.refresh()
         wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "standard")
         print("Native Tauri chat style persistence and reset passed")
 
-        navigate("Tarefas")
+        navigate("Órbita Operacional")
         proposal = "//section[h2='Revisão de proposta']"
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, proposal + "//label[starts-with(., 'Objetivo da proposta')]/input",
@@ -156,36 +203,36 @@ def main():
         wait.until(conditions.element_to_be_clickable((
             By.XPATH, proposal + "//label[starts-with(., 'Revisão (minutos')]/input",
         ))).send_keys("10")
-        wait.until(conditions.element_to_be_clickable((
+        click((
             By.XPATH, proposal + "//button[.='Revisar proposta']",
-        ))).click()
+        ))
         wait.until(conditions.text_to_be_present_in_element((
             By.XPATH, proposal + "//*[@role='status']",
         ), "10 de 30 min"))
         print("Native Tauri autonomy proposal review passed")
 
-        navigate("Configurações")
-        avatar = "//section[h2='Avatar do NEXUS']"
+        navigate("Estúdio de Identidade")
+        avatar = "//section[.//h2='Avatar do NEXUS']"
         avatar_select = (By.XPATH, avatar + "//select")
         Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
         browser.refresh()
-        navigate("Configurações")
+        navigate("Estúdio de Identidade")
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "ana")
-        wait.until(conditions.element_to_be_clickable((
+        click((
             By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
-        ))).click()
+        ))
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
         print("Native Tauri avatar persistence and reset passed")
 
-        navigate("Tarefas")
-        agent_settings = "//section[h2='Configurações — Agentes e áreas']"
+        navigate("Órbita Operacional")
+        agent_settings = "//section[header/h2='Constelação de Inteligências']"
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
         )))
         print("Native Tauri agent availability loaded")
 
         local = build_opener(ProxyHandler({}))
-        headers = {"Authorization": "Bearer " + token_file.read_text().strip(), "Content-Type": "application/json"}
+        headers = {**authorization, "Content-Type": "application/json"}
 
         def seed(path, payload):
             request = Request("http://127.0.0.1:8765/api/v1/" + path,
@@ -200,20 +247,59 @@ def main():
         seed("memories", {"content": "Nota isolada"})
 
         navigate("Conhecimento")
-        wait.until(conditions.element_to_be_clickable((By.XPATH, "//button[.='Buscar memórias']"))).click()
-        wait.until(conditions.element_to_be_clickable((
-            By.CSS_SELECTOR, ".memory-node[aria-label='Nota de teste A']",
-        ))).click()
+        click((By.XPATH, "//button[.='Buscar memórias']"))
+        click((
+            By.CSS_SELECTOR, ".memory-node[aria-label^='Nota de teste A · ']",
+        ))
         memory_detail = (By.CSS_SELECTOR, ".memory-graph-content")
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste A"))
         wait.until(conditions.text_to_be_present_in_element((
             By.CSS_SELECTOR, ".memory-graph-detail",
         ), "Tema compartilhado: teste"))
-        wait.until(conditions.element_to_be_clickable((
+        click((
             By.XPATH, "//aside[@aria-label='Detalhes da memória']//button[.='Nota de teste B']",
-        ))).click()
+        ))
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste B"))
         print("Native Tauri memory graph navigation passed")
+
+        click((
+            By.XPATH, "//summary[.='Prévia de voz']",
+        ))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[@aria-label='Chat local']//h2[.='Prévia de voz local']",
+        )))
+        speak = browser.find_element(By.XPATH, "//button[.='Ouvir prévia']")
+        assert not speak.is_enabled(), "Voice playback should require a voice and text"
+        click((
+            By.CSS_SELECTOR, ".chat-input-wrap button[aria-label='Microfone']",
+        ))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH,
+            "//button[.='Ativar microfone'] | //p[contains(., 'Ditado local indisponível')]",
+        )))
+        print("Native Tauri microphone button and local dictation panel available")
+
+        navigate("Câmera e arquivos")
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//h2[.='Anexar arquivo']",
+        )))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//p[.='Câmera desligada' or contains(., 'Captura de câmera indisponível')]",
+        )))
+        print("Native Tauri camera page loaded without starting capture")
+
+        browser.execute_script("""
+            const contents = new DataTransfer();
+            contents.items.add(new File(["sample"], "smoke.txt", {type: "text/plain"}));
+            document.querySelector(".chat-input-wrap").dispatchEvent(
+                new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: contents})
+            );
+        """)
+        attachment_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'smoke.txt')]"
+        wait.until(conditions.visibility_of_element_located((By.XPATH, attachment_row)))
+        click((By.XPATH, attachment_row + "/button[normalize-space()='Remover']"))
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, attachment_row)))
+        print("Native Tauri chat accepted and removed a simulated file drop")
 
 
 if __name__ == "__main__":

@@ -53,6 +53,7 @@ def test_agent_discovers_and_invokes_approved_skill(tmp_path, monkeypatch, mode)
             assert "Skill request rejected" in json.loads(tool["content"])["error"]
         return httpx.Response(200,json={"message":{"content":"hello world"}})
     monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "supports_local_attachment", AsyncMock(return_value=True))
     monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
     result = asyncio.run(planning.execute(tasks,memory,guardian,task,"local",skills))
     assert result["state"] == "completed" and result["result"] == "hello world"
@@ -93,6 +94,8 @@ def test_unavailable_tools_do_not_dispatch(tmp_path, monkeypatch, mode):
         return httpx.Response(200, json={"message":{"content":"Local review plan"}})
 
     monkeypatch.setattr(planning, "dispatch", observe)
+    monkeypatch.setattr(planning, "supports_local_attachment", AsyncMock(return_value=True))
+    monkeypatch.setattr(planning, "snapshot", lambda _: {"ram": {"available": 1024**3}})
     monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
     monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
         base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)))

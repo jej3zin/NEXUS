@@ -33,7 +33,7 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
         assert request.url.host=="127.0.0.1" and "tools" not in body
         kinds = body["format"]["properties"]["tasks"]["items"]["anyOf"]
         assert {k["properties"]["kind"]["enum"][0] for k in kinds} == {"manual", "agent", "skill"}
-        assert request.extensions["timeout"]["read"] == 150
+        assert request.extensions["timeout"]["read"] == planning.PREVIEW_READ_TIMEOUT
         assert request.extensions["timeout"]["connect"] == 3
         assert json.loads(body["messages"][-1]["content"])["catalog"][0]["slug"]=="normalize"
         if revoke:
@@ -114,3 +114,22 @@ def test_preview_rejects_invalid_provider_envelope(setup, monkeypatch, mode):
     with pytest.raises(ValueError):
         asyncio.run(planning.preview(g, skills, store.path, "Review", "local"))
     assert len(calls) == 1 and store.list(g) == []
+def test_preview_total_deadline_cancels_provider(setup,monkeypatch):
+    store,_,skills=setup
+    g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
+    cancelled=[]
+    async def handler(request):
+        try:
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(True)
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"admit",lambda _:None)
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    assert planning.PREVIEW_TOTAL_TIMEOUT == 300
+    monkeypatch.setattr(planning,"PREVIEW_TOTAL_TIMEOUT",0.1)
+    with pytest.raises(TimeoutError):
+        asyncio.run(planning.preview(g,skills,store.path,"Normalize","local"))
+    assert cancelled == [True]
+    assert not planning.generation.locked()
+    assert store.list(g)==[]

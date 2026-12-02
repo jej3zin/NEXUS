@@ -4,7 +4,7 @@ import {invoke} from "@tauri-apps/api/core";
 type Evidence = {id:string; repository:string; revision:string; filename:string; blob_sha:string; digest:string; license_reported:string; created_at:string};
 type EvidenceDetail = Evidence & {content:string};
 
-export function ResearchPanel(){
+export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}={}){
  const [owner,setOwner]=useState("");
  const [repo,setRepo]=useState("");
  const [commit,setCommit]=useState("");
@@ -27,7 +27,7 @@ export function ResearchPanel(){
   if(action==="capture"&&(!valid||!window.confirm("Autorizar até sete consultas HTTPS somente leitura à API pública do GitHub para "+owner+"/"+repo+" no commit "+commit+", arquivo "+filename+"?")))return;
   if(action==="delete"&&!window.confirm("Excluir esta evidência local? Propostas e memórias já criadas permanecem."))return;
   if(action==="propose"&&(!selected||item!==selected.id||!summary.trim()||!window.confirm("Enviar seu resumo para revisão de conhecimento? Não será adicionado à memória automaticamente.")))return;
-  setBusy(true);setStatus("");
+  setBusy(true);onActivity?.(true);setStatus("");
   try{
    if(action==="capture"||action==="get"){
     setSelected(null);setSummary("");setReport("");
@@ -44,14 +44,14 @@ export function ResearchPanel(){
    }
    await list();
   }catch{setStatus("Pesquisa indisponível, inválida ou não autorizada. Confira a fonte e o Guardian.");}
-  finally{setBusy(false);}
+  finally{setBusy(false);onActivity?.(false);}
  }
  async function extra(action:"plan"|"run-plan"|"documents"|"document"|"analysis",key=""){
   if(busy)return;
   if(action==="run-plan"&&(!plan||!window.confirm("Autorizar plano de pesquisa em "+plan.owner+"/"+plan.repo+" no commit "+plan.commit+"? Arquivos: "+plan.files.join(", ")+"; até "+plan.max_requests+" consultas somente leitura.")))return;
   const doc=docs.find(d=>d.key===key);
   if(action==="document"&&(!doc||!window.confirm("Autorizar leitura HTTPS de "+doc.url+"?")))return;
-  setBusy(true);setStatus("");
+  setBusy(true);onActivity?.(true);setStatus("");
   try {
    if(action==="plan"){
     setPlan(null);
@@ -71,7 +71,7 @@ export function ResearchPanel(){
     setReport(JSON.stringify(result.report,null,2));setSummary(result.draft_summary);
    }
   }catch{setStatus("Operação interrompida ou indisponível. Atualize a lista para consultar evidências já capturadas.");}
-  finally{setBusy(false);}
+  finally{setBusy(false);onActivity?.(false);}
  }
  return <section><h2>Pesquisa e aprendizado</h2><p>Offline por padrão. Cada captura exige confirmação. Arquivos públicos, texto somente, revisão de conhecimento obrigatória.</p>
  <label>Proprietário <input maxLength={100} value={owner} disabled={busy} onChange={e=>setOwner(e.target.value)}/></label>

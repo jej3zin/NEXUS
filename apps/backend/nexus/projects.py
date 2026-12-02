@@ -9,7 +9,7 @@ from time import monotonic
 from threading import Lock
 from uuid import uuid4
 
-from nexus.skills import SLUG, validate_input
+from nexus.schema_objects import initialize_domain
 
 MAX_PROJECTS = 50
 MAX_TASKS = 30
@@ -46,6 +46,7 @@ def validate_graph(tasks):
             if args != {}:
                 raise ValueError("Manual task takes no arguments")
         elif task["kind"] == "skill":
+            from nexus.skills import SLUG, validate_input
             if not isinstance(args,dict) or set(args)!={"slug","version","text"}:
                 raise ValueError("Invalid skill arguments")
             if not isinstance(args["slug"],str) or not SLUG.fullmatch(args["slug"]) or type(args["version"]) is not int or not 1<=args["version"]<=100:
@@ -76,19 +77,7 @@ class ProjectStore:
         self.path=path
         self.execution=Lock()
         with closing(self.connect()) as db,db:
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_projects (
-                id TEXT PRIMARY KEY, objective TEXT NOT NULL, state TEXT NOT NULL,
-                created_at TEXT NOT NULL, updated_at TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_tasks (
-                project_id TEXT NOT NULL, key TEXT NOT NULL, definition TEXT NOT NULL,
-                state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
-                claim TEXT, result TEXT, PRIMARY KEY(project_id,key))""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_events (
-                id INTEGER PRIMARY KEY, project_id TEXT NOT NULL, task_key TEXT,
-                action TEXT NOT NULL, timestamp TEXT NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_control (project_id TEXT PRIMARY KEY, revision INTEGER NOT NULL)""")
-            db.execute("""CREATE TABLE IF NOT EXISTS strategic_metadata (
-                project_id TEXT PRIMARY KEY, plan TEXT NOT NULL)""")
+            initialize_domain(db, "projects")
             # A restart never resumes or retries an interrupted claim automatically.
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall():
@@ -153,6 +142,71 @@ class ProjectStore:
         with g.lock,closing(self.connect()) as db:
             g.require("projects.read")
             return self.detail(db,project)
+
+    def collaboration_activity(self,g):
+        """Live claims with accepted cross-specialist dependencies, not inferred concurrency."""
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("projects.read")
+            g.require("agents.read")
+            db.execute("BEGIN")
+            live=[]
+            for row in db.execute("""SELECT t.project_id,t.key,p.objective
+                FROM strategic_tasks t JOIN strategic_projects p ON p.id=t.project_id
+                WHERE t.state='running' AND t.claim IS NOT NULL AND p.state='active'
+                ORDER BY t.project_id,t.key LIMIT 10"""):
+                tasks=self.tasks(db,row["project_id"])
+                task=next((t for t in tasks if t["key"]==row["key"]),None)
+                if not task or task["definition"]["kind"]!="agent":
+                    continue
+                inputs=self.accepted_agent_inputs(task,tasks)
+                if not inputs:
+                    continue
+                live.append({"project_id":row["project_id"],"objective":row["objective"],
+                    "task_key":row["key"],"target":task["definition"]["arguments"]["role"],
+                    "sources":[{"agent":s["agent"],"task_key":s["task_key"]} for s in inputs],
+                    "state":"running","completed":sum(t["state"]=="completed" for t in tasks),"total":len(tasks)})
+            return live
+
+    def collaborations(self,g):
+        """A read-only projection of real, recorded cross-specialist handoffs."""
+        with g.lock,closing(self.connect()) as db,db:
+            g.require("projects.read")
+            g.require("agents.read")
+            db.execute("BEGIN")
+            rows=[]
+            projects=db.execute("SELECT id,objective,state FROM strategic_projects ORDER BY updated_at DESC,id LIMIT 20").fetchall()
+            for project in projects:
+                tasks=self.tasks(db,project["id"])
+                by_key={t["key"]:t for t in tasks}
+                for task in tasks:
+                    if task["definition"]["kind"]!="agent" or task["state"] not in {"awaiting_review","completed"}:
+                        continue
+                    execution=task["result"]
+                    if task["state"]=="completed" and isinstance(execution,dict):
+                        execution=execution.get("execution")
+                    if not isinstance(execution,dict):
+                        continue
+                    inputs=execution.get("accepted_inputs")
+                    if not isinstance(inputs,list) or not inputs:
+                        continue
+                    target=task["definition"]["arguments"]["role"]
+                    sources=[]
+                    for source in inputs[:3]:
+                        if not isinstance(source,dict):
+                            continue
+                        prior=by_key.get(source.get("task_key"))
+                        if (prior and prior["state"]=="completed" and prior["key"] in task["definition"]["depends_on"]
+                            and prior["definition"]["kind"]=="agent" and prior["definition"]["arguments"]["role"]==source.get("agent")
+                            and source["agent"]!=target):
+                            sources.append({"task_key":prior["key"],"agent":source["agent"],"title":prior["definition"]["title"]})
+                    if not sources:
+                        continue
+                    rows.append({"project_id":project["id"],"objective":project["objective"],"project_state":project["state"],
+                                 "target":target,"task_key":task["key"],"title":task["definition"]["title"],"state":task["state"],
+                                 "sources":sources,"completed":sum(t["state"]=="completed" for t in tasks),"total":len(tasks)})
+                    if len(rows)>=30:
+                        return rows
+            return rows
 
     def audit(self,g,project):
         with g.lock,closing(self.connect()) as db:
@@ -274,6 +328,25 @@ class ProjectStore:
         finally:
             self.execution.release()
 
+    @staticmethod
+    def accepted_agent_inputs(task, tasks):
+        """Only direct, human-accepted results of a different specialist."""
+        role=task["definition"]["arguments"]["role"]
+        dependencies=set(task["definition"]["depends_on"])
+        inputs=[]
+        for prior in tasks:
+            definition=prior["definition"]
+            if prior["key"] not in dependencies or prior["state"]!="completed" or definition["kind"]!="agent" or definition["arguments"]["role"]==role:
+                continue
+            accepted=prior["result"]
+            execution=accepted.get("execution") if isinstance(accepted,dict) else None
+            if not isinstance(execution,dict) or execution.get("agent")!=definition["arguments"]["role"] or not isinstance(execution.get("result"),str):
+                continue
+            inputs.append({"task_key":prior["key"],"agent":execution["agent"],"excerpt":execution["result"][:500]})
+            if len(inputs)==3:
+                break
+        return inputs
+
     def _run(self,g,skills,project,key,confirmed,admit,agents=None,expected_epoch=None,expected_revision=None,expected_agent_ticket=None):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
@@ -305,6 +378,11 @@ class ProjectStore:
                 if agents is None:
                     raise ValueError("Agent store unavailable")
                 ticket = agents.controls.ticket(args["role"], db)
+                from nexus.resources import snapshot
+                profile=agents.controls.profile(args["role"],db)["profile"]
+                ram=snapshot(self.path.parent)["ram"]
+                if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
+                    raise PermissionError("Insufficient available RAM for specialist")
                 if expected_agent_ticket is not None and ticket != expected_agent_ticket:
                     raise PermissionError("Batch agent availability changed")
             if sum(t["attempts"] for t in tasks)>=self.metadata(db,project)["max_attempts"]:
@@ -323,6 +401,15 @@ class ProjectStore:
             deadline=monotonic()+5
             if kind=="skill":
                 result=skills.run(g,**args)
+            else:
+                # The fixed advisory engine is side-effect-free. Keep the claim visible
+                # and permit controls while it runs; commit only after revalidation.
+                inputs=self.accepted_agent_inputs(task,tasks)
+                result=agents.advisory(args["role"], args["goal"])
+                if inputs:
+                    result["accepted_inputs"]=inputs
+                    result["result"] += "\nReferências de tarefas anteriores aceitas para revisão:\n" + "\n".join(
+                        source["agent"]+" / "+source["task_key"]+": "+source["excerpt"] for source in inputs)
             with g.lock,closing(self.connect()) as db,db:
                 g.require("projects.run")
                 if g.epoch!=epoch or monotonic()>=deadline:
@@ -333,7 +420,10 @@ class ProjectStore:
                 if kind == "agent":
                     if agents.controls.ticket(args["role"], db) != ticket:
                         raise PermissionError("Agent availability changed")
-                    result = agents.advisory(args["role"], args["goal"])
+                    if inputs != self.accepted_agent_inputs(task,self.tasks(db,project)):
+                        raise PermissionError("Accepted dependencies changed")
+                    if inputs:
+                        self.event(db,project,key,"agent_handoff")
                 if self.project(db,project)["state"]!="active" or db.execute("UPDATE strategic_tasks SET state='awaiting_review',result=?,claim=NULL WHERE project_id=? AND key=? AND state='running' AND claim=?",(json.dumps(result),project,key,claim)).rowcount!=1:
                     raise PermissionError("Claim revoked")
                 self.event(db,project,key,"result_ready")
