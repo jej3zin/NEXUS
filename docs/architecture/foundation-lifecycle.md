@@ -9,15 +9,15 @@ Escopo aprovado: instância única, autostart opcional, carregamento espectral, 
 | --- | --- | --- |
 | Inicialização conjunta | Backend local saudável, autenticado e com SQLite disponível antes de abrir o desktop; falha impede a abertura e limpa processos próprios. | Launcher implementado na PR #118; testes ainda por validar |
 | Encerramento conjunto | Encerrar a sessão do desktop e backend, dar prazo limitado às tarefas para finalizar e preservar dados consistentes; nunca matar Ollama ou serviços externos. | Supervisor inicial implementado; coordenação de tarefas e validação pendentes |
-| Instância única | Bloqueio exclusivo por usuário, segunda abertura direciona à sessão existente; corrida de inicialização não inicia dois backends. | Proteção inicial da porta no launcher; foco na sessão existente e bloqueio dedicado pendentes |
-| Autostart | Opção explícita, desativada por padrão; iniciar somente na sessão gráfica apropriada; desativar sem afetar serviços legados. | Pendente |
+| Instância única | Bloqueio exclusivo por usuário, segunda abertura direciona à sessão existente; corrida de inicialização não inicia dois backends. | Bloqueio por usuário e ativação via socket local implementados; foco real depende do compositor |
+| Autostart | Opção explícita, desativada por padrão; iniciar somente na sessão gráfica apropriada; desativar sem afetar serviços legados. | Entrada XDG explícita implementada; validação no login pendente |
 | Splash | Espectro roxo oficial, etapas reais e mensagens de falha; não simular progresso. | Pendente |
 | Watchdog | Detectar saída ou falha de saúde; recuperar somente falhas recuperáveis com tentativas limitadas e backoff; não reiniciar após desligamento intencional. | Detecção de saída no launcher; recuperação e verificação contínua pendentes |
 | Reiniciar | Reiniciar os dois componentes sem terminal, com desligamento ordenado e sem sessões duplicadas. | Pendente |
 | Recuperação | Diagnóstico local, acesso aos logs sem segredos, versão anterior e reparo autorizado; não modificar dados silenciosamente. | Pendente |
 | Recursos | Liberar processos e recursos próprios, incluindo descendentes, e verificar ausência de órfãos; preservar serviços externos. | Limpeza de grupos de processos no launcher; supervisão robusta pendente |
 | Atualização | Verificar integridade, executar validação isolada, preservar configuração e dados, promover versão autorizada e reverter falhas com migrações compatíveis. | Pendente |
-| systemd --user | Unidade/scope da sessão com controle por cgroup, encerramento de descendentes mesmo se supervisor falhar; sem root, sem restart após saída voluntária. | Pendente |
+| systemd --user | Unidade/scope da sessão com controle por cgroup, encerramento de descendentes mesmo se supervisor falhar; sem root, sem restart após saída voluntária. | Atalho usa unidade transitória com KillMode=mixed e Restart=no; ensaio real pendente |
 | Tray | Abrir/restaurar a janela, status, notificações, configurações, reiniciar e encerrar; usar logo oficial aprovada na PR #117. | Pendente |
 
 ## Semântica do botão fechar

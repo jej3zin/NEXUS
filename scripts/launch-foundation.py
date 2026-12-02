@@ -6,6 +6,7 @@ import http.client
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import socket
 import stat
@@ -176,12 +177,51 @@ def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, 
             stop_group(backend)
 
 
+def launch_menu(directory, binary):
+    if request_focus(directory):
+        return 0
+    if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+        raise RuntimeError("O atalho requer uma sessão gráfica Linux.")
+    # When no user manager is available the same launcher supervises directly.
+    systemctl = shutil.which("systemctl")
+    systemd_run = shutil.which("systemd-run")
+    command = [sys.executable, str(Path(__file__).resolve()), "--binary", str(binary)]
+    if not systemctl or not systemd_run or subprocess.run(
+        [systemctl, "--user", "show", "--property=Version"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=4,
+    ).returncode:
+        return subprocess.call(command)
+
+    unit = "nexus-foundation-session.service"
+    options = ["--user", "--collect", "--quiet", "--service-type=exec", "--unit=" + unit,
+               "--property=PartOf=graphical-session.target", "--property=KillMode=mixed",
+               "--property=TimeoutStopSec=30s", "--property=Restart=no"]
+    # Keep the selected graphical session and local user configuration scoped
+    # to this unit rather than changing the service manager's environment.
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "PATH",
+                 "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "NEXUS_WEBKIT_SOFTWARE",
+                 "NEXUS_WHISPER_MODEL", "NEXUS_LLAMA_CPP_REVIEWED_REVISION", "NEXUS_LOCALAI_REVIEWED_REVISION"):
+        if name in os.environ:
+            options.append("--setenv=" + name)
+    result = subprocess.run([systemd_run, *options, "--", *command], timeout=12)
+    if result.returncode:
+        state = subprocess.run([systemctl, "--user", "show", unit, "--property=ActiveState", "--value"],
+                               capture_output=True, text=True, timeout=4)
+        if state.stdout.strip() in {"active", "activating"}:
+            request_focus(directory)
+            return 0
+    return result.returncode
+
+
 def main():
     parser = argparse.ArgumentParser(description="Iniciar e encerrar o NEXUS Foundation como um aplicativo.")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dev", action="store_true", help="Usar Tauri dev (dependências já instaladas).")
     mode.add_argument("--binary", type=Path, help="Caminho de um executável Tauri já compilado.")
+    parser.add_argument("--menu", action="store_true", help="Iniciar na sessão gráfica com supervisão systemd de usuário quando disponível.")
     args = parser.parse_args()
+    if args.menu and args.dev:
+        parser.error("O atalho gráfico usa o binário compilado.")
     if sys.platform != "linux":
         parser.error("Este launcher é exclusivo para Linux.")
     python = BACKEND / ".venv/bin/python"
@@ -196,6 +236,8 @@ def main():
     old = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
         directory = session_directory()
+        if args.menu:
+            return launch_menu(directory, binary)
         with own_session(directory) as owner:
             if not owner:
                 if not request_focus(directory):

@@ -53,8 +53,7 @@ encerra Ollama, o legado nem processos externos. O encerramento normal
 permite que o Uvicorn finalize requisições; existe um limite de espera.
 Os comandos separados acima continuam úteis para diagnóstico.
 O launcher é o ponto de entrada desta integração; a abertura direta do
-binário Tauri ainda não inicia o backend. Empacotamento e atalho gráfico
-devem posteriormente apontar para o launcher. Encerramento forçado do
+binário Tauri ainda não inicia o backend. O atalho gráfico usa esse launcher. Encerramento forçado do
 próprio launcher com SIGKILL não permite executar sua limpeza.
 
 ## Validar e recuperar
@@ -67,3 +66,27 @@ smoke test da janela Tauri em um Linux com os pré-requisitos instalados.
 Consulte o [guia de instalação e recuperação](docs/guides/mvp-installation-recovery.md)
 para backup e rollback e a [documentação da Beta](docs/architecture/beta-v0.9.md)
 para os pré-requisitos do teste nativo.
+
+### Menu de aplicativos e início de sessão
+
+Depois de compilar o desktop, instale o atalho para o usuário atual:
+
+```bash
+python3 scripts/foundation-shortcut.py install
+```
+
+Abra **NEXUS Foundation** pelo menu do Linux. Uma segunda abertura solicita
+foco na janela existente. Quando disponível, o gerenciador systemd do
+usuário supervisiona o launcher em `nexus-foundation-session.service`;
+consulte o diagnóstico com `journalctl --user -u nexus-foundation-session.service -b`.
+O atalho usa supervisão direta em sessões gráficas sem esse gerenciador.
+
+Para iniciar o NEXUS também no login gráfico:
+
+```bash
+python3 scripts/foundation-shortcut.py enable-autostart
+```
+
+Use `disable-autostart` para desativar o início no login ou `uninstall`
+para remover as duas entradas. Use `--binary /caminho/nexus-desktop` ao
+instalar um atalho para um binário compilado fora do diretório padrão.
