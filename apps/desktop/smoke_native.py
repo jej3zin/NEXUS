@@ -127,6 +127,16 @@ def main():
 
             wait.until(interact, message=f"Native click unavailable: {locator!r}")
 
+        def select_by_keyboard(locator, value):
+            # Native WebKit can reject clicks on options in a closed select.
+            element = wait.until(conditions.element_to_be_clickable(locator))
+            browser.execute_script("arguments[0].scrollIntoView({block: 'center'})", element)
+            values = [option.get_attribute("value") for option in Select(element).options]
+            index = values.index(value)
+            element.send_keys(Keys.HOME, *([Keys.ARROW_DOWN] * index))
+            wait.until(lambda driver: driver.find_element(*locator).get_attribute("value") == value,
+                       message=f"Native select did not change to {value!r}")
+
         def navigate(label):
             click((
                 By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
@@ -214,7 +224,7 @@ def main():
         navigate("Estúdio de Identidade")
         avatar = "//section[.//h2='Avatar do NEXUS']"
         avatar_select = (By.XPATH, avatar + "//label[starts-with(normalize-space(.), 'Forma')]/select")
-        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
+        select_by_keyboard(avatar_select, "ana")
         click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
         browser.refresh()
         navigate("Estúdio de Identidade")
@@ -228,9 +238,9 @@ def main():
         click((By.XPATH, avatar + "//button[.='Criar perfil']"))
         selector = (By.XPATH, avatar + "//label[starts-with(., 'Perfil do Armário')]/select")
         wait.until(lambda driver: driver.find_element(*selector).get_attribute("value") != "default")
-        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("arthur")
+        select_by_keyboard(avatar_select, "arthur")
         click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
-        Select(browser.find_element(*selector)).select_by_value("default")
+        select_by_keyboard(selector, "default")
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
         print("Native Tauri avatar persistence, reset and wardrobe profile isolation passed")
 
