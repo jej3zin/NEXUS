@@ -1,0 +1,121 @@
+# NEXUS Foundation v1.x — Consolidação, auditoria integral e gate de estabilidade
+
+**Decisão do proprietário:** 02/12/2026 — antes de avançar para a 2.0.0, consolidar toda a série v1.XX.0, revisar e corrigir código, eliminar conflitos e redundâncias, validar interferências entre implementações e comprovar funcionamento integrado do backend e frontend.
+**Estado:** especificação de aceite e trabalho obrigatório; nenhuma auditoria de runtime ou correção é declarada concluída por este documento.
+**Escopo:** todo o Foundation ativo, não somente arquivos alterados recentemente. Sem novas funcionalidades da 2.0.0, 3.0.0 ou 4.0.0 nesta etapa.
+
+## 1. Regra de consolidação
+
+O fechamento de PRs e issues isoladas não comprova estabilidade do produto. A série v1.x só pode ser considerada consolidada quando a revisão integrada, correções e validações desta especificação passarem no mesmo candidato imutável, com evidências rastreáveis. Este é um gate de entrada obrigatório para a implementação 2.0.0 (#126), e por consequência para #127 e #128. Não criar release nem avançar de geração NX automaticamente.
+
+Tratar a PR #71 (transição e retirada do legado) como dependência, não substituto desta auditoria global. Reconciliar PRs e issues da série atual, inclusive #33–40, #60, #63, #64, #71, #74–75, #83, #86–87, #103, #105–113 e #116–124 conforme estado e escopo reais no momento do inventário. A lista é indicativa, não declaração de que todas estão abertas ou completas. Os planos de versões futuras são excluídos do backlog de implementação v1.x.
+
+## 2. Procedimento obrigatório
+
+### A. Inventário e integração incremental
+
+- [ ] Identificar HEAD de master, branches, PRs, issues, versões, contratos, serviços, módulos, migrations, configurações e dependências ativas; congelar baseline e definir ambiente de validação.
+- [ ] Construir matriz de rastreabilidade requisito → código → testes → dependências → evidência → estado. Distinguir entregue, parcial, planejado, obsoleto, bloqueado e não verificado. Nenhum fechamento sem evidência ou justificativa explícita de substituição/descopo aprovada.
+- [ ] Montar grafo de dependências e sobreposições entre PRs, incluindo alterações nos mesmos arquivos, APIs, schemas, CSS, IPC, estado e workflows. Resolver conflitos sem descartar silenciosamente implementação válida. Não usar resolução global ours/theirs.
+- [ ] Integrar em lotes pequenos por dependência, em branches/worktrees isoladas; comparar diffs semânticos, rodar testes antes e depois de cada lote e registrar SHA. Não sobrescrever alterações locais do proprietário.
+- [ ] Verificar interferência mesmo quando Git não acusa conflito: contratos incompatíveis, mudanças de comportamento, migrations concorrentes, recursos partilhados, inicialização, eventos, permissões, estado e dependências.
+- [ ] Revisar todos os módulos ativos e caminhos de integração, não apenas PRs abertas. Revisar reaproveitamento e remoção do legado conforme #54/#71, com inventário, backup e aceite específico; não remover dados/código legado indiscriminadamente.
+- [ ] Congelar candidato final sem novas funcionalidades. Qualquer correção após congelamento invalida os resultados afetados e exige reexecução dos gates obrigatórios no SHA novo.
+
+### B. Code review, correções e organização
+
+- [ ] Revisão de Python, Rust, TypeScript/React, shell, SQL, configurações, dependências e workflows de build/release.
+- [ ] Identificar código duplicado, funções/módulos redundantes, implementações concorrentes, wrappers desnecessários, APIs duplicadas, imports mortos, arquivos órfãos, flags sem uso, ciclos de dependências, dead code, configurações contraditórias e documentação desatualizada.
+- [ ] Consolidar apenas equivalências comprovadas, preservando comportamento, compatibilidade, testes, identidade DA-001 e autorização. Redundância intencional para segurança, recuperação ou isolamento não deve ser removida.
+- [ ] Analisar erros ignorados, exceções genéricas, retries ilimitados, loops, race conditions, deadlocks, vazamentos de recursos, filas sem limites, falhas de cancelamento, bloqueio de UI, chamadas síncronas custosas, estados inconsistentes, falhas de inicialização e encerramento.
+- [ ] Corrigir causas-raiz; para cada defeito, registrar reprodução, gravidade, impacto, patch, teste de regressão, SHA e revalidação. Proibido esconder erro desabilitando teste, Guardian, timeout, checagem de integridade ou log essencial.
+- [ ] Verificar padrões de estilo, tipagem, build, análise estática, vulnerabilidades e dependências fixadas; adotar ferramentas de lint/segurança compatíveis com a stack mediante revisão. Eliminar warnings relevantes ou documentar explicitamente os não bloqueantes.
+
+## 3. Matriz obrigatória de validação integrada
+
+| Área | Validações mínimas |
+|---|---|
+| Backend FastAPI/Python | Todos os testes, rotas e schemas OpenAPI, validação de entrada/saída, autenticação, erros previsíveis, timeout, concorrência, idempotência, cancelamento, jobs e recuperação após restart |
+| Frontend React/TypeScript | Testes, typecheck/build, navegação de todas as telas, estados loading/empty/error/success, acessibilidade, console sem erros inesperados, controles reais, responsividade, preferências e DA-001 |
+| Rust/Tauri e IPC | Testes Rust completos pertinentes, contratos de comandos/eventos, streaming, revogação, abertura/fechamento, janela, tray, permissões e pacote nativo |
+| Backend ↔ frontend | E2E contra API e IPC reais, não apenas mocks: ações visíveis geram estado persistente correto, erros propagados, atualizações concorrentes, cancelamento, reconexão, respostas atrasadas, schema e versões |
+| Chat, modelos e ferramentas | Ollama real e modelos instalados, streaming, histórico, roteamento/identidade, planejamento, confirmação, execução permitida/negada, modelo ausente, timeout, falha e cancelamento |
+| Memória e cognição | CRUD, persistência, embeddings, revisão, proveniência, busca, grafo, exclusão, consentimento, aprendizado e metacognição; isolamento de contextos e ausência de índices obsoletos |
+| Agentes, agenda e projetos | Ativar/desativar, dependências, checkpoints, retomada, tarefas simultâneas, lembretes, timeline de sete dias, estado após reinício, deduplicação e limites globais |
+| Developer e autodesenvolvimento | Workspace isolado, Git, autovalidação frontend/backend no startup, permissões, testes do candidato, notificação, revisão, revogação, atualização e rollback sem afetar o sistema ativo |
+| Recursos e integrações | Orçamento CPU/RAM/VRAM/disco/tokens, Ollama indisponível, plugins/adaptadores autorizados e isolados, recursos esgotados, execução distribuída somente no escopo comprovado |
+| Identidade e UX | Espectro/cores/animações, Ana/Arthur conforme implementado, ícones desktop/tray, anexos, voz/visão conforme suporte real, status consistentes, temas, configurações persistentes |
+| Dados e recuperação | SQLite migrations limpas e upgrades de cada schema suportado, constraints, transações, backup, restore, corrupção simulada em cópias, rollback, preservação de dados e separação do legado |
+| Instalação e lifecycle | Instalação limpa, atualização, autostart systemd, launcher, frontend/backend iniciando e encerrando juntos, portas ocupadas, processo externo preservado, crash/restart, desinstalação sem apagar dados indevidamente |
+
+Cada requisito aprovado da série v1.x deve ter fluxo de teste ou critério explícito equivalente; recursos indisponíveis, simulados ou não entregues não podem ser reportados como funcionais. Testes de interface simulados são complementares, nunca substitutos de E2E nativo. Validar também caminhos negativos e erros esperados tratados corretamente.
+
+## 4. Testes de interferência entre implementações
+
+Obrigatório exercitar combinações de funcionalidades, além dos testes individuais:
+
+- [ ] Chat/streaming simultâneo com embeddings, agenda e tarefas em execução: UI responsiva, orçamentos compartilhados respeitados, nenhuma perda de mensagens.
+- [ ] Trocar modelo, desativar agente, revogar permissão ou acionar Guardian durante operação: cancelamento correto, bloqueio de novas ações e nenhuma reativação indevida.
+- [ ] Atualizar preferências, avatar e design durante chat ou tarefas: nenhuma perda de estado nem alteração de permissões.
+- [ ] Reiniciar backend/desktop durante tarefas, embeddings, migração de teste ou atualização: recuperação consistente, sem execução duplicada ou processo órfão.
+- [ ] Developer/autovalidação concorrente com uso normal: caches e worktrees separados, limites de CPU/RAM/disco, sem modificar código ativo ou bloquear interface.
+- [ ] Alterar ou excluir memória durante indexação e busca: resultados atualizados, sem vazamento ou referência inválida.
+- [ ] Backup/restauração e transações concorrentes: consistência, integridade, permissões preservadas e controle de operações incompatíveis.
+- [ ] Desconectar Ollama, rede, dispositivo autorizado ou plugin durante tarefa: erros claros, fallback permitido, sem retry infinito nem acesso externo automático.
+- [ ] Disputas de porta, startup simultâneo, falha de processo, encerramento por sinal e nova abertura: nenhum serviço alheio encerrado, nenhuma janela preta persistente ou sessão travada.
+- [ ] Validar scheduler, notificações, timeline, atualização e Guardian juntos; estados e evidências coerentes e sem duplicação de eventos.
+
+Adicionar cenários derivados da matriz real de dependências e defeitos encontrados. Testar operações simultâneas em ordem variada e repetir para detectar intermitência. Não usar banco de produção nem segredos reais em testes destrutivos.
+
+## 5. Segurança, estabilidade e desempenho
+
+- [ ] Auditoria de Guardian, menor privilégio, autorização e revogação em cada efeito sensível; API loopback, IPC autenticado, isolamento de plugins, sandbox real, controles de rede, validação de uploads/paths e proteção de segredos.
+- [ ] Testes negativos de injeção, conteúdo não confiável, traversal, SSRF, escalada, replay quando aplicável, corrupção, falhas de dependência e bypass; somente recursos próprios/autorizados. Revisar SBOM/licenças e vulnerabilidades.
+- [ ] Verificar funcionamento offline e ausência de egress não autorizado em ensaios monitorados; desligamento e cancelamento obedecidos, sem persistência oculta.
+- [ ] Medir baseline e candidato no hardware Linux alvo: startup, responsividade, latência de API/chat, tokens/s, CPU, RAM/VRAM, swap, disco, tmp, processos e descritores. Definir limites e tolerâncias previamente conforme capacidade real.
+- [ ] Executar teste prolongado de uso misto (proposta inicial: 8 horas, ajustável por evidência e aprovação) e repetição de ciclos de startup/shutdown (proposta inicial: 20 ciclos), incluindo carga normal, concorrência e pressão de recursos. Registrar duração, carga, falhas, picos, tendência de memória e recuperação.
+- [ ] Investigar travamentos, deadlocks, crash, congelamento da interface, vazamentos, crescimento de filas, disco/tmp cheio, swap excessivo e erros intermitentes. Nenhum travamento ou erro inesperado reproduzível nos cenários obrigatórios pode permanecer aberto.
+- [ ] Não prometer ausência absoluta de defeitos: atestar cobertura e resultados observados, riscos residuais e limites. Falha não reproduzida continua investigação ou exceção explícita; nunca marcar como resolvida sem evidência.
+
+## 6. Execução e evidências
+
+O script atual `scripts/validate-foundation.sh` cobre pytest, testes/build web e, com `--native`, testes de streaming Rust e smoke Tauri. Ele declara que Ollama real e medições no hardware alvo não são cobertos. Portanto é ponto de partida, não gate suficiente por si só.
+
+```bash
+# Em checkout isolado do candidato final, não no ambiente ativo:
+git status --short
+git rev-parse HEAD
+bash scripts/validate-foundation.sh --native
+```
+
+Complementar com suite Rust pertinente completa, E2E nativo ampliado, testes de contratos e integração, execução real de Ollama, lifecycle systemd/launcher/tray, migração, segurança, carga e recuperação. Fixar versões de dependências e ferramentas; evitar resolução silenciosa de dependências em build de release. Registrar ambiente gráfico Wayland/X11 conforme suporte declarado, requisitos WebKitGTK, driver Intel/GPU, memória, disco/tmp, versão/digest de modelos. Verificar recursos antes de executar testes pesados; não limpar arquivos do proprietário ou matar processos alheios.
+
+Cada execução gera relatório versionado:
+- SHA, tag/candidato, estado do checkout, data, versões, ambiente e modelos/digests.
+- comando, código de saída, duração, contagem de passed/failed/skipped e logs saneados; artefatos e hashes.
+- matriz de cenários, resultados observados, screenshots/logs quando úteis, métricas, regressões, defeitos e links de patches.
+- distinção entre **executado e aprovado**, **falhou**, **simulado**, **não executado**, **bloqueado**; não herdar resultado de outro SHA.
+- responsável pela verificação, limitações, riscos residuais e aprovação final.
+
+Atualizar o Painel de Desenvolvimento e Validação existente com evidências e bloqueios; manter notificações somente para necessidade de intervenção do proprietário. Autonomia delegada para revisão, correções e testes isolados; solicitar intervenção apenas quando acesso/hardware local, aprovação de risco, dados reais ou decisão de escopo forem indispensáveis.
+
+## 7. Gate de release v1.x
+
+| Gate | Condição obrigatória |
+|---|---|
+| G1 — escopo | Inventário completo da série v1.x; PRs/issues reconciliadas com rastreabilidade e nenhuma entrega obrigatória incompleta |
+| G2 — código | Revisão integral concluída, conflitos resolvidos, redundâncias nocivas tratadas, compatibilidade e organização verificadas |
+| G3 — funcional | Todos os testes obrigatórios backend/frontend/Rust/IPC/E2E e smoke nativo aprovados no candidato final |
+| G4 — integração | Cenários cruzados, concorrência, falhas, reinício, lifecycle e recuperação aprovados; nenhuma interferência funcional conhecida sem correção |
+| G5 — segurança | Zero vulnerabilidades críticas/altas não mitigadas; nenhum bypass conhecido de autorização, isolamento ou revogação |
+| G6 — estabilidade | Nenhum crash/travamento/deadlock ou erro inesperado nos cenários obrigatórios; carga prolongada e métricas dentro dos limites aprovados |
+| G7 — implantação | Instalação limpa, upgrade, rollback e restauração validados no Linux alvo, incluindo dados e serviços |
+| G8 — aceite | Evidências completas no mesmo SHA, revisão independente, limitações divulgadas e aprovação expressa do proprietário |
+
+Todos os testes obrigatórios devem ser executados e aprovados; skip, indisponibilidade de CI ou ausência de hardware não equivalem a aprovação. Se a validação depender do computador do proprietário, registrar bloqueio e fornecer comando exato e critério para retorno. Defeitos críticos, altos, regressões funcionais, perda de dados, interferência, falhas de startup/shutdown ou testes obrigatórios pendentes impedem release. Exceções somente para itens não essenciais, documentadas, com risco e aceite explícito; nunca para contornar gates de segurança ou funcionalidades obrigatórias.
+
+**Sequência:** inventário → integração incremental → code review → correção → testes unitários → testes cruzados/E2E → auditoria de segurança e desempenho → teste prolongado → candidato final → revisão e aceite. Repetir até satisfazer todos os gates. Somente então registrar a versão v1.x consolidada e liberar o P0 da 2.0.0 conforme #126.
+
+Este documento não autoriza merge, lançamento, alteração de permissões, desativação de segurança ou exclusão de dados/legado. É um compromisso verificável de qualidade e estabilidade, não garantia de software sem bugs.
+
+**Diretriz final:** não avançar por quantidade de PRs fechadas. Avançar somente quando o Foundation integrado demonstrar funcionamento estável, seguro, recuperável e consistente no ambiente suportado.
