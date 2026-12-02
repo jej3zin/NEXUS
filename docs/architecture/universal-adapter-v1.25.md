@@ -52,3 +52,31 @@ Rascunho — arquitetura documentada; implementação pendente.
 
 ## Fronteiras de arquitetura
 Core -> interface versionada -> Guardian -> adaptador isolado -> serviço configurado. O catálogo #36 não é uma fonte de permissões. Configuração aprovada não equivale à autorização para qualquer ação. Resultados retornam como dados não confiáveis e passam por validação antes de chegar ao Core.
+
+## Descoberta local de modelos
+
+O **Portal Espectral → Adaptadores de modelos locais** consulta a configuração
+e solicita separadamente a lista de modelos de cada serviço. O contrato v1
+expõe `GET /api/v1/adapters` e `POST /api/v1/adapters/models`. O POST recebe
+`provider` e `confirmed` e exige a ação `adapters.models.read`. A resposta
+identifica o provedor e os nomes informados. Ollama reutiliza o catálogo
+existente. Para configurar um provedor opcional em seu backend:
+
+1. Revise a release e a licença no Catálogo de tecnologias. Verifique o
+   serviço instalado, a configuração local e suas dependências.
+2. Conclua a revisão da ficha correspondente. Configure o processo do
+   backend com o SHA completo revisado na variável indicada abaixo.
+3. Inicie o serviço revisado no endereço de loopback indicado. Abra o
+   Portal e solicite a lista. Para desabilitar, remova a variável e
+   reinicie o backend. Revogar a revisão também bloqueia as consultas.
+
+| Provedor | Variável de configuração | Endpoint de leitura |
+| --- | --- | --- |
+| llama.cpp | `NEXUS_LLAMA_CPP_REVIEWED_REVISION` | `http://127.0.0.1:8081/v1/models` |
+| LocalAI | `NEXUS_LOCALAI_REVIEWED_REVISION` | `http://127.0.0.1:8082/v1/models` |
+
+A revisão e a variável registram a escolha do operador. A identidade do
+binário em execução precisa ser verificada no provisionamento local.
+A consulta aceita até 100 IDs em 256 KiB para serviços opcionais, termina
+em até dez segundos e descarta o resultado se o Guardian ou a revisão
+mudar. A geração de chat continua no roteador atual.
