@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { AgendaSessionReminders } from "./AgendaSessionReminders";
+import { AgendaSessionReminders, type useAgendaReminders } from "./AgendaSessionReminders";
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
 import { getWorkspaceProject, listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
 import { useWorkspaceCollection } from "./workspaceCollection";
@@ -93,7 +93,7 @@ function reminderDate(item: AgendaItem, now: Date) {
   return occursOn(item, today) ? today : null;
 }
 
-export function AgendaPanel({ visible }: { visible: boolean }) {
+export function AgendaPanel({ visible, remindersControl }: { visible: boolean; remindersControl: ReturnType<typeof useAgendaReminders> }) {
   const {items, save, refresh, conflict, error, saving, loading, migrate, migrationCount} =
     useWorkspaceCollection("agenda", 100, isAgendaItem);
   const unavailable = saving || loading || conflict || migrationCount > 0;
@@ -115,7 +115,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
     void getWorkspaceProject(projectId).then(project => {
       if (!active) return;
       setTaskList({
-        projectId, tasks: project.tasks.map(({ key, definition }) => ({ key, title: definition.title })),
+        projectId, tasks: project.tasks.map(({ key, definition }) => ({ key, title: [definition.title, definition.kind === "agent" ? String(definition.arguments.role ?? "") : "", definition.depends_on.length ? `depende de ${definition.depends_on.join(", ")}` : ""].filter(Boolean).join(" · ") })),
       });
     }).catch(() => {
       if (active) setTaskList({ projectId, tasks: [], failed: true });
@@ -302,7 +302,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   return <section aria-busy={saving}>
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
-    <AgendaSessionReminders events={items}/>
+    <AgendaSessionReminders events={items} controls={remindersControl}/>
     {loading && <p role="status">Carregando a Agenda…</p>}
     {migrationCount > 0 && <div><p>{migrationCount} eventos encontrados nesta janela.</p>
       <button disabled={saving || loading || conflict} onClick={() => void migrate()}>Importar eventos para SQLite</button>
