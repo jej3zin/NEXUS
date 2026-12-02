@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useLocalCollection } from "./localCollection";
+import { useWorkspaceCollection } from "./workspaceCollection";
 import {
   columnTypes, parseCells, tableLimits, validColumns, validWorkspaceTable,
   type Cell, type Column, type ColumnType, type Row, type WorkspaceTable,
@@ -14,7 +14,7 @@ function displayCell(value: Cell) {
 }
 
 export function WorkspaceTablesPanel() {
-  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate } = useLocalCollection("tables", tableLimits.tables, validWorkspaceTable);
+  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate } = useWorkspaceCollection("tables", tableLimits.tables, validWorkspaceTable);
   const [tableId, setTableId] = useState("");
   const [tableName, setTableName] = useState("");
   const [columns, setColumns] = useState<Column[]>([newColumn()]);
