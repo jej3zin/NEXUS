@@ -67,6 +67,7 @@ async def lifespan(app: FastAPI):
         app.state.token = handle.read(65).strip()
     if len(app.state.token) != 64 or any(c not in "0123456789abcdef" for c in app.state.token):
         raise RuntimeError("Invalid Foundation token")
+    app.state.maintenance_instance = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     initialize_schema(app.state.db)
     app.state.memory = MemoryStore(app.state.db)

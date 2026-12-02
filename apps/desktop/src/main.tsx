@@ -258,7 +258,7 @@ function App() {
       <p>Geração NX e evidências de promoção indisponíveis.</p>
     </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DatabaseCheckPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DatabaseCheckPanel visible={page === "monitor"}/></>,
     identity: <AvatarPanel/>,
     forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
       <dl className="spectral-metrics">

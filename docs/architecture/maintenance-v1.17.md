@@ -1,52 +1,4 @@
-# NEXUS NEXUS Maintenance — proposta v1.17.0
-
-## Objetivo
-Detectar falhas, diagnosticar o ambiente e oferecer manutenção preventiva e recuperação segura.
-
-## Escopo e checklist
-### Implementação registrada
-- [x] Proposta de arquitetura e critérios documentados.
-
-### Implementação prevista
-- [ ] Inventário autorizado de software e hardware e indicadores de saúde
-- [ ] Diagnóstico contínuo com sinais verificáveis e alertas configuráveis
-- [ ] Verificação de integridade e políticas de backup, restauração e retenção
-- [ ] Planejamento de atualizações, verificação de origem e migração
-- [ ] Prévia de alterações, aprovação, rollback e relatórios de manutenção
-- [ ] Contratos, documentação, tratamento de erros e integração desktop quando aplicável.
-
-### Pendências / limites conhecidos
-- Especificação detalhada, aprovação de escopo, implementação e validação pendentes.
-- Não confundir proposta com capacidade disponível.
-
-## Requisitos técnicos e dependências
-- PR #28 e dependências anteriores concluídas e mescladas; atualizar base após merge.
-- Reutilizar arquitetura local-first, Python/FastAPI, SQLite, React/TypeScript/Tauri, Guardian e contratos existentes; validar dependências adicionais.
-
-## Arquivos principais
-- `docs/architecture/maintenance-v1.17.md` — arquivo de arquitetura desta PR.
-- Módulos, APIs, SDK, interface e testes a definir durante implementação.
-
-## Segurança
-- [ ] Diagnóstico somente leitura por padrão; nenhuma atualização, remoção, alteração de configuração ou elevação de privilégio sem autorização apropriada.
-- [ ] Guardian, menor privilégio, auditoria sem segredos, limites e cancelamento.
-
-## Testes e evidências
-- [ ] Falha de disco simulada, diagnóstico degradado, backup/restauração, atualização inválida, cancelamento e rollback.
-- [ ] Testes unitários, integração, segurança e regressão.
-- [ ] Smoke test controlado no Linux alvo, quando aplicável.
-- [ ] CI verde no HEAD final, com SHA e links dos resultados.
-
-Nenhum teste funcional executado nesta proposta.
-
-## Critérios de aceitação e merge
-- [ ] Escopo aprovado e funcionalidades comprovadas ponta a ponta.
-- [ ] Casos negativos e limites de segurança validados.
-- [ ] Dependências mescladas, revisão concluída, CI verde e ausência de conflitos ou bloqueios críticos.
-- [ ] Aprovação para merge.
-
-## Estado
-Rascunho — proposta pós-MVP; implementação pendente.
+# Manutenção do NEXUS Foundation v1.17.0
 
 ## Verificação rápida do SQLite
 
@@ -56,7 +8,7 @@ consulta e descarta resultados revogados pelo Guardian. Em **Monitor → Integri
 verificação rápida do SQLite da compatibilidade da versão, dos objetos
 e do registro de estado do Guardian esperados pelo Foundation. As
 checagens usam a mesma leitura do banco e dividem o limite de tempo.
-Agendamento, reparos e atualizações seguem pendentes.
+A verificação pode ser solicitada pelo usuário ou pelo monitor periódico do painel.
 
 A **Prévia de backup** estima o tamanho de uma cópia SQLite a partir
 da contagem e do tamanho das páginas. Ela compara esse valor com o
@@ -90,3 +42,36 @@ Antes de excluir, o backend verifica integridade e compatibilidade da
 cópia protegida mais recente e confere de novo os arquivos e o Guardian.
 A política abrange apenas backups gerenciados no diretório privado. Após
 cada exclusão, consulte novamente as cópias para decidir sobre as demais.
+
+## Relatório e monitoramento
+
+Em **Pulso Vital → Relatório de manutenção**, **Gerar relatório** reúne o
+inventário Linux, a integridade do banco ativo, a estimativa de espaço e a
+verificação da cópia gerenciada mais recente. A API exige as permissões
+`resources.read`, `linux.diagnostics.read` e `guardian.read` e revalida a
+autorização antes de responder.
+
+O monitor é opcional e oferece intervalos de 5, 15 ou 60 minutos. Há uma
+consulta por vez. O usuário pode pedir alertas na central quando aparecer
+um problema ou mudar o diagnóstico. Sair do painel, ocultar a janela,
+reiniciar o backend ou interromper o Guardian encerra a sessão de monitoramento.
+Os valores consultados são locais.
+
+## Planejar uma atualização e recuperar
+
+O plano lê o registro do monitor local. Para apresentar um candidato à
+revisão, confere sua atualidade, o estado do checkout registrado, a URL
+de origem oficial e os commits de HEAD e da referência local de
+`origin/master`. Verifica também se o commit é um avanço direto.
+Uma referência local pode estar desatualizada em relação ao servidor.
+A conferência de origem não autentica a assinatura de um pacote ou commit.
+
+Em sistemas com pacman, o relatório consulta `pacman -Qu` no cache
+existente. A tela informa o total e apresenta até 25 pacotes. Erros de
+consulta e ausência da ferramenta aparecem como indisponibilidade.
+
+Antes de uma mudança, confira os indicadores, crie um backup e verifique
+a cópia escolhida. O Foundation preserva o banco em uso ao preparar uma
+recuperação. A ativação da cópia exige parar os processos e seguir o
+guia de recuperação. Atualizações do sistema operacional continuam sob
+controle do administrador; a implantação de código é tratada na PR #63.

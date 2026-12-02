@@ -1,3 +1,4 @@
+import { MaintenanceReportPanel } from "./MaintenanceReportPanel";
 import { BackupRetention } from "./BackupRetention";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
@@ -32,7 +33,7 @@ function formatMiB(bytes: number) {
   return `${mib.format(bytes / 1_048_576)} MiB`;
 }
 
-export function DatabaseCheckPanel() {
+export function DatabaseCheckPanel({visible}: {visible: boolean}) {
   const [status, setStatus] = useState("");
   const [backup, setBackup] = useState<BackupEstimate>();
   const [backupStatus, setBackupStatus] = useState("");
@@ -138,6 +139,7 @@ export function DatabaseCheckPanel() {
       <button disabled={maintenanceBusy} onClick={() => void prepareRecovery(snapshot.filename)}
         aria-label={`Preparar recuperação de ${snapshot.filename}`}>Preparar recuperação</button>
     </li>)}</ul>}
+    <MaintenanceReportPanel visible={visible}/>
     <BackupRetention disabled={maintenanceBusy} onChange={() => {setSnapshots(undefined); setInspection("");}}/>
     {inspection && <p role="status">{inspection}</p>}
   </section>;
