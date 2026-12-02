@@ -173,16 +173,38 @@ def session_control(directory):
         path.unlink(missing_ok=True)
 
 
-def restart_requested(control):
+def session_command(control, directory, binary, recoveries):
     if control is None:
         return False
     try:
-        return control.recv(32) == b"restart"
+        packet, peer = control.recvfrom(64)
     except BlockingIOError:
         return False
+    # Replies only go to a socket in the private session directory. Other
+    # local paths, abstract sockets and arbitrary commands are rejected.
+    if not peer or Path(peer).parent != directory or not Path(peer).name.startswith("reply-"):
+        return False
+    from foundation_entries import autostart_path, autostart_state, desktop_entry, update
+    response = {"ok": False}
+    restart = False
+    try:
+        if packet in (b"autostart-on", b"autostart-off") and binary is not None:
+            update(autostart_path(), desktop_entry(binary) if packet == b"autostart-on" else None)
+        elif packet not in (b"status", b"restart"):
+            raise ValueError("Unknown action")
+        response = {"ok": True, "managed": True, "autostart": autostart_state(),
+                    "can_configure": binary is not None, "recoveries": recoveries}
+        restart = packet == b"restart"
+    except (OSError, UnicodeError, ValueError):
+        pass
+    try:
+        control.sendto(json.dumps(response).encode("ascii"), peer)
+    except OSError:
+        pass
+    return restart
 
 
-def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, ready_timeout=30, session_dir=None):
+def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, ready_timeout=30, session_dir=None, binary=None):
     if stop.is_set():
         return 0
     desktop = backend = None
@@ -212,7 +234,7 @@ def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, 
                     while not stop.wait(0.1):
                         if desktop.poll() is not None:
                             return int(desktop.returncode != 0)
-                        if restart_requested(control):
+                        if session_command(control, session_dir, binary, attempts):
                             manual = True
                             break
                         if backend.poll() is not None:
@@ -311,7 +333,7 @@ def main():
                     print("A sessão NEXUS já está iniciando ou encerrando.", file=sys.stderr)
                 return 0
             return supervise([str(python), "-m", "uvicorn", "nexus.main:app"], desktop,
-                             token_path=token_path, stop=stop, session_dir=directory)
+                             token_path=token_path, stop=stop, session_dir=directory, binary=None if args.dev else binary)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"NEXUS: {error}", file=sys.stderr)
         return 1

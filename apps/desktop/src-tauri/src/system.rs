@@ -103,22 +103,15 @@ pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String>
 }
 
 #[tauri::command]
-pub(crate) fn foundation_session(restart: bool) -> Result<bool, String> {
+pub(crate) async fn foundation_session(action: String) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "status" | "restart" | "autostart-on" | "autostart-off") {
+        return Err("Ação de sessão inválida.".into());
+    }
     #[cfg(target_os = "linux")]
     {
-        use std::{env, os::unix::net::UnixDatagram, path::PathBuf};
-        let Some(directory) = env::var_os("NEXUS_FOUNDATION_SESSION_DIR") else { return Ok(false); };
-        let control = UnixDatagram::unbound().map_err(|_| "Supervisor indisponível.")?;
-        control.set_write_timeout(Some(std::time::Duration::from_millis(500)))
-            .map_err(|_| "Supervisor indisponível.")?;
-        if control.connect(PathBuf::from(directory).join("control.sock")).is_err() {
-            return Ok(false);
-        }
-        if restart {
-            control.send(b"restart").map_err(|_| "Não foi possível solicitar reinício.")?;
-        }
-        Ok(true)
+        tauri::async_runtime::spawn_blocking(move || super::session_focus::request(&action))
+            .await.map_err(|_| "Supervisor indisponível.")?
     }
     #[cfg(not(target_os = "linux"))]
-    { let _ = restart; Ok(false) }
+    { Ok(serde_json::json!({"managed": false})) }
 }
