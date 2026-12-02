@@ -33,8 +33,20 @@ def _migrate_specialist_evaluations(db: sqlite3.Connection) -> None:
     create_domain(db, "specialist_evaluations")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations}
-SCHEMA_VERSION = 6
+def _migrate_workspace(db: sqlite3.Connection) -> None:
+    create_domain(db, "workspace")
+
+
+def _migrate_workspace_vault(db: sqlite3.Connection) -> None:
+    create_domain(db, "workspace_vault")
+
+
+def _migrate_workspace_sync(db: sqlite3.Connection) -> None:
+    create_domain(db, "workspace_sync")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync}
+SCHEMA_VERSION = 9
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
