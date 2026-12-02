@@ -32,7 +32,20 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
   try{const rows=await invoke<Task[]>("backend_agents",{action:"history",agent:name,goal:"",task:""});if(alive.current&&seq===readSeq.current&&currentAgent.current===name)setTasks(rows);}
   catch{if(alive.current&&seq===readSeq.current){setTasks([]);setError("Histórico local indisponível.");}}
  }
- useEffect(()=>{if(!visible)return;setTasks([]);void refresh(agent);const timer=window.setInterval(()=>{if(!document.hidden)void refresh(agent);},1500);return()=>{clearInterval(timer);readSeq.current++;};},[agent,visible]);
+ useEffect(()=>{
+  if(!visible)return;
+  setTasks([]);
+  let polling=false;
+  async function poll(){
+   if(polling||document.hidden)return;
+   polling=true;
+   try{await refresh(agent);}finally{polling=false;}
+  }
+  void poll();
+  const timer=window.setInterval(poll,1500);
+  document.addEventListener("visibilitychange",poll);
+  return()=>{clearInterval(timer);document.removeEventListener("visibilitychange",poll);readSeq.current++;};
+ },[agent,visible]);
  async function run(action:string,task=""){
   if(execution.current||control.current)return;
   execution.current=true;setBusy(true);setError("");
