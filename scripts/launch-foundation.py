@@ -130,51 +130,118 @@ def stop_group(process, timeout=8):
     process.wait(timeout=3)
 
 
-def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, ready_timeout=30, session_dir=None):
-    backend = desktop = None
-    try:
-        if stop.is_set():
-            return 0
-        # Transfer the already-bound loopback socket to Uvicorn. Never attach
-        # to or terminate an existing listener, including a separately run NEXUS.
-        with reserve_port(port) as listener:
-            bound_port = listener.getsockname()[1]
-            fd = listener.fileno()
-            backend = subprocess.Popen(
-                [*backend_command, "--fd", str(fd), "--timeout-graceful-shutdown", "5"],
-                cwd=BACKEND, start_new_session=True, pass_fds=(fd,),
-            )
-        deadline = time.monotonic() + ready_timeout
-        while not stop.is_set():
-            if backend.poll() is not None:
-                raise RuntimeError("Backend encerrou antes de ficar pronto.")
-            if healthy(bound_port, token_path):
-                break
-            if time.monotonic() >= deadline:
-                raise RuntimeError("Backend não ficou saudável dentro do prazo.")
-            stop.wait(0.1)
-        if stop.is_set():
-            return 0
+class BackendFailure(RuntimeError):
+    pass
+
+
+def start_backend(command, listener):
+    fd = listener.fileno()
+    return subprocess.Popen(
+        [*command, "--fd", str(fd), "--timeout-graceful-shutdown", "5"],
+        cwd=BACKEND, start_new_session=True, pass_fds=(fd,),
+    )
+
+
+def wait_ready(backend, port, token_path, stop, timeout, desktop=None):
+    deadline = time.monotonic() + timeout
+    while not stop.is_set():
+        if desktop is not None and desktop.poll() is not None:
+            return False
         if backend.poll() is not None:
-            raise RuntimeError("Backend encerrou durante a inicialização.")
-        desktop_env = dict(os.environ)
-        if session_dir:
-            desktop_env["NEXUS_FOUNDATION_SESSION_DIR"] = str(session_dir)
-        desktop = subprocess.Popen(desktop_command, cwd=DESKTOP, start_new_session=True, env=desktop_env)
-        while not stop.wait(0.1):
-            backend_status = backend.poll()
-            desktop_status = desktop.poll()
-            if backend_status is not None:
-                print("Backend encerrou; fechando o desktop.", file=sys.stderr)
-                return 1
-            if desktop_status is not None:
-                return 0 if desktop_status == 0 else 1
-        return 0
+            raise BackendFailure("Backend encerrou antes de ficar pronto.")
+        if healthy(port, token_path):
+            return True
+        if time.monotonic() >= deadline:
+            raise BackendFailure("Backend não ficou saudável dentro do prazo.")
+        stop.wait(0.1)
+    return False
+
+
+@contextmanager
+def session_control(directory):
+    if directory is None:
+        yield None
+        return
+    path = directory / "control.sock"
+    path.unlink(missing_ok=True)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as control:
+            control.bind(str(path))
+            control.setblocking(False)
+            yield control
     finally:
+        path.unlink(missing_ok=True)
+
+
+def restart_requested(control):
+    if control is None:
+        return False
+    try:
+        return control.recv(32) == b"restart"
+    except BlockingIOError:
+        return False
+
+
+def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, ready_timeout=30, session_dir=None):
+    if stop.is_set():
+        return 0
+    desktop = backend = None
+    # Keep ownership of the port across every health check and recovery. A
+    # different listener cannot intercept the bearer probe if our backend dies.
+    with reserve_port(port) as listener, session_control(session_dir) as control:
+        bound_port = listener.getsockname()[1]
+        attempts = 0
         try:
-            stop_group(desktop)
+            while not stop.is_set():
+                if desktop is not None and desktop.poll() is not None:
+                    return int(desktop.returncode != 0)
+                backend = start_backend(backend_command, listener)
+                try:
+                    ready = wait_ready(backend, bound_port, token_path, stop, ready_timeout, desktop)
+                    if not ready:
+                        return int(desktop is not None and desktop.poll() not in (None, 0))
+                    if desktop is None:
+                        desktop_env = dict(os.environ)
+                        if session_dir:
+                            (session_dir / "focus.sock").unlink(missing_ok=True)
+                            desktop_env["NEXUS_FOUNDATION_SESSION_DIR"] = str(session_dir)
+                        desktop = subprocess.Popen(desktop_command, cwd=DESKTOP, start_new_session=True, env=desktop_env)
+                    missed = 0
+                    next_probe = time.monotonic() + 10
+                    manual = False
+                    while not stop.wait(0.1):
+                        if desktop.poll() is not None:
+                            return int(desktop.returncode != 0)
+                        if restart_requested(control):
+                            manual = True
+                            break
+                        if backend.poll() is not None:
+                            raise BackendFailure("Backend encerrou durante a sessão.")
+                        if time.monotonic() >= next_probe:
+                            missed = 0 if healthy(bound_port, token_path) else missed + 1
+                            next_probe = time.monotonic() + 10
+                            if missed >= 3:
+                                raise BackendFailure("Três verificações consecutivas de saúde falharam.")
+                    if not manual or stop.is_set():
+                        return 0
+                    stop_group(desktop)
+                    desktop = None
+                    attempts = 0
+                except BackendFailure as error:
+                    if desktop is None or attempts >= 2:
+                        raise
+                    attempts += 1
+                    print(f"NEXUS: {error} Recuperação do backend {attempts}/2.", file=sys.stderr)
+                stop_group(backend)
+                backend = None
+                if attempts and stop.wait(2 ** (attempts - 1)):
+                    return 0
+            return 0
         finally:
-            stop_group(backend)
+            try:
+                stop_group(desktop)
+            finally:
+                stop_group(backend)
 
 
 def launch_menu(directory, binary):

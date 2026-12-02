@@ -48,7 +48,7 @@ Para desenvolvimento, use `python3 scripts/launch-foundation.py --dev` com
 as dependências npm já instaladas. Não execute o backend separadamente:
 a porta 8765 precisa estar livre. O launcher abre o desktop somente depois
 de a API autenticada e o SQLite responderem saudáveis, encerra os dois grupos
-de processos quando um termina e trata SIGINT, SIGTERM e SIGHUP. Ele não
+de processos ao fechar a janela e trata SIGINT, SIGTERM e SIGHUP. Ele não
 encerra Ollama, o legado nem processos externos. O encerramento normal
 permite que o Uvicorn finalize requisições; existe um limite de espera.
 Os comandos separados acima continuam úteis para diagnóstico.
@@ -90,3 +90,11 @@ python3 scripts/foundation-shortcut.py enable-autostart
 Use `disable-autostart` para desativar o início no login ou `uninstall`
 para remover as duas entradas. Use `--binary /caminho/nexus-desktop` ao
 instalar um atalho para um binário compilado fora do diretório padrão.
+
+A sessão gerenciada oferece **Configurações → Inicialização → Reiniciar
+front e back**. Após a primeira inicialização saudável, o supervisor
+mantém a janela aberta durante até duas tentativas de recuperação do
+backend. Três falhas consecutivas de saúde, espaçadas em dez segundos,
+ou a saída do processo acionam a recuperação. Fechar a janela encerra
+a sessão. Os grupos de processos pertencentes ao launcher recebem um
+prazo de encerramento antes de uma nova inicialização.

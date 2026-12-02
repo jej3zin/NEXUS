@@ -12,8 +12,8 @@ Escopo aprovado: instância única, autostart opcional, carregamento espectral, 
 | Instância única | Bloqueio exclusivo por usuário, segunda abertura direciona à sessão existente; corrida de inicialização não inicia dois backends. | Bloqueio por usuário e ativação via socket local implementados; foco real depende do compositor |
 | Autostart | Opção explícita, desativada por padrão; iniciar somente na sessão gráfica apropriada; desativar sem afetar serviços legados. | Entrada XDG explícita implementada; validação no login pendente |
 | Splash | Espectro roxo oficial, etapas reais e mensagens de falha; não simular progresso. | Pendente |
-| Watchdog | Detectar saída ou falha de saúde; recuperar somente falhas recuperáveis com tentativas limitadas e backoff; não reiniciar após desligamento intencional. | Detecção de saída no launcher; recuperação e verificação contínua pendentes |
-| Reiniciar | Reiniciar os dois componentes sem terminal, com desligamento ordenado e sem sessões duplicadas. | Pendente |
+| Watchdog | Detectar saída ou falha de saúde; recuperar somente falhas recuperáveis com tentativas limitadas e backoff; não reiniciar após desligamento intencional. | Após a primeira inicialização saudável, watchdog verifica a cada 10 s; saída ou três falhas seguidas acionam até duas recuperações do backend mantendo a janela |
+| Reiniciar | Reiniciar os dois componentes sem terminal, com desligamento ordenado e sem sessões duplicadas. | Configurações → Inicialização envia pedido confirmado ao supervisor local |
 | Recuperação | Diagnóstico local, acesso aos logs sem segredos, versão anterior e reparo autorizado; não modificar dados silenciosamente. | Pendente |
 | Recursos | Liberar processos e recursos próprios, incluindo descendentes, e verificar ausência de órfãos; preservar serviços externos. | Limpeza de grupos de processos no launcher; supervisão robusta pendente |
 | Atualização | Verificar integridade, executar validação isolada, preservar configuração e dados, promover versão autorizada e reverter falhas com migrações compatíveis. | Pendente |

@@ -3,6 +3,7 @@ import { Camera, Bell, BookOpen, Fingerprint, GitPullRequest, Palette, ChevronUp
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
+import { FoundationSessionPanel } from "./FoundationSessionPanel";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
@@ -294,8 +295,7 @@ function App() {
       {id:"storage",label:"Armazenamento",content:<section><h2>Armazenamento local</h2>
         <p>SQLite · nexus/foundation/nexus.db</p>
         <p>O desktop ainda não oferece agendamento de backups.</p></section>},
-      {id:"startup",label:"Inicialização",content:<section><h2>Inicialização</h2>
-        <p>A inicialização automática não é configurável pelo Foundation.</p></section>},
+      {id:"startup",label:"Inicialização",content:<FoundationSessionPanel/>},
       {id:"maintenance",label:"Manutenção",content:<section><h2>Diagnóstico local</h2>
         <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>},
       {id:"accessibility",label:"Acessibilidade",content:<section className="scale-setting"><h2>Escala da interface</h2>
