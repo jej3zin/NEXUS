@@ -20,6 +20,7 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const FederationExchangePanel = lazy(() => import("./FederationExchangePanel").then(module => ({ default: module.FederationExchangePanel })));
 const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
 const AgendaPanel = lazy(() => import("./AgendaPanel").then(module => ({ default: module.AgendaPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
@@ -271,7 +272,7 @@ function App() {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"}/></>,
     workspace: <WorkspacePanel visible={page === "workspace"}/>,
-    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
+    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/><FederationExchangePanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">
       <p>Backend local · {status}</p>
