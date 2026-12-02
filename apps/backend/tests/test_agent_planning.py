@@ -24,6 +24,8 @@ def test_planning(tmp_path, monkeypatch):
             return httpx.Response(200,json={"message":{"tool_calls":[{"function":{"name":"memory_search","arguments":{"query":"objective"}}}]}})
         assert b'"role":"tool"' in request.content
         return httpx.Response(200,json={"message":{"content":"Personalized plan"}})
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
     monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
     monkeypatch.setattr(planning,"client",lambda: httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
     result = asyncio.run(planning.execute(store,Memory(),guardian,task,"local"))
@@ -34,3 +36,94 @@ def test_planning(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         asyncio.run(planning.execute(store,Memory(),guardian,task,"local"))
     assert store.get(task)["state"] == "queued"
+
+
+def test_agent_research_plan_cannot_fetch(tmp_path, monkeypatch):
+    path = tmp_path / "tasks.db"
+    sqlite3.connect(path).close()
+    store = AgentTasks(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run","models.read","chat.generate","research.read"})))
+    args = {"owner":"Example","repo":"Project","commit":"a"*40,"files":["README.md"]}
+    task = store.submit("planner","Prepare a research plan for Example/Project at " + args["commit"])["id"]
+    calls = []
+    def handler(request):
+        import json
+        body = json.loads(request.content)
+        calls.append(body)
+        if len(calls) == 1:
+            assert "research_plan" in [t["function"]["name"] for t in body["tools"]]
+            return httpx.Response(200,json={"message":{"tool_calls":[{"function":{"name":"research_plan","arguments":args}}]}})
+        tool = body["messages"][-1]
+        assert tool["tool_name"] == "research_plan"
+        assert json.loads(tool["content"])["requires_confirmation"] is True
+        return httpx.Response(200,json={"message":{"content":"Proposed plan; awaiting human confirmation"}})
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"client",lambda: httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    result = asyncio.run(planning.execute(store,object(),guardian,task,"local"))
+    assert result["state"] == "completed"
+    assert len(calls) == 2
+    assert all(item["action"] != "network.external" for item in guardian.audit())
+
+
+def test_disabling_planner_during_provider_request_discards_result(tmp_path, monkeypatch):
+    path = tmp_path / "tasks.db"
+    path.touch()
+    store = AgentTasks(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run", "models.read", "chat.generate"})))
+    task = store.submit("planner", "Revisar notas")["id"]
+    cancelled = False
+
+    async def handler(request):
+        nonlocal cancelled
+        store.controls.set("area", "planning", False)
+        store.controls.set("area", "planning", True)
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled = True
+            raise
+
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
+    monkeypatch.setattr(planning, "models", AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)
+    ))
+    with pytest.raises(PermissionError):
+        asyncio.run(planning.execute(store, object(), guardian, task, "local"))
+    assert cancelled
+    assert store.get(task)["state"] == "interrupted"
+    assert store.get(task)["result"] is None
+
+
+def test_specialist_consultation_respects_profile_and_context(tmp_path, monkeypatch):
+    import json
+    path=tmp_path/"tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate"})))
+    observed=store.controls.profile("reviewer")
+    store.controls.configure("reviewer",dict(observed["profile"],tools=[],max_tool_calls=0,context_tokens=2048,output_tokens=128),observed["revision"])
+    task=store.submit("reviewer","What should I review?")["id"]
+    def handler(request):
+        body=json.loads(request.content)
+        assert "NEXUS" in body["messages"][0]["content"]
+        assert body["messages"][1]["content"]=="Previous question"
+        assert body["messages"][2]["content"]=="Previous answer"
+        assert body["tools"]==[]
+        assert body["options"]["num_predict"]==128
+        assert body["options"]["num_ctx"]==2048
+        return httpx.Response(200,json={"message":{"content":"Review the evidence."}})
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    result=asyncio.run(planning.execute(store,object(),guardian,task,"local",conversation=True,history=[{"user":"Previous question","assistant":"Previous answer"}]))
+    assert result["state"]=="completed" and result["result"]=="Review the evidence."
+    remote=store.submit("reviewer","Another question")["id"]
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=False))
+    with pytest.raises(PermissionError):
+        asyncio.run(planning.execute(store,object(),guardian,remote,"local",conversation=True))
+    assert store.get(remote)["result"] is None

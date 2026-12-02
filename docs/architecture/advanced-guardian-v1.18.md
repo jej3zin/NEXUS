@@ -47,3 +47,28 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Auditoria com filtros
+
+O painel Guardian filtra eventos por decisão e ação exata. A API de auditoria
+local continua exigindo autenticação e `guardian.read`. Os filtros são
+aplicados antes do limite, para localizar decisões antigas mesmo entre
+eventos recentes de outros tipos. As políticas e permissões não mudam.
+Criptografia, rotação de chaves e políticas granulares seguem pendentes.
+
+**Carregar eventos anteriores** percorre a auditoria com os filtros
+aplicados, em lotes de até 100 registros. A API usa o identificador
+mais antigo já exibido como limite exclusivo, mantendo a ordem mesmo
+quando novos eventos chegam. Uma falha na consulta da auditoria é
+exibida separadamente do estado de bloqueio.
+
+Se a parada bloquear o processo mas o Guardian não conseguir confirmar
+a gravação no SQLite nem no marcador de parada, a API retorna HTTP 503
+com um código específico. O desktop distingue esse estado de uma falha
+de comunicação e mantém o aviso até uma nova parada confirmada ou uma
+retomada confirmada.
+
+**Política de permissões** mostra a regra configurada e o efeito do
+estado de bloqueio no momento da consulta. A visão exige autenticação
+local e `guardian.read`. Ela omite credenciais, escopos e aprovações
+individuais. Consultar a política não concede acesso nem altera regras.
