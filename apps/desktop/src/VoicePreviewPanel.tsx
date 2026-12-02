@@ -1,30 +1,20 @@
-import { AVATAR_CHANGED, AVATAR_KEY, AVATAR_PRESETS, decodeAvatar, type AvatarPreset } from "./avatarPreferences";
+import {
+  activeProfile, AVATAR_CHANGED, AVATAR_PRESETS, isNativeVoice, NATIVE_VOICES,
+  profileKey, readAvatar, type AvatarContext, type AvatarPreset,
+} from "./avatarPreferences";
 import { invoke } from "@tauri-apps/api/core";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import { useEffect, useRef, useState } from "react";
 
-const nativeVoices = {
-  "pt-BR": "Português (Brasil)",
-  "en-US": "Inglês (Estados Unidos)",
-  "es": "Espanhol",
-  "pt-BR+f3": "Português (Brasil) · Ana",
-  "pt-BR+m3": "Português (Brasil) · Arthur",
-};
-
 type VoicePreferences = { voice: string; rate: number; volume: number; announce: boolean };
 
-function readPreset() {
-  try { return decodeAvatar(window.localStorage.getItem(AVATAR_KEY)).preset; }
-  catch { return "spectral"; }
-}
-
-function readPreferences(preset: AvatarPreset): VoicePreferences {
+function readPreferences(profileId: string, preset: AvatarPreset): VoicePreferences {
   const defaults = {
     voice: preset === "ana" ? "native:pt-BR+f3" : preset === "arthur" ? "native:pt-BR+m3" : "",
     rate: 1, volume: 100, announce: false,
   };
   try {
-    const saved = JSON.parse(window.localStorage.getItem(`nexus.voice.${preset}`) ?? "null");
+    const saved = JSON.parse(window.localStorage.getItem(profileKey(`nexus.voice.${preset}`, profileId)) ?? "null");
     return {
       voice: typeof saved?.voice === "string" && saved.voice.length <= 500 ? saved.voice : defaults.voice,
       rate: [0.8, 1, 1.2].includes(saved?.rate) ? saved.rate : defaults.rate,
@@ -43,9 +33,14 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
   onActivity?: (speaking:boolean)=>void;
 }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [preset, setPreset] = useState<AvatarPreset>(readPreset);
-  const [preferences, setPreferences] = useState(() => readPreferences(preset));
-  const { voice: voiceId, rate, volume, announce } = preferences;
+  const [{ profileId, avatar }, setContext] = useState<AvatarContext>(() => {
+    const profileId = activeProfile();
+    return { profileId, avatar: readAvatar(profileId) };
+  });
+  const { preset, voice: appearanceVoice } = avatar;
+  const [preferences, setPreferences] = useState(() => readPreferences(profileId, preset));
+  const { rate, volume, announce } = preferences;
+  const voiceId = appearanceVoice ? `native:${appearanceVoice}` : preferences.voice;
   const [text, setText] = useState("");
   const [status, setStatus] = useState("");
   const previousReply = useRef(replyId);
@@ -63,7 +58,7 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
   const volumeRef=useRef(volume);volumeRef.current=volume;
   const [webPlaying,setWebPlaying]=useState(false);
   useEffect(()=>{onActivity?.(nativePlaying||webPlaying);return()=>onActivity?.(false);},[nativePlaying,webPlaying,onActivity]);
-  const isNative = nativeAvailable && Object.hasOwn(nativeVoices, voiceId.slice(7)) && voiceId.startsWith("native:");
+  const isNative = nativeAvailable && isNativeVoice(voiceId.slice(7)) && voiceId.startsWith("native:");
   const voiceAvailable = isNative || voices.some(voice => 'web:' + voice.voiceURI === voiceId);
 
   function stop() {
@@ -83,19 +78,24 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
 
   useEffect(() => {
     function change(event: Event) {
-      const next = (event as CustomEvent<AvatarPreset>).detail;
-      if (!Object.hasOwn(AVATAR_PRESETS, next)) return;
-      setPreset(next);
-      setPreferences(readPreferences(next));
+      const next = (event as CustomEvent<AvatarContext>).detail;
+      if (!next?.avatar || !Object.hasOwn(AVATAR_PRESETS, next.avatar.preset)) return;
+      if (next.profileId !== profileId) {
+        if (starting.current || current.current || nativeSession.current) stop();
+        setText("");
+        setStatus("");
+      }
+      setContext(next);
+      setPreferences(readPreferences(next.profileId, next.avatar.preset));
     }
     window.addEventListener(AVATAR_CHANGED, change);
     return () => window.removeEventListener(AVATAR_CHANGED, change);
-  }, []);
+  }, [profileId, speech]);
 
   function save(change: Partial<VoicePreferences>) {
     const next = { ...preferences, ...change };
     setPreferences(next);
-    try { window.localStorage.setItem(`nexus.voice.${preset}`, JSON.stringify(next)); }
+    try { window.localStorage.setItem(profileKey(`nexus.voice.${preset}`, profileId), JSON.stringify(next)); }
     catch { /* Preferences still apply in this window. */ }
   }
 
@@ -179,11 +179,13 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
   return <section>
     <h2>Prévia de voz local</h2>
     {!nativeAvailable && voices.length === 0 && <p>Nenhuma voz local disponível. No Linux, instale eSpeak NG para reproduzir a prévia.</p>}
-    <label>Voz de {AVATAR_PRESETS[preset]} <select disabled={!nativeAvailable && voices.length === 0} value={voiceAvailable ? voiceId : ""} onChange={event => save({ voice: event.target.value })}>
+    {appearanceVoice && <p>Voz do Armário: {NATIVE_VOICES[appearanceVoice]} · eSpeak NG
+      {!nativeAvailable && " (indisponível)"}.</p>}
+    {!appearanceVoice && <label>Voz de {AVATAR_PRESETS[preset]} <select disabled={!nativeAvailable && voices.length === 0} value={voiceAvailable ? voiceId : ""} onChange={event => save({ voice: event.target.value })}>
       <option value="">Selecione uma voz</option>
-      {nativeAvailable && Object.entries(nativeVoices).map(([id, label]) => <option key={id} value={`native:${id}`}>{label} · eSpeak NG</option>)}
+      {nativeAvailable && Object.entries(NATIVE_VOICES).map(([id, label]) => <option key={id} value={`native:${id}`}>{label} · eSpeak NG</option>)}
       {voices.map(voice => <option key={voice.voiceURI} value={`web:${voice.voiceURI}`}>{voice.name} ({voice.lang})</option>)}
-    </select></label>
+    </select></label>}
     <label>Velocidade da voz <select value={rate} onChange={event => save({ rate: Number(event.target.value) })}>
       <option value={0.8}>Lenta</option>
       <option value={1}>Normal</option>

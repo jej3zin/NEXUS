@@ -63,6 +63,7 @@ const pages = [
 type Page = (typeof pages)[number]["id"] | "settings";
 
 const SCALE_KEY = "nexus-ui-scale";
+const DESKTOP_MOTION_KEY = "nexus.desktop.motion.v1";
 
 class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -89,6 +90,14 @@ function readScale() {
     // Storage can be unavailable in the WebView.
   }
   return 100;
+}
+
+function readDesktopMotion() {
+  try {
+    return window.localStorage.getItem(DESKTOP_MOTION_KEY) !== "off";
+  } catch {
+    return true;
+  }
 }
 
 function App() {
@@ -159,6 +168,8 @@ function App() {
   const [busy, setBusy] = useState(false);
   const [windowError, setWindowError] = useState("");
   const [scale, setScale] = useState(readScale);
+  const [desktopMotion, setDesktopMotion] = useState(readDesktopMotion);
+  const [motionStatus, setMotionStatus] = useState("");
   const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
 
   async function check() {
@@ -205,6 +216,17 @@ function App() {
       page: next,
       visited: previous.visited.has(next) ? previous.visited : new Set([...previous.visited, next]),
     });
+  }
+
+  function changeDesktopMotion(enabled: boolean) {
+    setDesktopMotion(enabled);
+    try {
+      if (enabled) window.localStorage.removeItem(DESKTOP_MOTION_KEY);
+      else window.localStorage.setItem(DESKTOP_MOTION_KEY, "off");
+      setMotionStatus("");
+    } catch {
+      setMotionStatus("A preferência vale nesta sessão. O armazenamento local está indisponível.");
+    }
   }
 
   async function toggleFullscreen() {
@@ -305,11 +327,14 @@ function App() {
       {id:"accessibility",label:"Acessibilidade",content:<section className="scale-setting"><h2>Escala da interface</h2>
         <label>Escala <input aria-label="Escala da interface" type="range" min={80} max={130}
           step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
-        <output>{scale}%</output><button onClick={() => setScale(100)}>Padrão</button></section>},
+        <output>{scale}%</output><button onClick={() => setScale(100)}>Padrão</button>
+         <label><input type="checkbox" checked={desktopMotion}
+           onChange={event => changeDesktopMotion(event.target.checked)}/> Animações do aplicativo</label>
+         {motionStatus && <p role="status">{motionStatus}</p>}</section>},
     ]}/>,
   };
 
-  return <main className="app-shell" data-home={page === "home"} data-file-drag={fileDrag}
+  return <main className="app-shell" data-home={page === "home"} data-motion={desktopMotion ? "system" : "off"} data-file-drag={fileDrag}
     onDragOver={event => {
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
