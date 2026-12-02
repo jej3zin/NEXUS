@@ -2,7 +2,10 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from time import monotonic_ns
 from typing import Callable
+
+from nexus.benchmark_metrics import context, distribution, sample
 
 from nexus.resources import snapshot
 from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
@@ -33,6 +36,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     profile, ticket = observed["profile"], observed["revision"]
     if profile["model"] is not None:
         raise PermissionError("Fixed model profile does not allow comparison")
+    provider_name = "injected" if provider is not None else "ollama"
     provider = provider if provider is not None else local_provider()
     if provider.generation.locked():
         raise ValueError("Generation busy")
@@ -63,7 +67,8 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     async def identities():
         guardian.require("models.read")
         rows = await provider.installed()
-        selected = {row["name"]: {"name": row["name"], "digest": row["digest"]}
+        selected = {row["name"]: {"name": row["name"], "digest": row["digest"],
+                                  "quantization_reported": row.get("quantization_reported", "unknown")}
                     for row in rows if row["name"] in (baseline, candidate)}
         if set(selected) != {baseline, candidate}:
             raise ValueError("Model not installed")
@@ -82,6 +87,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     async def answer(c, model, question):
         check()
         guardian.require("chat.generate")
+        started = monotonic_ns()
         async with c.stream("POST", "/api/chat", json={
             "model": model, "stream": False, "keep_alive": 0, "options": options,
             "messages": [{"role": "system", "content": "NEXUS synthetic specialist test. Follow the exact answer format. No tools."},
@@ -93,31 +99,35 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
                 data.extend(chunk)
                 if len(data) > 65536:
                     raise ValueError("Benchmark response too large")
+        elapsed = monotonic_ns() - started
         document = json.loads(data)
         if document.get("done") is not True or document.get("done_reason", "stop") != "stop":
             raise ValueError("Incomplete or truncated benchmark response")
         value = document["message"]
         if not isinstance(value, dict) or not isinstance(value.get("content"), str):
             raise ValueError("Invalid benchmark response")
-        if value.get("tool_calls"):
-            return ""
-        return value["content"]
+        return ("" if value.get("tool_calls") else value["content"]), sample(document, elapsed)
 
     async with asyncio.timeout(profile["timeout_seconds"]):
         async with provider.generation:
             check()
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}
+            samples = {baseline: [], candidate: []}
+            metrics = context(fixtures, snapshot(store.path.parent), provider_name)
             async with provider.client() as c:
                 for i, (question, _) in enumerate(fixtures):
                     # Alternate order to limit consistent first-model bias.
                     for model in ((baseline, candidate) if i % 2 == 0 else (candidate, baseline)):
                         if await bounded(identities()) != initial:
                             raise PermissionError("Model identity changed")
-                        answers[model].append(await bounded(answer(c, model, question)))
+                        content, measurement = await bounded(answer(c, model, question))
+                        answers[model].append(content)
+                        samples[model].append(measurement)
             if await bounded(identities()) != initial:
                 raise PermissionError("Model identity changed")
             check()
+            metrics.update(baseline=distribution(samples[baseline]), candidate=distribution(samples[candidate]))
             return record(store, guardian, agent, ticket, epoch, initial[baseline], initial[candidate],
                           options, score(agent, answers[baseline], suite=suite),
-                          score(agent, answers[candidate], suite=suite), suite=suite)
+                          score(agent, answers[candidate], suite=suite), suite=suite, metrics=metrics)

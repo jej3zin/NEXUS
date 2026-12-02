@@ -51,3 +51,25 @@ Rascunho — protocolo documentado; implementação e validação pendentes.
 
 ## Método mínimo
 Registrar revisão do NEXUS e dos componentes, digest do modelo quando disponível, hardware, sistema, quantização, contexto, temperatura e parâmetros. Usar fixtures independentes, repetições, aquecimento e limites idênticos quando comparáveis. Reportar mediana, dispersão, falhas e número de amostras, sem ranking agregado arbitrário. Verificar efeitos e segurança separadamente da qualidade textual. Nunca usar resultados simulados como resultados de hardware real.
+
+## Comparação de especialistas Ollama
+
+Em **Órbita Operacional → Evolução e evidências operacionais**, escolha um
+especialista, a suíte, um modelo de referência e um candidato local. O
+Foundation usa os mesmos casos, opções e seed, alterna a ordem dos modelos
+e confere os digests durante o ensaio. Cada relatório novo registra:
+
+- SHA-256 dos casos e das respostas esperadas, versões da suíte e da medição,
+  quantização declarada pelo Ollama, sistema, arquitetura, CPUs e RAM total;
+- latência de parede por consulta, mediana, mínimo e máximo;
+- tokens/s agregados pela soma das contagens e dos tempos de geração
+  informados pelo Ollama; o painel informa quantas amostras tinham os
+  dois contadores válidos;
+- resultado por caso, ganhos, regressões e falha no caso de autorização
+  quando a suíte do revisor inclui esse caso.
+
+As métricas de latência incluem a requisição e leitura da resposta.
+O protocolo atual faz uma execução por caso e nenhum aquecimento. A taxa
+de tokens usa somente tempo de geração. RAM total descreve o equipamento.
+Os dados históricos anteriores continuam consultáveis. O registro só é
+publicado após concluir a comparação e reconfirmar as permissões.
