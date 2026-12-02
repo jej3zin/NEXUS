@@ -47,3 +47,29 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Intercâmbio explícito de propostas e resultados
+
+Em **Conhecimento → Intercâmbio de colaboração**, digite uma proposta
+ou um resultado, revise o conteúdo e baixe um pacote JSON v1. Para
+receber um pacote, abra o arquivo local, confira a origem declarada e
+escolha se deseja salvá-lo na caixa. A caixa limita a coleção a 30
+pacotes e recusa identificadores duplicados.
+
+O formato carrega apenas o texto digitado, título, tipo, origem
+declarada, versão e identificador. A origem ainda não é autenticada.
+O painel não envia dados pela rede, executa propostas ou incorpora
+os textos à memória. Transporte e identidade persistente seguem pendentes.
+
+A opção de assinatura usa ECDSA P-256 e SHA-256 do Web Crypto. A chave
+privada não é exportável e dura a sessão do WebView. Na importação de
+um pacote assinado, o painel verifica o conteúdo e mostra a impressão
+digital da chave pública. A confirmação da origem exige comparar essa
+impressão digital por outro canal. Pacotes antigos continuam aceitos
+com aviso de que não estão assinados.
+
+Na revisão de um pacote assinado, a impressão digital obtida por um
+canal independente pode ser colada no campo de conferência. O painel
+compara todos os dígitos hexadecimais e aceita espaços, dois-pontos e
+letras maiúsculas. Enquanto o valor informado divergir, a gravação
+na caixa local fica bloqueada.

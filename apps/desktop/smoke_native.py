@@ -1,0 +1,505 @@
+"""Exercise the packaged Foundation desktop through its native WebDriver."""
+
+import json
+import os
+from contextlib import ExitStack, contextmanager
+from pathlib import Path
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+from urllib.request import ProxyHandler, Request, build_opener
+
+from selenium import webdriver
+from selenium.common.exceptions import (
+    ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException,
+)
+from selenium.webdriver.common.by import By
+from selenium.webdriver.common.keys import Keys
+from selenium.webdriver.common.options import ArgOptions
+from selenium.webdriver.support import expected_conditions as conditions
+from selenium.webdriver.support.ui import Select, WebDriverWait
+
+
+@contextmanager
+def service(command, cwd, environment):
+    with subprocess.Popen(command, cwd=cwd, env=environment) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def wait_for_service(url, process, *, headers=None):
+    opener = build_opener(ProxyHandler({}))
+    deadline = time.monotonic() + 20
+    last_error = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(
+                f"Service exited with status {process.returncode} before responding at {url}"
+            ) from last_error
+        try:
+            with opener.open(Request(url, headers=headers or {}), timeout=1) as response:
+                if response.status == 200:
+                    return
+        except OSError as error:
+            # The proxy can accept connections before WebKitWebDriver is ready.
+            last_error = error
+        time.sleep(0.1)
+    raise RuntimeError(f"Service did not become ready at {url} within 20 seconds") from last_error
+
+
+def main():
+    desktop = Path(__file__).resolve().parent
+    backend = desktop.parent / "backend"
+    application = Path(sys.argv[1]).resolve(strict=True)
+    with socket.socket() as proxy_socket, socket.socket() as native_socket:
+        proxy_socket.bind(("127.0.0.1", 0))
+        native_socket.bind(("127.0.0.1", 0))
+        driver_port = proxy_socket.getsockname()[1]
+        native_port = native_socket.getsockname()[1]
+    driver_url = f"http://127.0.0.1:{driver_port}"
+
+    with TemporaryDirectory() as data, ExitStack() as stack:
+        environment = dict(os.environ, XDG_DATA_HOME=data, GDK_BACKEND="x11")
+        api = stack.enter_context(service(
+            [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
+            backend,
+            environment,
+        ))
+        token_file = Path(data) / "nexus/foundation/api-token"
+        deadline = time.monotonic() + 20
+        while not token_file.exists():
+            if api.poll() is not None or time.monotonic() >= deadline:
+                raise RuntimeError("Foundation backend failed to initialize")
+            time.sleep(0.1)
+
+        authorization = {"Authorization": "Bearer " + token_file.read_text().strip()}
+        wait_for_service("http://127.0.0.1:8765/health", api, headers=authorization)
+
+        driver = stack.enter_context(service(
+            ["tauri-driver", "--port", str(driver_port), "--native-port", str(native_port)],
+            desktop,
+            environment,
+        ))
+        wait_for_service(driver_url + "/status", driver)
+        options = ArgOptions()
+        options.set_capability("browserName", "wry")
+        options.set_capability("tauri:options", {"application": str(application)})
+        browser = webdriver.Remote(command_executor=driver_url, options=options)
+        stack.callback(browser.quit)
+        wait = WebDriverWait(browser, 20)
+
+        def click(locator):
+            # WebKit may consider an off-screen element displayed and enabled.
+            # Center it away from the sticky header and wait for a real hit
+            # before using the native WebDriver click (never a JS click).
+            def interact(driver):
+                try:
+                    element = driver.find_element(*locator)
+                    if not element.is_displayed() or not element.is_enabled():
+                        return False
+                    ready = driver.execute_script("""
+                        const el = arguments[0];
+                        el.scrollIntoView({block: "center", inline: "nearest", behavior: "auto"});
+                        const rect = el.getBoundingClientRect();
+                        const x = rect.left + rect.width / 2;
+                        const y = rect.top + rect.height / 2;
+                        if (rect.width <= 0 || rect.height <= 0 ||
+                            x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return false;
+                        const hit = document.elementFromPoint(x, y);
+                        return hit === el || el.contains(hit);
+                    """, element)
+                    if not ready:
+                        return False
+                    element.click()
+                    return True
+                except (ElementClickInterceptedException, ElementNotInteractableException, StaleElementReferenceException):
+                    return False
+
+            wait.until(interact, message=f"Native click unavailable: {locator!r}")
+
+        def navigate(label):
+            click((
+                By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
+            ))
+
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
+        wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
+        navigate("Configurações")
+        wait.until(conditions.visibility_of_element_located((By.XPATH, "//h1[.='Atlas de Controle']")))
+        navigate("Início")
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        draft = browser.find_element(*composer)
+        assert draft.get_attribute("value") == "Rascunho do smoke"
+        # WebKit clear() can fail after navigation even when the draft is visible.
+        # Focus through the native click helper, then use actual keyboard input.
+        click(composer)
+        browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        navigate("Configurações")
+
+        health = (By.XPATH, "//section[h2='Backend local']//*[@role='status']")
+        health_button = (By.XPATH, "//button[normalize-space()='Verificar conexão']")
+        click(health_button)
+        wait.until(conditions.text_to_be_present_in_element(health, "Operacional"))
+
+        navigate("Portal Espectral")
+        plugins_button = (By.XPATH, "//button[normalize-space()='Atualizar plugins']")
+        click(plugins_button)
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[h2='Integrações']//p[contains(., 'memory-search') and contains(., 'Desativado')]",
+        )))
+        navigate("Pulso Vital")
+        diagnostics_button = (By.XPATH, "//button[normalize-space()='Consultar diagnóstico Linux']")
+        click(diagnostics_button)
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, "//section[h2='Diagnóstico Linux']//dt[.='Banco SQLite']/following-sibling::dd[1]",
+        ), "Presente"))
+        print("Native Tauri health, plugin listing and Linux diagnostics passed")
+
+        navigate("Núcleo Evolutivo")
+        backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
+        click(backtest_button)
+        backtest_output = (By.XPATH, "//section[h2='Cognição e evidências']/pre")
+        wait.until(conditions.text_to_be_present_in_element(backtest_output, "abstain"))
+        print("Native Tauri predictive backtest passed")
+
+        ideation_goal = (By.XPATH, "//section[h2='Roteiro de ideias']//input")
+        wait.until(conditions.element_to_be_clickable(ideation_goal)).send_keys("Organizar notas")
+        ideation_button = (By.XPATH, "//button[normalize-space()='Preparar roteiro']")
+        click(ideation_button)
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[h2='Roteiro de ideias']//h4[.='Recombinar']",
+        )))
+        print("Native Tauri ideation worksheet passed")
+
+        chat_settings = (By.CSS_SELECTOR, ".chat-settings > summary")
+        click(chat_settings)
+        style_input = (By.CSS_SELECTOR, "select[aria-label='Estilo de resposta']")
+        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("concise")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "concise")
+        click(chat_settings)
+        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("standard")
+        browser.refresh()
+        wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "standard")
+        print("Native Tauri chat style persistence and reset passed")
+
+        navigate("Órbita Operacional")
+        proposal = "//section[h2='Revisão de proposta']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//label[starts-with(., 'Objetivo da proposta')]/input",
+        ))).send_keys("Revisar manual")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, proposal + "//label[starts-with(., 'Revisão (minutos')]/input",
+        ))).send_keys("10")
+        click((
+            By.XPATH, proposal + "//button[.='Revisar proposta']",
+        ))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, proposal + "//*[@role='status']",
+        ), "10 de 30 min"))
+        print("Native Tauri autonomy proposal review passed")
+
+        navigate("Estúdio de Identidade")
+        avatar = "//section[.//h2='Avatar do NEXUS']"
+        avatar_select = (By.XPATH, avatar + "//label[starts-with(normalize-space(.), 'Forma')]/select")
+        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("ana")
+        click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
+        browser.refresh()
+        navigate("Estúdio de Identidade")
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "ana")
+        click((
+            By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
+        ))
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
+        print("Native Tauri avatar persistence and reset passed")
+
+        navigate("Órbita Operacional")
+        agent_settings = "//section[header/h2='Constelação de Inteligências']"
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
+        )))
+        print("Native Tauri agent availability loaded")
+
+        local = build_opener(ProxyHandler({}))
+        headers = {**authorization, "Content-Type": "application/json"}
+
+        def seed(path, payload):
+            request = Request("http://127.0.0.1:8765/api/v1/" + path,
+                              data=json.dumps(payload).encode(), headers=headers, method="POST")
+            with local.open(request, timeout=5) as response:
+                return json.load(response)
+
+        for note in ("Nota de teste A", "Nota de teste B"):
+            memory_id = seed("memories", {"content": note})["id"]
+            seed(f"advanced-memory/records/{memory_id}/entity",
+                 {"name": "teste", "provenance": "smoke", "confirmed": True})
+        seed("memories", {"content": "Nota isolada"})
+
+        navigate("Conhecimento")
+        click((By.XPATH, "//button[.='Buscar memórias']"))
+        click((
+            By.CSS_SELECTOR, ".memory-node[aria-label^='Nota de teste A · ']",
+        ))
+        memory_detail = (By.CSS_SELECTOR, ".memory-graph-content")
+        wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste A"))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.CSS_SELECTOR, ".memory-graph-detail",
+        ), "Tema compartilhado: teste"))
+        click((
+            By.XPATH, "//aside[@aria-label='Detalhes da memória']//button[.='Nota de teste B']",
+        ))
+        wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste B"))
+        print("Native Tauri memory graph navigation passed")
+
+        click((
+            By.XPATH, "//summary[.='Prévia de voz']",
+        ))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[@aria-label='Chat local']//h2[.='Prévia de voz local']",
+        )))
+        speak = browser.find_element(By.XPATH, "//button[.='Ouvir prévia']")
+        assert not speak.is_enabled(), "Voice playback should require a voice and text"
+        click((
+            By.CSS_SELECTOR, ".chat-input-wrap button[aria-label='Microfone']",
+        ))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH,
+            "//button[.='Ativar microfone'] | //p[contains(., 'Ditado local indisponível')]",
+        )))
+        print("Native Tauri microphone button and local dictation panel available")
+
+        navigate("Câmera e arquivos")
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//h2[.='Anexar arquivo']",
+        )))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//p[.='Câmera desligada' or contains(., 'Captura de câmera indisponível')]",
+        )))
+        print("Native Tauri camera page loaded without starting capture")
+
+        browser.execute_script("""
+            const contents = new DataTransfer();
+            contents.items.add(new File(["sample"], "smoke.txt", {type: "text/plain"}));
+            document.querySelector(".chat-input-wrap").dispatchEvent(
+                new DragEvent("drop", {bubbles: true, cancelable: true, dataTransfer: contents})
+            );
+        """)
+        attachment_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'smoke.txt')]"
+        wait.until(conditions.visibility_of_element_located((By.XPATH, attachment_row)))
+        click((By.XPATH, attachment_row + "/button[normalize-space()='Remover']"))
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, attachment_row)))
+        print("Native Tauri chat accepted and removed a simulated file drop")
+
+
+        legacy = {
+            "notes": [{"id": "4e3a0f30-c25d-4b8a-8d47-123456789abc",
+                       "title": "Nota antiga", "markdown": "Preservar original",
+                       "revisions": [{"title": "Revisão antiga", "markdown": "Anterior",
+                                      "savedAt": "2026-11-30T10:00:00.000Z"}]}],
+            "decisions": [{"id": "legacy-decision", "title": "Decisão antiga", "rationale": "Motivo"}],
+            "tables": [{"id": "legacy-table", "name": "Tabela antiga",
+                        "columns": [{"name": "Quantidade", "type": "number"}],
+                        "rows": [{"id": "legacy-row", "cells": [3]}]}],
+        }
+        for name, items in legacy.items():
+            browser.execute_script("localStorage.setItem(arguments[0], arguments[1])",
+                                   f"nexus.workspace.{name}.v1", json.dumps(items))
+
+        def workspace_snapshot(name):
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(Request(
+                f"http://127.0.0.1:8765/api/v1/workspace/collections/{name}",
+                headers=authorization,
+            ), timeout=5) as response:
+                return json.load(response)
+
+        navigate("Workspace")
+        notes = "//section[h2='Notas do workspace']"
+        click((By.XPATH, "//button[.='Importar notas antigas para SQLite']"))
+        wait.until(lambda _: workspace_snapshot("notes")["items"] == legacy["notes"])
+        click((By.XPATH, "//summary[.='Decisões do workspace']"))
+        click((By.XPATH, "//button[.='Importar decisões antigas para SQLite']"))
+        wait.until(lambda _: workspace_snapshot("decisions")["items"] == legacy["decisions"])
+        click((By.XPATH, "//button[.='Importar tabelas antigas para SQLite']"))
+        wait.until(lambda _: workspace_snapshot("tables")["items"] == legacy["tables"])
+        for name, items in legacy.items():
+            assert workspace_snapshot(name)["revision"] == 1
+            raw = browser.execute_script("return localStorage.getItem(arguments[0])",
+                                         f"nexus.workspace.{name}.v1")
+            assert json.loads(raw) == items
+        print("Native Tauri Workspace imported legacy collections into SQLite without deleting originals")
+        title = wait.until(conditions.element_to_be_clickable((
+            By.XPATH, notes + "//label[starts-with(., 'Título')]/input",
+        )))
+        browser.execute_script("arguments[0].scrollIntoView({block: 'center'});", title)
+        title.send_keys("Verificação do workspace")
+        markdown = browser.find_element(By.XPATH, notes + "//textarea")
+        markdown.send_keys("Nota exportada pelo smoke")
+        click((By.XPATH, notes + "//button[.='Salvar nota']"))
+        click((By.XPATH, notes + "//button[normalize-space()='Exportar nota salva para o vault']"))
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, notes + "//p[@role='status']",
+        ), "Nota exportada em"))
+        exports = list((Path(data) / "nexus/foundation/Vault/NEXUS-managed").glob("workspace-*.md"))
+        assert len(exports) == 1
+        assert exports[0].read_text() == "# Verificação do workspace\n\nNota exportada pelo smoke"
+        print("Native Tauri Workspace note saved and exported to the isolated vault")
+
+        exports[0].write_text("# Verificação do workspace\n\nEditada no vault", encoding="utf-8")
+        click((By.XPATH, notes + "//button[.='Revisar alterações do vault']"))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, notes + "//pre[.='Editada no vault']",
+        )))
+        assert markdown.get_property("value") == "Nota exportada pelo smoke"
+        click((By.XPATH, notes + "//button[.='Carregar versão do vault no editor']"))
+        wait.until(lambda _: markdown.get_property("value") == "Editada no vault")
+        click((By.XPATH, notes + "//button[.='Salvar nota']"))
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, notes + "//summary[.='Versões anteriores']",
+        )))
+        stored = workspace_snapshot("notes")
+        assert stored["revision"] == 3
+        assert len(stored["items"]) == 2
+        saved = next(note for note in stored["items"] if note["title"] == "Verificação do workspace")
+        assert saved["markdown"] == "Editada no vault"
+        assert saved["revisions"][0]["markdown"] == "Nota exportada pelo smoke"
+        assert legacy["notes"][0] in stored["items"]
+        assert json.loads(browser.execute_script(
+            "return localStorage.getItem('nexus.workspace.notes.v1')"
+        )) == legacy["notes"]
+        print("Native Tauri Workspace vault edit and revisions persisted in SQLite")
+
+        history = "//details[summary='Histórico e recuperação do vault']"
+        click((By.XPATH, history + "/summary"))
+        click((By.XPATH, history + "//button[.='Consultar histórico do vault']"))
+        entry = history + "//details[starts-with(summary, 'Sincronizado')]"
+        click((By.XPATH, entry + "/summary"))
+        click((By.XPATH, entry + "//button[.='Criar cópia de segurança externa']"))
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, history + "//p[@role='status']"), "Cópia de segurança"))
+        expected_external = exports[0].read_bytes()
+        exports[0].unlink()
+        click((By.XPATH, history + "//button[.='Consultar histórico do vault']"))
+        missing = history + "//details[starts-with(summary, 'Arquivo ausente')]"
+        wait.until(conditions.presence_of_element_located((By.XPATH, missing)))
+        missing_summary = browser.find_element(By.XPATH, missing + "/summary")
+        if not missing_summary.find_element(By.XPATH, "..").get_property("open"):
+            click((By.XPATH, missing + "/summary"))
+        click((By.XPATH, missing + "//button[.='Preparar restauração da cópia']"))
+        assert not exports[0].exists()
+        click((By.XPATH, missing + "//button[.='Confirmar restauração']"))
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, history + "//p[@role='status']"), "Arquivo restaurado"))
+        assert exports[0].read_bytes() == expected_external
+        assert workspace_snapshot("notes") == stored
+        print("Native Tauri Workspace checkpoint and non-overwriting recovery passed")
+
+        monitor = "//section[h2='Sincronização supervisionada do vault']"
+        manual = (By.XPATH, monitor + "//button[.='Verificar alterações do vault']")
+        activate = (By.XPATH, monitor + "//button[.='Ativar monitoramento automático']")
+        deactivate = (By.XPATH, monitor + "//button[.='Desativar monitoramento automático']")
+        click(manual)
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, monitor), "1 exportações verificadas · 0 divergências"))
+        exports[0].write_text("# Verificação do workspace\n\nNova alteração externa", encoding="utf-8")
+        external = exports[0].read_bytes()
+        click(activate)
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, monitor), "1 exportações verificadas · 1 divergências"))
+        click((By.XPATH, monitor + "//summary[.='Divergências encontradas (1)']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, monitor), "Conflito de edição"))
+        assert exports[0].read_bytes() == external
+        assert workspace_snapshot("notes") == stored
+        click(deactivate)
+        wait.until(conditions.element_to_be_clickable(activate))
+        click(activate)
+        navigate("Início")
+        navigate("Workspace")
+        wait.until(conditions.element_to_be_clickable(activate))
+        assert exports[0].read_bytes() == external
+        assert workspace_snapshot("notes") == stored
+        print("Native Tauri Workspace supervised monitor detected conflicts and stopped on navigation")
+
+        # A fresh content-addressed export is a new shared synchronization base.
+        click((By.XPATH, notes + "//button[normalize-space()='Exportar nota salva para o vault']"))
+        folder = exports[0].parent
+        wait.until(lambda _: len(list(folder.glob("workspace-*.md"))) == 2)
+        fresh = next(path for path in folder.glob("workspace-*.md") if path != exports[0])
+        fresh.write_bytes("# Verificação do workspace\r\n\r\nSincronização confirmada".encode("utf-8"))
+        raw_external = fresh.read_bytes()
+        if not browser.find_element(By.XPATH, history).get_property("open"):
+            click((By.XPATH, history + "/summary"))
+        click((By.XPATH, history + "//button[.='Consultar histórico do vault']"))
+        available = history + "//details[starts-with(summary, 'Alteração externa')]"
+        wait.until(conditions.presence_of_element_located((By.XPATH, available)))
+        if not browser.find_element(By.XPATH, available).get_property("open"):
+            click((By.XPATH, available + "/summary"))
+        click((By.XPATH, available + "//button[.='Preparar sincronização da alteração externa']"))
+        assert workspace_snapshot("notes") == stored
+        click((By.XPATH, available + "//button[.='Confirmar sincronização externa']"))
+        wait.until(lambda _: workspace_snapshot("notes")["revision"] == stored["revision"] + 1)
+        wait.until(lambda _: browser.find_element(By.XPATH, notes + "//textarea").get_property("value") == "Sincronização confirmada")
+        synced = workspace_snapshot("notes")
+        note = next(item for item in synced["items"] if item["id"] == saved["id"])
+        assert note["markdown"] == "Sincronização confirmada"
+        assert note["revisions"][0]["markdown"] == "Editada no vault"
+        assert fresh.read_bytes() == raw_external and exports[0].read_bytes() == external
+        print("Native Tauri Workspace transactional external synchronization passed")
+
+        navigate("Tarefas")
+        agenda = "//section[h2='Agenda local']"
+        browser.find_element(By.XPATH, agenda + "//input[not(@type)]").send_keys("Evento do smoke")
+        date_input = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
+        browser.execute_script("""
+            const input = arguments[0];
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")
+                .set.call(input, "2030-05-16");
+            input.dispatchEvent(new Event("input", { bubbles: true }));
+            input.dispatchEvent(new Event("change", { bubbles: true }));
+        """, date_input)
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, agenda + "//button[.='Adicionar evento']",
+        ))).click()
+        browser.refresh()
+        navigate("Tarefas")
+        remove_event = (By.XPATH, agenda + "//button[@aria-label='Remover evento Evento do smoke']")
+        wait.until(conditions.element_to_be_clickable(remove_event)).click()
+        wait.until(conditions.invisibility_of_element_located(remove_event))
+
+        navigate("Monitor")
+        check_section = "//section[h2='Integridade do banco local']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, check_section + "//button[.='Verificar SQLite']",
+        ))).click()
+        wait.until(conditions.text_to_be_present_in_element((
+            By.XPATH, check_section + "//*[@role='status']",
+        ), "verificação rápida do SQLite passou"))
+
+        navigate("Guardian")
+        security = "//section[h2='Guardian — Segurança']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//label[starts-with(., 'Ação exata')]/input",
+        ))).send_keys("guardian.read")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//button[.='Aplicar filtros']",
+        ))).click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
+        )))
+        print("Native Tauri agenda, SQLite and Guardian audit passed")
+
+
+if __name__ == "__main__":
+    main()

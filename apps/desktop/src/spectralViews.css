@@ -1,0 +1,105 @@
+.foundation-panels > .spectral-overview {
+  display: grid;
+  grid-template-columns: minmax(8rem, 15rem) minmax(0, 1fr);
+  align-items: center;
+  gap: clamp(1rem, 4vw, 3rem);
+  background: radial-gradient(ellipse at 15% 50%, #6b2fa92c, transparent 65%), var(--nx-surface);
+}
+.spectral-figure {
+  --figure-accent: var(--nx-interface);
+  width: min(100%, 14rem);
+  aspect-ratio: 1;
+  position: relative;
+  display: grid;
+  place-items: center;
+  margin-inline: auto;
+  isolation: isolate;
+  color: var(--figure-accent);
+  pointer-events: none;
+}
+.spectral-ring {
+  position: absolute;
+  inset: 12%;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  opacity: .42;
+}
+.spectral-ring:nth-child(2) { inset: 22%; opacity: .72; }
+.spectral-ring:nth-child(3) { inset: 32%; opacity: .93; box-shadow: 0 0 24px #a15bf466; }
+.spectral-figure-core {
+  display: grid;
+  place-items: center;
+  width: 3.4rem;
+  height: 3.4rem;
+  border-radius: 50%;
+  color: var(--nx-bg);
+  background: var(--nx-core);
+  box-shadow: 0 0 28px var(--nx-interface);
+  z-index: 1;
+}
+.spectral-figure[data-kind="orbit"] .spectral-ring:first-child,
+.spectral-figure[data-kind="evolution"] .spectral-ring:nth-child(2) { transform: rotate(-32deg) scaleY(.67); }
+.spectral-figure[data-kind="forge"] .spectral-ring {
+  border: 0;
+  background: currentColor;
+  clip-path: polygon(evenodd, 25% 7%,75% 7%,100% 50%,75% 93%,25% 93%,0% 50%,25% 7%,26% 8%,1.2% 50%,26% 92%,74% 92%,98.8% 50%,74% 8%,26% 8%);
+}
+.spectral-figure[data-kind="seal"] .spectral-ring { border-radius: 43% 58% 49% 55%; transform: rotate(24deg); }
+.spectral-figure[data-kind="seal"] .spectral-ring:nth-child(2) { transform: rotate(-28deg); }
+.spectral-figure[data-kind="portal"] .spectral-ring { transform: scaleX(.74); }
+.spectral-figure[data-kind="shield"][data-state="stopped"] .spectral-ring { border-style: dashed; }
+.spectral-figure[data-kind="shield"][data-state="unknown"] .spectral-ring { opacity: .28; }
+.atlas-map { position: relative; min-height: 15rem; display: grid; place-items: center; max-width: 40rem; margin: auto; }
+.atlas-map button { position: absolute; transform: translate(-50%, -50%); margin: 0 !important; }
+.atlas-map button[aria-pressed="true"],
+.timeline-toolbar button[aria-pressed="true"],
+.task-filter button[aria-pressed="true"] { background: var(--nx-action); border-color: var(--nx-interface); }
+.foundation-panels[hidden] { display: none; }
+.timeline-toolbar, .task-filter { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .75rem; }
+.timeline-record {
+  padding: .75rem 1rem;
+  margin-block: .55rem;
+  background: var(--nx-raised);
+  border-inline-start: 2px solid var(--nx-interface);
+  border-radius: .6rem;
+  overflow-wrap: anywhere;
+}
+.timeline-record[data-category="update"] { border-inline-start-color: var(--nx-gold); }
+.timeline-record[data-category="guardian"] { border-inline-start-color: #ffb86b; }
+.timeline-record[data-category="task"] { border-inline-start-color: #66c99a; }
+.timeline-record[data-category="failure"] { border-inline-start-color: #ff9099; }
+.timeline-record summary { cursor: pointer; }
+.timeline-record dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .4rem 1rem; }
+.timeline-record dd { margin: 0; }
+.spectral-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: .7rem; }
+.spectral-metrics > div { padding: .85rem; background: var(--nx-raised); border: 1px solid var(--nx-line); border-radius: .75rem; }
+.spectral-metrics dt { font-weight: 650; }
+.spectral-metrics dd { margin: .35rem 0 0; color: var(--nx-muted); }
+.spectral-metrics meter { width: 100%; }
+.task-orbit { position: relative; min-height: 15rem; max-width: 38rem; margin: auto; display: grid; place-items: center; }
+.task-orbit button { position: absolute; transform: translate(-50%, -50%); margin: 0 !important; }
+.task-orbit button[aria-pressed="true"] { background: var(--nx-action); border-color: var(--nx-interface); }
+.task-list { padding-inline-start: 1.4rem; }
+.task-list button { text-align: start; white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .foundation-panels > .spectral-overview { grid-template-columns: 1fr; }
+  .spectral-overview .spectral-figure { width: 9rem; }
+  .timeline-record dl { grid-template-columns: 1fr; }
+}
+.task-orbit button[data-task-state="running"] { border-color: var(--nx-spectral); box-shadow: 0 0 12px #a15bf488; }
+.task-orbit button[data-task-state="completed"] { border-color: #66c99a; }
+.task-orbit button[data-task-state="failed"] { border-color: #ff9099; }
+.task-orbit button[data-task-state="cancelled"] { border-color: var(--nx-muted); }
+.spectral-metrics meter { accent-color: var(--nx-interface); }
+.task-list button[aria-pressed="true"] { background: var(--nx-action); }
+@media (max-width: 600px) {
+  .atlas-map { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+  .atlas-map .spectral-figure { grid-column: 1 / -1; width: 9rem; }
+  .atlas-map button { position: static; transform: none; width: 100%; min-width: 0; }
+}
+
+.identity-mirror {
+  min-height: 12rem; display: grid; place-content: center; justify-items: center; gap: .65rem;
+  border: 1px solid var(--nx-line); border-radius: 48% 48% 1rem 1rem; color: var(--nx-muted);
+  background: radial-gradient(ellipse, #a15bf42b, transparent 75%);
+}
