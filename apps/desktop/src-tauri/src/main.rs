@@ -21,6 +21,8 @@ mod voice;
 mod camera;
 #[cfg(target_os = "linux")]
 mod voice_linux;
+#[cfg(target_os = "linux")]
+mod session_focus;
 
 #[cfg(target_os = "linux")]
 fn configure_webkit(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -29,6 +31,7 @@ fn configure_webkit(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 
     let software = std::env::var_os("NEXUS_WEBKIT_SOFTWARE").as_deref() == Some(std::ffi::OsStr::new("1"));
     let webview = app.get_webview_window("main").ok_or("NEXUS main WebView unavailable")?;
+    session_focus::listen(webview.clone())?;
     webview.with_webview(move |platform| {
         if let Some(settings) = platform.inner().settings() {
             settings.set_enable_media_stream(true);

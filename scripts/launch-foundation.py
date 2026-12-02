@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Linux Foundation launcher. Own only the processes started by this session."""
 import argparse
+from contextlib import contextmanager
 import http.client
 import json
 import os
@@ -10,6 +11,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -18,6 +20,53 @@ BACKEND = ROOT / "apps/backend"
 DESKTOP = ROOT / "apps/desktop"
 HOST = "127.0.0.1"
 PORT = 8765
+
+
+def session_directory():
+    runtime = os.environ.get("XDG_RUNTIME_DIR")
+    directory = (Path(runtime) / "nexus-foundation" if runtime else
+                 Path(tempfile.gettempdir()) / f"nexus-foundation-{os.getuid()}")
+    if not directory.is_absolute():
+        raise RuntimeError("Diretório de sessão precisa ser absoluto.")
+    directory.mkdir(mode=0o700, exist_ok=True)
+    meta = directory.lstat()
+    if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+        raise RuntimeError("Diretório de sessão inseguro.")
+    return directory
+
+
+def request_focus(directory):
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+        client.settimeout(0.5)
+        try:
+            client.connect(str(directory / "focus.sock"))
+        except (FileNotFoundError, ConnectionRefusedError, TimeoutError):
+            return False
+    return True
+
+
+@contextmanager
+def own_session(directory):
+    import fcntl
+    fd = os.open(directory / "session.lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    try:
+        meta = os.fstat(fd)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077 or meta.st_nlink != 1:
+            raise RuntimeError("Bloqueio de sessão inseguro.")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            # Only the lock owner may replace the last session's socket.
+            endpoint = directory / "focus.sock"
+            endpoint.unlink(missing_ok=True)
+            try:
+                yield True
+            finally:
+                endpoint.unlink(missing_ok=True)
+    finally:
+        os.close(fd)
 
 
 def reserve_port(port):
@@ -80,7 +129,7 @@ def stop_group(process, timeout=8):
     process.wait(timeout=3)
 
 
-def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, ready_timeout=30):
+def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, ready_timeout=30, session_dir=None):
     backend = desktop = None
     try:
         if stop.is_set():
@@ -107,7 +156,10 @@ def supervise(backend_command, desktop_command, *, token_path, stop, port=PORT, 
             return 0
         if backend.poll() is not None:
             raise RuntimeError("Backend encerrou durante a inicialização.")
-        desktop = subprocess.Popen(desktop_command, cwd=DESKTOP, start_new_session=True)
+        desktop_env = dict(os.environ)
+        if session_dir:
+            desktop_env["NEXUS_FOUNDATION_SESSION_DIR"] = str(session_dir)
+        desktop = subprocess.Popen(desktop_command, cwd=DESKTOP, start_new_session=True, env=desktop_env)
         while not stop.wait(0.1):
             backend_status = backend.poll()
             desktop_status = desktop.poll()
@@ -143,8 +195,14 @@ def main():
     stop = threading.Event()
     old = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     try:
-        return supervise([str(python), "-m", "uvicorn", "nexus.main:app"], desktop,
-                         token_path=token_path, stop=stop)
+        directory = session_directory()
+        with own_session(directory) as owner:
+            if not owner:
+                if not request_focus(directory):
+                    print("A sessão NEXUS já está iniciando ou encerrando.", file=sys.stderr)
+                return 0
+            return supervise([str(python), "-m", "uvicorn", "nexus.main:app"], desktop,
+                             token_path=token_path, stop=stop, session_dir=directory)
     except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         print(f"NEXUS: {error}", file=sys.stderr)
         return 1
