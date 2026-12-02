@@ -9,7 +9,7 @@ CATALOG = {
     "planning": {"planner": "Planejamento de tarefas"},
     "memory": {"archivist": "Organização de conhecimento"},
     "review": {"reviewer": "Revisão de resultados"},
-    "coding": {"developer": "Programação (reservado para integração futura)"},
+    "coding": {"developer": "Programação local (painel próprio e controlador humano; fila cognitiva futura)"},
 }
 
 TOOLS = frozenset({"memory_search","research_plan","skill_list","skill_run"})

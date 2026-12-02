@@ -151,3 +151,34 @@ pub(crate) async fn backend_specialist_evaluation(agent:String,payload:serde_jso
  if !response.status().is_success(){return Err("Evaluation denied, busy or unavailable".into());}
  response.json().await.map_err(|_|"Invalid evaluation result".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_developer(action: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
+ let client = intelligence_client()?;
+ let base = "http://127.0.0.1:8765/api/v1/developer";
+ let key = payload.get("key").and_then(|v| v.as_str()).unwrap_or("");
+ let valid_key = key.len()==36 && key.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-');
+ let req = match action.as_str() {
+  "list" => client.get(format!("{base}/records")),
+  "create" => client.post(format!("{base}/records")).json(&payload),
+  "export" => client.get(format!("{base}/export")),
+  "runs" => client.get(format!("{base}/runs")),
+  "run-detail" if valid_key => client.get(format!("{base}/runs/{key}")),
+  "history" if valid_key => client.get(format!("{base}/records/{key}/history")),
+  "change" if valid_key => client.post(format!("{base}/records/{key}/change")).json(&payload),
+  "execute" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(format!("{base}/execute")).json(&payload),
+  "native-review" => client.post(format!("{base}/native-review")).json(&payload),
+  "conflict-inspect" => client.post(format!("{base}/conflict-inspect")).json(&payload),
+  "conflict-resolve" => client.post(format!("{base}/conflict-resolve")).json(&payload),
+  _ => return Err("Invalid developer action".into())
+ };
+ let timeout = if matches!(action.as_str(), "native-review" | "conflict-inspect" | "conflict-resolve" | "execute") { 190 } else { 70 };
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Developer unavailable")?;
+ if !response.status().is_success() { return Err("Developer operation denied or unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 8388608 { return Err("Response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid response".into())
+}

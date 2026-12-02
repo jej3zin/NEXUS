@@ -122,3 +122,54 @@ def test_incompatible_v2_table_rolls_back_entire_migration(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone() == (2,)
         assert db.execute("SELECT name FROM sqlite_schema WHERE name='guardian_state'").fetchone() is None
+
+
+def _create_foundation_v6(path):
+    # Reconstruct the official v6 database without the new developer domains.
+    from nexus.schema_objects import SCHEMA_OBJECTS, create_domain
+
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
+        db.execute("INSERT INTO schema_version VALUES (6)")
+        for domain in SCHEMA_OBJECTS:
+            if domain not in {"developer", "developer_runs"}:
+                create_domain(db, domain)
+        db.execute("INSERT INTO agent_profiles VALUES (?, ?)", ("planner", "{}"))
+        db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+        db.execute("INSERT INTO specialist_evaluations VALUES (?, ?, ?, ?)",
+                   ("existing", "planner", "2026-12-01", "{}"))
+
+
+def test_developer_migration_from_official_v6_preserves_existing_state(tmp_path):
+    from nexus.developer import DeveloperStore
+    from nexus.schema import SCHEMA_VERSION
+
+    path = tmp_path / "nexus.db"
+    _create_foundation_v6(path)
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
+        assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,)
+        assert db.execute("SELECT profile FROM agent_profiles WHERE agent='planner'").fetchone() == ("{}",)
+        assert db.execute("SELECT report FROM specialist_evaluations WHERE id='existing'").fetchone() == ("{}",)
+    store = DeveloperStore(path)
+    key = store.create("issue", "Migration smoke", "Local fixture")
+    assert store.list()[0]["id"] == key
+    before = path.read_bytes()
+    initialize_schema(path)
+    assert path.read_bytes() == before
+
+
+def test_developer_v6_migration_rolls_back_if_run_table_is_incompatible(tmp_path):
+    path = tmp_path / "nexus.db"
+    _create_foundation_v6(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE developer_runs (id TEXT PRIMARY KEY)")
+    with pytest.raises(ValueError, match="developer_runs"):
+        initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (6,)
+        assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,)
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name='developer_records'").fetchone() is None
+        assert db.execute("SELECT report FROM specialist_evaluations WHERE id='existing'").fetchone() == ("{}",)

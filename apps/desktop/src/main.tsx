@@ -35,6 +35,7 @@ const ModelRouterPanel = lazy(() => import("./ModelRouterPanel").then(module => 
 const ResearchPanel = lazy(() => import("./ResearchPanel").then(module => ({ default: module.ResearchPanel })));
 const SkillsPanel = lazy(() => import("./SkillsPanel").then(module => ({ default: module.SkillsPanel })));
 const ProjectsPanel = lazy(() => import("./ProjectsPanel").then(module => ({ default: module.ProjectsPanel })));
+const DeveloperPanel = lazy(() => import("./DeveloperPanel").then(module => ({ default: module.DeveloperPanel })));
 const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ default: module.CognitionPanel })));
 const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
 
@@ -246,7 +247,7 @@ function App() {
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/></>,
-    workspace: <ProjectsPanel/>,
+    workspace: <><ProjectsPanel/><DeveloperPanel/></>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">

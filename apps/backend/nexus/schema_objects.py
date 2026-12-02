@@ -1,10 +1,21 @@
-"""Version 3 persistent SQLite objects, in dependency order."""
+"""Version 8 persistent SQLite objects, in dependency order."""
 
 SCHEMA_OBJECTS = {
     "guardian": (
         """CREATE TABLE IF NOT EXISTS guardian_audit (id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, action TEXT NOT NULL, decision TEXT NOT NULL)""",
         """CREATE TABLE IF NOT EXISTS guardian_state (id INTEGER PRIMARY KEY CHECK(id=1), stopped INTEGER NOT NULL)""",
         """INSERT OR IGNORE INTO guardian_state VALUES (1,0)""",
+    ),
+    "developer": (
+        """CREATE TABLE IF NOT EXISTS developer_records (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS developer_review_refs (record_id TEXT PRIMARY KEY REFERENCES developer_records(id), workspace TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS developer_events (id TEXT PRIMARY KEY, record_id TEXT NOT NULL REFERENCES developer_records(id), event TEXT NOT NULL, created_at TEXT NOT NULL)""",
+    ),
+    "developer_runs": (
+        """CREATE TABLE IF NOT EXISTS developer_runs (
+        id TEXT PRIMARY KEY, workspace TEXT NOT NULL, commit_sha TEXT NOT NULL,
+        manifest TEXT NOT NULL, state TEXT NOT NULL, started_at TEXT NOT NULL,
+        duration_ms INTEGER, exit_code INTEGER, log TEXT, log_sha256 TEXT)""",
     ),
     "memory": (
         """CREATE TABLE IF NOT EXISTS memories (
