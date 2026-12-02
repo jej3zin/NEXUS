@@ -10,6 +10,7 @@ import {ChatPanel} from "./ChatPanel";
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const DeviceCapabilitiesPanel = lazy(() => import("./DeviceCapabilitiesPanel").then(module => ({ default: module.DeviceCapabilitiesPanel })));
 const FederationExchangePanel = lazy(() => import("./FederationExchangePanel").then(module => ({ default: module.FederationExchangePanel })));
 const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
 const AgendaPanel = lazy(() => import("./AgendaPanel").then(module => ({ default: module.AgendaPanel })));
@@ -199,7 +200,7 @@ function App() {
     research: <><ResearchPanel/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DatabaseCheckPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DeviceCapabilitiesPanel/><DatabaseCheckPanel/></>,
     settings: <><section className="scale-setting"><h2>Aparência</h2>
       <label>Escala da interface <input aria-label="Escala da interface" type="range" min={80} max={130}
         step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>

@@ -47,3 +47,14 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Inspeção local do cliente
+
+Em **Monitor → Capacidades deste cliente**, o aplicativo identifica
+o ambiente Tauri pelo contrato local v1 ou exibe o ambiente navegador.
+O contrato nativo informa a plataforma e a arquitetura do binário e
+a presença do adaptador de voz Linux na compilação. O frontend consulta
+a disponibilidade das APIs de captura de mídia, síntese de voz e
+verificação de assinaturas. A inspeção não abre dispositivos. Presença
+da API, disponibilidade física e permissão de acesso são condições
+distintas. A validação em cada plataforma segue pendente.
