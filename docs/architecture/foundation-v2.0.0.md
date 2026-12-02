@@ -1,0 +1,173 @@
+# NEXUS Foundation 2.0.0 — Plano mestre de inteligência adaptativa
+
+**Estado:** proposta de arquitetura para revisão do proprietário; exclusivamente 2.0.0.  
+**Data:** 2026-12-02.  
+**Natureza:** documentação de planejamento, sem alteração de runtime, versão instalada, permissões, modelos ou release.  
+**Identidade:** Neural Engine for eXecution, Understanding and System (NEXUS).
+
+## 1. Missão e resultado esperado
+
+Transformar o Foundation consolidado em uma inteligência local generalista, multimodal, adaptativa e capaz de melhorar suas estratégias e componentes mediante evidências. A versão 2.0.0 integra capacidades existentes em um ciclo cognitivo coerente, em vez de acumular módulos isolados. Deve perceber, compreender, planejar, executar dentro da autoridade delegada, verificar, aprender e propor melhorias. Conhecimento, identidade e histórico pertencem ao proprietário; o sistema permanece desligável e reversível. Autonomia não significa acesso irrestrito nem alegação de consciência, sentimentos ou compreensão humana.
+
+O sucesso será demonstrado em tarefas reais e reproduzíveis, com qualidade, custo, segurança e resiliência comparados à última versão 1.x estável. Não há meta arbitrária de número de modelos ou promessa de inteligência geral.
+
+## 2. Contrato de entrada e relação com o Foundation atual
+
+- [ ] Consolidar PRs, issues e correções do ciclo 1.x; itens sobrepostos ou obsoletos devem ser encerrados com justificativa e rastreabilidade. Não iniciar implementação 2.0 antes da aprovação deste gate.
+- [ ] Fixar tag/commit da última versão 1.x, inventário de funcionalidades, testes, métricas e ameaças; comprovar instalação, atualização, backup, restauração e rollback em Linux.
+- [ ] Resolver integração do Model Router (#64), Developer (#60), autodesenvolvimento (#39/#86, sem duplicar), atualização (#63), isolamento de plugins (#40), consolidação do legado (#71), experiência visual (#87/#83), ciclo de vida desktop/backend (#118) e demais trabalhos vigentes.
+- [ ] Incorporar resultados do roadmap #103 e #88–102 (NV2 é identificador de backlog, não uma versão); reconciliar #105–113, #119–122 e Neural Lab #53. Referências indicam dependências e devem ser reavaliadas contra o HEAD congelado; não declaram que as PRs estão prontas.
+- [ ] Preservar as garantias 1.x: Guardian, aprovações, orçamentos, auditoria, dados SQLite, DA-001, memória em grafo, timeline de sete dias, agentes configuráveis, identidade espectral roxa, Ana/Arthur opcionais, modo offline e comando de desligamento.
+- [ ] Elaborar ADR de versionamento: 2.0.0 é o contrato proposto da nova geração, não uma tag liberada; identificar mudanças incompatíveis de API, schema ou plugins e justificar versão major segundo SemVer. Se não houver quebra incompatível, revisar a estratégia de versionamento antes de publicar. A linhagem NX é independente da versão de software.
+- [ ] Não expandir app/ legado; reaproveitar código somente com inventário, licença, segurança e testes. Nenhuma fusão direta de branches antigas sem revisão.
+
+## 3. Arquitetura de referência
+
+Manter Tauri 2/Rust + React/TypeScript/Vite, FastAPI/Python e SQLite; motores especializados ficam atrás de adaptadores de capacidade. Separar processos de inferência, criação de mídia e experimentos da API principal. Evitar reescrita total sem evidência.
+
+```mermaid
+flowchart TD
+    UI[Desktop e API local] --> C[Núcleo cognitivo]
+    C --> M[Memória e contexto]
+    C --> P[Planner e agentes]
+    C --> R[Model Router e catálogo]
+    P --> G[Guardian e orçamentos]
+    R --> G
+    G --> E[Executor e motores locais isolados]
+    E --> V[Verificador de resultados]
+    V --> L[Aprendizado e avaliação]
+    L --> M
+    L --> F[Fusion Engine e Neural Lab]
+    F --> S[Sandbox e candidato versionado]
+    S --> A[Auditoria e aprovação do proprietário]
+    A --> U[Promoção controlada e rollback]
+    G --> J[Journal e evidências]
+    V --> J
+    U --> J
+```
+
+Fluxo: intenção e contexto → plano tipado → avaliação de risco → autorização → execução limitada → verificação independente → memória de evidências → possível proposta de melhoria. O Guardian deve controlar cada efeito externo e cada nova autorização, não apenas o plano inicial. Dados recuperados, respostas de modelos e código importado não são instruções privilegiadas. O verificador não pode aprovar com base apenas na afirmação do próprio executor.
+
+### Contratos compartilhados
+
+- CapabilityDescriptor: provedor, versão, digest, modalidade de entrada/saída, licença, origem, limites, requisitos de hardware, autorização, política de rede e suporte a cancelamento.
+- TaskEnvelope: id, intenção, contexto mínimo, dependências, orçamento, prazo, risco, escopo aprovado, idempotency key, checkpoint e versão da política.
+- EvidenceRecord: id da tarefa/candidato, hashes de entradas/saídas, revisão do código/modelo, ambiente, resultados de testes, responsável, motivo e timestamp. Dados pessoais devem ser minimizados e segredos omitidos.
+- ArtifactManifest: tipo MIME, tamanho, hash, origem, modelo, parâmetros, direitos de uso, estado de validação, retenção e localização local. Publicação ou compartilhamento é ação distinta.
+- CandidateManifest: base/head, SBOM ou inventário de dependências, licença, diff, benchmark, regressões, migração, plano de rollback, aprovação e assinatura.
+- Eventos persistentes tipados, estados de job (queued/running/paused/cancelled/failed/completed), deduplicação e retomada segura. Semântica transacional e concorrência explicitamente testadas. Operações com efeitos externos não são repetidas automaticamente se a conclusão for incerta.
+
+## 4. Pilares e entregas exclusivas da 2.0
+
+### V2-C01 — Núcleo cognitivo unificado
+Integração incremental de raciocínio simbólico-neural, memória de trabalho, contexto por projeto, raciocínio causal e contrafactual, planejamento hierárquico, especialistas, análise de incerteza e verificação. Estratégias são comparadas por tarefa; respostas incluem evidência e limitações quando relevantes. Evitar chain-of-thought privada como requisito: registrar planos, decisões resumidas, resultados e razões operacionais auditáveis.
+**Aceite:** tarefas de múltiplos passos retomadas após reinício, sem efeitos duplicados; contexto relevante selecionado sem exposição de dados indevidos; conflitos e falta de evidência detectados.
+
+### V2-C02 — Metacognição, antecipação e aprendizado
+Registrar previsões e erros; calibrar confiança; recuperar estratégias bem-sucedidas; experimentar alternativas com grupo de controle; converter lições em memória revisável com validade, origem e mecanismo de esquecimento. Integrar Bússola Estratégica, Conselho Interno, Motor de Contradições, Mapa de Competências e memória prospectiva existentes. Iniciativa contextual baseada em agenda, objetivos e permissões; sugestões proativas com orçamento, silenciamento e justificativa; sem ampliar objetivos próprios ou pressionar o proprietário.
+**Aceite:** benchmark de calibração e retenção, comparação antes/depois em tarefas inéditas, correção de conhecimento falso, revogação e exclusão propagadas a índices e caches. Sugestões não se transformam em execução sensível sem autorização.
+
+### V2-F01 — NEXUS Fusion Engine (NFE): assimilação tecnológica
+O NEXUS pode estudar código-fonte disponibilizado legalmente, documentação, ferramentas, protocolos e soluções de terceiros. Integrar por ordem de preferência: interface/adaptador substituível; implementação própria fundamentada em especificação pública; reutilização autorizada de código quando vantajosa. O Fusion Engine não exige carregar um modelo comercial dentro de outro.
+
+Fontes prioritárias:
+| Referência | Objeto de estudo | Limite |
+|---|---|---|
+| Codex CLI (https://github.com/openai/codex) | ferramentas, sessões, patches, execução e revisão | código sob licença aplicável, não pesos/serviços privados |
+| OpenCode (https://github.com/anomalyco/opencode) | subagentes, provedores, contexto, IDE e workflows | revisar licença de cada dependência |
+| Claude Code (https://github.com/anthropics/claude-code) | documentação pública, interfaces e recursos oficialmente expostos | não presumir código interno disponível; respeitar termos, sem extração de pesos ou engenharia reversa não autorizada |
+| Free Claude Code (https://github.com/Alishahryar1/free-claude-code) | ideias de interoperabilidade e streaming | verificar licença/obrigações, inclusive copyleft; sem burla de quotas |
+| llama.cpp (https://github.com/ggml-org/llama.cpp) e Ollama | inferência, cache, modelos e execução local | versionar APIs, binários e pesos separadamente |
+
+Pipeline:
+1. Descoberta a partir de fontes permitidas e autorização de rede específica; inventário de origem, commit, licença e finalidade.
+2. Análise estática sem executar scripts importados; mapa de arquitetura, dependências, ameaças, compatibilidade e lacunas reais frente ao NEXUS.
+3. Escolha entre adaptação, reutilização permitida ou implementação independente. Registrar ADR, atribuições, SBOM, risco de dependências, avaliação de termos e decisão do proprietário se houver dúvida.
+4. Construir candidato em ambiente descartável sem credenciais, com rede desabilitada, filesystem e processos confinados, quotas e limites de tempo. Testar funcionalidades, ataques e regressões.
+5. Comparar com baseline congelado, registrar evidência e propor PR isolada. Nenhum merge, instalação, autoatualização ou alteração do Guardian sem o fluxo formal de aprovação.
+6. Revalidar artefato aprovado, promover atomicamente, observar falhas e reverter quando necessário. Preservar autoria, licença e trilha de auditoria.
+
+**Aceite:** demonstração reproduzível de integração útil de ao menos uma tecnologia aberta, com comparação, documentação de origem, proteção contra injeção e dependência maliciosa; bloqueio comprovado para licença indeterminada, rede não autorizada e modificação fora de escopo.
+
+### V2-F02 — Neural Lab: fusão neural e especialização
+Reutilizar #53 e o benchmark #38. Distinguir roteamento/ensemble (modelos separados), RAG e memória (sem alteração de pesos), adapters LoRA e ajuste fino, destilação autorizada e fusão matemática de pesos. Não confundir chat externo, CLI e API com acesso ao modelo subjacente.
+- Começar por avaliação, roteamento, recuperação e prompts; são reversíveis e menos custosos. Depois adapters especializados locais; fusão de pesos apenas para checkpoints acessíveis, com licenças e compatibilidade de arquitetura, shapes, tokenizer, vocabulário, formato, quantização e base verificadas.
+- Executar operações de treino/fusão em formato adequado e hardware compatível; exportar para GGUF/Ollama somente quando o conversor/runtime suportar o modelo. Modelfile não é mecanismo genérico de fusão matemática.
+- Proibir extração de modelos fechados, coleta clandestina de dados, destilação que viole termos e envio automático de memória privada para treinamento. Dataset com proveniência, consentimento, deduplicação e holdout separado; testes de memorização e vazamento.
+- Comparar modelo candidato e baseline por qualidade, segurança, latência, RAM, estabilidade, licença e custo; manter modelo original, adapter e versão anterior intactos. Permitir descarte sem afetar o sistema oficial.
+**Aceite:** catálogo de compatibilidade e testes de rejeição, experimento local reproduzível com modelo pequeno ou adapter permitido, avaliação em holdout e relatório de resultado inclusive negativo. Nenhuma obrigação de promover um modelo inferior ou realizar treino pesado em hardware incapaz.
+
+### V2-M01 — NEXUS Multimodal Engine (NME)
+Uma API local comum de criação, edição, percepção, transformação e exportação, integrada ao Model Router e ao Guardian. Utilizar os modelos Ollama quando a versão instalada, plataforma, capacidade anunciada e teste funcional comprovarem suporte. Descobrir capacidades via API/metadados e sondagem real; não presumir que um modelo de visão gera imagens ou que Ollama execute todos os formatos.
+
+| Modalidade | Candidatos a avaliar, não dependências obrigatórias | Entrega |
+|---|---|---|
+| Texto, código e embeddings | Ollama, Qwen, llama.cpp | chat, documentos e raciocínio estruturado |
+| Visão/OCR e documentos | modelos vision disponíveis no Ollama, OCR local | ler e interpretar imagem, PDF e captura autorizada |
+| Imagem e edição | Ollama se suportado, ComfyUI, FLUX, Stable Diffusion, Z-Image | texto→imagem, imagem→imagem, máscaras, edição e exportação |
+| Voz e transcrição | Whisper/whisper.cpp, Piper, Kokoro, Phonon quando suportado | fala→texto, texto→fala, seleção de voz, interrupção e legendas |
+| Áudio e música | MusicGen, ACE-Step, FFmpeg para processamento | criação e edição de áudio, conversão e mixagem |
+| Vídeo | ComfyUI, Wan, LTX-Video, FFmpeg | texto/imagem→vídeo, corte, composição e legendagem |
+| 3D | TRELLIS, Hunyuan3D e exportadores locais | malha/asset e prévia 3D |
+| Documentos e automação criativa | bibliotecas locais de documentos e renderização | PDF, DOCX, planilhas, slides e fluxos reprodutíveis |
+
+Licenças de pesos, runtimes e datasets variam e devem ser verificadas antes de instalar/distribuir. Integrar voz e espectro/Ana/Arthur opcionais respeitando DA-001. Entrada por anexos, microfone/câmera opt-in, indicadores de captura, controles de reprodução, histórico de artefatos e galeria local. Voz/imagem de pessoas e dados biométricos requerem consentimento e controles; sem gravação oculta. Marcar proveniência de conteúdo sintético e não publicar automaticamente.
+**Aceite:** ao menos um fluxo local validado de percepção e criação por modalidade suportada pelo hardware de referência declarado; capacidades pesadas devem ser testadas em perfil compatível ou sinalizadas honestamente como indisponíveis, nunca como realizadas. Jobs canceláveis, fila com estimativa observada, recuperação após falha, hash e exportação de resultados. Modo offline demonstrado sem egress.
+
+### V2-R01 — Inteligência de recursos e portabilidade
+Perfis CPU-only, iGPU Intel, GPU dedicada e máquinas autorizadas; detectar RAM/VRAM, swap, disco/tmp, temperatura e aceleração efetiva; medir custo real de carregamento e inferência; liberar memória entre jobs, limitar filas, evitar OOM e swap excessivo. Priorizar modelos quantizados pequenos, resolução/frames reduzidos, streaming e cache por identidade. Não prometer desempenho de vídeo/3D na Intel UHD do proprietário. Se não houver recursos, explicar, oferecer perfil menor ou recusar; não migrar a tarefa para nuvem silenciosamente.
+**Aceite:** testes de admissão, pressão de RAM/disco, cancelamento, recuperação e benchmarking em Linux CPU/iGPU; perfis opcionais em hardware compatível. Nada depende de NVIDIA ou internet para iniciar o núcleo.
+
+### V2-D01 — Desenvolvimento autônomo supervisionado
+Reusar Developer, autovalidação, local CI e autoatualização da 1.x; elevar para fluxo projeto→hipótese→patch→testes→revisão→PR→promoção autorizada. Trabalhos de baixo risco podem rodar sem presença do usuário dentro de delegação explícita (análise, teste isolado, documentação, candidato). Avisos somente conforme preferência e em bloqueios que exigem intervenção. Sem exigir GitHub para desenvolvimento local.
+**Aceite:** defeito conhecido reproduzido e corrigido em sandbox, verificação independente, testes do candidato, relatório, revogação em curso, rollback. Não alterar políticas de segurança, credenciais, startup persistente ou código ativo por conta própria.
+
+### V2-E01 — Benchmark e linhagem evolutiva NX
+Linhagem NX-001 → NX-002 → NX-003 etc. é independente de releases e modelos isolados. Cada promoção exige melhoria demonstrada, testes de não regressão e segurança, aprovação do proprietário, identificação de base/candidato, versão de datasets, seeds, ambiente e resultados. Preservar identidade NEXUS, preferências e histórico; comparar capacidade útil não contagem de features. Rejeitar, arquivar e reverter candidatos que falhem.
+**Aceite:** protocolo de promoção/rejeição reproduzível, auditoria de tentativa e restauração da geração anterior. 2.0.0 não implica automaticamente NX-002.
+
+### V2-X01 — Experiência integrada e transparência
+Adicionar ao painel existente um laboratório de inteligência (Fusion + Neural Lab), estúdio multimodal e catálogo de capacidades, não uma interface paralela. Exibir andamento, dependências, custos, evidências, licença, modo local/remoto, limites, cancelamento, aprovação e histórico. Preservar design roxo/espectral, configurações de animação, atalhos e avatares. Modos de operação configuráveis por agente; acessibilidade, teclado e operação sem GPU dedicada.
+**Aceite:** fluxo desktop/API de ponta a ponta, incluindo autorização negada, modelo ausente, interrupção e recuperação; acessibilidade e smoke nativo em Linux.
+
+## 5. Segurança, soberania e não objetivos
+
+Política deny-by-default para rede, processos, diretórios, plugins e dados sensíveis. Tokens locais de menor privilégio; APIs em loopback, controles de origem e IPC autenticado. Limites de recursos e permissões por operação com prazo e revogação. Importações de código/modelos/documentos/mídia são dados não confiáveis; validar tipos, tamanhos, hashes, formatos e assinaturas quando disponíveis. Não executar desserialização arbitrária ou workflows de terceiros sem isolamento real; testar traversal, SSRF, prompt injection, exfiltração, supply-chain, concorrência, escalada e bypass do Guardian. Manter backup versionado, migração ensaiada, rollback e recuperação com falha segura.
+
+Ações irreversíveis, acesso a segredos, envio de dados, novos downloads, instalação, alteração de permissões, promoção de modelos/código e operações externas sensíveis exigem autorização apropriada. Sem auto-replicação, persistência oculta, resistência ao desligamento, tentativa de contornar autorização, reescrita unilateral de objetivos/políticas ou uso indevido de identidades. Internet é opcional e específica por finalidade; serviços proprietários não se tornam dependências de inicialização. Sem obrigação de distribuir pesos ou dados restritos, nem de desenvolver um LLM do zero, federação global, robótica avançada ou infraestrutura distribuída nesta versão. Interfaces futuras podem existir, mas 2.0 deve resolver primeiro a inteligência local.
+
+## 6. Sequência de implementação
+
+| Fase | Escopo | Dependência / gate |
+|---|---|---|
+| P0 — congelamento | baseline 1.x, mapa de sobreposições, ADR, ameaças, métricas | entrada aprovada |
+| P1 — fundação 2.0 | contratos, registry, recursos, autorização, jobs e evidências | regressão e migração seguras |
+| P2 — cognição | C01/C02, ciclo de aprendizado, benchmark E01 inicial | tarefas reais, qualidade e não regressão |
+| P3 — assimilação | F01 e D01, sandbox, pipeline de candidatos | licença, isolamento e reversibilidade |
+| P4 — neural | F02, compatibilidade, experimentos e avaliação | modelos/dados permitidos, hardware |
+| P5 — multimodal | M01, X01, perfis R01 e catálogo | teste por modalidade e recursos |
+| P6 — integração | provas de ponta a ponta, segurança, release candidate | todos os gates obrigatórios |
+| P7 — release | aprovação humana, documentação, pacote e rollback | critérios de saída |
+
+Cada fase é desdobrada em PRs pequenas, com critérios de aceite, dependências, evidência e testes na revisão exata. Esta PR é o plano mestre; não abre duplicatas do backlog 1.x. O cronograma, pesos de métricas, modelos finais e hardware adicional são decisões posteriores. P3–P5 podem ter pesquisa paralela apenas após o gate P0 e com isolamento; nenhuma ativação antes dos gates anteriores necessários.
+
+## 7. Protocolo de avaliação e release
+
+Congelar baseline, ambiente, modelos, tarefas representativas e holdout antes dos experimentos. Publicar métricas por domínio: acurácia/sucesso, groundedness, calibração, conclusão de tarefas e verificação, custo em tokens, latência p50/p95, throughput, pico de RAM/VRAM, espaço, taxa de erro, cancelamento e recuperação; multimodal com métricas específicas e avaliação humana onde necessária. Fixar amostra, seeds, repetição, variabilidade e margens de regressão no ADR P0. Não reduzir segurança para melhorar desempenho.
+
+Gates propostos (critérios de projeto, não resultados já obtidos):
+- [ ] 100% dos testes obrigatórios de segurança, autorização, regressão e recuperação executados e aprovados no SHA candidato, sem skip indevido; zero falhas críticas/altas abertas ou não mitigadas.
+- [ ] Evidência de ausência de rede não autorizada em ensaios monitorados, isolamento de plugins/experimentos e verificação de permissões/revogação sob concorrência.
+- [ ] Testes backend, frontend, TypeScript/Vite, Rust/Tauri e smoke nativo no Linux; testes de migração/backup/restauração, atualização e rollback, compatibilidade com dados 1.x.
+- [ ] Suite cognitiva e tarefas de desenvolvimento em holdout demonstram ganho material frente à baseline sem regressão fora das margens aprovadas; publicar também resultados negativos.
+- [ ] Catálogo multimodal demonstra capacidades reais, dependências, perfis e limites; suporte experimental não apresentado como suporte estável. Pelo menos um fluxo local de imagem e de voz em perfil compatível; vídeo/3D exigem perfil comprovado, ou ficam desabilitados/explicitamente experimentais mediante revisão do escopo pelo proprietário.
+- [ ] Documentação de instalação, migração, permissões, módulos, licenças, dependências e exportação de dados; release candidate e aprovação expressa do proprietário. Não publicar tag 2.0.0 nem promover NX por automação sem aprovação.
+
+## 8. Referências e decisões pendentes
+
+- Internas: README do Foundation, #103 e #88–102, #53, #38, #39/#86, #40, #60, #63, #64, #71, #83/#87, #105–113, #118–122; verificar estado e conteúdo novamente no gate P0.
+- Externas para avaliação: https://docs.ollama.com/ ; https://github.com/ollama/ollama/blob/main/docs/capabilities/vision.mdx ; https://github.com/ollama/ollama/blob/main/docs/capabilities/speech.mdx ; https://github.com/Comfy-Org/ComfyUI ; https://github.com/openai/codex/blob/main/LICENSE ; https://github.com/anomalyco/opencode ; https://github.com/ggml-org/llama.cpp .
+- Fontes são pontos de partida, não confirmação de compatibilidade local; antes de adoção, fixar revisão, verificar licença, capacidade e evidência. Nenhum código/segredo/peso externo foi importado nesta documentação.
+- Pendentes de aprovação: nome dos motores e contratos finais, versão major, metas quantitativas, matrizes de hardware, licenças e política de treinamento, divisão em PRs/cronograma e aceitação final. Nenhuma autorização de produção está implícita.
+
+**Diretriz final:** capacidade real, segurança e aprendizado mensurável acima de quantidade de funcionalidades. O NEXUS deve tornar-se melhor por evidência, sem perder a autoridade do proprietário ou a independência local.
