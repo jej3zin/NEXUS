@@ -1,15 +1,19 @@
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
+import asyncio
 import logging
 import sqlite3
 from pathlib import Path
 import os
 import secrets
 import stat
+from threading import Event
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.core import Core
+from nexus.selfdev_availability import watch_availability
+from nexus.selfdev_learning import watch_learning
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
 from nexus.advanced_memory import AdvancedMemory
@@ -87,9 +91,26 @@ async def lifespan(app: FastAPI):
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
+    app.state.startup_validation_request = "pending"
+
+    def publish_startup_status(status):
+        if app.state.startup_validation_request != status:
+            app.state.startup_validation_request = status
+            logger.info("Startup validation request: %s", status)
+
+    startup_request = asyncio.create_task(watch_availability(app.state.db, publish_startup_status))
+    learning_stop = Event()
+    startup_learning = asyncio.create_task(watch_learning(app.state.db, app.state.core.guardian, learning_stop))
     try:
         yield
     finally:
+        learning_stop.set()
+        startup_learning.cancel()
+        startup_request.cancel()
+        with suppress(asyncio.CancelledError):
+            await startup_learning
+        with suppress(asyncio.CancelledError):
+            await startup_request
         app.state.metacognition.clear()
         logger.info("NEXUS Foundation stopped")
 

@@ -12,6 +12,7 @@ type UpdateEvent = {id: number; timestamp: string; actor: string; event: string;
 
 const categories: Record<string, string> = {
   update: "Evolução e atualizações",
+  selfdev: "Autovalidação",
   memory: "Memórias",
   learning: "Aprendizado",
   "learning-review": "Revisão de aprendizado",
@@ -49,7 +50,7 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
   const selectedDay = dayKeys.has(day) ? day : "";
   const search = query.trim().toLocaleLowerCase();
   const records = [
-    ...events.map(event => ({...event, actor: "", revision: ""})),
+    ...events.map(event => ({...event, actor: event.category === "selfdev" ? "NEXUS" : "", revision: event.category === "selfdev" ? event.source : ""})),
     ...updates.map(event => ({
       id: `update:${event.id}`,
       timestamp: event.timestamp,

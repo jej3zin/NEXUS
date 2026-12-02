@@ -1,5 +1,6 @@
 import {TimelinePanel, type TimelineEvent} from "./TimelinePanel";
 import {memoryChanged} from "./memoryChanged";
+import {readStartupSeen,saveStartupSeen,startupNotices} from "./startupNotices";
 import {useEffect,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {Bell,CheckCircle,AlertTriangle,XCircle,Sparkles,ShieldAlert,Info,X} from "lucide-react";
@@ -11,7 +12,26 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  const [list,setList]=useState(readNotices);
  const [timeline,setTimeline]=useState<TimelineEvent[]>([]);
  const [timelineError,setTimelineError]=useState("");
- useEffect(()=>{if(!open)return;let alive=true,busy=false;async function refresh(){if(busy||document.hidden)return;busy=true;try{const data=await invoke<{events:typeof timeline}>("backend_home_timeline");if(alive){setTimeline(data.events);setTimelineError("");}}catch{if(alive)setTimelineError("Timeline local indisponível.");}finally{busy=false;}}void refresh();const timer=window.setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[open]);
+ useEffect(()=>{
+  let alive=true,busy=false,seen=readStartupSeen();
+  async function refresh(){if(!alive||busy||document.hidden)return;busy=true;
+   try{
+    const data=await invoke<{events:TimelineEvent[];startup_validation?:{available:boolean;reports:unknown}}>("backend_home_timeline");
+    if(!alive)return;
+    setTimeline(data.events);
+    setTimelineError(data.startup_validation?.available===true?"":"Serviço de autovalidação indisponível.");
+    if(data.startup_validation?.available===true){
+     const batch=startupNotices(data.startup_validation.reports,seen);
+     seen=batch.seen;
+     if(batch.notices.length){setNow(Date.now());setList(old=>batch.notices.reduce((next,notice)=>mergeNotice(next,notice,false),old));saveStartupSeen(seen);}
+    }
+   }catch{if(alive)setTimelineError("Timeline local indisponível.");}
+   finally{busy=false;}
+  }
+  void refresh();const timer=window.setInterval(refresh,30000);
+  document.addEventListener("visibilitychange",refresh);
+  return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",refresh);};
+ },[]);
  const [prefs,setPrefs]=useState(readNoticePrefs);
  const [now,setNow]=useState(Date.now);
  const [storageError,setStorageError]=useState(false);

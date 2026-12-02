@@ -1,0 +1,43 @@
+[Unit]
+Description=NEXUS independent startup source inspection
+ConditionPathExists=/etc/nexus-maintenance/startup.json
+
+[Service]
+Type=simple
+User=nexus-maintenance
+Group=nexus-maintenance-client
+ExecStart=/usr/bin/python3 -I -B /opt/nexus-maintenance/launch.py
+WorkingDirectory=/opt/nexus-maintenance
+UMask=0077
+StateDirectory=nexus-maintenance
+StateDirectoryMode=0700
+RuntimeDirectory=nexus-maintenance
+RuntimeDirectoryMode=0750
+NoNewPrivileges=yes
+ProtectSystem=strict
+# Optional request directory; only explicitly approved jobs are signalled.
+ReadWritePaths=-/var/lib/nexus-validation-requests
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+MemoryMax=256M
+CPUQuota=50%
+TasksMax=16
+LimitNOFILE=128
+TimeoutStopSec=15s
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
