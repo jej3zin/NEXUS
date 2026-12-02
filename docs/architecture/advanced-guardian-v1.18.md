@@ -72,3 +72,20 @@ retomada confirmada.
 estado de bloqueio no momento da consulta. A visão exige autenticação
 local e `guardian.read`. Ela omite credenciais, escopos e aprovações
 individuais. Consultar a política não concede acesso nem altera regras.
+
+### Rotação offline do token da API
+
+Encerre o NEXUS (incluindo processos de versões antigas). Em
+`apps/backend`, execute `uv run --locked python -m nexus.local_credentials status`
+para consultar a impressão digital e `uv run --locked python -m
+nexus.local_credentials rotate` para gerar uma nova credencial local.
+Ao reiniciar, o backend e o desktop usam o novo arquivo privado. Clientes
+nativos externos que guardaram o valor anterior precisam relê-lo.
+O comando mostra somente a impressão digital abreviada.
+
+O backend mantém um bloqueio compartilhado no diretório durante sua
+execução. A rotação exige bloqueio exclusivo, recusa links e arquivos
+não privados e publica o novo token por substituição atômica. O CLI
+opera sobre o mesmo `XDG_DATA_HOME` usado pelo backend. Esta operação
+abrange o bearer da API; tokens de integrações são administrados por
+seus respectivos provedores.
