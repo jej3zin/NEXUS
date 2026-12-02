@@ -47,6 +47,69 @@ pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, Str
  response.json().await.map_err(|_| "Invalid response".into())
 }
 
+#[tauri::command]
+pub(crate) async fn backend_database_check() -> Result<serde_json::Value, String> {
+ let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/resources/database-check")
+  .timeout(std::time::Duration::from_secs(4)).bearer_auth(local_token()?).send().await.map_err(|_| "Database check unavailable")?;
+ if !response.status().is_success() { return Err("Database check unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_database_backup(confirmed: bool) -> Result<serde_json::Value, String> {
+ if !confirmed { return Err("Backup requires confirmation".into()); }
+ let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/resources/database-backup")
+  .timeout(std::time::Duration::from_secs(35)).bearer_auth(local_token()?)
+  .json(&serde_json::json!({"confirmed": true})).send().await.map_err(|_| "Backup unavailable")?;
+ if !response.status().is_success() {
+  return Err(format!("Backup unavailable (HTTP {})", response.status().as_u16()));
+ }
+ response.json().await.map_err(|_| "Invalid backup response".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_database_backups(filename: Option<String>, retention: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+ let base = "http://127.0.0.1:8765/api/v1/resources/database-backups";
+ if let Some(body) = retention {
+  let base = "http://127.0.0.1:8765/api/v1/resources/backup-retention";
+  let action = if body.get("filename").is_some() {
+   if body["confirmed"].as_bool() != Some(true) { return Err("Confirmation required".into()); }
+   "remove"
+  } else { "preview" };
+  if filename.is_some() || body.to_string().len() > 512 { return Err("Invalid retention request".into()); }
+  let response = intelligence_client()?.post(format!("{base}/{action}")).json(&body)
+   .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Retention unavailable")?;
+  if !response.status().is_success() { return Err(format!("Retention failed (HTTP {})", response.status().as_u16())); }
+  return response.json().await.map_err(|_| "Invalid retention response".into());
+ }
+ let url = match filename {
+  None => base.to_owned(),
+  Some(name) if name.len() == 59 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-.".contains(&byte)) =>
+   format!("{base}/{name}/check"),
+  Some(_) => return Err("Invalid backup filename".into()),
+ };
+ let response = intelligence_client()?.get(url)
+  .timeout(std::time::Duration::from_secs(4)).bearer_auth(local_token()?)
+  .send().await.map_err(|_| "Backup inspection unavailable")?;
+ if !response.status().is_success() { return Err("Backup inspection unavailable".into()); }
+ response.json().await.map_err(|_| "Invalid backup inspection response".into())
+}
+
+#[tauri::command]
+pub(crate) async fn backend_database_recovery(filename: String, confirmed: bool) -> Result<serde_json::Value, String> {
+ if !confirmed || filename.len() != 59 ||
+  !filename.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-.".contains(&byte)) {
+  return Err("Invalid recovery request".into());
+ }
+ let url = format!("http://127.0.0.1:8765/api/v1/resources/database-backups/{filename}/recover");
+ let response = intelligence_client()?.post(url)
+  .timeout(std::time::Duration::from_secs(35)).bearer_auth(local_token()?)
+  .json(&serde_json::json!({"confirmed": true})).send().await.map_err(|_| "Recovery unavailable")?;
+ if !response.status().is_success() {
+  return Err(format!("Recovery unavailable (HTTP {})", response.status().as_u16()));
+ }
+ response.json().await.map_err(|_| "Invalid recovery response".into())
+}
 
 #[tauri::command]
 pub(crate) async fn backend_update_timeline() -> Result<serde_json::Value, String> {
