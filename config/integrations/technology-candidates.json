@@ -1,7 +1,7 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
   "status": "candidate-inventory-not-runtime-config",
-  "note": "License labels are preliminary, not legal clearance. Pin an upstream revision and review its actual license, dependencies, model licenses, network behavior and security before enabling. This catalog grants no permission and does not change existing Ollama configuration.",
+  "note": "License labels are preliminary, not legal clearance. Each release is pinned to a commit and a license file digest. Review dependencies, model licenses, network behavior and security separately. This catalog grants no permission and does not change existing Ollama configuration.",
   "technologies": [
     {
       "id": "opencode",
@@ -16,10 +16,15 @@
         20
       ],
       "scope": "Developer agent via isolated local service; no unrestricted shell",
-      "revision": null,
+      "revision": "f4e363c8295fa90a03dddc451882fffe8fbce357",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v1.19.6",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b"
+      }
     },
     {
       "id": "ollama",
@@ -35,10 +40,15 @@
         32
       ],
       "scope": "Primary local provider; existing integration remains unchanged",
-      "revision": null,
+      "revision": "8ae8acb81afba9c3c67adf08190964eb7d1207ef",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v0.40.19",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "5934ed2ce0d15154bcdb9c85203210abac0da4314af34081e36df4599f90b226"
+      }
     },
     {
       "id": "llama-cpp",
@@ -51,10 +61,15 @@
         32
       ],
       "scope": "Local HTTP inference; benchmark hardware before enabling",
-      "revision": null,
+      "revision": "171527522610996f5f0acf12334e185156ca8f44",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v1.1.0",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
+      }
     },
     {
       "id": "open-webui",
@@ -69,10 +84,15 @@
         31
       ],
       "scope": "UX reference; no code incorporation without license review",
-      "revision": null,
+      "revision": "926f826eaef6179c092a936eede6c7363e425975",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v0.13.5",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "5f1bd74c48bf13ab0f82e177ad9e637313b92533d20ead2593d49347a47fc232"
+      }
     },
     {
       "id": "anythingllm",
@@ -85,10 +105,15 @@
         27
       ],
       "scope": "Optional local RAG API; NEXUS owns canonical memory",
-      "revision": null,
+      "revision": "160afa00ac0eca6315aabe662b2e7673c8c96172",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v1.20.0",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "782d2dc18a1ed9028ca992520f42b2e0b6187807da0d14455b8ae608e2e5692e"
+      }
     },
     {
       "id": "goose",
@@ -102,10 +127,15 @@
         20
       ],
       "scope": "Isolated MCP/agent adapter",
-      "revision": null,
+      "revision": "66a0e6ce7c1cbe7da735779adcbf2035144f2906",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v1.61.1",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "44459b86c2e96fdbfd8a6b5c33d30d4b04b5293fcb2ec96fe4dcc4e0f90b8962"
+      }
     },
     {
       "id": "crewai",
@@ -118,10 +148,15 @@
         33
       ],
       "scope": "Reference for orchestration, not replacement of Agent Engine",
-      "revision": null,
+      "revision": "02b55fea7471c8f6f1efd3e9696ca29ddfab2313",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "1.15.47",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "28868731966f4aa37f02879839aabc797137e27ddde4e274ef9cf965f9a71774"
+      }
     },
     {
       "id": "aider",
@@ -135,10 +170,15 @@
         20
       ],
       "scope": "Approved workspace only; review diffs and tests",
-      "revision": null,
+      "revision": "a4be6ccd87ebaa59b361f3f028d116ce1761b626",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v0.86.0",
+      "license_evidence": {
+        "path": "LICENSE.txt",
+        "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+      }
     },
     {
       "id": "localai",
@@ -153,10 +193,15 @@
         32
       ],
       "scope": "Local compatible API; test modality and model compatibility",
-      "revision": null,
+      "revision": "cd087078284be57eab60b2fe5c7901d6ea2c133d",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "v5.1.1",
+      "license_evidence": {
+        "path": "LICENSE",
+        "sha256": "56bef7ba54ae4e4477b9effe34b6e6cadc1b0bcfaacc5be503096a1ce0a9d391"
+      }
     },
     {
       "id": "flowise",
@@ -171,10 +216,15 @@
         28
       ],
       "scope": "Workflow reference; optional local API requires separate review",
-      "revision": null,
+      "revision": "a65f81bb43ef66d3ce734bf0dff4223ae8041c95",
       "license_verified": false,
       "security_reviewed": false,
-      "enabled": false
+      "enabled": false,
+      "release": "flowise@3.1.4",
+      "license_evidence": {
+        "path": "LICENSE.md",
+        "sha256": "eb8cc244c81eb4a556f9ac22edc3033ac4fa12f7ef7a8899bb5ddc4578c2dd73"
+      }
     }
   ]
 }

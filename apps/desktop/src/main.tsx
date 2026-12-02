@@ -1,155 +1,395 @@
-import React, {useState} from "react";
+import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
+import { Camera, Bell, BookOpen, Fingerprint, GitPullRequest, Palette, ChevronUp, ChevronDown, History, Plus, Search, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Home } from "./Home";
+import { Header } from "./Header";
+import {ControlAtlas,SpectralOverview} from "./SpectralViews";
+import {NotificationCenter} from "./NotificationCenter";
+import {notify} from "./notifications";
+import {LocalMusic} from "./LocalMusic";
+import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
+import {listen} from "@tauri-apps/api/event";
+import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
-import {invoke, Channel} from "@tauri-apps/api/core";
+import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
 import "./style.css";
-type Chunk = {content?: string; done?: boolean; error?: string};
-type Memory = {id:string;content:string;source:string};
-function MemoryPanel(){
- const [items,setItems]=useState<Memory[]>([]);
- const [query,setQuery]=useState("");
- const [model,setModel]=useState("");
- const [status,setStatus]=useState("");
- const [busy,setBusy]=useState(false);
- async function run(action:string,value=query){
-  setBusy(true);setStatus("");
-  try {
-   const result=await invoke<unknown>("backend_memory",{action,query:value,model});
-   if(Array.isArray(result))setItems(result);
-   else if(action==="vault")setStatus("Exportação concluída.");
-   else {setItems(await invoke<Memory[]>("backend_memory",{action:"list",query:"",model:""}));if(action==="add")setQuery("");}
-  } catch {setStatus("Operação de memória indisponível.");}
-  finally {setBusy(false);}
- }
- return <section><h2>Memória local</h2><label>Conteúdo ou busca <textarea value={query} maxLength={16000} onChange={e=>setQuery(e.target.value)}/></label><button disabled={busy||!query.trim()} onClick={()=>run("add")}>Salvar</button><button disabled={busy} onClick={()=>run("list")}>Listar</button><button disabled={busy||!query.trim()||query.length>500} onClick={()=>run("search")}>Buscar texto</button><label>Modelo de embeddings local <input value={model} onChange={e=>setModel(e.target.value)}/></label><button disabled={busy||!model.trim()||!query.trim()||query.length>500} onClick={()=>run("semantic")}>Buscar significado</button><button disabled={busy} onClick={()=>run("vault")}>Exportar para Vault</button><p role="status">{status}</p>{items.map(item=><article key={item.id}><p>{item.content}</p><small>{item.source}</small><button disabled={busy} onClick={()=>{if(window.confirm("Excluir memória do banco? Cópias exportadas permanecem."))run("delete",item.id);}}>Excluir</button></article>)}</section>;
-}
-function GuardianPanel(){
- const [stopped,setStopped]=useState<boolean|null>(null);
- const [audit,setAudit]=useState<{id:number;timestamp:string;action:string;decision:string}[]>([]);
- const [error,setError]=useState("");
- const [busy,setBusy]=useState(false);
- async function run(action:string){
-  setBusy(true);setError("");
-  try {
-   const status=await invoke<{stopped:boolean}>("backend_guardian",{action});
-   setStopped(status.stopped);
-   setAudit(await invoke("backend_guardian",{action:"audit"}));
-  } catch {setStopped(null);setError("Guardian indisponível.");}
-  finally {setBusy(false);}
- }
- return <section><h2>Guardian — Segurança</h2><p role="status">{stopped===null?"Não verificado":stopped?"Bloqueado":"Ativo"}</p><button disabled={busy} onClick={()=>run("status")}>Atualizar</button><button disabled={busy} onClick={()=>run("stop")}>Bloquear operações</button><button disabled={busy||stopped!==true} onClick={()=>{if(window.confirm("Retomar operações permitidas?"))run("resume");}}>Retomar</button><p role="alert">{error}</p><h3>Auditoria recente</h3>{audit.map(a=><p key={a.id}>{a.timestamp} — {a.action}: {a.decision}</p>)}</section>;
-}
-function AgentPanel({model}:{model:string}){
- const [agent,setAgent]=useState("planner");
- const [goal,setGoal]=useState("");
- const [tasks,setTasks]=useState<{id:string;agent:string;goal:string;state:string;result:string|null}[]>([]);
- const [busy,setBusy]=useState(false);
- const [error,setError]=useState("");
- async function run(action:string,task=""){
-  setBusy(true);setError("");
-  try {
-   if(action!=="list")await invoke("backend_agents",{action,agent,goal:action==="plan"?model:goal,task});
-   setTasks(await invoke("backend_agents",{action:"list",agent:"",goal:"",task:""}));
-   if(action==="submit")setGoal("");
-  } catch {setError("Operação de agente indisponível.");}
-  finally {setBusy(false);}
- }
- return <section><h2>Agentes locais</h2><label>Agente <select value={agent} onChange={e=>setAgent(e.target.value)}><option value="planner">Planejador</option><option value="archivist">Arquivista</option><option value="reviewer">Revisor</option></select></label><label>Objetivo <textarea maxLength={4000} value={goal} onChange={e=>setGoal(e.target.value)}/></label><button disabled={busy||!goal.trim()} onClick={()=>run("submit")}>Criar tarefa</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><p role="alert">{error}</p>{tasks.map(t=><article key={t.id}><p>{t.agent} — {t.state}: {t.goal}</p><p>{t.result}</p><button disabled={busy||t.state!=="queued"} onClick={()=>run("run",t.id)}>Plano básico</button><button disabled={busy||!model||t.state!=="queued"} onClick={()=>run("plan",t.id)}>Planejar com IA</button><button disabled={busy||!["queued","running"].includes(t.state)} onClick={()=>run("cancel",t.id)}>Cancelar</button></article>)}</section>;
-}
-type Proposal = {id:string;kind:string;content:string;source:string;confidence:number;state:string;review_note:string|null;related?:Memory[]};
-function LearningPanel(){
- const [items,setItems]=useState<Proposal[]>([]);
- const [kind,setKind]=useState("feedback");
- const [content,setContent]=useState("");
- const [source,setSource]=useState("user");
- const [confidence,setConfidence]=useState("0.5");
- const [note,setNote]=useState("");
- const [busy,setBusy]=useState(false);
- const [error,setError]=useState("");
- async function run(action:string,item="",decision=""){
-  setBusy(true);setError("");
-  try{
-   if(action!=="list")await invoke("backend_learning",{action,item,payload:action==="propose"?{kind,content,source,confidence:Number(confidence)}:{decision,note}});
-   setItems(await invoke<Proposal[]>("backend_learning",{action:"list",item:"",payload:{}}));
-   if(action==="propose")setContent("");
-   if(action==="review")setNote("");
-  }catch{setError("Operação de aprendizado indisponível.");}
-  finally{setBusy(false);}
- }
- return <section><h2>Aprendizado supervisionado</h2><label>Tipo <select value={kind} onChange={e=>setKind(e.target.value)}>{["feedback","correction","experience","knowledge"].map(k=><option key={k}>{k}</option>)}</select></label><label>Conteúdo <textarea maxLength={16000} value={content} onChange={e=>setContent(e.target.value)}/></label><label>Fonte <input maxLength={500} value={source} onChange={e=>setSource(e.target.value)}/></label><label>Confiança declarada (0–1) <input type="number" min="0" max="1" step="0.1" value={confidence} onChange={e=>setConfidence(e.target.value)}/></label><button disabled={busy||!content.trim()||!source.trim()||!confidence.trim()||Number(confidence)<0||Number(confidence)>1} onClick={()=>run("propose")}>Propor aprendizado</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><label>Justificativa da revisão <textarea maxLength={2000} value={note} onChange={e=>setNote(e.target.value)}/></label><p role="alert">{error}</p>{items.map(p=><article key={p.id}><p>{p.kind} — {p.state} — {p.confidence}</p><p>{p.content}</p><small>{p.source}</small>{p.related?.map(m=><p key={m.id}>Memória relacionada (revisar): {m.content}</p>)}<p>{p.review_note}</p><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>{if(window.confirm("Aprovar e adicionar à memória sem substituir registros existentes?"))run("review",p.id,"approved");}}>Aprovar</button><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>run("review",p.id,"rejected")}>Rejeitar</button></article>)}</section>;
-}
-type Resources = {cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number}[]};
-function ResourcesPanel(){
- const [data,setData]=useState<Resources|null>(null);
- const [error,setError]=useState("");
- React.useEffect(()=>{
-  let active=true, busy=false;
-  async function refresh(){
-   if(busy)return;
-   busy=true;
-   try{const value=await invoke<Resources>("backend_resources");if(active){setData(value);setError("");}}
-   catch{if(active){setData(null);setError("Monitoramento indisponível.");}}
-   finally{busy=false;}
+import {ChatPanel} from "./ChatPanel";
+import {readConversations} from "./conversations";
+import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTotalBytes,type SessionAttachments} from "./sessionAttachments";
+import { inspectAttachment, type Attachment } from "./attachment";
+import type { ChatRoute } from "./ModelRouterPanel";
+
+const TechnologyRegistryPanel = lazy(() => import("./TechnologyRegistryPanel").then(module => ({ default: module.TechnologyRegistryPanel })));
+const GridSimulationPanel = lazy(() => import("./GridSimulationPanel").then(module => ({ default: module.GridSimulationPanel })));
+const DeviceCapabilitiesPanel = lazy(() => import("./DeviceCapabilitiesPanel").then(module => ({ default: module.DeviceCapabilitiesPanel })));
+const FederationExchangePanel = lazy(() => import("./FederationExchangePanel").then(module => ({ default: module.FederationExchangePanel })));
+const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
+const AgendaPanel = lazy(() => import("./AgendaPanel").then(module => ({ default: module.AgendaPanel })));
+const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
+const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
+const AutonomyPreviewPanel = lazy(() => import("./AutonomyPreviewPanel").then(module => ({ default: module.AutonomyPreviewPanel })));
+const CreativeIdeationPanel = lazy(() => import("./CreativeIdeationPanel").then(module => ({ default: module.CreativeIdeationPanel })));
+const LinuxDiagnosticsPanel = lazy(() => import("./LinuxDiagnosticsPanel").then(module => ({ default: module.LinuxDiagnosticsPanel })));
+const MemoryPanel = lazy(() => import("./MemoryPanel").then(module => ({ default: module.MemoryPanel })));
+const GuardianPanel = lazy(() => import("./GuardianPanel").then(module => ({ default: module.GuardianPanel })));
+const AgentPanel = lazy(() => import("./AgentPanel").then(module => ({ default: module.AgentPanel })));
+const LearningPanel = lazy(() => import("./LearningPanel").then(module => ({ default: module.LearningPanel })));
+const ResourcesPanel = lazy(() => import("./ResourcesPanel").then(module => ({ default: module.ResourcesPanel })));
+const IntegrationPanel = lazy(() => import("./IntegrationPanel").then(module => ({ default: module.IntegrationPanel })));
+const ModelRouterPanel = lazy(() => import("./ModelRouterPanel").then(module => ({ default: module.ModelRouterPanel })));
+const ResearchPanel = lazy(() => import("./ResearchPanel").then(module => ({ default: module.ResearchPanel })));
+const SkillsPanel = lazy(() => import("./SkillsPanel").then(module => ({ default: module.SkillsPanel })));
+const WorkspacePanel = lazy(() => import("./WorkspacePanel").then(module => ({ default: module.WorkspacePanel })));
+const CognitionPanel = lazy(() => import("./CognitionPanel").then(module => ({ default: module.CognitionPanel })));
+const MetacognitionPanel = lazy(() => import("./MetacognitionPanel").then(module => ({ default: module.MetacognitionPanel })));
+
+const CameraPanel = lazy(() => import("./CameraPanel").then(module => ({ default: module.CameraPanel })));
+const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(module => ({ default: module.FileAttachmentPanel })));
+
+const pages = [
+  { id: "media", label: "Câmera e arquivos", icon: Camera },
+  { id: "tasks", label: "Órbita Operacional", icon: ListTodo },
+  { id: "workspace", label: "Workspace", icon: FolderKanban },
+  { id: "home", label: "Início", icon: House },
+  { id: "knowledge", label: "Conhecimento", icon: BookOpen },
+  { id: "research", label: "Pesquisa", icon: Globe2 },
+  { id: "cognition", label: "Núcleo Evolutivo", icon: Sparkles },
+  { id: "guardian", label: "Guardian", icon: Shield },
+  { id: "monitor", label: "Pulso Vital", icon: Monitor },
+  { id: "identity", label: "Estúdio de Identidade", icon: Palette },
+  { id: "forge", label: "Forja Evolutiva", icon: GitPullRequest },
+  { id: "portal", label: "Portal Espectral", icon: Globe2 },
+  { id: "seal", label: "Impressão Espectral", icon: Fingerprint },
+] as const;
+
+type Page = (typeof pages)[number]["id"] | "settings";
+
+const SCALE_KEY = "nexus-ui-scale";
+const DESKTOP_MOTION_KEY = "nexus.desktop.motion.v1";
+
+class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
   }
-  void refresh();
-  const timer=setInterval(refresh,5000);
-  return ()=>{active=false;clearInterval(timer);};
- },[]);
- const gib=(n:number)=>(n/1073741824).toFixed(1);
- return <section><h2>Recursos locais</h2><p role="status">{error||(!data?"Consultando…":"Atualização a cada 5 segundos")}</p>{data&&<><p>CPU: {data.cpu.logical??"?"} núcleos lógicos · carga: {data.cpu.load?.map(n=>n.toFixed(2)).join(" / ")??"indisponível"}</p><p>RAM disponível: {data.ram?gib(data.ram.available)+" / "+gib(data.ram.total)+" GiB":"indisponível"}</p><p>Disco livre: {gib(data.disk.free)} / {gib(data.disk.total)} GiB</p>{data.gpu.length===0?<p>GPU NVIDIA não detectada ou indisponível.</p>:data.gpu.map((g,i)=><p key={i}>{g.name}: {g.used_mib} / {g.total_mib} MiB VRAM · {g.utilization}% GPU</p>)}</>}</section>;
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <section>
+      <p role="alert">Não foi possível abrir este painel.</p>
+      <button onClick={this.props.onHome}>Voltar ao início</button>
+    </section>;
+  }
 }
-function IntegrationPanel(){
- const [items,setItems]=useState<{id:string;version:string;protocol:string;enabled:boolean}[]>([]);
- const [query,setQuery]=useState("");
- const [result,setResult]=useState("");
- const [busy,setBusy]=useState(false);
- async function run(action:string,enabled=false){
-  setBusy(true);setResult("");
-  try{
-   if(action!=="list"){const data=await invoke("backend_integrations",{action,enabled,query});if(action==="invoke")setResult(JSON.stringify(data,null,2));}
-   setItems(await invoke<typeof items>("backend_integrations",{action:"list",enabled:false,query:""}));
-  }catch{setResult("Integração indisponível ou não autorizada.");}
-  finally{setBusy(false);}
- }
- return <section><h2>Integrações</h2><button disabled={busy} onClick={()=>run("list")}>Atualizar plugins</button>{items.map(p=><article key={p.id}><p>{p.id} · {p.version} · {p.protocol} · {p.enabled?"Ativo":"Desativado"}</p>{p.id==="memory-search"&&<button disabled={busy} onClick={()=>{if(p.enabled||window.confirm("Ativar pesquisa local de memória?"))run("toggle",!p.enabled);}}>{p.enabled?"Desativar":"Ativar"}</button>}</article>)}<label>Consulta <input value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/></label><button disabled={busy||!query.trim()||!items.some(p=>p.id==="memory-search"&&p.enabled)} onClick={()=>run("invoke")}>Pesquisar com plugin</button><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result}</pre></section>;
-}
-function App(){
- const [models,setModels]=useState<string[]>([]);
- const [model,setModel]=useState("");
- const [message,setMessage]=useState("");
- const [answer,setAnswer]=useState("");
- const [error,setError]=useState("");
- const [generating,setGenerating]=useState(false);
- const [loading,setLoading]=useState(false);
- async function refresh(){
-  setLoading(true);setError("");
+
+
+function readScale() {
   try {
-   const result=await invoke<{models:string[]}>("backend_models");
-   if(!Array.isArray(result.models)||!result.models.every(m=>typeof m==="string")) throw Error();
-   setModels(result.models);setModel(old=>result.models.includes(old)?old:result.models[0]??"");
-  } catch {setError("Ollama ou backend indisponível.");setModels([]);setModel("");}
-  finally {setLoading(false);}
- }
- async function send(){
-  if(generating||!model||!message.trim())return;
-  setGenerating(true);setAnswer("");setError("");
-  const channel=new Channel<Chunk>();
-  channel.onmessage=chunk=>{
-   if(chunk.error)setError("Falha na geração local.");
-   if(typeof chunk.content==="string")setAnswer(old=>old+chunk.content);
-  };
-  try {await invoke("backend_chat",{model,message,onChunk:channel});}
-  catch {setError("Geração interrompida ou indisponível.");}
-  finally {setGenerating(false);}
- }
- const [status,setStatus]=useState("Não verificado");
- const [busy,setBusy]=useState(false);
- async function check(){
-  setBusy(true);
-  try {setStatus(isHealthy(await invoke("backend_health"))?"Operacional":"Resposta incompatível");}
-  catch {setStatus("Backend indisponível");}
-  finally {setBusy(false);}
- }
- return <main><small>NEXUS / INTELLIGENCE</small><h1>Central de controle</h1><section><h2>Backend local</h2><p role="status">{status}</p><button disabled={busy} onClick={check}>{busy?"Verificando…":"Verificar conexão"}</button></section><section><h2>Chat local</h2><button disabled={loading||generating} onClick={refresh}>Buscar modelos</button><label>Modelo <select value={model} disabled={generating||loading} onChange={e=>setModel(e.target.value)}><option value="" disabled>Selecione um modelo</option>{models.map(m=><option key={m} value={m}>{m}</option>)}</select></label><label>Mensagem <textarea value={message} maxLength={16000} disabled={generating} onChange={e=>setMessage(e.target.value)}/></label><button disabled={generating||!model||!message.trim()} onClick={send}>{generating?"Gerando…":"Enviar"}</button><p role="alert">{error}</p><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{answer}</pre></section><AgentPanel model={model}/><GuardianPanel/><MemoryPanel/><LearningPanel/><ResourcesPanel/><IntegrationPanel/><p>Intelligence experimental · Nenhuma ferramenta de execução habilitada.</p></main>;
+    const value = Number(window.localStorage.getItem(SCALE_KEY));
+    if (value >= 80 && value <= 130 && value % 5 === 0) return value;
+  } catch {
+    // Storage can be unavailable in the WebView.
+  }
+  return 100;
 }
+
+function readDesktopMotion() {
+  try {
+    return window.localStorage.getItem(DESKTOP_MOTION_KEY) !== "off";
+  } catch {
+    return true;
+  }
+}
+
+function App() {
+  const [{ page, visited }, setNavigation] = useState<{ page: Page; visited: ReadonlySet<Page> }>(
+    () => ({ page: "home", visited: new Set(["home"]) }),
+  );
+  const [chatActivity,setChatActivity] = useState({thinking:false,listening:false,conversation:false});
+  const [conversationOpen,setConversationOpen]=useState(false);
+  const [chatCommand,setChatCommand]=useState<{action:"history"|"new"|"first"|"last"|"search";seq:number}>();
+  const chatSeq=useRef(0);
+  function chatAction(action:"history"|"new"|"first"|"last"|"search"){navigate("home");setConversationOpen(true);setChatCommand({action,seq:++chatSeq.current});}
+  const [noticesOpen,setNoticesOpen]=useState(false);
+  const [unread,setUnread]=useState(0);
+  const [musicOpen,setMusicOpen]=useState(false);
+  const [musicPlaying,setMusicPlaying]=useState(false);
+  const onMusic=useCallback((playing:boolean,bands:readonly number[])=>{publishSpectrum(playing?bands:[]);setMusicPlaying(playing);},[]);
+  const [speaking,setSpeaking]=useState(false);
+  useEffect(()=>{let alive=true;const update=(e:{payload:{level?:number}})=>{if(alive&&typeof e.payload.level==="number"&&Number.isFinite(e.payload.level))publishVoiceLevel(e.payload.level);};const subs=[listen<{level?:number}>("nexus-voice-input",update),listen<{level?:number}>("nexus-voice-output",update)];return()=>{alive=false;for(const sub of subs)void sub.then(fn=>fn()).catch(()=>{});};},[]);
+  const [researching,setResearching]=useState(false);
+  const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
+  const [updateEvents,setUpdateEvents]=useState<{id:number;timestamp:string;actor:string;event:string;base_sha:string;head_sha:string}[]>([]);
+  const [updateAvailable,setUpdateAvailable]=useState(false);
+  const [resourceScale,setResourceScale]=useState(1);
+  useEffect(()=>{
+    let alive=true,busy=false;
+    let last=0;try{last=Number(localStorage.getItem("nexus.update.last-seen.v1"))||0;}catch{}
+    async function poll(){
+      if(!alive||busy||document.hidden)return;busy=true;
+      try{
+        const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline");
+        if(!alive)return;
+        const events=data.events.filter(e=>Number.isSafeInteger(e.id)&&typeof e.event==="string"&&Number.isFinite(Date.parse(e.timestamp))&&["user","nexus"].includes(e.actor)&&/^[0-9a-f]{40}$/.test(e.head_sha));
+        setUpdateEvents(events);setUpdateAvailable(true);
+        const latest=events.filter(e=>e.event==="deployed"&&e.id>last&&Date.now()-Date.parse(e.timestamp)<600000&&Date.now()>=Date.parse(e.timestamp)&&!events.some(x=>x.id>e.id&&x.event==="rolled_back"&&x.head_sha===e.head_sha)).sort((a,b)=>b.id-a.id)[0];
+        if(latest){setEvolutionAt(performance.now());notify("evolution","Atualização concluída",latest.actor==="user"?"Atualização manual registrada.":"Atualização do NEXUS registrada.",{source:"local-update:"+latest.id});}
+        last=events.reduce((max,e)=>Math.max(max,e.id),last);
+        try{localStorage.setItem("nexus.update.last-seen.v1",String(last));}catch{}
+      }catch{if(alive)setUpdateAvailable(false);}
+      finally{busy=false;}
+    }
+    void poll();const timer=window.setInterval(poll,5000);
+    document.addEventListener("visibilitychange",poll);
+    return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
+  },[]);
+  useEffect(()=>{
+    let alive=true,busy=false;
+    async function poll(){if(!alive||busy||document.hidden)return;busy=true;try{const r=await invoke<{cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null}>("backend_resources");if(!alive)return;const cpu=r.cpu.logical&&r.cpu.load?r.cpu.load[0]/r.cpu.logical:0;const memory=r.ram?.total?r.ram.available/r.ram.total:1;setResourceScale((cpu>.9||memory<.1) ? .25 : (cpu>.65||memory<.2) ? .5 : 1);}catch{if(alive)setResourceScale(.5);}finally{busy=false;}}
+    void poll();const timer=window.setInterval(poll,15000);return()=>{alive=false;clearInterval(timer);};
+  },[]);
+  const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
+  useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
+  const [model, setModel] = useState("");
+  const [initialConversations]=useState(readConversations);
+  const [activeSession,setActiveSession]=useState(initialConversations.active);
+  const [sessionFiles,setSessionFiles]=useState<SessionAttachments>({});
+  const [sessionErrors,setSessionErrors]=useState<Record<string,string>>({});
+  const attachments=sessionFiles[activeSession]??[];
+  const attachmentError=sessionErrors[activeSession]??"";
+  const setAttachments=(value:SetStateAction<Attachment[]>)=>setSessionFiles(old=>replaceSessionAttachments(old,activeSession,value));
+  const setAttachmentError=(value:string)=>setSessionErrors(old=>({...old,[activeSession]:value}));
+  const removeSessionFiles=useCallback((id:string)=>{attachmentRequest.current[id]=(attachmentRequest.current[id]??0)+1;setSessionFiles(old=>removeSessionAttachments(old,id));setSessionErrors(old=>{const next={...old};delete next[id];return next;});},[]);
+  const [fileDrag, setFileDrag] = useState(false);
+  const attachmentRequest = useRef<Record<string,number>>({});
+  const [routing, setRouting] = useState<ChatRoute | null>(null);
+  const [health, setHealth] = useState<boolean | null>(null);
+  const [status, setStatus] = useState("Não verificado");
+  const [busy, setBusy] = useState(false);
+  const [windowError, setWindowError] = useState("");
+  const [scale, setScale] = useState(readScale);
+  const [desktopMotion, setDesktopMotion] = useState(readDesktopMotion);
+  const [motionStatus, setMotionStatus] = useState("");
+  const [networkOnline, setNetworkOnline] = useState(() => navigator.onLine);
+
+  async function check() {
+    setBusy(true);
+    try {
+      const healthy = isHealthy(await invoke("backend_health"));
+      setHealth(healthy);
+      setStatus(healthy ? "Operacional" : "Resposta incompatível");
+    } catch {
+      setHealth(false);
+      setStatus("Backend indisponível");
+      notify("error","Backend indisponível","Verifique os serviços locais.",{source:"health"});
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    const update = () => setNetworkOnline(navigator.onLine);
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    void check();
+    return () => {
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SCALE_KEY, String(scale));
+    } catch {
+      // The selected scale still applies to this session.
+    }
+  }, [scale]);
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => window.scrollTo(0, 0));
+    return () => cancelAnimationFrame(frame);
+  }, [page]);
+
+  function navigate(next: Page) {
+    setNavigation(previous => previous.page === next ? previous : {
+      page: next,
+      visited: previous.visited.has(next) ? previous.visited : new Set([...previous.visited, next]),
+    });
+  }
+
+  function changeDesktopMotion(enabled: boolean) {
+    setDesktopMotion(enabled);
+    try {
+      if (enabled) window.localStorage.removeItem(DESKTOP_MOTION_KEY);
+      else window.localStorage.setItem(DESKTOP_MOTION_KEY, "off");
+      setMotionStatus("");
+    } catch {
+      setMotionStatus("A preferência vale nesta sessão. O armazenamento local está indisponível.");
+    }
+  }
+
+  async function toggleFullscreen() {
+    setWindowError("");
+    try {
+      const window = getCurrentWindow();
+      await window.setFullscreen(!await window.isFullscreen());
+    } catch {
+      setWindowError("Tela cheia indisponível.");
+    }
+  }
+
+  function attachSelected(next: Attachment) {
+    if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
+    attachmentRequest.current[activeSession]=(attachmentRequest.current[activeSession]??0)+1;
+    setAttachmentError("");
+    if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+next.file.size>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
+    if(attachments.length>=4||attachments.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
+    setAttachments(old=>old.length<4&&old.reduce((n,a)=>n+a.file.size,0)+next.file.size<=2*1024*1024?[...old,next]:old);
+  }
+
+  async function attachFiles(files: File[]) {
+    const request = (attachmentRequest.current[activeSession]??0)+1;
+    attachmentRequest.current[activeSession]=request;
+    setAttachmentError("");
+    if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
+    const prior=attachments;
+    if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+files.reduce((n,f)=>n+f.size,0)>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
+    if(prior.length+files.length>4||[...prior.map(a=>a.file),...files].reduce((sum,file)=>sum+file.size,0)>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
+    try {
+      const inspected=await Promise.all(files.map(inspectAttachment));
+      if(request===attachmentRequest.current[activeSession])setAttachments(old=>{
+        const next=[...old,...inspected.map(x=>x.attachment)];
+        return next.length<=4&&next.reduce((sum,a)=>sum+a.file.size,0)<=2*1024*1024?next:old;
+      });
+    } catch (error) {
+      if (request === attachmentRequest.current[activeSession]) setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar os arquivos.");
+    }
+  }
+
+  const [selectedAgent,setSelectedAgent]=useState<{name:string;seq:number}|undefined>();
+  const agentSelectionSeq=useRef(0);
+  const views = {
+    media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
+    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"}/></>,
+    workspace: <WorkspacePanel visible={page === "workspace"}/>,
+    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/><FederationExchangePanel/></>,
+    research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
+    cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">
+      <p>Backend local · {status}</p>
+      <p>Geração NX e evidências de promoção indisponíveis.</p>
+    </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
+    guardian: <GuardianPanel/>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DeviceCapabilitiesPanel visible={page === "monitor"}/><DatabaseCheckPanel/><GridSimulationPanel/></>,
+    identity: <AvatarPanel/>,
+    forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
+      <dl className="spectral-metrics">
+        <div><dt>Ambiente operacional</dt><dd>{status}</dd></div>
+        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda não verificado.</dd></div>
+      </dl>
+    </SpectralOverview><section><h2>Registro de atualizações</h2>
+      {!updateAvailable && <p role="status">Registro local indisponível.</p>}
+      {updateAvailable && !updateEvents.length && <p>Nenhuma atualização registrada na última semana.</p>}
+      {updateEvents.map(event=><details key={event.id} className="timeline-record" data-category="update">
+        <summary><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString("pt-BR")}</time> · {event.event}</summary>
+        <p>{event.actor === "user" ? "Usuário" : "NEXUS"} · <code>{event.head_sha}</code></p>
+      </details>)}
+    </section></>,
+    portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
+      <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
+      <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
+    </SpectralOverview><IntegrationPanel/><TechnologyRegistryPanel/></>,
+    seal: <SpectralOverview kind="seal" title="Selo de Origem">
+      <dl className="spectral-metrics">
+        <div><dt>Identidade pública</dt><dd>Indisponível nesta instalação.</dd></div>
+        <div><dt>Linhagem espectral</dt><dd>Nenhum vínculo verificado.</dd></div>
+      </dl>
+      <p>A verificação do selo ainda não está disponível no desktop.</p>
+    </SpectralOverview>,
+    settings: <ControlAtlas groups={[
+      {id:"general",label:"Geral",content:<section><h2>Backend local</h2><p role="status">{status}</p>
+        <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button></section>},
+      {id:"appearance",label:"Aparência",content:<section><h2>Identidade e sons</h2>
+        <button type="button" onClick={()=>navigate("identity")}>Abrir Estúdio de Identidade</button>
+        <button type="button" onClick={()=>setNoticesOpen(true)}>Central de notificações</button></section>},
+      {id:"autonomy",label:"Autonomia",content:<section><h2>Propostas de autonomia</h2>
+        <button type="button" onClick={()=>navigate("tasks")}>Abrir Órbita Operacional</button></section>},
+      {id:"privacy",label:"Privacidade",content:<section><h2>Permissões e integrações</h2>
+        <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
+        <button type="button" onClick={()=>navigate("portal")}>Abrir Portal Espectral</button></section>},
+      {id:"storage",label:"Armazenamento",content:<section><h2>Armazenamento local</h2>
+        <p>SQLite · nexus/foundation/nexus.db</p>
+        <p>O desktop ainda não oferece agendamento de backups.</p></section>},
+      {id:"startup",label:"Inicialização",content:<section><h2>Inicialização</h2>
+        <p>A inicialização automática não é configurável pelo Foundation.</p></section>},
+      {id:"maintenance",label:"Manutenção",content:<section><h2>Diagnóstico local</h2>
+        <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>},
+      {id:"accessibility",label:"Acessibilidade",content:<section className="scale-setting"><h2>Escala da interface</h2>
+        <label>Escala <input aria-label="Escala da interface" type="range" min={80} max={130}
+          step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
+        <output>{scale}%</output><button onClick={() => setScale(100)}>Padrão</button>
+         <label><input type="checkbox" checked={desktopMotion}
+           onChange={event => changeDesktopMotion(event.target.checked)}/> Animações do aplicativo</label>
+         {motionStatus && <p role="status">{motionStatus}</p>}</section>},
+    ]}/>,
+  };
+
+  return <main className="app-shell" data-home={page === "home"} data-motion={desktopMotion ? "system" : "off"} data-file-drag={fileDrag}
+    onDragOver={event => {
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+      setFileDrag(true);
+    }}
+    onDragLeave={event => {
+      if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFileDrag(false);
+    }}
+    onDrop={event => {
+      setFileDrag(false);
+      if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+      event.preventDefault();
+      const files = event.dataTransfer.files;
+      if(files.length)void attachFiles(Array.from(files));
+    }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
+    <Header items={[
+      ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
+      {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
+      {id:"history",label:"Histórico",icon:History,action:()=>chatAction("history")},
+      {id:"new-chat",label:"Nova conversa",icon:Plus,action:()=>chatAction("new")},
+      {id:"first-message",label:"Primeira mensagem",icon:ChevronUp,action:()=>chatAction("first")},
+      {id:"last-message",label:"Última mensagem",icon:ChevronDown,action:()=>chatAction("last")},
+      {id:"find-message",label:"Buscar na conversa",icon:Search,action:()=>chatAction("search")},
+      {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
+      {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,badge:unread,action:()=>setNoticesOpen(v=>!v)},
+      {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
+      {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
+    ]}>
+      <span className="connection" title={status}><span className={"status-dot " + (health === true ? "online" : health === false ? "offline" : "checking")}/>
+        API {health === true ? "ONLINE" : health === false ? "OFFLINE" : "…"}
+      </span>
+      <span className="network-status" role="img" aria-label={networkOnline ? "Rede disponível" : "Sem rede"}>
+        {networkOnline ? <Wifi size={16} aria-hidden="true"/> : <WifiOff size={16} aria-hidden="true"/>}
+      </span>
+    </Header>
+    {windowError && <p className="window-error" role="alert">{windowError}</p>}
+    <div className="content-area">
+      {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
+      {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
+        className="workspace-view">
+        <div className="page-title-row"><h1>{id === "settings" ? "Atlas de Controle" : pages.find(item => item.id === id)?.label}</h1></div>
+        <div className="foundation-panels">
+          <PanelBoundary onHome={() => navigate("home")}>
+            <Suspense fallback={<p role="status">Carregando painel…</p>}>{views[id]}</Suspense>
+          </PanelBoundary>
+        </div>
+      </div>)}
+    </div>
+    <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
+  </div></main>;
+}
+
 createRoot(document.getElementById("root")!).render(<App/>);

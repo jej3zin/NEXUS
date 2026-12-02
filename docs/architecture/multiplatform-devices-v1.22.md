@@ -47,3 +47,28 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Inspeção local do cliente
+
+Em **Monitor → Capacidades deste cliente**, o aplicativo identifica
+o ambiente Tauri pelo contrato local v1 ou exibe o ambiente navegador.
+O contrato nativo informa a plataforma e a arquitetura do binário e
+a presença do adaptador de voz Linux na compilação. O frontend consulta
+a disponibilidade das APIs de captura de mídia, síntese de voz e
+verificação de assinaturas. A inspeção não abre dispositivos. Presença
+da API, disponibilidade física e permissão de acesso são condições
+distintas. A validação em cada plataforma segue pendente.
+
+O Monitor oferece uma leitura pontual do serviço Bluetooth SIG Environmental
+Sensing (0x181A) em clientes com Web Bluetooth em contexto seguro. O usuário
+escolhe o sensor no seletor do sistema. O adaptador tenta ler temperatura e
+umidade relativa, aceita sensores com apenas uma delas e encerra a conexão
+ao concluir, cancelar, sair da página ou falhar. As medições ficam na memória
+da tela. A disponibilidade do recurso depende da WebView e do hardware.
+
+A leitura integrada exige um cliente Tauri com a API Web Bluetooth e um
+backend local acessível. Selecionar o sensor abre o seletor do sistema.
+Antes de conectar, o Foundation solicita a ação `sensor.environment.read`
+ao Guardian. A operação observa a geração da permissão e verifica de novo
+antes de publicar a medição. O prazo de leitura é de 15 segundos após a
+autorização.
