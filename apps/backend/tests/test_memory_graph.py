@@ -30,13 +30,16 @@ def test_memory_graph_filters_and_selects_without_writes(tmp_path, monkeypatch):
         assert max(len(node["excerpt"]) for node in snapshot["nodes"]) == 100
         assert len(client.get(graph_path, params={"q": "projeto"}).json()["nodes"]) == 2
         assert client.get(graph_path, params={"q": "isolada"}).json()["nodes"] == [
-            {"id": isolated["id"], "excerpt": isolated["content"]},
+            {"id": isolated["id"], "excerpt": isolated["content"], "source": isolated["source"],
+             "created_at": isolated["created_at"], "pinned": False, "uses": 0},
         ]
 
         detail = client.get(f"{graph_path}/{first['id']}/detail").json()
         assert detail["content"] == first["content"]
         assert detail["source"] == first["source"]
         assert detail["topics"] == ["projeto"]
+        assert detail["revision"] == 0 and not detail["pinned"]
+        assert first["id"] in {node["id"] for node in client.get(graph_path, params={"q": first["created_at"][:10]}).json()["nodes"]}
         assert client.get(f"{graph_path}/{archived['id']}/detail").status_code == 404
         assert len(advanced.graph(guardian, first["id"])["edges"]) == 1
         assert len(store.export()) == 4
@@ -61,3 +64,25 @@ def test_memory_graph_pages_large_collections(tmp_path, monkeypatch):
         assert last["next_offset"] is None
         assert not ({n["id"] for n in first["nodes"]} & {n["id"] for n in last["nodes"]})
         assert client.get(path, params={"limit": 61}).status_code == 422
+
+
+def test_graph_tracks_changes_and_declared_confidence(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        path = "/api/v1/advanced-memory/graph"
+        store = app.state.memory
+        advanced = app.state.advanced_memory
+        guardian = app.state.core.guardian
+        first = store.add("Original")
+        second = store.add("Relacionada")
+        advanced.link(guardian, first["id"], second["id"], "relates", "Usuário", True)
+        record = advanced.get(guardian, first["id"])
+        updated = advanced.change_content(guardian, first["id"], "Revisada", record["digest"], record["revision"], "Correção", True)
+        assert client.get(f"{path}/{first['id']}/detail").json()["content"] == "Revisada"
+        assert client.get(f"{path}/{first['id']}/detail").json()["declared_confidence"] is None
+        advanced.delete(guardian, first["id"], updated["digest"], updated["revision"], True)
+        graph = client.get(path).json()
+        assert [node["id"] for node in graph["nodes"]] == [second["id"]]
+        assert graph["edges"] == []
+        assert client.get(f"{path}/{first['id']}/detail").status_code == 404
