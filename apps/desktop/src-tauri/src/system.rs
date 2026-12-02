@@ -101,3 +101,17 @@ pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String>
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid timeline".into())
 }
+
+#[tauri::command]
+pub(crate) async fn foundation_session(action: String) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "status" | "restart" | "autostart-on" | "autostart-off") {
+        return Err("Ação de sessão inválida.".into());
+    }
+    #[cfg(target_os = "linux")]
+    {
+        tauri::async_runtime::spawn_blocking(move || super::session_focus::request(&action))
+            .await.map_err(|_| "Supervisor indisponível.")?
+    }
+    #[cfg(not(target_os = "linux"))]
+    { Ok(serde_json::json!({"managed": false})) }
+}
