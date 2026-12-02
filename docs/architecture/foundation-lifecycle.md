@@ -39,3 +39,9 @@ Escopo aprovado: instância única, autostart opcional, carregamento espectral, 
 
 ## Limites
 A aprovação é de requisitos, não de merge sem testes. O launcher existente ainda depende do ponto de entrada em scripts/launch-foundation.py; executar diretamente o binário Tauri não inicia a API. A limpeza por cgroup é necessária para cobrir morte abrupta do supervisor. Não há implementação ou teste dos itens marcados pendentes neste registro documental.
+
+Na sessão gerenciada, **Configurações → Inicialização** consulta o supervisor
+e permite alterar o início no login quando o aplicativo usa um binário
+compilado. O estado da opção vem do arquivo XDG do usuário. Uma entrada
+externa com o mesmo nome é preservada. Reinício requer confirmação. A
+bandeja e suas artes finais seguem pendentes.

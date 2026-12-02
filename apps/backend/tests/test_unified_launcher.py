@@ -62,3 +62,53 @@ def test_stop_before_launch(tmp_path):
     stop = threading.Event()
     stop.set()
     assert launcher.supervise(["missing-backend"], ["missing-desktop"], token_path=tmp_path / "token", stop=stop, port=0) == 0
+
+
+def test_only_session_owner_removes_socket(tmp_path):
+    path = tmp_path / "focus.sock"
+    with launcher.own_session(tmp_path) as first:
+        assert first
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as existing:
+            existing.bind(str(path))
+            existing.listen()
+            with launcher.own_session(tmp_path) as second:
+                assert not second
+                assert launcher.request_focus(tmp_path)
+                client, _ = existing.accept()
+                client.close()
+            assert path.exists()
+    assert not path.exists()
+
+
+def test_control_requires_private_reply_endpoint(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+    binary = tmp_path / "nexus"
+    target = tmp_path / "config/autostart/com.nexus.foundation.desktop"
+    import json
+    with launcher.session_control(tmp_path) as server, socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as client:
+        client.bind(str(tmp_path / "reply-test"))
+        client.connect(str(tmp_path / "control.sock"))
+        client.settimeout(1)
+        for command, expected in [(b"autostart-on", "on"), (b"status", "on"), (b"autostart-off", "off")]:
+            client.send(command)
+            assert not launcher.session_command(server, tmp_path, binary, 0)
+            response = json.loads(client.recv(512))
+            assert response["ok"] and response["autostart"] == expected
+            assert target.exists() == (expected == "on")
+        client.send(b"restart")
+        assert launcher.session_command(server, tmp_path, binary, 0)
+        assert json.loads(client.recv(512))["ok"]
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as other:
+            other.sendto(b"restart", str(tmp_path / "control.sock"))
+            assert not launcher.session_command(server, tmp_path, binary, 0)
+
+
+def test_unowned_autostart_entry_is_preserved(tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    from foundation_entries import update
+    target = tmp_path / "existing.desktop"
+    target.write_text("[Desktop Entry]\nName=Outra entrada\n")
+    with pytest.raises(ValueError):
+        update(target, None)
+    assert target.read_text() == "[Desktop Entry]\nName=Outra entrada\n"

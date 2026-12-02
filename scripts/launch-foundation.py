@@ -182,7 +182,7 @@ def session_command(control, directory, binary, recoveries):
         return False
     # Replies only go to a socket in the private session directory. Other
     # local paths, abstract sockets and arbitrary commands are rejected.
-    if not peer or Path(peer).parent != directory or not Path(peer).name.startswith("reply-"):
+    if not isinstance(peer, str) or not peer or Path(peer).parent != directory or not Path(peer).name.startswith("reply-"):
         return False
     from foundation_entries import autostart_path, autostart_state, desktop_entry, update
     response = {"ok": False}
@@ -288,7 +288,7 @@ def launch_menu(directory, binary):
     # Keep the selected graphical session and local user configuration scoped
     # to this unit rather than changing the service manager's environment.
     for name in ("DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "DBUS_SESSION_BUS_ADDRESS", "PATH",
-                 "XDG_DATA_HOME", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "NEXUS_WEBKIT_SOFTWARE",
+                 "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "XDG_SESSION_TYPE", "NEXUS_WEBKIT_SOFTWARE",
                  "NEXUS_WHISPER_MODEL", "NEXUS_LLAMA_CPP_REVIEWED_REVISION", "NEXUS_LOCALAI_REVIEWED_REVISION"):
         if name in os.environ:
             options.append("--setenv=" + name)
