@@ -18,8 +18,7 @@ def data_root():
 
 
 @contextmanager
-def token_directory(root, *, rotate=False, create=False):
-    import fcntl
+def token_directory(root, *, create=False):
     if create:
         root.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -27,11 +26,6 @@ def token_directory(root, *, rotate=False, create=False):
         if os.fstat(fd).st_uid != os.getuid():
             raise PermissionError("Unsafe Foundation data directory")
         os.fchmod(fd, 0o700)
-        mode = fcntl.LOCK_EX if rotate else fcntl.LOCK_SH
-        try:
-            fcntl.flock(fd, mode | fcntl.LOCK_NB)
-        except BlockingIOError as error:
-            raise RuntimeError("Encerre o backend Foundation antes de trocar a credencial.") from error
         yield fd
     finally:
         os.close(fd)
@@ -76,27 +70,31 @@ def publish_token(directory, *, replace):
 
 @contextmanager
 def backend_credential(root):
-    # An exclusive provisioning lock avoids a reader observing the temporary
-    # second hard link from concurrent first-time provisioning.
     import fcntl
     with token_directory(root, create=True) as directory:
         try:
-            token = read_token(directory)
-        except FileNotFoundError:
-            fcntl.flock(directory, fcntl.LOCK_EX)
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # Other backends hold shared locks through shutdown. A concurrent
+            # initializer or rotator holds an exclusive lock only for publication.
+            fcntl.flock(directory, fcntl.LOCK_SH)
+        else:
             try:
-                try:
-                    token = read_token(directory)
-                except FileNotFoundError:
-                    publish_token(directory, replace=False)
-                    token = read_token(directory)
-            finally:
-                fcntl.flock(directory, fcntl.LOCK_SH)
-        yield token
+                read_token(directory)
+            except FileNotFoundError:
+                publish_token(directory, replace=False)
+            fcntl.flock(directory, fcntl.LOCK_SH)
+        # Read after acquiring the lifetime lock, including after a downgrade.
+        yield read_token(directory)
 
 
 def rotate_token(root):
-    with token_directory(root, rotate=True) as directory:
+    import fcntl
+    with token_directory(root) as directory:
+        try:
+            fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise RuntimeError("Encerre o backend Foundation antes de trocar a credencial.") from error
         read_token(directory)
         publish_token(directory, replace=True)
         return fingerprint(read_token(directory))
@@ -115,7 +113,9 @@ def main():
         if args.action == "rotate":
             value = rotate_token(root)
         else:
+            import fcntl
             with token_directory(root) as directory:
+                fcntl.flock(directory, fcntl.LOCK_SH)
                 value = fingerprint(read_token(directory))
     except (OSError, ValueError, RuntimeError) as error:
         parser.exit(1, f"NEXUS: {error}\n")
