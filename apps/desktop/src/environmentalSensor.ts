@@ -1,3 +1,5 @@
+import { authorizeInput, verifyInput, watchInput } from "./localInputGuard";
+
 // Subset of Web Bluetooth used by the Environmental Sensing adapter.
 type SensorService = {
   getCharacteristic(id: number): Promise<{ readValue(): Promise<DataView> }>;
@@ -36,11 +38,18 @@ async function measurement(service: SensorService, characteristic: number) {
   }
 }
 
-export async function readEnvironment(chooser: SensorChooser, signal: AbortSignal) {
+export async function readEnvironment(chooser: SensorChooser, request: AbortController) {
+  const signal = request.signal;
   const device = await chooser.requestDevice({ filters: [{ services: [environmentalSensing] }] });
   signal.throwIfAborted();
   const gatt = device.gatt;
   if (!gatt) throw new Error("Serviço Bluetooth indisponível.");
+  const action = "sensor.environment.read";
+  const observation = await authorizeInput(action);
+  signal.throwIfAborted();
+  const revoke = () => request.abort(new Error("Leitura interrompida pelo Guardian."));
+  const stopWatching = watchInput(action, observation, revoke);
+  const limit = window.setTimeout(() => request.abort(new Error("Tempo de leitura esgotado.")), 15000);
   const disconnect = () => { if (gatt.connected) gatt.disconnect(); };
   signal.addEventListener("abort", disconnect, { once: true });
   try {
@@ -52,8 +61,12 @@ export async function readEnvironment(chooser: SensorChooser, signal: AbortSigna
     const percent = await measurement(service, humidity);
     signal.throwIfAborted();
     if (celsius === null && percent === null) throw new Error("Sensor sem medição compatível.");
+    if (!await verifyInput(action, observation)) revoke();
+    signal.throwIfAborted();
     return { celsius, percent };
   } finally {
+    window.clearTimeout(limit);
+    stopWatching();
     signal.removeEventListener("abort", disconnect);
     disconnect();
   }

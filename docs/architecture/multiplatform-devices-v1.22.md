@@ -65,3 +65,10 @@ escolhe o sensor no seletor do sistema. O adaptador tenta ler temperatura e
 umidade relativa, aceita sensores com apenas uma delas e encerra a conexão
 ao concluir, cancelar, sair da página ou falhar. As medições ficam na memória
 da tela. A disponibilidade do recurso depende da WebView e do hardware.
+
+A leitura integrada exige um cliente Tauri com a API Web Bluetooth e um
+backend local acessível. Selecionar o sensor abre o seletor do sistema.
+Antes de conectar, o Foundation solicita a ação `sensor.environment.read`
+ao Guardian. A operação observa a geração da permissão e verifica de novo
+antes de publicar a medição. O prazo de leitura é de 15 segundos após a
+autorização.
