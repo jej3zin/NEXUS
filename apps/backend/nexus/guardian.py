@@ -31,10 +31,19 @@ import os
 import sqlite3
 from threading import Event, Lock, RLock
 from time import monotonic
-from secrets import token_urlsafe
+from secrets import token_hex, token_urlsafe
 
 logger = logging.getLogger(__name__)
 STOP_EXEMPT = frozenset({"health.read", "guardian.read", "guardian.stop", "guardian.resume"})
+
+
+@dataclass(frozen=True)
+class Approval:
+    action: str
+    scope: str
+    consumer: str
+    expires: float
+    epoch: int
 
 
 class RuntimeGuardian:
@@ -46,13 +55,15 @@ class RuntimeGuardian:
         self._control_lock = Lock()
         self._stopped = Event()
         self._stop_path = path.with_name(path.name + ".guardian-stop")
+        self.instance = token_hex(16)
         self.epoch = 0
         with closing(sqlite3.connect(path)) as db, db:
             initialize_domain(db, "guardian")
             if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0] or os.path.lexists(self._stop_path):
                 self._stopped.set()
 
-    def require(self, action: str, *, scope: str = "", approval: str | None = None) -> None:
+    def require(self, action: str, *, scope: str = "", approval: str | None = None,
+                consumer: str = "controller") -> None:
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
             epoch = self.epoch
             stopped = self._stopped.is_set()
@@ -61,7 +72,8 @@ class RuntimeGuardian:
                 decision = Decision.DENY
             if decision == Decision.APPROVAL_REQUIRED and approval:
                 grant = self.approvals.pop(approval, None)
-                if grant and grant[:2] == (action, scope) and grant[2] > monotonic() and grant[3] == self.epoch:
+                if (grant and grant.action == action and grant.scope == scope and grant.consumer == consumer
+                        and grant.expires > monotonic() and grant.epoch == self.epoch):
                     decision = Decision.ALLOW
             self._audit(db, action, decision.value)
         if decision != Decision.ALLOW or (
@@ -125,19 +137,31 @@ class RuntimeGuardian:
     def status(self):
         return {"stopped": self._stopped.is_set()}
 
-    def audit(self, limit: int = 100):
+    def audit(self, limit: int = 100, *, decision: str | None = None, action: str | None = None, before_id: int | None = None):
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
             db.row_factory = sqlite3.Row
-            return [dict(row) for row in db.execute("SELECT * FROM guardian_audit ORDER BY id DESC LIMIT ?", (max(1,min(limit,100)),))]
+            return [dict(row) for row in db.execute(
+                """SELECT * FROM guardian_audit
+                   WHERE (? IS NULL OR id < ?) AND (? IS NULL OR decision=?) AND (? IS NULL OR action=?)
+                   ORDER BY id DESC LIMIT ?""",
+                (before_id, before_id, decision, decision, action, action, max(1, min(limit, 100))),
+            )]
 
-    def approve(self, action: str, scope: str) -> str:
+    def approve(self, action: str, scope: str, *, consumer: str = "controller", ttl: int | None = None) -> str:
         # Trusted controller only; not exposed to models or HTTP clients.
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
             if self.status()["stopped"] or self.policy.evaluate(action) != Decision.APPROVAL_REQUIRED:
                 raise PermissionError(action)
             if not scope or len(scope) > 2048:
                 raise ValueError("Invalid scope")
-            self.approvals = {k:v for k,v in self.approvals.items() if v[2] > monotonic() and v[3] == self.epoch}
+            if consumer not in {"controller", "research.metadata", "research.document", "integration.github"}:
+                raise ValueError("Unknown approval consumer")
+            maximum = 15 if action in {"system.execute", "files.write"} else 60
+            lifetime = maximum if ttl is None else ttl
+            if type(lifetime) is not int or not 1 <= lifetime <= maximum:
+                raise ValueError("Invalid approval lifetime")
+            now = monotonic()
+            self.approvals = {k:v for k,v in self.approvals.items() if v.expires > now and v.epoch == self.epoch}
             if len(self.approvals) >= 100:
                 raise PermissionError("Approval capacity")
             token = token_urlsafe(32)
@@ -145,5 +169,5 @@ class RuntimeGuardian:
             if self._stopped.is_set():
                 raise PermissionError(action)
             self._audit(db, action, "approved")
-            self.approvals[token] = (action, scope, monotonic()+60, epoch)
+            self.approvals[token] = Approval(action, scope, consumer, now+lifetime, epoch)
             return token

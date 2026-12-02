@@ -487,6 +487,20 @@ def main():
         click((By.XPATH, report + "//button[.='Pausar monitoramento']"))
         print("Native Tauri maintenance report and monitoring controls passed")
 
+        navigate("Guardian")
+        security = "//section[h3='Auditoria recente']"
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//label[starts-with(., 'Ação exata')]/input",
+        ))).send_keys("guardian.read")
+        wait.until(conditions.element_to_be_clickable((
+            By.XPATH, security + "//button[.='Aplicar filtros']",
+        ))).click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
+        )))
+        print("Native Tauri Guardian audit passed")
+
+
 
 if __name__ == "__main__":
     main()

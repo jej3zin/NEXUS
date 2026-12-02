@@ -21,9 +21,9 @@ class ExternalTransport:
         self.endpoint = endpoint
         self.token = token
 
-    async def request(self, guardian, approval, payload=None, *, mcp_version=None, text_response=False):
+    async def request(self, guardian, approval, payload=None, *, mcp_version=None, text_response=False, consumer="controller"):
         with guardian.lock:
-            guardian.require("network.external", scope=self.endpoint, approval=approval)
+            guardian.require("network.external", scope=self.endpoint, approval=approval, consumer=consumer)
             epoch = guardian.epoch
         if text_response and (payload is not None or mcp_version is not None or self.token):
             raise ValueError("Text transport requires anonymous GET")

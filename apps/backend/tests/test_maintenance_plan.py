@@ -43,8 +43,8 @@ def test_report_snapshot_lock_and_revocation(tmp_path, monkeypatch):
         report = client.get(base+"maintenance-report").json()
         assert report["backup"] is None and report["database"]["schema"] == "ok"
         locker = subprocess.Popen([sys.executable, "-c",
-            "import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDONLY); fcntl.flock(fd,fcntl.LOCK_EX); "
-            "print('locked',flush=True); sys.stdin.read()", str(app.state.db.parent)],
+            "import fcntl,os,sys; fd=os.open(sys.argv[1],os.O_RDWR|os.O_CREAT,0o600); fcntl.flock(fd,fcntl.LOCK_EX); "
+            "print('locked',flush=True); sys.stdin.read()", str(app.state.db.parent / ".maintenance.lock")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         try:
             assert locker.stdout.readline().strip() == "locked"

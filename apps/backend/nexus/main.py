@@ -1,15 +1,13 @@
 from contextlib import asynccontextmanager
 import logging
 import sqlite3
-from pathlib import Path
-import os
 import secrets
-import stat
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from nexus.agenda_scheduler import ReminderScheduler, router as agenda_reminder_router
+from nexus.local_credentials import backend_credential, data_root
 from nexus.core import Core
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
@@ -46,27 +44,15 @@ VERSION = "1.0.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    root = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share") / "nexus" / "foundation"
-    root.mkdir(parents=True, exist_ok=True, mode=0o700)
-    if not root.is_absolute() or root.is_symlink() or root.stat().st_uid != os.getuid():
-        raise RuntimeError("Unsafe Foundation data directory")
-    root.chmod(0o700)
-    token_path = root / "api-token"
-    try:
-        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    except FileExistsError:
-        pass
-    else:
-        with os.fdopen(fd, "w") as handle:
-            handle.write(secrets.token_hex(32))
-    fd = os.open(token_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(fd) as handle:
-        meta = os.fstat(handle.fileno())
-        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
-            raise RuntimeError("Unsafe Foundation token")
-        app.state.token = handle.read(65).strip()
-    if len(app.state.token) != 64 or any(c not in "0123456789abcdef" for c in app.state.token):
-        raise RuntimeError("Invalid Foundation token")
+    root = data_root()
+    with backend_credential(root, serving=True) as token:
+        app.state.token = token
+        async with foundation_services(app, root):
+            yield
+
+
+@asynccontextmanager
+async def foundation_services(app, root):
     app.state.maintenance_instance = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     initialize_schema(app.state.db)
