@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listWorkspaceProjects, ProjectsPanel, type ProjectSummary } from "./ProjectsPanel";
 import { WorkspaceNotesPanel } from "./WorkspaceNotesPanel";
 import { WorkspaceTablesPanel } from "./WorkspaceTablesPanel";
+import { WorkspaceVaultMonitor } from "./WorkspaceVaultMonitor";
 
-export function WorkspacePanel() {
+export function WorkspacePanel({ visible }: { visible: boolean }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const request = useRef(0);
   const refreshProjects = useCallback(async () => {
@@ -19,6 +20,7 @@ export function WorkspacePanel() {
 
   return <>
     <ProjectsPanel projects={projects} refreshProjects={refreshProjects}/>
+    <WorkspaceVaultMonitor visible={visible}/>
     <WorkspaceNotesPanel projects={projects}/>
     <WorkspaceTablesPanel/>
   </>;

@@ -46,3 +46,58 @@ pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, Str
  if !response.status().is_success() { return Err("Linux diagnostics unavailable".into()); }
  response.json().await.map_err(|_| "Invalid response".into())
 }
+
+
+#[tauri::command]
+pub(crate) async fn backend_update_timeline() -> Result<serde_json::Value, String> {
+ let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/local-update/timeline?limit=200")
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Update journal unavailable")?;
+ if !response.status().is_success() { return Err("Update journal unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Update journal interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 262144 { return Err("Update journal too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid update journal".into())
+}
+
+#[tauri::command]
+pub(crate) async fn desktop_notification(title: String, message: String, category: String) -> Result<(), String> {
+ if title.is_empty() || title.len() > 240 || message.len() > 1000 || title.contains('\0') || message.contains('\0') { return Err("Invalid notification".into()); }
+ let duration = match category.as_str() {
+  "info" => "4000", "success" | "evolution" => "3000", "warning" => "6000", "error" => "8000", "authorization" => "0",
+  _ => return Err("Invalid notification category".into()),
+ };
+ #[cfg(target_os = "linux")]
+ {
+  tauri::async_runtime::spawn_blocking(move || {
+   let mut child = std::process::Command::new("/usr/bin/notify-send")
+    .args(["--app-name=NEXUS","--expire-time",duration,"--",title.as_str(),message.as_str()])
+    .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null())
+    .spawn().map_err(|_| "Local notification service unavailable")?;
+   let start = std::time::Instant::now();
+   loop {
+    if let Some(status) = child.try_wait().map_err(|_| "Notification delivery failed")? {
+     return if status.success() { Ok(()) } else { Err("Notification delivery failed") };
+    }
+    if start.elapsed() >= std::time::Duration::from_secs(3) { let _ = child.kill(); let _ = child.wait(); return Err("Notification delivery timed out"); }
+    std::thread::sleep(std::time::Duration::from_millis(30));
+   }
+  }).await.map_err(|_| "Notification worker unavailable")?.map_err(String::from)
+ }
+ #[cfg(not(target_os = "linux"))]
+ { let _ = duration; Err("Native notification unavailable".into()) }
+}
+
+#[tauri::command]
+pub(crate) async fn backend_home_timeline() -> Result<serde_json::Value, String> {
+ let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/home/timeline?limit=200")
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Timeline unavailable")?;
+ if !response.status().is_success() { return Err("Timeline unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Timeline interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 262144 { return Err("Timeline too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid timeline".into())
+}

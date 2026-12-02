@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { inspectAttachment, type Attachment } from "./attachment";
+import { attachmentAccept, inspectAttachment, type Attachment } from "./attachment";
 
 export function FileAttachmentPanel({ onAttach }: { onAttach: (attachment: Attachment) => void }) {
   const [selection, setSelection] = useState<{ attachment: Attachment; dimensions?: string }>();
@@ -21,9 +21,9 @@ export function FileAttachmentPanel({ onAttach }: { onAttach: (attachment: Attac
 
   return <section>
     <h2>Anexar arquivo</h2>
-    <label>Selecionar arquivo local <input type="file" accept=".png,.jpg,.jpeg,.txt,.md,.pdf"
+    <label>Selecionar arquivo local <input type="file" accept={attachmentAccept}
       onChange={event => void inspect(event.target.files?.[0])}/></label>
-    <p>PNG, JPEG, TXT, Markdown e PDF com texto · até 2 MiB.</p>
+    <p>Documentos, imagens, código e mídia local · até 2 MiB.</p>
     {selection && <>
       <p role="status">{selection.attachment.file.name}
         {selection.dimensions && ` · ${selection.dimensions}`}
