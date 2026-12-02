@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import os
 import sqlite3
 import secrets
 
@@ -53,6 +54,13 @@ async def lifespan(app: FastAPI):
 
 @asynccontextmanager
 async def foundation_services(app, root):
+    mode = os.environ.get("NEXUS_SESSION_MODE", "balanced")
+    if mode not in {"economy", "balanced", "performance", "offline", "private", "development"}:
+        raise ValueError("Unknown Foundation session mode")
+    app.state.session_mode = mode
+    approvals = {"system.execute", "files.write", "network.external"}
+    if mode in {"offline", "private"}:
+        approvals.remove("network.external")
     app.state.maintenance_instance = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     initialize_schema(app.state.db)
@@ -72,7 +80,7 @@ async def foundation_services(app, root):
         allowed=frozenset({"maintenance.backup.prune",
                            "health.read", "models.read", "models.configure", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
-        approval_required=frozenset({"system.execute", "files.write", "network.external"})
+        approval_required=frozenset(approvals)
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
