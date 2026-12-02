@@ -1,0 +1,41 @@
+# Gerenciador de Ciclo de Vida — NEXUS Foundation
+
+## Decisão do fundador
+Escopo aprovado: instância única, autostart opcional, carregamento espectral, watchdog, encerramento seguro, reinício integrado, recuperação, gerenciamento de recursos, atualização validada com rollback, opções de fechamento e supervisão systemd de usuário no Linux.
+
+## Requisitos e critérios de aceitação
+
+| Recurso | Critério de aceitação | Estado |
+| --- | --- | --- |
+| Inicialização conjunta | Backend local saudável, autenticado e com SQLite disponível antes de abrir o desktop; falha impede a abertura e limpa processos próprios. | Launcher implementado na PR #118; testes ainda por validar |
+| Encerramento conjunto | Encerrar a sessão do desktop e backend, dar prazo limitado às tarefas para finalizar e preservar dados consistentes; nunca matar Ollama ou serviços externos. | Supervisor inicial implementado; coordenação de tarefas e validação pendentes |
+| Instância única | Bloqueio exclusivo por usuário, segunda abertura direciona à sessão existente; corrida de inicialização não inicia dois backends. | Proteção inicial da porta no launcher; foco na sessão existente e bloqueio dedicado pendentes |
+| Autostart | Opção explícita, desativada por padrão; iniciar somente na sessão gráfica apropriada; desativar sem afetar serviços legados. | Pendente |
+| Splash | Espectro roxo oficial, etapas reais e mensagens de falha; não simular progresso. | Pendente |
+| Watchdog | Detectar saída ou falha de saúde; recuperar somente falhas recuperáveis com tentativas limitadas e backoff; não reiniciar após desligamento intencional. | Detecção de saída no launcher; recuperação e verificação contínua pendentes |
+| Reiniciar | Reiniciar os dois componentes sem terminal, com desligamento ordenado e sem sessões duplicadas. | Pendente |
+| Recuperação | Diagnóstico local, acesso aos logs sem segredos, versão anterior e reparo autorizado; não modificar dados silenciosamente. | Pendente |
+| Recursos | Liberar processos e recursos próprios, incluindo descendentes, e verificar ausência de órfãos; preservar serviços externos. | Limpeza de grupos de processos no launcher; supervisão robusta pendente |
+| Atualização | Verificar integridade, executar validação isolada, preservar configuração e dados, promover versão autorizada e reverter falhas com migrações compatíveis. | Pendente |
+| systemd --user | Unidade/scope da sessão com controle por cgroup, encerramento de descendentes mesmo se supervisor falhar; sem root, sem restart após saída voluntária. | Pendente |
+| Tray | Abrir/restaurar a janela, status, notificações, configurações, reiniciar e encerrar; usar logo oficial aprovada na PR #117. | Pendente |
+
+## Semântica do botão fechar
+
+- **Encerrar completamente (padrão):** finalizar frontend e backend.
+- **Minimizar para a tray:** ocultar a janela, mantendo desktop e backend ativos; reabrir a mesma instância. Se a bandeja estiver indisponível, não esconder a única janela.
+- **Perguntar:** oferecer as duas ações e cancelamento, sem escolha automática silenciosa.
+- A opção Encerrar no menu da tray sempre encerra a sessão inteira.
+- Preferência local persistida; restaurar padrão retorna ao encerramento completo.
+- Nenhum watchdog ou serviço de autostart deve reabrir o sistema após desligamento intencional na sessão atual.
+
+## Ordem de implementação proposta
+1. Validar launcher, testes de falha, encerramento e propriedade dos processos.
+2. Integrar supervisão systemd, instância única, atalho e autostart opcional.
+3. Integrar tray, splash, preferências de fechamento e reinício.
+4. Implementar watchdog limitado, diagnóstico e recuperação.
+5. Integrar atualização validada e rollback com os mecanismos locais já existentes.
+6. Executar testes automatizados e smoke nativo Linux, incluindo Wayland/X11 quando disponíveis.
+
+## Limites
+A aprovação é de requisitos, não de merge sem testes. O launcher existente ainda depende do ponto de entrada em scripts/launch-foundation.py; executar diretamente o binário Tauri não inicia a API. A limpeza por cgroup é necessária para cobrir morte abrupta do supervisor. Não há implementação ou teste dos itens marcados pendentes neste registro documental.
