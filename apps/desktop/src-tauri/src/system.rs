@@ -112,6 +112,16 @@ pub(crate) async fn backend_database_recovery(filename: String, confirmed: bool)
 }
 
 #[tauri::command]
+pub(crate) fn client_platform() -> serde_json::Value {
+ serde_json::json!({
+  "version": 1,
+  "platform": std::env::consts::OS,
+  "architecture": std::env::consts::ARCH,
+  "linuxVoiceAdapter": cfg!(target_os = "linux"),
+ })
+}
+
+#[tauri::command]
 pub(crate) async fn backend_update_timeline() -> Result<serde_json::Value, String> {
  let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/local-update/timeline?limit=200")
   .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5)).send().await.map_err(|_| "Update journal unavailable")?;

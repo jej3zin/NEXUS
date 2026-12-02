@@ -1,6 +1,6 @@
 import {invoke} from "@tauri-apps/api/core";
 
-export type LocalInputAction="voice.capture"|"voice.speak"|"screen.capture"|"folder.select"|"camera.preview";
+export type LocalInputAction="voice.capture"|"voice.speak"|"screen.capture"|"folder.select"|"camera.preview"|"sensor.environment.read";
 export type InputObservation={allowed:boolean;epoch:number;instance:string};
 
 export async function authorizeInput(action:LocalInputAction):Promise<InputObservation>{
