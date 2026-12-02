@@ -54,6 +54,9 @@ class AgendaEvent(AgendaContract):
 
     def due(self, instant: datetime):
         today = instant.astimezone(ZoneInfo(self.timezone)).date()
+        return self.due_on(today)
+
+    def due_on(self, today: CivilDate):
         day = today.isoformat()
         if not self.reminder or not self.notify or day in self.acknowledged:
             return None

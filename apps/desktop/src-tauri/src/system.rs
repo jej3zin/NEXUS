@@ -48,6 +48,19 @@ pub(crate) async fn backend_linux_diagnostics() -> Result<serde_json::Value, Str
 }
 
 #[tauri::command]
+pub(crate) async fn backend_maintenance_report(session: Option<String>) -> Result<serde_json::Value, String> {
+ let mut request = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/resources/maintenance-report");
+ if let Some(value) = session {
+  if value.len() > 64 { return Err("Invalid session".into()); }
+  request = request.query(&[("session", value)]);
+ }
+ let response = request.timeout(std::time::Duration::from_secs(15))
+  .bearer_auth(local_token()?).send().await.map_err(|_| "Maintenance report unavailable")?;
+ if !response.status().is_success() { return Err(format!("Maintenance report failed (HTTP {})", response.status().as_u16())); }
+ response.json().await.map_err(|_| "Invalid maintenance report".into())
+}
+
+#[tauri::command]
 pub(crate) async fn backend_database_check() -> Result<serde_json::Value, String> {
  let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/resources/database-check")
   .timeout(std::time::Duration::from_secs(4)).bearer_auth(local_token()?).send().await.map_err(|_| "Database check unavailable")?;

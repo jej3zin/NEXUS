@@ -18,6 +18,7 @@ def copy_database(
     *,
     publication: Callable[[], AbstractContextManager] = nullcontext,
     recovery_copy: bool = False,
+    cancelled: Callable[[], bool] | None = None,
 ) -> None:
     source = source.resolve(strict=True)
     source_uri = source.as_uri() + "?mode=ro"
@@ -27,6 +28,8 @@ def copy_database(
     deadline = monotonic() + 30
 
     def check_deadline(*_args):
+        if cancelled is not None and cancelled():
+            raise PermissionError("SQLite snapshot revoked")
         if monotonic() >= deadline:
             raise TimeoutError("SQLite snapshot exceeded its time limit")
 
@@ -51,6 +54,7 @@ def copy_database(
                             copied.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
                 except sqlite3.OperationalError as error:
                     if error.sqlite_errorcode == sqlite3.SQLITE_INTERRUPT:
+                        check_deadline()
                         raise TimeoutError("SQLite snapshot verification exceeded its time limit") from error
                     raise
 
@@ -61,6 +65,11 @@ def copy_database(
         with publication():
             check_deadline()
             os.link(snapshot, destination)
+            directory = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
 
 
 def main() -> None:

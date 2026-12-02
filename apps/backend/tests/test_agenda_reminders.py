@@ -61,3 +61,57 @@ def test_session_expires_after_stop_and_resume(tmp_path, monkeypatch):
 def test_reject_invalid_event(invalid):
     with pytest.raises(ValueError):
         AgendaEvent.model_validate({"id": "one", "title": "Evento", "date": "2026-03-01", "timezone": "UTC", **invalid})
+
+
+def test_background_recovery_history_pause_and_restart(tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    base = "/api/v1/agenda/reminders/"
+    yesterday = (datetime.now(UTC).date() - timedelta(days=1)).isoformat()
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        event = {"id":"recent","title":"Personal","timezone":"UTC","date":yesterday,"notify":True,"reminder":True}
+        assert client.put("/api/v1/workspace/collections/agenda", json={"expected_revision":0,"items":[event]}).status_code == 200
+        session = client.post(base+"start", json={"confirmed":True,"background":True}).json()
+        worker = app.state.agenda_scheduler
+        worker.tick()
+        assert client.post(base+"history", json={}).json() == []
+        client.post(base+"start", json={"confirmed":True,"background":True,"recovery":"past_week"}).raise_for_status()
+        worker.tick()
+        worker.tick()
+        rows = client.post(base+"history", json={}).json()
+        assert [(r["event"],r["day"]) for r in rows] == [("recent",yesterday)]
+        assert "Personal" not in str(rows)
+        assert client.post(base+"claim", json=session).json() == {"due":1}
+        assert client.post(base+"claim", json=session).json() == {"due":0}
+        assert client.post(base+"pause", json=session).json() == {"paused":True}
+        assert client.post(base+"claim", json=session).status_code == 403
+        replacement = client.post(base+"start", json={"confirmed":True,"background":True}).json()
+        assert session != replacement
+    assert not worker.thread.is_alive()
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        assert client.post(base+"status", json={}).json()["session"] is None
+        assert client.post(base+"claim", json=replacement).status_code == 403
+        assert len(client.post(base+"history", json={}).json()) == 1
+
+
+def test_project_task_reminder_waits_for_dependency(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        task = {"key":"prepare","title":"Prepare","acceptance":"Checked","depends_on":[],"kind":"manual","arguments":{}}
+        project = client.post("/api/v1/projects", json={"objective":"Plan","tasks":[task,dict(task,key="finish",depends_on=["prepare"])]})
+        project.raise_for_status()
+        ident = project.json()["id"]
+        path = "/api/v1/projects/"+ident
+        client.post(path+"/control/approve", json={"confirmed":True}).raise_for_status()
+        event = {"id":"task","title":"Finish","timezone":"UTC","date":datetime.now(UTC).date().isoformat(),
+                 "notify":True,"reminder":True,"projectId":ident,"taskKey":"finish"}
+        client.put("/api/v1/workspace/collections/agenda", json={"expected_revision":0,"items":[event]}).raise_for_status()
+        base = "/api/v1/agenda/reminders/"
+        session = client.post(base+"start", json={"confirmed":True}).json()
+        assert client.post(base+"claim", json=session).json() == {"due":0}
+        client.post(path+"/tasks/prepare/accept", json={"confirmed":True,"note":"Checked"}).raise_for_status()
+        assert client.post(base+"claim", json=session).json() == {"due":1}

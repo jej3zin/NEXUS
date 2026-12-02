@@ -6,7 +6,7 @@ import secrets
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from nexus.agenda_scheduler import router as agenda_reminder_router
+from nexus.agenda_scheduler import ReminderScheduler, router as agenda_reminder_router
 from nexus.local_credentials import backend_credential, data_root
 from nexus.core import Core
 from nexus.model_router import ModelCatalog
@@ -53,6 +53,7 @@ async def lifespan(app: FastAPI):
 
 @asynccontextmanager
 async def foundation_services(app, root):
+    app.state.maintenance_instance = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     initialize_schema(app.state.db)
     app.state.memory = MemoryStore(app.state.db)
@@ -75,9 +76,13 @@ async def foundation_services(app, root):
     )))
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
+    app.state.agenda_scheduler = ReminderScheduler(app.state.db, app.state.core.guardian)
+    app.state.agenda_scheduler.thread.start()
     try:
         yield
     finally:
+        app.state.agenda_scheduler.closed.set()
+        app.state.agenda_scheduler.thread.join()
         app.state.metacognition.clear()
         logger.info("NEXUS Foundation stopped")
 
