@@ -46,3 +46,19 @@ def test_credentials(tmp_path):
     token.chmod(0o644)
     with pytest.raises(PermissionError):
         read_token(tmp_path,"remote")
+
+
+def test_credentials_require_single_link_and_complete_input(tmp_path):
+    import os
+    from nexus.integration_credentials import read_token
+    path = tmp_path / "integration-remote.token"
+    path.write_bytes(b"a" * 4096 + b"\r\n")
+    path.chmod(0o600)
+    assert len(read_token(tmp_path, "remote")) == 4096
+    path.write_bytes(b"a" * 4096 + b"\r\nmore")
+    with pytest.raises(ValueError):
+        read_token(tmp_path, "remote")
+    path.write_bytes(b"abc")
+    os.link(path, tmp_path / "alias")
+    with pytest.raises(PermissionError):
+        read_token(tmp_path, "remote")
