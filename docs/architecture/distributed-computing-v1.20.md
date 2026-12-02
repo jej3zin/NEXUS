@@ -47,3 +47,21 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Simulação de alocação local
+
+Em **Monitor → Planejamento de computação**, informe requisitos de CPU,
+RAM e VRAM e simule a escolha de um nó. O Foundation prioriza o dispositivo
+local com as métricas do Monitor. Para VRAM, considera a maior capacidade
+livre de uma única GPU detectada. Capacidade desconhecida não atende a
+um requisito positivo. Até 20 perfis de outros nós podem ser declarados
+manualmente e entram na simulação somente quando selecionados.
+Se mais de um perfil atender, vale a ordem do cadastro.
+
+Perfis são estimativas locais e não contêm endereços ou credenciais.
+A simulação só sugere um nó. Conexão, autenticação de nós, reserva de
+capacidade e execução de trabalhos são etapas pendentes.
+
+O resultado mostra o horário da simulação e explica cada exclusão. Os
+requisitos insuficientes exibem os valores exigidos e disponíveis.
+Métricas desconhecidas e perfis fora da simulação aparecem separadamente.

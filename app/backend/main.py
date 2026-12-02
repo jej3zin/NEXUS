@@ -1,6 +1,6 @@
 import re
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from urllib.parse import urlsplit
@@ -20,7 +20,7 @@ from shared_intelligence import list_agents, list_events, register_agent, record
 from agent_lifecycle import create_task, list_tasks, claim_task, heartbeat, update_task_status, recover_interrupted_tasks
 from agent_worker import start_worker, stop_worker
 from developer_engine import create_proposal, list_proposals, get_proposal, review_change, analyze_files
-from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, list_notifications, mark_notification_read
+from scheduler import start_scheduler, stop_scheduler, create_job, list_jobs, cancel_job, set_job_paused, list_notifications, mark_notification_read
 from web_intelligence import init_web_intelligence, get_settings as get_web_settings, set_settings as set_web_settings, fetch_page, list_sources, get_source, link_memory, search_web
 from maintenance import collect_maintenance_report
 from workspace import init_workspace, create_project, list_projects, create_page, list_pages, get_page, update_page, search_workspace, set_page_memory, get_project
@@ -375,6 +375,7 @@ class ScheduleCreateRequest(BaseModel):
     priority: int = Field(default=3, ge=1, le=5)
     manual_order: int = Field(default=0, ge=0, le=1000000)
     project_id: str | None = None
+    desktop_notification: bool = True
 
 
 @app.get("/monitor/overview")
@@ -519,7 +520,7 @@ def post_scheduler_job(request: ScheduleCreateRequest):
     try:
         return create_job(request.title, request.description, request.scheduled_at,
                           request.recurrence, request.job_type, request.timezone_name,
-                          request.priority, request.manual_order, request.project_id)
+                          request.priority, request.manual_order, request.project_id, request.desktop_notification)
     except ValueError as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
 
@@ -534,6 +535,13 @@ def delete_scheduler_job(job_id: str):
     if not cancel_job(job_id):
         raise HTTPException(status_code=404, detail="Agendamento não encontrado ou já desativado")
     return {"cancelled": True, "id": job_id}
+
+
+@app.put("/scheduler/jobs/{job_id}/pause")
+def put_scheduler_pause(job_id: str, paused: bool = Body(embed=True)):
+    if not set_job_paused(job_id, paused):
+        raise HTTPException(status_code=404, detail="Agendamento não encontrado ou encerrado")
+    return {"id": job_id, "paused": paused}
 
 
 @app.get("/notifications")

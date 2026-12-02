@@ -1,0 +1,220 @@
+import { invoke } from "@tauri-apps/api/core";
+import { Mic } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+
+type Recognition = EventTarget & {
+  processLocally: boolean;
+  lang: string;
+  start(): void;
+  stop(): void;
+  abort(): void;
+};
+type RecognitionConstructor = new () => Recognition;
+type ResultEvent = Event & {
+  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+};
+
+type RecognitionHost = {
+    SpeechRecognition?: RecognitionConstructor;
+    webkitSpeechRecognition?: RecognitionConstructor;
+};
+
+export function localRecognizer(host: RecognitionHost): Recognition | undefined {
+  const Recognizer = host.SpeechRecognition ?? host.webkitSpeechRecognition;
+  if (!Recognizer) return;
+  try {
+    const recognition = new Recognizer();
+    if (!("processLocally" in recognition)) return;
+    recognition.processLocally = true;
+    return recognition.processLocally ? recognition : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+type Session = {
+  recognition: Recognition;
+  timer: number;
+  transcript: string;
+};
+
+export function LocalDictation({ nativeAvailable, missing, microphones, checkStatus, onCheck, disabled, recording, setRecording, onTranscript }: {
+  nativeAvailable: boolean;
+  missing?: string[];
+  microphones?: { id: string; label: string }[];
+  checkStatus: "checking" | "ready" | "error";
+  onCheck: () => void;
+  disabled: boolean;
+  recording: boolean;
+  setRecording: (recording: boolean) => void;
+  onTranscript: (text: string) => void;
+}) {
+  const panelId = useId();
+  const [open, setOpen] = useState(false);
+  const [device, setDevice] = useState("default");
+  const selectedDevice = microphones?.some(item => item.id === device) ? device : "default";
+  const [language, setLanguage] = useState("pt-BR");
+  const [status, setStatus] = useState("");
+  const [supported] = useState(() => Boolean(localRecognizer(window as Window & RecognitionHost)));
+  const active = useRef<Session | null>(null);
+  const nativeSession = useRef<{ timer: number; canceled: boolean } | null>(null);
+
+  function controlNative(finish: boolean) {
+    const session = nativeSession.current;
+    if (!session) return;
+    window.clearTimeout(session.timer);
+    if (!finish) session.canceled = true;
+    setStatus(finish ? "Transcrevendo localmente…" : "Cancelando ditado…");
+    void invoke("voice_control", { finish }).catch(() => setStatus("Controle de voz indisponível."));
+  }
+
+  function startNative() {
+    const session = {
+      canceled: false,
+      timer: window.setTimeout(() => setStatus("Transcrevendo localmente…"), 17000),
+    };
+    nativeSession.current = session;
+    setRecording(true);
+    setStatus("Microfone em uso. A captura dura até 15 segundos.");
+    void invoke<string>("voice_transcribe", { language, input: selectedDevice }).then(text => {
+      if (!session.canceled) onTranscript(text);
+      setStatus(session.canceled ? "Ditado descartado." : "Transcrição inserida. Revise antes de enviar.");
+    }).catch(error => {
+      setStatus(session.canceled ? "Ditado descartado." : String(error));
+    }).finally(() => {
+      window.clearTimeout(session.timer);
+      nativeSession.current = null;
+      setRecording(false);
+    });
+  }
+
+  function discard() {
+    const session = active.current;
+    if (!session) return;
+    active.current = null;
+    window.clearTimeout(session.timer);
+    try { session.recognition.abort(); } catch { /* The engine may have already stopped. */ }
+  }
+
+  useEffect(() => () => {
+    discard();
+    const session = nativeSession.current;
+    if (session) {
+      session.canceled = true;
+      window.clearTimeout(session.timer);
+      void invoke("voice_control", { finish: false }).catch(() => {});
+    }
+  }, []);
+
+  function start() {
+    if (disabled || active.current || nativeSession.current) return;
+    if (nativeAvailable) {
+      startNative();
+      return;
+    }
+    const recognition = localRecognizer(window as Window & RecognitionHost);
+    if (!recognition) {
+      setStatus("Reconhecimento local indisponível. Digite sua mensagem.");
+      return;
+    }
+
+    recognition.lang = language;
+    const session = { recognition, timer: 0, transcript: "" };
+    active.current = session;
+    recognition.addEventListener("result", event => {
+      if (active.current !== session) return;
+      session.transcript = Array.from((event as ResultEvent).results)
+        .filter(result => result.isFinal)
+        .map(result => result[0].transcript.trim())
+        .filter(Boolean).join(" ").slice(0, 4000);
+    });
+    recognition.addEventListener("end", () => {
+      if (active.current !== session) return;
+      active.current = null;
+      window.clearTimeout(session.timer);
+      setRecording(false);
+      if (session.transcript) onTranscript(session.transcript);
+      setStatus(session.transcript
+        ? "Transcrição inserida. Revise antes de enviar."
+        : "Nenhuma fala reconhecida. Tente novamente ou digite sua mensagem.");
+    });
+    recognition.addEventListener("error", event => {
+      if (active.current !== session) return;
+      discard();
+      setRecording(false);
+      const { error } = event as Event & { error?: string };
+      setStatus(error === "not-allowed" || error === "service-not-allowed"
+        ? "Microfone negado. Digite sua mensagem ou revise a permissão do sistema."
+        : "Reconhecimento local indisponível. Confira o microfone e o pacote do idioma.");
+    });
+
+    setRecording(true);
+    setStatus("Microfone em uso. A captura encerra em até 15 segundos.");
+    session.timer = window.setTimeout(() => {
+      if (active.current !== session) return;
+      discard();
+      setRecording(false);
+      setStatus("Tempo de captura atingido. Tente novamente ou digite sua mensagem.");
+    }, 15000);
+    try {
+      recognition.start();
+    } catch {
+      discard();
+      setRecording(false);
+      setStatus("Não foi possível iniciar o microfone. Digite sua mensagem.");
+    }
+  }
+
+  return <>
+    <button type="button" className="chat-microphone" aria-label="Microfone"
+      title={recording ? "Microfone em uso" : "Ditado local"}
+      aria-expanded={open} aria-controls={panelId} onClick={() => {
+        if (!open) onCheck();
+        if (!recording) setOpen(!open);
+      }}>
+      <Mic size={17} aria-hidden="true"/>
+    </button>
+    <fieldset id={panelId} className="chat-dictation" hidden={!open}>
+    <button type="button" disabled={recording || checkStatus === "checking"} onClick={onCheck}>Verificar configuração</button>
+    {checkStatus === "checking" && <p role="status">Verificando os requisitos do ditado…</p>}
+    {checkStatus === "error" && <p role="status">Não foi possível consultar a configuração nativa.</p>}
+    {!supported && !nativeAvailable && checkStatus === "ready" && <p role="status">
+      Ditado local indisponível. {missing?.length ? `Falta configurar: ${missing.join(", ")}.` : "Você pode digitar sua mensagem."}
+    </p>}
+    {(nativeAvailable || (microphones?.length ?? 0) > 0) && <label>Microfone <select value={selectedDevice} disabled={recording || disabled || checkStatus === "checking"}
+      onChange={event => setDevice(event.target.value)}>
+      <option value="default">Padrão do sistema</option>
+      {microphones?.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+    </select></label>}
+    {(supported || nativeAvailable) && <>
+    <p>{nativeAvailable ? "Ditado nativo configurado." : "Ditado local do WebView disponível."} Clique em Ativar microfone para testar a captura.</p>
+
+    <label>Idioma do ditado <select value={language} disabled={recording || disabled}
+      onChange={event => setLanguage(event.target.value)}>
+      <option value="pt-BR">Português (Brasil)</option>
+      <option value="en-US">Inglês (Estados Unidos)</option>
+      <option value="es-ES">Espanhol (Espanha)</option>
+    </select></label>
+    <button type="button" disabled={disabled || recording} onClick={start}>Ativar microfone</button>
+    <button type="button" disabled={!recording} onClick={() => {
+      if (nativeSession.current) { controlNative(true); return; }
+      setStatus("Finalizando ditado…");
+      try {
+        active.current?.recognition.stop();
+      } catch {
+        discard();
+        setRecording(false);
+        setStatus("Não foi possível concluir o ditado.");
+      }
+    }}>Concluir ditado</button>
+    <button type="button" disabled={!recording} onClick={() => {
+      if (nativeSession.current) { controlNative(false); return; }
+      discard();
+      setRecording(false);
+      setStatus("Ditado descartado.");
+    }}>Cancelar ditado</button>
+    <p role="status">{status}</p>
+    </>}
+    </fieldset>
+  </>;
+}

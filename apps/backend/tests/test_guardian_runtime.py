@@ -29,3 +29,30 @@ def test_guardian_api(tmp_path, monkeypatch):
         assert c.get("/health").status_code == 200
         assert c.get(base+"/audit").status_code == 200
         assert c.post(base+"/resume").json() == {"stopped":False}
+
+
+def test_stop_survives_database_write_contention(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    path = tmp_path / "guardian.db"
+    policy = Policy(
+        frozenset({"guardian.stop", "guardian.resume", "health.read"}),
+        frozenset({"network.external"}),
+    )
+    guardian = RuntimeGuardian(path, policy)
+    grant = guardian.approve("network.external", "test")
+    with closing(sqlite3.connect(path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        guardian.set_stopped(True)
+        assert guardian.status() == {"stopped": True}
+        assert guardian.epoch == 1
+        assert writer.execute("SELECT stopped FROM guardian_state").fetchone() == (0,)
+        writer.rollback()
+
+    reopened = RuntimeGuardian(path, policy)
+    assert reopened.status() == {"stopped": True}
+    guardian.set_stopped(False)
+    with pytest.raises(PermissionError):
+        guardian.require("network.external", scope="test", approval=grant)
+    assert RuntimeGuardian(path, policy).status() == {"stopped": False}
