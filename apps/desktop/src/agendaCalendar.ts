@@ -57,6 +57,28 @@ function decodeText(value: string) {
   });
 }
 
+function calendarDate(value: string) {
+  const match = /^(\d{4})(\d{2})(\d{2})$/.exec(value);
+  if (!match) throw new Error("Use datas de dia inteiro válidas.");
+  const iso = `${match[1]}-${match[2]}-${match[3]}`;
+  const date = new Date(iso);
+  if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== iso) {
+    throw new Error("Use datas de dia inteiro válidas.");
+  }
+  return date;
+}
+
+function readRepeat(value: string): NonNullable<CalendarEvent["repeat"]> {
+  const parts = value.toUpperCase().split(";");
+  const frequency = parts.find(part => /^FREQ=(DAILY|WEEKLY)$/.test(part));
+  const countPart = parts.find(part => /^COUNT=\d{1,2}$/.test(part));
+  const count = Number(countPart?.slice(6));
+  if (parts.length !== 2 || !frequency || !Number.isInteger(count) || count < 2 || count > 52) {
+    throw new Error("Use séries diárias ou semanais com 2 a 52 ocorrências.");
+  }
+  return { frequency: frequency === "FREQ=DAILY" ? "daily" : "weekly", count };
+}
+
 export function readAgendaCalendar(source: string): ImportedEvent[] {
   const lines = source.replace(/\r\n?/g, "\n").replace(/\n[ \t]/g, "").trimEnd().split("\n");
   if (lines.shift()?.toUpperCase() !== "BEGIN:VCALENDAR" || lines.pop()?.toUpperCase() !== "END:VCALENDAR") {
@@ -71,15 +93,25 @@ export function readAgendaCalendar(source: string): ImportedEvent[] {
     } else if (line.toUpperCase() === "END:VEVENT" && fields) {
       const calendarUid = decodeText(fields.get("UID") ?? "").trim();
       const title = decodeText(fields.get("SUMMARY") ?? "").replace(/\s+/g, " ").trim();
-      const start = /^(\d{4})(\d{2})(\d{2})$/.exec(fields.get("DTSTART;VALUE=DATE") ?? "");
+      const start = fields.get("DTSTART;VALUE=DATE");
       if (!calendarUid || calendarUid.length > 255 || /[\x00-\x1f\x7f]/.test(calendarUid) || !title || !start) {
         throw new Error("Cada evento precisa de UID, título e data de dia inteiro.");
       }
-      const item: ImportedEvent = { calendarUid, title, date: `${start[1]}-${start[2]}-${start[3]}` };
+      const startDate = calendarDate(start);
+      const date = startDate.toISOString().slice(0, 10);
+      if (date < "2000-01-01" || date > "2099-12-31") throw new Error("Data fora dos limites da Agenda.");
+      if (fields.has("DTEND;VALUE=DATE")) {
+        const endDate = calendarDate(fields.get("DTEND;VALUE=DATE") ?? "");
+        if (endDate.getTime() - startDate.getTime() !== 86_400_000) {
+          throw new Error("A Agenda aceita somente eventos de um dia.");
+        }
+      }
+      const item: ImportedEvent = { calendarUid, title, date };
       if (fields.has("RRULE")) {
-        const rule = /^FREQ=(DAILY|WEEKLY);COUNT=(\d{1,2})$/i.exec(fields.get("RRULE") ?? "");
-        if (!rule) throw new Error("Use séries diárias ou semanais com número de ocorrências definido.");
-        item.repeat = { frequency: rule[1].toUpperCase() === "DAILY" ? "daily" : "weekly", count: Number(rule[2]) };
+        item.repeat = readRepeat(fields.get("RRULE") ?? "");
+        const last = new Date(startDate);
+        last.setUTCDate(last.getUTCDate() + (item.repeat.count - 1) * (item.repeat.frequency === "weekly" ? 7 : 1));
+        if (last.toISOString().slice(0, 10) > "2099-12-31") throw new Error("Série fora dos limites da Agenda.");
       }
       events.push(item);
       if (events.length > 100) throw new Error("Importe até 100 eventos por arquivo.");
@@ -93,7 +125,7 @@ export function readAgendaCalendar(source: string): ImportedEvent[] {
         if (key === "VERSION" && !version) version = value;
         else if (!["PRODID", "CALSCALE", "X-WR-CALNAME"].includes(key)) throw new Error("Calendário iCalendar incompatível.");
       } else {
-        if (!["UID", "SUMMARY", "DTSTART;VALUE=DATE", "RRULE", "DTSTAMP", "CREATED", "LAST-MODIFIED", "SEQUENCE", "DESCRIPTION", "LOCATION"].includes(key)
+        if (!["UID", "SUMMARY", "DTSTART;VALUE=DATE", "DTEND;VALUE=DATE", "RRULE", "DTSTAMP", "CREATED", "LAST-MODIFIED", "SEQUENCE", "DESCRIPTION", "LOCATION"].includes(key)
             || fields.has(key)) {
           throw new Error("O arquivo contém um horário, componente ou regra de evento incompatível.");
         }

@@ -1,5 +1,7 @@
+import {memoryChanged} from "./memoryChanged";
 import React, {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {notify} from "./notifications";
 type Memory = {id:string;content:string;source:string};
 type Proposal = {id:string;kind:string;content:string;source:string;confidence:number;state:string;review_note:string|null;related?:Memory[]};
 export function LearningPanel(){
@@ -16,8 +18,8 @@ export function LearningPanel(){
   try{
    if(action!=="list")await invoke("backend_learning",{action,item,payload:action==="propose"?{kind,content,source,confidence:Number(confidence)}:{decision,note}});
    setItems(await invoke<Proposal[]>("backend_learning",{action:"list",item:"",payload:{}}));
-   if(action==="propose")setContent("");
-   if(action==="review")setNote("");
+   if(action==="propose"){setContent("");notify("info","Proposta registrada","Uma proposta de aprendizado foi criada.",{source:"learning"});}
+   if(action==="review"){if(decision==="approved")memoryChanged();setNote("");notify("success","Revisão registrada","A decisão de aprendizado foi registrada pelo backend.",{source:"learning:"+item});}
   }catch{setError("Operação de aprendizado indisponível.");}
   finally{setBusy(false);}
  }

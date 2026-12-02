@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import {authorizeInput,verifyInput,watchInput} from "./localInputGuard";
 import { useEffect, useRef, useState } from "react";
 
 export function CameraPanel({ visible }: { visible: boolean }) {
@@ -12,6 +13,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
   const stream = useRef<MediaStream | null>(null);
   const generation = useRef(0);
   const pending = useRef(false);
+  const stopWatch=useRef<(()=>void)|null>(null);
 
   async function refreshDevices() {
     if (!media?.enumerateDevices) return;
@@ -26,6 +28,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
 
   function stop() {
     generation.current++;
+    stopWatch.current?.();stopWatch.current=null;
     if (pending.current) {
       void invoke("camera_preview_permission", { allow: false }).catch(() => {});
     }
@@ -51,11 +54,15 @@ export function CameraPanel({ visible }: { visible: boolean }) {
 
   async function start() {
     if (!visible || document.hidden || !media?.getUserMedia || pending.current || stream.current) return;
+    if(!window.confirm("Autorizar a prévia local da câmera até ser desligada?"))return;
     const request = ++generation.current;
     pending.current = true;
     setBusy(true);
     setStatus("");
     try {
+      const observation=await authorizeInput("camera.preview");
+      if(request!==generation.current)return;
+      stopWatch.current=watchInput("camera.preview",observation,()=>{if(request===generation.current){stop();setStatus("Câmera interrompida pelo Guardian.");}});
       await invoke("camera_preview_permission", { allow: true });
       if (request !== generation.current) return;
       const next = await media.getUserMedia({
@@ -67,8 +74,10 @@ export function CameraPanel({ visible }: { visible: boolean }) {
           frameRate: { ideal: 15, max: 15 },
         },
       });
-      if (request !== generation.current || document.hidden || !video.current) {
+      const valid=await verifyInput("camera.preview",observation);
+      if (!valid || request !== generation.current || document.hidden || !video.current) {
         next.getTracks().forEach(track => track.stop());
+        if(!valid&&request===generation.current){stop();setStatus("Câmera bloqueada pelo Guardian.");}
         return;
       }
       stream.current = next;
@@ -87,6 +96,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
     } finally {
       await invoke("camera_preview_permission", { allow: false }).catch(() => {});
       pending.current = false;
+      if(!stream.current){stopWatch.current?.();stopWatch.current=null;}
       setBusy(false);
     }
   }
