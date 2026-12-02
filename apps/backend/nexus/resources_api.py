@@ -20,7 +20,7 @@ from nexus.linux_diagnostics import inventory
 from nexus.maintenance_check import database_report
 from nexus.local_credentials import private_lock
 from nexus.maintenance_plan import arch_updates, update_plan
-from nexus.resources import snapshot, gpu_snapshot
+from nexus.resources import snapshot, gpu_snapshot, npu_count
 
 router = APIRouter(prefix="/api/v1/resources")
 
@@ -44,7 +44,7 @@ def status(request: Request):
     with guardian.lock:
         authorize(request, "resources.read")
         epoch = guardian.epoch
-    result = dict(snapshot(request.app.state.db.parent), gpu=recent_gpu_devices())
+    result = dict(snapshot(request.app.state.db.parent), gpu=recent_gpu_devices(), npu=npu_count())
     with guardian.lock:
         if guardian.epoch != epoch or guardian.status()["stopped"]:
             raise HTTPException(403, "Resource read revoked")

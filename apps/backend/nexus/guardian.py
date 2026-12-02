@@ -154,7 +154,7 @@ class RuntimeGuardian:
                 raise PermissionError(action)
             if not scope or len(scope) > 2048:
                 raise ValueError("Invalid scope")
-            if consumer not in {"controller", "research.metadata", "research.document", "integration.github"}:
+            if consumer not in {"controller", "compute.benchmark", "research.metadata", "research.document", "integration.github"}:
                 raise ValueError("Unknown approval consumer")
             maximum = 15 if action in {"system.execute", "files.write"} else 60
             lifetime = maximum if ttl is None else ttl

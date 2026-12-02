@@ -506,6 +506,11 @@ def main():
         click((By.XPATH, report + "//button[.='Monitorar enquanto este painel estiver visível']"))
         click((By.XPATH, report + "//button[.='Pausar monitoramento']"))
         print("Native Tauri maintenance report and monitoring controls passed")
+        benchmark = "//section[h2='Benchmark de computação']"
+        click((By.XPATH, benchmark + "//button[.='Executar benchmark']"))
+        wait.until(conditions.text_to_be_present_in_element(
+            (By.XPATH, benchmark + "//*[@role='status']"), "Concluído em local: 16 MiB"))
+        print("Native Tauri local compute benchmark passed")
 
         navigate("Guardian")
         security = "//section[h3='Auditoria recente']"
