@@ -1,9 +1,11 @@
 from fastapi import APIRouter, HTTPException, Request, Query
 from nexus.intelligence import authorize
+import sqlite3
 from typing import Literal
 from secrets import token_hex
-from nexus.guardian import Decision
+from nexus.guardian import Decision, STOP_EXEMPT
 from pydantic import BaseModel, ConfigDict
+from nexus.schema import check_schema
 
 router = APIRouter(prefix="/api/v1/guardian")
 
@@ -11,6 +13,21 @@ router = APIRouter(prefix="/api/v1/guardian")
 def status(request: Request):
     authorize(request, "guardian.read")
     return request.app.state.core.guardian.status()
+
+@router.get("/overview")
+def overview(request: Request):
+    authorize(request, "guardian.read")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        stopped = guardian.status()["stopped"]
+        permissions = [
+            {"action": action, "decision": (
+                Decision.DENY if stopped and action not in STOP_EXEMPT else guardian.policy.evaluate(action)
+            ).value}
+            for action in sorted(guardian.policy.allowed | guardian.policy.approval_required)
+        ]
+        return {"stopped": stopped, "permissions": permissions}
+
 
 @router.get("/audit")
 def audit(request: Request, limit: int = Query(100, ge=1, le=100)):
@@ -29,8 +46,20 @@ def stop(request: Request):
             request.app.state.metacognition.clear()
     return {"stopped": True}
 
+@router.get("/recovery")
+def recovery(request: Request):
+    authorize(request, "guardian.read")
+    try:
+        check_schema(request.app.state.db)
+    except (OSError, sqlite3.Error, ValueError):
+        return {"database_compatible": False, "stopped": request.app.state.core.guardian.status()["stopped"]}
+    return {"database_compatible": True, "stopped": request.app.state.core.guardian.status()["stopped"]}
+
+
 @router.post("/resume")
 def resume(request: Request):
+    if not recovery(request)["database_compatible"]:
+        raise HTTPException(409, "Recovery requires a compatible local database")
     request.app.state.core.guardian.set_stopped(False)
     return {"stopped": False}
 

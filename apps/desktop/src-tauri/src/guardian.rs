@@ -5,7 +5,7 @@ pub(crate) async fn backend_guardian(action: String) -> Result<serde_json::Value
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/guardian";
  let req = match action.as_str() {
-  "status" | "audit" => client.get(format!("{base}/{action}")),
+  "status" | "audit" | "overview" | "recovery" => client.get(format!("{base}/{action}")),
   "stop" | "resume" => client.post(format!("{base}/{action}")),
   _ => return Err("Invalid guardian action".into())
  };

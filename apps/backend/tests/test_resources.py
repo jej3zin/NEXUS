@@ -21,6 +21,19 @@ def test_gpu_missing(monkeypatch):
     assert resources.gpu_snapshot()==[]
 
 
+def test_persisted_reservation_changes_admission(monkeypatch, tmp_path):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"available": 1024**3}})
+    resources.admit(tmp_path)
+    resources.set_reserve_mib(tmp_path, 2048)
+    assert resources.reserve_mib(tmp_path) == 2048
+    assert (tmp_path / "resource-reserve").stat().st_mode & 0o777 == 0o600
+    with pytest.raises(RuntimeError, match="Insufficient"):
+        resources.admit(tmp_path)
+    with pytest.raises(ValueError):
+        resources.set_reserve_mib(tmp_path, 511)
+    assert resources.reserve_mib(tmp_path) == 2048
+
+
 def test_monitor_reuses_gpu_sample_until_expiry(monkeypatch):
     from nexus import resources_api
     clock = [10.0]

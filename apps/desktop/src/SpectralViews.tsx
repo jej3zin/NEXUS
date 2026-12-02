@@ -7,10 +7,16 @@ const symbols = {
   forge: GitPullRequest, portal: Globe2, pulse: Activity, seal: Fingerprint,
 };
 
-export function SpectralFigure({kind, state}: {kind: keyof typeof symbols; state?: string}) {
+export function SpectralFigure({kind, state, publicId}: {kind: keyof typeof symbols; state?: string; publicId?: string}) {
   const Icon = symbols[kind];
+  const signal = kind === "seal" ? publicId?.replace(/[^a-f0-9]/gi, "") : undefined;
   return <div className="spectral-figure" data-kind={kind} data-state={state} aria-hidden="true">
-    <span className="spectral-ring"/><span className="spectral-ring"/><span className="spectral-ring"/>
+    {[0, 1, 2].map(index => {
+      const byte = signal && signal.length >= (index + 1) * 2
+        ? Number.parseInt(signal.slice(index * 2, index * 2 + 2), 16) : undefined;
+      return <span key={index} className="spectral-ring"
+        style={byte !== undefined ? {transform: `rotate(${byte % 80 - 40}deg) scaleX(${0.85 + byte % 20 / 100})`} : undefined}/>;
+    })}
     <span className="spectral-figure-core"><Icon size={26}/></span>
   </div>;
 }
@@ -36,6 +42,6 @@ export function ControlAtlas({groups}: {groups: {id: string; label: string; cont
         })}
       </div>
     </section>
-    {groups.map(group => <div className="foundation-panels" hidden={selected !== group.id} key={group.id}>{group.content}</div>)}
+    <div className="foundation-panels" key={selected}>{groups.find(group => group.id === selected)?.content}</div>
   </>;
 }

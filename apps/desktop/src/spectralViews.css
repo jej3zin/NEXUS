@@ -103,3 +103,9 @@
   border: 1px solid var(--nx-line); border-radius: 48% 48% 1rem 1rem; color: var(--nx-muted);
   background: radial-gradient(ellipse, #a15bf42b, transparent 75%);
 }
+
+.foundation-panels fieldset {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  margin-inline: 0;
+}

@@ -41,3 +41,20 @@ def test_guardian_stop_resume_invalidates_previous_voice_generation(tmp_path):
     resumed = input_state(guardian, "voice.capture")
     assert resumed["allowed"]
     assert resumed["epoch"] != initial["epoch"]
+
+
+def test_task_timeline_groups_authoritative_transitions_and_respects_window(tmp_path):
+    from nexus.agents import AgentTasks
+
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    store = AgentTasks(path)
+    task = store.submit("planner", "private objective")["id"]
+    assert store.pause(task)
+    now = datetime.now(timezone.utc) + timedelta(seconds=1)
+    assert not [event for event in recent_events(path, now=now) if event["category"] == "task"]
+    events = [event for event in recent_events(path, now=now, include_tasks=True) if event["category"] == "task"]
+    assert {event["action"] for event in events} == {"queued", "paused"}
+    assert {event["group"] for event in events} == {f"task:{task}"}
+    assert "private objective" not in str(events)
+    assert not recent_events(path, now=now, since=now, include_tasks=True)

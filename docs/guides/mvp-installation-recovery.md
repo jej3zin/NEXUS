@@ -32,6 +32,15 @@ Encerre processos NEXUS antes da troca de versão. Mantenha a revisão anterior 
 
 Para rollback, pare backend e desktop, conserve a base atual para diagnóstico e restaure o snapshot compatível em diretório novo. Inicie a revisão anterior usando o XDG_DATA_HOME de recuperação, confira integridade e dados antes de voltar a operar. Nunca sobrescreva a base original nem use uma migração destrutiva não validada. Nenhuma atualização automática é habilitada.
 
+
+### Cópias pela interface
+
+Em **Atlas de Controle → Armazenamento**, crie uma cópia manual ou confirme uma frequência diária ou semanal. O backend só publica uma cópia após verificar a integridade SQLite. Cada período programado tem um único arquivo, inclusive após reinício. O período diário começa à meia-noite UTC e o semanal começa na segunda-feira UTC. A criação depende do backend ativo e do Guardian. O diretório privado `nexus/foundation/backups` admite até dez cópias. Mova as cópias que deseja preservar para outro armazenamento privado antes de alcançar esse limite.
+
+O backend atual migra bancos compatíveis para o schema 7. Preserve uma cópia compatível com a revisão anterior antes de promover a atualização. Teste a recuperação em um diretório XDG separado.
+
+A **Âncora de Configuração** restaura escala, avatar e preferências espectrais. O snapshot SQLite e a âncora deixam de fora a identidade de assinatura. O material criptografado de assinatura e os registros de revogação ficam no diretório privado `nexus/foundation/seal-identity`, que exige proteção e cópia separadas. Preserve a frase secreta em um local independente. O verificador só conhece as revogações registradas nesta instalação.
+
 ## Limitações e gates
 Plugin de terceiros e isolamento devem satisfazer os gates da #10; recuperação, funcionamento offline e testes da #11 permanecem obrigatórios. A versão estável exige validação de instalação congelada com os locks revisados, testes completos, smoke test no hardware alvo, notas de versão e aprovação do commit exato. O preflight é apenas uma verificação estrutural; não certifica dependências, segurança, funcionamento ou autorização de release.
 

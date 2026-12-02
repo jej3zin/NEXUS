@@ -1,10 +1,10 @@
 import {useEffect,useState,useSyncExternalStore,type CSSProperties,type PointerEvent} from "react";
 import {Settings2} from "lucide-react";
-import {defaults,environments,evolutionMix,labels,parsePreferences,type Activity,type SpectralPreferences} from "./spectralState";
+import {defaults,environments,SPECTRAL_KEY,evolutionMix,labels,parsePreferences,type Activity,type SpectralPreferences} from "./spectralState";
 import "./spectral.css";
 import {readSpectrum,subscribeSpectrum,readVoiceLevel,subscribeVoiceLevel} from "./audioSpectrum";
 
-const key="nexus.spectral.preferences.v1";
+const key=SPECTRAL_KEY;
 function readPreferences(){try{return parsePreferences(localStorage.getItem(key));}catch{return {...defaults};}}
 const stars=Array.from({length:64},(_,i)=>({x:((i*73+13)%997)/9.97,y:((i*137+53)%991)/9.91,r:.08+(i%4)*.045}));
 type Props={api:boolean|null;activity?:Activity;conversation?:boolean;successfulUpdateAt?:number;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};

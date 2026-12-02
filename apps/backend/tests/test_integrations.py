@@ -256,6 +256,37 @@ def test_github_route_requires_confirmation_and_handles_timeout(tmp_path, monkey
         assert len(requests) == 2
 
 
+def test_github_preview_does_not_access_network_and_stale_consent_is_denied(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.integration_transport import ExternalTransport
+    from nexus.main import app
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.delenv("NEXUS_GITHUB_AUTH", raising=False)
+
+    async def no_network(*args, **kwargs):
+        raise AssertionError("Preview or stale consent attempted external access")
+
+    monkeypatch.setattr(ExternalTransport, "request", no_network)
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        root = tmp_path / "nexus/foundation"
+        client.headers["Authorization"] = "Bearer " + (root / "api-token").read_text()
+        prefix = "/api/v1/integrations/github-public"
+        assert client.get(prefix + "/preview").json() == {
+            "destination": "https://api.github.com", "method": "GET", "authenticated": False,
+        }
+        token = root / "integration-github-public.token"
+        token.write_text("test-only-provider-token")
+        token.chmod(0o600)
+        monkeypatch.setenv("NEXUS_GITHUB_AUTH", "1")
+        preview = client.get(prefix + "/preview")
+        assert preview.json()["authenticated"] is True
+        assert "test-only-provider-token" not in preview.text
+        assert client.post(prefix + "/read", json={
+            "confirmed": True, "expected_authenticated": False,
+        }).status_code == 409
+
+
 def test_credentials_require_single_link_and_complete_input(tmp_path):
     import os
     from nexus.integration_credentials import read_token

@@ -54,6 +54,19 @@ def invoke(request: Request,item: str,body: Invocation):
 class ExternalConfirmation(BaseModel):
     model_config=ConfigDict(extra="forbid")
     confirmed: StrictBool
+    expected_authenticated: StrictBool | None = None
+
+@router.get("/github-public/preview")
+def github_preview(request: Request):
+    from nexus.external_integrations import configured_transport
+
+    authorize(request, "integrations.read")
+    try:
+        transport = configured_transport(request.app.state.db.parent, "github-public")
+    except (OSError, ValueError) as error:
+        raise HTTPException(503, "External integration configuration unavailable") from error
+    return {"destination": transport.endpoint, "method": "GET", "authenticated": bool(transport.token)}
+
 
 @router.post("/github-public/read")
 async def github_public(request: Request,body: ExternalConfirmation):
@@ -65,6 +78,8 @@ async def github_public(request: Request,body: ExternalConfirmation):
     guardian=request.app.state.core.guardian
     try:
         transport=configured_transport(request.app.state.db.parent,"github-public")
+        if body.expected_authenticated is not None and body.expected_authenticated != bool(transport.token):
+            raise HTTPException(409, "External integration changed; review the request again")
         approval=guardian.approve("network.external",transport.endpoint)
         return await transport.request(guardian,approval)
     except PermissionError:

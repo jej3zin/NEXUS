@@ -5,13 +5,14 @@ import {MemoryGraph} from "./MemoryGraph";
 import {invoke} from "@tauri-apps/api/core";
 import {notify} from "./notifications";
 type Memory = {id:string;content:string;source:string};
-export function MemoryPanel({visible=true}:{visible?:boolean}){
+export function MemoryPanel({visible=true,context}:{visible?:boolean;context?:{id:string}}){
  const [revision,setRevision]=useState(0);
  const [selection,setSelection]=useState<{id:string;seq:number}|undefined>();
  const editor=useRef<HTMLDivElement>(null);
  const sequence=useRef(0);
  useEffect(()=>{const changed=()=>{setRevision(v=>v+1);setItems([]);};window.addEventListener(memoryChangedEvent,changed);return()=>window.removeEventListener(memoryChangedEvent,changed);},[]);
  function manage(id:string){setSelection({id,seq:++sequence.current});requestAnimationFrame(()=>editor.current?.scrollIntoView({block:"nearest"}));}
+ useEffect(()=>{if(context)manage(context.id);},[context]);
  const [items,setItems]=useState<Memory[]>([]);
  const [query,setQuery]=useState("");
  const [model,setModel]=useState("");

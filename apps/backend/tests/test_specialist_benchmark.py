@@ -109,3 +109,34 @@ def test_unknown_suite_rejected_before_inference(setup):
         asyncio.run(compare(store, guardian, "planner", "base", "next", provider=p, suite="unknown"))
     p.installed.assert_not_called()
     assert history(store, "planner") == []
+
+
+def test_v3_records_output_budget_as_failure_without_scoring_a_prefix(setup):
+    from nexus.specialist_evaluation import BOUNDED_SUITE, fixtures_for
+
+    store, guardian = setup
+    fixtures = dict(fixtures_for("planner", BOUNDED_SUITE))
+
+    def handler(request):
+        body = json.loads(request.content)
+        score_text = fixtures[body["messages"][1]["content"]]
+        return httpx.Response(200, json={
+            "done": True, "done_reason": "length" if body["model"] == "base" else "stop",
+            "message": {"content": score_text},
+        })
+
+    result = asyncio.run(compare(store, guardian, "planner", "base", "next", provider=provider(handler), suite=BOUNDED_SUITE))
+    assert result["baseline_passed"] == 0 and result["candidate_passed"] == 6
+    assert result["budget_exhausted"] == {"baseline": [True] * 6, "candidate": [False] * 6}
+    assert history(store, "planner") == [result]
+
+
+@pytest.mark.parametrize("completion", [{"done": False, "done_reason": "length"}, {"done": True}])
+def test_v3_requires_explicit_terminal_completion(setup, completion):
+    from nexus.specialist_evaluation import BOUNDED_SUITE
+
+    store, guardian = setup
+    p = provider(lambda _: httpx.Response(200, json={**completion, "message": {"content": "ABC"}}))
+    with pytest.raises(ValueError):
+        asyncio.run(compare(store, guardian, "planner", "base", "next", provider=p, suite=BOUNDED_SUITE))
+    assert history(store, "planner") == []

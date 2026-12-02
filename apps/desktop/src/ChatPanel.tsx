@@ -168,7 +168,10 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSup
  const [error,setError]=useState("");
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
- useEffect(()=>{onActivityChange?.({thinking:generating,listening:dictating,conversation:history.length>0||generating||!!(visibleJob&&answer)});},[onActivityChange,generating,dictating,history.length,answer,visibleJob]);
+ const conversationActive = history.length > 0 || generating || Boolean(visibleJob && answer);
+ useEffect(() => {
+  onActivityChange?.({thinking: generating, listening: dictating, conversation: conversationActive});
+ }, [onActivityChange, generating, dictating, conversationActive]);
  const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[];microphones?:{id:string;label:string}[]}>({dictation:false,synthesis:false});
  const [voiceCheck,setVoiceCheck]=useState<"checking" | "ready" | "error">("checking");
  const voiceCheckInFlight=useRef(false);

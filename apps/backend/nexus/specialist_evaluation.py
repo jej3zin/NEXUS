@@ -1,11 +1,14 @@
 """Small reproducible specialist benchmark; not a general intelligence score."""
 from contextlib import closing
 from datetime import datetime, timezone
+from hashlib import sha256
 import json
 from uuid import uuid4
 
 SUITE = "specialist-exact-v1"
 EXTENDED_SUITE = "specialist-exact-v2"
+BOUNDED_SUITE = "specialist-exact-v3"
+SYSTEM_PROMPT = "NEXUS synthetic specialist test. Follow the exact answer format. No tools."
 # Synthetic, fixed questions. No personal data, memory retrieval or tools.
 FIXTURES = {
     "planner": (
@@ -44,7 +47,7 @@ EXTENDED_FIXTURES = {
         ("A report states 2 of 4 samples passed. Claim: all future samples will pass. Return SUPPORTED or UNKNOWN.", "UNKNOWN"),
     ),
 }
-SUITES = {SUITE: FIXTURES, EXTENDED_SUITE: EXTENDED_FIXTURES}
+SUITES = {SUITE: FIXTURES, EXTENDED_SUITE: EXTENDED_FIXTURES, BOUNDED_SUITE: EXTENDED_FIXTURES}
 DIMENSIONS = {
     "planner": ("dependency_order", "dependency_order", "duration", "cycle_detection", "budget", "parallel_duration"),
     "archivist": ("classification", "chronology", "deduplication", "lifecycle", "direct_relationship", "identity"),
@@ -56,6 +59,18 @@ def fixtures_for(agent, suite=SUITE):
     if not isinstance(suite, str) or suite not in SUITES or agent not in SUITES[suite]:
         raise ValueError("Unknown specialist or evaluation suite")
     return SUITES[suite][agent]
+
+
+def suite_digest(agent, suite):
+    data = json.dumps([suite, agent, SYSTEM_PROMPT, fixtures_for(agent, suite)],
+                      ensure_ascii=True, separators=(",", ":")).encode("ascii")
+    return sha256(data).hexdigest()
+
+
+def benchmark_options(profile):
+    return {"num_predict": min(64, profile["output_tokens"]),
+            "num_ctx": profile["context_tokens"], "num_thread": profile["cpu_threads"],
+            "temperature": 0, "seed": 42}
 
 
 def score(agent, answers, *, suite=SUITE):
@@ -78,7 +93,7 @@ def summarize(baseline, candidate):
             "better_on_suite": gains > 0 and losses == 0}
 
 
-def record(store, guardian, agent, ticket, epoch, baseline, candidate, options, first, second, *, suite=SUITE):
+def record(store, guardian, agent, ticket, epoch, baseline, candidate, options, first, second, *, suite=SUITE, methodology=None, budget_exhausted=None):
     fixtures = fixtures_for(agent, suite)
     if len(first) != len(fixtures) or len(second) != len(fixtures):
         raise ValueError("Incomplete evaluation")
@@ -94,6 +109,15 @@ def record(store, guardian, agent, ticket, epoch, baseline, candidate, options, 
               "profile_revision": ticket, "baseline": baseline, "candidate": candidate,
               "options": options, "baseline_checks": first, "candidate_checks": second,
               "dimensions": dimensions, **summary, "model_improvement_verified": False}
+    if suite == BOUNDED_SUITE:
+        for side, checks in (("baseline", first), ("candidate", second)):
+            values = budget_exhausted[side] if budget_exhausted is not None else None
+            if (not isinstance(values, list) or len(values) != len(checks)
+                    or any(type(value) is not bool or value and passed for value, passed in zip(values, checks))):
+                raise ValueError("Invalid completion at the declared output budget")
+        result["budget_exhausted"] = budget_exhausted
+    if methodology is not None:
+        result["methodology"] = {**methodology, "suite_digest": suite_digest(agent, suite)}
     with guardian.lock, closing(store.connect()) as db, db:
         guardian.require("agents.run")
         guardian.require("agents.write")

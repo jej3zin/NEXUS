@@ -4,6 +4,13 @@ import sqlite3
 from uuid import uuid4
 from nexus.schema_objects import initialize_domain
 
+TASK_FIELDS = """
+    t.id, t.agent, t.state, t.created_at, t.goal, t.result,
+    COALESCE(s.priority, 1) AS priority, s.scheduled_at
+"""
+TASK_SOURCE = "agent_tasks t LEFT JOIN agent_scheduling s ON s.task_id=t.id"
+
+
 class AgentTasks:
     def __init__(self, path):
         from nexus.agent_controls import AgentControls
@@ -11,6 +18,7 @@ class AgentTasks:
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agents")
+            initialize_domain(db, "agent_scheduling")
             initialize_domain(db, "agent_execution_audit")
             initialize_domain(db, "specialist_evaluations")
             db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping','pausing')")
@@ -36,12 +44,12 @@ class AgentTasks:
 
     def get(self, task):
         with closing(self.connect()) as db:
-            row = db.execute("SELECT * FROM agent_tasks WHERE id=?",(task,)).fetchone()
+            row = db.execute(f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} WHERE t.id=?", (task,)).fetchone()
             return dict(row) if row else None
 
     def list(self):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM agent_tasks ORDER BY created_at DESC,id LIMIT 100")]
+            return [dict(row) for row in db.execute(f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} ORDER BY t.created_at DESC, t.id LIMIT 100")]
 
     def activity(self):
         with closing(self.connect()) as db:
@@ -54,7 +62,31 @@ class AgentTasks:
             raise ValueError("Unknown specialist")
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute(
-                "SELECT id,agent,state,created_at,goal,result FROM agent_tasks WHERE agent=? ORDER BY created_at DESC,id LIMIT 30", (agent,))]
+                f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} WHERE t.agent=? ORDER BY t.created_at DESC, t.id LIMIT 30", (agent,))]
+
+    def set_schedule(self, task, priority, scheduled_at):
+        with closing(self.connect()) as db, db:
+            db.execute("PRAGMA busy_timeout=250")
+            db.execute("BEGIN IMMEDIATE")
+            entry = db.execute("SELECT state FROM agent_tasks WHERE id=?", (task,)).fetchone()
+            if entry is None or entry["state"] not in {"queued", "paused"}:
+                return None
+            db.execute(
+                "INSERT INTO agent_scheduling VALUES (?,?,?) ON CONFLICT(task_id) DO UPDATE "
+                "SET priority=excluded.priority, scheduled_at=excluded.scheduled_at",
+                (task, priority, scheduled_at),
+            )
+            return dict(db.execute(f"SELECT {TASK_FIELDS} FROM {TASK_SOURCE} WHERE t.id=?", (task,)).fetchone())
+
+    def due_schedules(self):
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                "SELECT t.id,s.scheduled_at FROM agent_scheduling s JOIN agent_tasks t ON t.id=s.task_id "
+                "WHERE t.state='queued' AND s.scheduled_at <= ? "
+                "ORDER BY s.priority DESC,s.scheduled_at,t.created_at,t.id LIMIT 100",
+                (datetime.now(timezone.utc).isoformat(),),
+            )
+            return [(row["id"], row["scheduled_at"]) for row in rows]
 
     def execution_evidence(self, agent):
         from nexus.agent_controls import CATALOG
@@ -88,9 +120,16 @@ class AgentTasks:
             raise ValueError("Unknown task")
         self.controls.require(item["agent"])
 
-    def transition(self, task, before, after, result=None, *, expected_ticket=None):
+    def transition(self, task, before, after, result=None, *, expected_ticket=None, scheduled_for=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            if after == "running":
+                schedule = db.execute("SELECT scheduled_at FROM agent_scheduling WHERE task_id=?", (task,)).fetchone()
+                scheduled_at = schedule["scheduled_at"] if schedule else None
+                if scheduled_for is not None and scheduled_for != scheduled_at:
+                    return False
+                if scheduled_at is not None and scheduled_at > datetime.now(timezone.utc).isoformat():
+                    return False
             if after in {"running", "completed"}:
                 row = db.execute("SELECT agent FROM agent_tasks WHERE id=?", (task,)).fetchone()
                 if row is None or not self.controls.enabled(row["agent"], db):
@@ -112,7 +151,7 @@ class AgentTasks:
             raise ValueError("Invalid advisory request")
         return {"agent":agent,"result":"Objetivo: " + goal + "\n" + plans[agent]}
 
-    def run(self, task, guardian):
+    def run(self, task, guardian, *, scheduled_for=None):
         guardian.require("agents.run")
         from nexus.resources import snapshot
         epoch=guardian.epoch
@@ -126,7 +165,7 @@ class AgentTasks:
         ram=snapshot(self.path.parent)["ram"]
         if ram is None or ram["available"]<observed["profile"]["minimum_available_ram_mib"]*1024*1024:
             raise PermissionError("Insufficient available RAM for specialist")
-        if not self.transition(task,"queued","running",expected_ticket=ticket):
+        if not self.transition(task,"queued","running",expected_ticket=ticket,scheduled_for=scheduled_for):
             raise ValueError("Task not queued")
         try:
             item = self.get(task)

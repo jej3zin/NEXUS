@@ -151,3 +151,32 @@ pub(crate) async fn backend_specialist_evaluation(agent:String,payload:serde_jso
  if !response.status().is_success(){return Err("Evaluation denied, busy or unavailable".into());}
  response.json().await.map_err(|_|"Invalid evaluation result".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_task_schedule(
+    task: String,
+    priority: u8,
+    scheduled_at: Option<String>,
+) -> Result<serde_json::Value, String> {
+    if task.len() != 36
+        || !task.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
+        || priority > 3
+        || scheduled_at.as_ref().is_some_and(|value| value.len() > 40)
+    {
+        return Err("Invalid task schedule".into());
+    }
+    let response = intelligence_client()?
+        .put(format!("http://127.0.0.1:8765/api/v1/agents/tasks/{task}/schedule"))
+        .timeout(std::time::Duration::from_secs(5))
+        .bearer_auth(local_token()?)
+        .json(&serde_json::json!({
+            "priority": priority, "scheduled_at": scheduled_at, "confirmed": true
+        }))
+        .send()
+        .await
+        .map_err(|_| "Schedule unavailable")?;
+    if !response.status().is_success() {
+        return Err("Task schedule denied".into());
+    }
+    response.json().await.map_err(|_| "Invalid schedule".into())
+}

@@ -3,9 +3,12 @@ import { Camera, Bell, BookOpen, Fingerprint, GitPullRequest, Palette, ChevronUp
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Home } from "./Home";
 import { Header } from "./Header";
+import {SCALE_KEY,validScale} from "./configurationAnchor";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
+import {TimelinePanel,timelineStart,type TimelineContext} from "./TimelinePanel";
+import {useHomeTimeline} from "./useHomeTimeline";
 import {NotificationCenter} from "./NotificationCenter";
-import {notify} from "./notifications";
+import {notify, type NoticeCounts} from "./notifications";
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
 import {listen} from "@tauri-apps/api/event";
@@ -20,6 +23,13 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const SpecialistResourcesPanel = lazy(() => import("./SpecialistResourcesPanel").then(module => ({ default: module.SpecialistResourcesPanel })));
+const EvolutionPanel = lazy(() => import("./EvolutionPanel").then(module => ({ default: module.EvolutionPanel })));
+const ConfigurationAnchorPanel = lazy(() => import("./ConfigurationAnchorPanel").then(module => ({ default: module.ConfigurationAnchorPanel })));
+const ForgePanel = lazy(() => import("./ForgePanel").then(module => ({ default: module.ForgePanel })));
+const BackupsPanel = lazy(() => import("./BackupsPanel").then(module => ({ default: module.BackupsPanel })));
+const SigningIdentityPanel = lazy(() => import("./SigningIdentityPanel").then(module => ({ default: module.SigningIdentityPanel })));
+const SealPanel = lazy(() => import("./SealPanel").then(module => ({ default: module.SealPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
 const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
 const AutonomyPreviewPanel = lazy(() => import("./AutonomyPreviewPanel").then(module => ({ default: module.AutonomyPreviewPanel })));
@@ -44,6 +54,7 @@ const FileAttachmentPanel = lazy(() => import("./FileAttachmentPanel").then(modu
 const pages = [
   { id: "media", label: "Câmera e arquivos", icon: Camera },
   { id: "tasks", label: "Órbita Operacional", icon: ListTodo },
+  { id: "timeline", label: "Ecos do Tempo", icon: History },
   { id: "workspace", label: "Workspace", icon: FolderKanban },
   { id: "home", label: "Início", icon: House },
   { id: "knowledge", label: "Conhecimento", icon: BookOpen },
@@ -58,8 +69,6 @@ const pages = [
 ] as const;
 
 type Page = (typeof pages)[number]["id"] | "settings";
-
-const SCALE_KEY = "nexus-ui-scale";
 
 class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void }, { failed: boolean }> {
   state = { failed: false };
@@ -81,7 +90,7 @@ class PanelBoundary extends Component<{ children: ReactNode; onHome: () => void 
 function readScale() {
   try {
     const value = Number(window.localStorage.getItem(SCALE_KEY));
-    if (value >= 80 && value <= 130 && value % 5 === 0) return value;
+    if (validScale(value)) return value;
   } catch {
     // Storage can be unavailable in the WebView.
   }
@@ -98,7 +107,11 @@ function App() {
   const chatSeq=useRef(0);
   function chatAction(action:"history"|"new"|"first"|"last"|"search"){navigate("home");setConversationOpen(true);setChatCommand({action,seq:++chatSeq.current});}
   const [noticesOpen,setNoticesOpen]=useState(false);
-  const [unread,setUnread]=useState(0);
+  const [noticeCounts, setNoticeCounts] = useState<NoticeCounts>({attention: 0, pending: 0});
+  const updateNoticeCounts = useCallback((counts: NoticeCounts) => {
+    setNoticeCounts(previous => previous.attention === counts.attention && previous.pending === counts.pending
+      ? previous : counts);
+  }, []);
   const [musicOpen,setMusicOpen]=useState(false);
   const [musicPlaying,setMusicPlaying]=useState(false);
   const onMusic=useCallback((playing:boolean,bands:readonly number[])=>{publishSpectrum(playing?bands:[]);setMusicPlaying(playing);},[]);
@@ -115,7 +128,7 @@ function App() {
     async function poll(){
       if(!alive||busy||document.hidden)return;busy=true;
       try{
-        const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline");
+        const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline",{since:timelineStart()});
         if(!alive)return;
         const events=data.events.filter(e=>Number.isSafeInteger(e.id)&&typeof e.event==="string"&&Number.isFinite(Date.parse(e.timestamp))&&["user","nexus"].includes(e.actor)&&/^[0-9a-f]{40}$/.test(e.head_sha));
         setUpdateEvents(events);setUpdateAvailable(true);
@@ -150,6 +163,7 @@ function App() {
   const [fileDrag, setFileDrag] = useState(false);
   const attachmentRequest = useRef<Record<string,number>>({});
   const [routing, setRouting] = useState<ChatRoute | null>(null);
+  const [runtimeVersion, setRuntimeVersion] = useState<string>();
   const [health, setHealth] = useState<boolean | null>(null);
   const [status, setStatus] = useState("Não verificado");
   const [busy, setBusy] = useState(false);
@@ -160,11 +174,14 @@ function App() {
   async function check() {
     setBusy(true);
     try {
-      const healthy = isHealthy(await invoke("backend_health"));
+      const result = await invoke<{version?: string}>("backend_health");
+      const healthy = isHealthy(result);
+      setRuntimeVersion(healthy ? result.version : undefined);
       setHealth(healthy);
       setStatus(healthy ? "Operacional" : "Resposta incompatível");
     } catch {
       setHealth(false);
+      setRuntimeVersion(undefined);
       setStatus("Backend indisponível");
       notify("error","Backend indisponível","Verifique os serviços locais.",{source:"health"});
     } finally {
@@ -241,45 +258,62 @@ function App() {
     }
   }
 
-  const [selectedAgent,setSelectedAgent]=useState<{name:string;seq:number}|undefined>();
+  const [selectedAgent,setSelectedAgent]=useState<{name:string;seq:number;task?:string}|undefined>();
+  const [timelineMemory,setTimelineMemory]=useState<{id:string}>();
+  const [timelineProject,setTimelineProject]=useState<{id:string}>();
+  const [timelineRevision,setTimelineRevision]=useState<{sha:string}>();
   const agentSelectionSeq=useRef(0);
+  const homeTimeline = useHomeTimeline(noticesOpen || page === "timeline");
+  function openTimeline() {
+    setNoticesOpen(false);
+    navigate("timeline");
+  }
+  function openTimelineContext(event: TimelineContext) {
+    const id = event.category === "memory" ? event.id.slice("memory:".length) :
+      event.group?.slice(event.category.length + 1);
+    const knownId = id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : "";
+    if (event.category === "task") {
+      if (knownId && ["planner","archivist","reviewer"].includes(event.source)) {
+        setSelectedAgent({name:event.source,seq:++agentSelectionSeq.current,task:knownId});
+      }
+      navigate("tasks");
+    } else if (event.category === "project") {
+      if (knownId) setTimelineProject({id:knownId});
+      navigate("workspace");
+    } else if (event.category === "guardian") {
+      navigate("guardian");
+    } else if (event.category === "update") {
+      if (/^[a-f0-9]{40}$/.test(event.revision)) setTimelineRevision({sha:event.revision});
+      navigate("forge");
+    } else {
+      if (event.category === "memory" && knownId) setTimelineMemory({id:knownId});
+      navigate("knowledge");
+    }
+  }
   const views = {
+    timeline: <section><TimelinePanel expanded events={homeTimeline.events} error={homeTimeline.error}
+      updates={updateEvents} updateAvailable={updateAvailable}
+      onContext={openTimelineContext}/></section>,
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/></>,
-    workspace: <ProjectsPanel/>,
-    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
+    tasks: <><AgentControlsPanel model={model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><section><h2>Etapas e dependências</h2><button type="button" onClick={()=>navigate("workspace")}>Abrir Horizonte de Execução dos projetos</button></section></>,
+    workspace: <ProjectsPanel context={timelineProject}/>,
+    knowledge: <><MemoryPanel visible={page==="knowledge"} context={timelineMemory}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
-    cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">
-      <p>Backend local · {status}</p>
-      <p>Geração NX e evidências de promoção indisponíveis.</p>
-    </SpectralOverview><ModelRouterPanel onApply={route => { setModel(route.model); setRouting(route); }}/><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
-    guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/></>,
+    cognition: <EvolutionPanel status={status} version={runtimeVersion} model={model}
+      intelligence={<><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>}
+      models={<ModelRouterPanel onApply={route => {setModel(route.model); setRouting(route);}}/>}
+      onForge={()=>navigate("forge")} onTimeline={openTimeline}/>,
+    guardian: <GuardianPanel visible={page === "guardian"}/>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><SpecialistResourcesPanel onAgents={()=>navigate("tasks")}/><LinuxDiagnosticsPanel/></>,
     identity: <AvatarPanel/>,
-    forge: <><SpectralOverview kind="forge" title="Câmara de Experimentação">
-      <dl className="spectral-metrics">
-        <div><dt>Ambiente operacional</dt><dd>{status}</dd></div>
-        <div><dt>Ambiente experimental</dt><dd>Isolamento ainda não verificado.</dd></div>
-      </dl>
-    </SpectralOverview><section><h2>Registro de atualizações</h2>
-      {!updateAvailable && <p role="status">Registro local indisponível.</p>}
-      {updateAvailable && !updateEvents.length && <p>Nenhuma atualização registrada na última semana.</p>}
-      {updateEvents.map(event=><details key={event.id} className="timeline-record" data-category="update">
-        <summary><time dateTime={event.timestamp}>{new Date(event.timestamp).toLocaleString("pt-BR")}</time> · {event.event}</summary>
-        <p>{event.actor === "user" ? "Usuário" : "NEXUS"} · <code>{event.head_sha}</code></p>
-      </details>)}
-    </section></>,
+    forge: <ForgePanel visible={page === "forge"} status={status} events={updateEvents} available={updateAvailable} context={timelineRevision}/>,
     portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
       <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
       <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
     </SpectralOverview><IntegrationPanel/></>,
-    seal: <SpectralOverview kind="seal" title="Selo de Origem">
-      <dl className="spectral-metrics">
-        <div><dt>Identidade pública</dt><dd>Indisponível nesta instalação.</dd></div>
-        <div><dt>Linhagem espectral</dt><dd>Nenhum vínculo verificado.</dd></div>
-      </dl>
-      <p>A verificação do selo ainda não está disponível no desktop.</p>
-    </SpectralOverview>,
+    seal: <><SpectralOverview kind="seal" title="Selo de Origem">
+      <p>Verificação criptográfica e histórico de chaves desta instalação.</p>
+    </SpectralOverview><SealPanel/><SigningIdentityPanel visible={page === "seal"}/></>,
     settings: <ControlAtlas groups={[
       {id:"general",label:"Geral",content:<section><h2>Backend local</h2><p role="status">{status}</p>
         <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button></section>},
@@ -291,13 +325,12 @@ function App() {
       {id:"privacy",label:"Privacidade",content:<section><h2>Permissões e integrações</h2>
         <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
         <button type="button" onClick={()=>navigate("portal")}>Abrir Portal Espectral</button></section>},
-      {id:"storage",label:"Armazenamento",content:<section><h2>Armazenamento local</h2>
-        <p>SQLite · nexus/foundation/nexus.db</p>
-        <p>O desktop ainda não oferece agendamento de backups.</p></section>},
+      {id:"storage",label:"Armazenamento",content:<BackupsPanel visible={page === "settings"}/>},
       {id:"startup",label:"Inicialização",content:<section><h2>Inicialização</h2>
         <p>A inicialização automática não é configurável pelo Foundation.</p></section>},
-      {id:"maintenance",label:"Manutenção",content:<section><h2>Diagnóstico local</h2>
-        <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>},
+      {id:"maintenance",label:"Manutenção",content:<><section><h2>Diagnóstico local</h2>
+        <button type="button" onClick={()=>navigate("monitor")}>Abrir Pulso Vital</button></section>
+        <ConfigurationAnchorPanel scale={scale} onScale={setScale}/></>},
       {id:"accessibility",label:"Acessibilidade",content:<section className="scale-setting"><h2>Escala da interface</h2>
         <label>Escala <input aria-label="Escala da interface" type="range" min={80} max={130}
           step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>
@@ -322,7 +355,7 @@ function App() {
       const files = event.dataTransfer.files;
       if(files.length)void attachFiles(Array.from(files));
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
-    <Header items={[
+    <Header pendingNotices={noticeCounts.pending} items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
       {id:"history",label:"Histórico",icon:History,action:()=>chatAction("history")},
@@ -331,7 +364,7 @@ function App() {
       {id:"last-message",label:"Última mensagem",icon:ChevronDown,action:()=>chatAction("last")},
       {id:"find-message",label:"Buscar na conversa",icon:Search,action:()=>chatAction("search")},
       {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
-      {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,badge:unread,action:()=>setNoticesOpen(v=>!v)},
+      {id:"notifications",label:noticeCounts.attention?"Notificações ("+noticeCounts.attention+")":"Notificações",icon:Bell,badge:noticeCounts.attention,action:()=>setNoticesOpen(v=>!v)},
       {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
       {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
     ]}>
@@ -356,7 +389,7 @@ function App() {
       </div>)}
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
-    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
+    <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onCounts={updateNoticeCounts} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} timeline={homeTimeline.events} timelineError={homeTimeline.error} onTimeline={openTimeline} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
     <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => setRouting(null)}/>
   </div></main>;
 }
