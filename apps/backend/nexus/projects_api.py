@@ -37,6 +37,14 @@ class Confirm(Body):
     confirmed: StrictBool
 
 
+class Control(Confirm):
+    expected_checkpoint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class Retry(Confirm):
+    expected_checkpoint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class Accept(Confirm):
     note: str=Field(min_length=1,max_length=1000)
 
@@ -108,8 +116,8 @@ def audit(project: UUID,request: Request):
 
 
 @router.post("/{project}/control/{action}")
-def control(project: UUID,action: Literal["approve","pause","resume","cancel"],body: Confirm,request: Request):
-    return call(request,"transition",str(project),action,body.confirmed,request.app.state.skills)
+def control(project: UUID,action: Literal["approve","pause","resume","cancel"],body: Control,request: Request):
+    return call(request,"transition",str(project),action,body.confirmed,request.app.state.skills,body.expected_checkpoint,request.app.state.agents)
 
 
 @router.post("/{project}/tasks/{key}/run")
@@ -123,8 +131,8 @@ def accept(project: UUID,key: str,body: Accept,request: Request):
 
 
 @router.post("/{project}/tasks/{key}/retry")
-def retry(project: UUID,key: str,body: Confirm,request: Request):
-    return call(request,"reconcile",str(project),key,body.confirmed)
+def retry(project: UUID,key: str,body: Retry,request: Request):
+    return call(request,"reconcile",str(project),key,body.confirmed,body.expected_checkpoint,request.app.state.skills,request.app.state.agents)
 
 
 class Batch(Confirm):

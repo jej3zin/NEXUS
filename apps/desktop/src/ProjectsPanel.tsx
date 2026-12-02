@@ -3,7 +3,8 @@ import {invoke} from "@tauri-apps/api/core";
 
 type Summary={id:string;objective:string;state:string};
 type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
-type Project=Summary&{tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
+type Recovery={state_sha256:string;attempts_remaining:number;completed:string[];awaiting_review:string[];resume:string|null;retry:Record<string,string>};
+type Project=Summary&{recovery?:Recovery;tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
 const initialTasks=JSON.stringify([{key:"prepare",title:"Preparar requisitos",acceptance:"Requisitos conferidos",depends_on:[],kind:"manual",arguments:{}},{key:"review",title:"Revisar entrega",acceptance:"Entrega validada",depends_on:["prepare"],kind:"manual",arguments:{}}],null,2);
 
@@ -41,7 +42,7 @@ export function ProjectsPanel(){
     const existing=JSON.parse(plan);setDefinition(JSON.stringify(result.tasks,null,2));setPlan(JSON.stringify({...result.plan,parent:existing.parent??null,reason:existing.reason??"",feedback_id:feedback||null},null,2));
    }else if(action==="get"){await load(id);}
    else if(action!=="list"){
-    await call(action,id,key,action==="accept"?{confirmed:true,note}:action==="batch"?{confirmed:true,keys:batchKeys}:{confirmed:true});
+    await call(action,id,key,action==="accept"?{confirmed:true,note}:action==="batch"?{confirmed:true,keys:batchKeys}:action==="resume"?{confirmed:true,expected_checkpoint:selected?.recovery?.resume}:action==="retry"?{confirmed:true,expected_checkpoint:selected?.recovery?.retry[key]}:{confirmed:true});
     await load(id);
     if(action==="accept")setNote("");
    }
@@ -71,7 +72,12 @@ export function ProjectsPanel(){
  <button disabled={busy||batchKeys.length===0||selected.state!=="active"} onClick={()=>run("batch",selected.id)}>Executar lote selecionado ({batchKeys.length}/3)</button>
  <button disabled={busy||selected.state!=="draft"} onClick={()=>run("approve",selected.id)}>Aprovar plano</button>
  <button disabled={busy||selected.state!=="active"} onClick={()=>run("pause",selected.id)}>Pausar</button>
- <button disabled={busy||selected.state!=="paused"} onClick={()=>run("resume",selected.id)}>Retomar</button>
+ {selected.recovery && (selected.state==="paused" || Object.keys(selected.recovery.retry).length>0) && <details open>
+ <summary>Estado para retomada</summary><p>Tentativas restantes · {selected.recovery.attempts_remaining}</p>
+ <p>Tarefas já concluídas · {selected.recovery.completed.join(", ") || "nenhuma"}</p>
+ <p>Resultados aguardando revisão · {selected.recovery.awaiting_review.join(", ") || "nenhum"}</p>
+ <p>SHA-256 do estado · <code>{selected.recovery.state_sha256}</code></p></details>}
+ <button disabled={busy||!selected.recovery?.resume} onClick={()=>run("resume",selected.id)}>Retomar projeto</button>
  <button disabled={busy||!["draft","active","paused"].includes(selected.state)} onClick={()=>run("cancel",selected.id)}>Cancelar projeto</button>
  <label>Nota de aceitação <textarea maxLength={1000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label>
  {selected.tasks.map(t=><article key={t.key}><h4>{t.definition.title}</h4><p>{t.key} · {t.state} · {t.attempts}/2 tentativas</p><p>Critério: {t.definition.acceptance}</p><p>Dependências: {t.definition.depends_on.join(", ")||"nenhuma"}</p><p>{t.ready?"Pronta":t.state==="pending"?"Aguardando dependências ou aprovação":""}</p>
@@ -80,7 +86,7 @@ export function ProjectsPanel(){
  <label><input type="checkbox" checked={batchKeys.includes(t.key)} disabled={busy||!t.ready||t.definition.kind==="manual"||(!batchKeys.includes(t.key)&&batchKeys.length>=3)} onChange={e=>setBatchKeys(old=>e.target.checked?[...old,t.key]:old.filter(k=>k!==t.key))}/> Incluir no lote</label>
  <button disabled={busy||!t.ready||t.definition.kind==="manual"} onClick={()=>run("run",selected.id,t.key)}>Executar tarefa</button>
  <button disabled={busy||selected.state!=="active"||!note.trim()||!(t.state==="awaiting_review"||(t.ready&&t.definition.kind==="manual"))} onClick={()=>run("accept",selected.id,t.key)}>Aceitar resultado</button>
- <button disabled={busy||!["active","paused"].includes(selected.state)||!["failed","interrupted"].includes(t.state)||t.attempts>=2} onClick={()=>run("retry",selected.id,t.key)}>Autorizar nova tentativa</button>
+ <button disabled={busy||!selected.recovery?.retry[t.key]} onClick={()=>run("retry",selected.id,t.key)}>Autorizar nova tentativa</button>
  </article>)}
  <h4>Histórico recente</h4>{events.map(e=><p key={e.id}>{e.timestamp} · {e.task_key||"projeto"} · {e.action}</p>)}</article>}
  </section>;

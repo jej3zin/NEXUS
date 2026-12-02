@@ -48,3 +48,21 @@ def test_revision_and_batch_api(tmp_path,monkeypatch):
         assert client.post(new+"/control/approve",json={"confirmed":True}).status_code==200
         assert client.get(path).json()["state"]=="superseded"
         assert client.get(new).json()["completed"]==0
+
+
+def test_resume_requires_current_checkpoint_from_desktop_entrypoint(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        base = "/api/v1/projects"
+        task = {"key":"review","title":"Revisar","acceptance":"Conferido","depends_on":[],"kind":"manual","arguments":{}}
+        project = client.post(base, json={"objective": "Entrega", "tasks": [task]}).json()
+        path = base + "/" + project["id"]
+        assert client.post(path + "/control/approve", json={"confirmed": True}).status_code == 200
+        assert client.post(path + "/control/pause", json={"confirmed": True}).status_code == 200
+        assert client.post(path + "/control/resume", json={"confirmed": True}).status_code == 409
+        receipt = client.get(path).json()["recovery"]["resume"]
+        payload = {"confirmed": True, "expected_checkpoint": receipt}
+        assert client.post(path + "/control/resume", json=payload).status_code == 200
+        assert client.post(path + "/control/pause", json={"confirmed": True}).status_code == 200
+        assert client.post(path + "/control/resume", json=payload).status_code == 409

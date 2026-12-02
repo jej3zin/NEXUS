@@ -3,10 +3,12 @@ from contextlib import closing
 from datetime import datetime, timezone
 import json
 import hashlib
+import hmac
+from secrets import token_bytes
 import re
 import sqlite3
 from time import monotonic
-from threading import Lock
+from nexus.project_activity import project_activity
 from uuid import uuid4
 
 from nexus.schema_objects import initialize_domain
@@ -75,9 +77,12 @@ def validate_graph(tasks):
 class ProjectStore:
     def __init__(self,path):
         self.path=path
-        self.execution=Lock()
+        self.recovery_secret = token_bytes(32)
         with closing(self.connect()) as db,db:
             initialize_domain(db, "projects")
+        with project_activity(self.path) as acquired, closing(self.connect()) as db, db:
+            if not acquired:
+                return
             # A restart never resumes or retries an interrupted claim automatically.
             db.execute("BEGIN IMMEDIATE")
             for row in db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall():
@@ -141,7 +146,39 @@ class ProjectStore:
     def get(self,g,project):
         with g.lock,closing(self.connect()) as db:
             g.require("projects.read")
-            return self.detail(db,project)
+            epoch = g.epoch
+            db.execute("BEGIN")
+            state = self.detail(db, project)
+            state["recovery"] = self.recovery_view(state, epoch)
+            if g.epoch != epoch or g.status()["stopped"]:
+                raise PermissionError("Project read revoked")
+            return state
+
+    def recovery_view(self, state, epoch):
+        content = checkpoint(state)
+        def receipt(action, task=""):
+            payload = json.dumps([content, epoch, action, task], separators=(",", ":")).encode()
+            return hmac.digest(self.recovery_secret, payload, "sha256").hex()
+
+        available = state["state"] in {"active", "paused"}
+        remaining = max(0, state["plan"]["max_attempts"] - state["attempts_used"])
+        completed = {task["key"] for task in state["tasks"] if task["state"] == "completed"}
+        retries = {}
+        for task in state["tasks"]:
+            definition = task["definition"]
+            if (available and remaining and task["state"] in {"failed", "interrupted"} and task["attempts"] < 2
+                    and definition["kind"] in {"skill", "agent"} and completed.issuperset(definition["depends_on"])):
+                retries[task["key"]] = receipt("retry", task["key"])
+        return {"state_sha256": content, "attempts_remaining": remaining,
+                "completed": sorted(completed), "awaiting_review": [task["key"] for task in state["tasks"]
+                    if task["state"] == "awaiting_review"],
+                "resume": receipt("resume") if state["state"] == "paused" else None, "retry": retries}
+
+    def require_recovery(self, state, epoch, action, key, expected):
+        view = self.recovery_view(state, epoch)
+        observed = view["resume"] if action == "resume" else view["retry"].get(key)
+        if not observed or not isinstance(expected, str) or not hmac.compare_digest(observed, expected):
+            raise ValueError("Project changed or is not recoverable; read its current checkpoint")
 
     def collaboration_activity(self,g):
         """Live claims with accepted cross-specialist dependencies, not inferred concurrency."""
@@ -245,7 +282,7 @@ class ProjectStore:
             self.event(db,project,None,"proposed")
             return self.detail(db,project)
 
-    def transition(self,g,project,action,confirmed,skills=None):
+    def transition(self,g,project,action,confirmed,skills=None,expected_checkpoint=None,agents=None):
         if confirmed is not True:
             raise PermissionError("Explicit confirmation required")
         rules={"approve":({"draft"},"active"),"pause":({"active"},"paused"),
@@ -254,10 +291,19 @@ class ProjectStore:
             raise ValueError("Invalid project action")
         with g.lock,closing(self.connect()) as db,db:
             g.require("projects.review" if action=="approve" else "projects.control")
-            item=self.project(db,project)
+            epoch = g.epoch
             if action in {"approve","resume"}:
                 self.check_contracts(g,db,project,skills)
             db.execute("BEGIN IMMEDIATE")
+            item = self.project(db,project)
+            if action == "resume":
+                state = self.detail(db, project)
+                self.require_recovery(state, epoch, "resume", "", expected_checkpoint)
+                if agents is not None:
+                    for task in state["tasks"]:
+                        if task["state"] in {"completed", "awaiting_review"} or task["definition"]["kind"] != "agent":
+                            continue
+                        agents.controls.ticket(task["definition"]["arguments"]["role"], db)
             allowed,target=rules[action]
             if item["state"] not in allowed:
                 raise ValueError("Invalid project state")
@@ -276,21 +322,33 @@ class ProjectStore:
             db.execute("UPDATE strategic_projects SET state=?,updated_at=? WHERE id=?",(target,now(),project))
             db.execute("INSERT INTO strategic_control VALUES (?,1) ON CONFLICT(project_id) DO UPDATE SET revision=revision+1",(project,))
             self.event(db,project,None,action)
-            return self.detail(db,project)
+            result = self.detail(db,project)
+            if g.epoch != epoch or g.status()["stopped"]:
+                raise PermissionError("Project control revoked")
+            return result
 
-    def reconcile(self,g,project,key,confirmed):
-        # Only current side-effect-free skill tasks may be retried, explicitly, max 2 attempts.
+    def reconcile(self,g,project,key,confirmed,expected_checkpoint=None,skills=None,agents=None):
+        # Retry only requeues an interrupted local transform or advisory task.
         if confirmed is not True:
             raise PermissionError("Explicit confirmation required")
         with g.lock,closing(self.connect()) as db,db:
             g.require("projects.control")
+            epoch = g.epoch
+            if skills is not None:
+                self.check_contracts(g, db, project, skills, task_key=key)
             db.execute("BEGIN IMMEDIATE")
-            if self.project(db,project)["state"] not in {"active","paused"}:
-                raise ValueError("Project not recoverable")
+            state = self.detail(db, project)
+            self.require_recovery(state, epoch, "retry", key, expected_checkpoint)
+            task = next(t for t in state["tasks"] if t["key"] == key)
+            if agents is not None and task["definition"]["kind"] == "agent":
+                agents.controls.ticket(task["definition"]["arguments"]["role"], db)
             if db.execute("UPDATE strategic_tasks SET state='pending',claim=NULL,result=NULL WHERE project_id=? AND key=? AND state IN ('failed','interrupted') AND attempts<2",(project,key)).rowcount!=1:
                 raise ValueError("Task not retryable")
             self.event(db,project,key,"retry_authorized")
-            return self.detail(db,project)
+            result = self.detail(db,project)
+            if g.epoch != epoch or g.status()["stopped"]:
+                raise PermissionError("Retry revoked")
+            return result
 
     def finish(self,g,project,key,note,confirmed):
         bounded(note,1000)
@@ -321,12 +379,10 @@ class ProjectStore:
             return self.detail(db,project)
 
     def run(self,g,skills,project,key,confirmed,admit,agents=None):
-        if not self.execution.acquire(blocking=False):
-            raise ValueError("Project execution busy")
-        try:
+        with project_activity(self.path) as acquired:
+            if not acquired:
+                raise ValueError("Project execution busy")
             return self._run(g,skills,project,key,confirmed,admit,agents)
-        finally:
-            self.execution.release()
 
     @staticmethod
     def accepted_agent_inputs(task, tasks):
@@ -355,6 +411,15 @@ class ProjectStore:
             g.require("projects.run")
             admit(self.path.parent)
             epoch=g.epoch
+            declaration = db.execute("SELECT definition FROM strategic_tasks WHERE project_id=? AND key=?",
+                                     (project, key)).fetchone()
+            if declaration is None:
+                raise KeyError("Unknown task")
+            kind = json.loads(declaration[0])["kind"]
+            if kind not in {"skill", "agent"}:
+                raise ValueError("Task not executable")
+            g.require("skills.run" if kind == "skill" else "agents.run")
+            db.execute("BEGIN IMMEDIATE")
             if expected_revision is not None and self.control_revision(db,project)!=expected_revision:
                 raise PermissionError("Batch control changed")
             if expected_epoch is not None and epoch!=expected_epoch:
@@ -372,8 +437,6 @@ class ProjectStore:
             if kind not in {"skill","agent"} or not self.ready(task,states) or task["attempts"]>=2:
                 raise ValueError("Task not executable")
             args=task["definition"]["arguments"]
-            g.require("skills.run" if kind=="skill" else "agents.run")
-            db.execute("BEGIN IMMEDIATE")
             if kind=="agent":
                 if agents is None:
                     raise ValueError("Agent store unavailable")
@@ -389,6 +452,8 @@ class ProjectStore:
                 raise ValueError("Project attempt budget exhausted")
             db.execute("UPDATE strategic_tasks SET state='running',claim=?,attempts=attempts+1 WHERE project_id=? AND key=?",(claim,project,key))
             self.event(db,project,key,"claimed")
+            if g.epoch != epoch or g.status()["stopped"]:
+                raise PermissionError("Project claim revoked")
         try:
             with g.lock:
                 g.require("projects.run")
@@ -444,10 +509,12 @@ class ProjectStore:
         row=db.execute("SELECT plan FROM strategic_metadata WHERE project_id=?",(project,)).fetchone()
         return json.loads(row["plan"]) if row else validate_plan(None, [])
 
-    def check_contracts(self,g,db,project,skills):
+    def check_contracts(self,g,db,project,skills,task_key=None):
         tasks=self.tasks(db,project)
         runnable=None
         for task in tasks:
+            if task_key is not None and task["key"] != task_key:
+                continue
             if task["state"] in {"completed","awaiting_review"}:
                 continue
             definition=task["definition"]
@@ -467,9 +534,9 @@ class ProjectStore:
             raise PermissionError("Explicit batch approval required")
         if not isinstance(keys,list) or not 1<=len(keys)<=3 or not all(isinstance(k,str) and KEY.fullmatch(k) for k in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid batch")
-        if not self.execution.acquire(blocking=False):
-            raise ValueError("Project execution busy")
-        try:
+        with project_activity(self.path) as acquired:
+            if not acquired:
+                raise ValueError("Project execution busy")
             tickets = {}
             with g.lock,closing(self.connect()) as db:
                 g.require("projects.run")
@@ -488,8 +555,6 @@ class ProjectStore:
             for key in keys:
                 self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision,expected_agent_ticket=tickets.get(key))
             return self.get(g,project)
-        finally:
-            self.execution.release()
 
 
 def checkpoint(value):
