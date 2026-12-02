@@ -82,3 +82,11 @@ preservado e o arquivo de recuperação existente não é sobrescrito.
 A preparação exige confirmação e aceita backups com o esquema atual.
 A ativação continua manual, com os processos encerrados, seguindo o
 [guia de instalação e recuperação](../guides/mvp-installation-recovery.md).
+
+**Retenção de backups** permite calcular uma prévia para conservar entre
+1 e 20 cópias mais recentes. Cada exclusão exige confirmação do nome
+específico, a permissão `maintenance.backup.prune` e uma prévia atual.
+Antes de excluir, o backend verifica integridade e compatibilidade da
+cópia protegida mais recente e confere de novo os arquivos e o Guardian.
+A política abrange apenas backups gerenciados no diretório privado. Após
+cada exclusão, consulte novamente as cópias para decidir sobre as demais.
