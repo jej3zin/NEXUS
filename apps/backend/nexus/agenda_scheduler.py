@@ -38,10 +38,11 @@ def claim_due(db, now):
     # to the Agenda editor, including when native notifications are enabled.
     items = snapshot(db, "agenda")["items"]
     db.execute("DELETE FROM agenda_deliveries WHERE claimed_at < ?", ((now - timedelta(days=60)).isoformat(),))
+    completed = {item["id"] for item in items if item.get("state") == "completed"}
     count = 0
     for raw in items:
         event = AgendaEvent.model_validate(raw)
-        day = event.due(now)
+        day = event.due(now, completed)
         if day is not None:
             inserted = db.execute(
                 "INSERT OR IGNORE INTO agenda_deliveries(event,day,zone,claimed_at) VALUES(?,?,?,?)",

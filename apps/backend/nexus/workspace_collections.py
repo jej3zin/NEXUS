@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from nexus.agenda_events import AgendaEvent
+from nexus.agenda_events import AgendaEvent, validate_dependencies
 
 router = APIRouter(prefix="/api/v1/workspace/collections")
 Collection = Literal["notes", "decisions", "tables", "agenda"]
@@ -142,6 +142,8 @@ def validate_items(name, items):
     validated = ADAPTERS[name].validate_python(items, strict=True)
     if len({item.id for item in validated}) != len(validated):
         raise ValueError("Duplicate collection identity")
+    if name == "agenda":
+        validate_dependencies(validated)
     if name == "notes":
         archived = sum(item.archived for item in validated)
         if archived > 50 or len(validated) - archived > 50:

@@ -6,6 +6,7 @@ import secrets
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from nexus.daily_journal import router as journal_router, startup_retention
 from nexus.agenda_scheduler import router as agenda_reminder_router
 from nexus.local_credentials import backend_credential, data_root
 from nexus.core import Core
@@ -59,6 +60,8 @@ async def foundation_services(app, root):
     app.state.strategy_session = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     initialize_schema(app.state.db)
+    app.state.journal_session = secrets.token_hex(16)
+    startup_retention(app.state.db)
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)
@@ -131,6 +134,7 @@ app.include_router(robotics_router)
 app.include_router(technology_router)
 app.include_router(adapter_router)
 app.include_router(agenda_reminder_router)
+app.include_router(journal_router)
 
 app.include_router(integrations_router)
 
