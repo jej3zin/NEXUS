@@ -94,7 +94,11 @@ aceita arquivos UTF-8 de até 128 KiB com eventos de dia inteiro e séries
 diárias ou semanais com total de ocorrências definido. Identificadores
 já cadastrados são ignorados e os novos eventos entram juntos após
 confirmação. A importação usa o fuso do sistema e começa com lembretes
-desativados. Horários, alarmes e outros padrões de recorrência ficam
+desativados. O término exclusivo `DTEND;VALUE=DATE` é aceito quando indica o dia
+seguinte; eventos de vários dias são recusados. As regras de recorrência
+aceitam `FREQ` e `COUNT` em qualquer ordem, com 2 a 52 ocorrências.
+Datas inválidas e séries que ultrapassam 2099 são recusadas na leitura.
+Horários, alarmes e outros padrões de recorrência ficam
 fora deste formato de intercâmbio.
 
 Ao criar ou editar um evento, **Projeto do evento** permite associá-lo

@@ -1,3 +1,4 @@
+use tauri::Emitter;
 use std::sync::{
     atomic::{AtomicU8, Ordering::Relaxed},
     Arc, Mutex,
@@ -35,6 +36,8 @@ pub fn voice_control(state: tauri::State<'_, VoiceJob>, finish: bool) {
 
 async fn run<T: Send + 'static>(
     state: &VoiceJob,
+    action: &'static str,
+    authorization: serde_json::Value,
     work: impl FnOnce(&AtomicU8) -> Result<T, &'static str> + Send + 'static,
 ) -> Result<T, String> {
     let control = Arc::new(AtomicU8::new(0));
@@ -48,7 +51,17 @@ async fn run<T: Send + 'static>(
         }
         *slot = Some(control.clone());
     }
+    let monitor_control=control.clone();
+    let monitor=tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            if !crate::guardian::local_input_still_authorized(action,&authorization).await {
+                monitor_control.store(2, Relaxed); break;
+            }
+        }
+    });
     let result = tauri::async_runtime::spawn_blocking(move || work(&control)).await;
+    monitor.abort();
     if let Ok(mut slot) = state.0.lock() {
         *slot = None;
     }
@@ -59,13 +72,15 @@ async fn run<T: Send + 'static>(
 
 #[tauri::command]
 pub async fn voice_transcribe(
+    app: tauri::AppHandle,
     state: tauri::State<'_, VoiceJob>,
     language: String,
     input: Option<String>,
 ) -> Result<String, String> {
-    run(&state, move |control| {
+    let authorization=crate::guardian::authorize_local_input("voice.capture").await?;
+    run(&state, "voice.capture", authorization, move |control| {
         #[cfg(target_os = "linux")]
-        return crate::voice_linux::dictate(&language, input.as_deref(), control);
+        return crate::voice_linux::dictate(&language, input.as_deref(), control, |event| { let _=app.emit("nexus-voice-input",event); });
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (language, input, control);
@@ -77,15 +92,17 @@ pub async fn voice_transcribe(
 
 #[tauri::command]
 pub async fn voice_speak(
+    app: tauri::AppHandle,
     state: tauri::State<'_, VoiceJob>,
     voice: String,
     rate: u32,
     volume: u32,
     text: String,
 ) -> Result<(), String> {
-    run(&state, move |control| {
+    let authorization=crate::guardian::authorize_local_input("voice.speak").await?;
+    run(&state, "voice.speak", authorization, move |control| {
         #[cfg(target_os = "linux")]
-        return crate::voice_linux::speak(&voice, rate, volume, &text, control);
+        return crate::voice_linux::speak(&voice, rate, volume, &text, control, |event| { let _=app.emit("nexus-voice-output",event); });
         #[cfg(not(target_os = "linux"))]
         {
             let _ = (voice, rate, volume, text, control);

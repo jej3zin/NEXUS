@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useEffect, useRef, useState } from "react";
 import { WorkspaceMemoryLink } from "./WorkspaceMemoryLink";
+import { WorkspaceVaultHistory } from "./WorkspaceVaultHistory";
 import { useLocalCollection } from "./localCollection";
 
 import { getWorkspaceProject, type ProjectSummary } from "./ProjectsPanel";
@@ -53,8 +54,8 @@ function isNote(value: unknown): value is Note {
 }
 
 export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }) {
-  const { items, save, refresh, conflict, error, saving } = useLocalCollection("nexus.workspace.notes.v1", activeNoteLimit + archivedNoteLimit, isNote);
-  const decisions = useLocalCollection("nexus.workspace.decisions.v1", 50, isDecision);
+  const { items, save, refresh, conflict, error, saving, loading, migrationCount, migrate, applyExternal } = useLocalCollection("notes", activeNoteLimit + archivedNoteLimit, isNote);
+  const decisions = useLocalCollection("decisions", 50, isDecision);
   const [decision, setDecision] = useState({ title: "", rationale: "" });
   const [vaultPreview, setVaultPreview] = useState<{ note: Note; base: NoteContent; title: string; markdown: string }>();
   const [transferStatus, setTransferStatus] = useState("");
@@ -213,6 +214,12 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
 
   return <section inert={saving} aria-busy={saving}>
     <h2>Notas do workspace</h2>
+    {loading && <p>Carregando notas do banco local…</p>}
+    {migrationCount > 0 && <div>
+      <p>Existem {migrationCount} notas antigas no WebView. Importe antes de salvar novas notas. A cópia original será mantida.</p>
+      <button disabled={saving || conflict || loading} onClick={() => void migrate()}>Importar notas antigas para SQLite</button>
+    </div>}
+    {error && !conflict && <button disabled={loading || saving} onClick={() => void refresh()}>Tentar carregar notas novamente</button>}
     <input ref={fileInput} type="file" accept=".md,.markdown,.txt" hidden onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = "";
@@ -250,6 +257,23 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       }}>Preparar cópia da versão do vault</button>
       <button onClick={() => setVaultPreview(undefined)}>Fechar prévia</button>
     </div>}
+    {selected && draft === selected && !conflict && !loading && <WorkspaceVaultHistory
+      key={JSON.stringify([selected.id, selected.title, selected.markdown])}
+      note={selected} disabled={saving || transferBusy}
+      onApply={async (base, externalDigest) => {
+        setTransferStatus("");
+        const committed = await applyExternal({ id: selected.id, base_digest: base, expected_digest: externalDigest });
+        if (!committed) return false;
+        const updated = committed.find(note => note.id === selected.id);
+        if (updated) setDraft(current => current === selected ? updated : current);
+        setVaultPreview(undefined);
+        setTransferStatus("Alteração externa aplicada com revisão e backup no SQLite.");
+        return true;
+      }}
+      onReview={(base, external) => {
+        setVaultPreview({ note: selected, base, title: external.title, markdown: external.markdown });
+        setTransferStatus("Compare as versões antes de salvar. O arquivo externo não será alterado.");
+      }}/>}
     {transferStatus && <p role="status">{transferStatus}</p>}
     <label>Buscar notas <input maxLength={100} value={query} onChange={event => setQuery(event.target.value)}/></label>
     <label>Filtrar notas por projeto <select aria-label="Filtrar notas por projeto" value={projectFilter ?? ":all"} onChange={event =>
@@ -303,7 +327,7 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
       }}/></label>
     {tagError && <p role="alert">{tagError}</p>}
     <label>Texto Markdown <textarea maxLength={8000} value={draft.markdown} onChange={event => setDraft({ ...draft, markdown: event.target.value })}/></label>
-    <button disabled={saving || !draft.title.trim()} onClick={() => void record(draft)}>Salvar nota</button>
+    <button disabled={saving || loading || migrationCount > 0 || conflict || !draft.title.trim()} onClick={() => void record(draft)}>Salvar nota</button>
     {selected && <button type="button" disabled={draft !== selected || transferBusy}
       onClick={() => void updateArchive(selected, true)}>Arquivar nota salva</button>}
     {noteStatus && <p role="status">{noteStatus}</p>}
@@ -332,6 +356,12 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
     </details>}
     <details>
       <summary>Decisões do workspace</summary>
+      {decisions.loading && <p>Carregando decisões do banco local…</p>}
+      {decisions.migrationCount > 0 && <div>
+        <p>Existem {decisions.migrationCount} decisões antigas. A importação preserva a cópia original.</p>
+        <button disabled={decisions.saving || decisions.loading || decisions.conflict} onClick={() => void decisions.migrate()}>Importar decisões antigas para SQLite</button>
+      </div>}
+      {decisions.error && !decisions.conflict && <button disabled={decisions.loading || decisions.saving} onClick={() => void decisions.refresh()}>Tentar carregar decisões novamente</button>}
       <form onSubmit={async event => {
         event.preventDefault();
         const title = decision.title.trim();
@@ -345,24 +375,24 @@ export function WorkspaceNotesPanel({ projects }: { projects: ProjectSummary[] }
           onChange={event => setDecision({ ...decision, title: event.target.value })}/></label>
         <label>Motivo da decisão <textarea maxLength={2000} value={decision.rationale}
           onChange={event => setDecision({ ...decision, rationale: event.target.value })}/></label>
-        <button disabled={decisions.saving || !decision.title.trim()}>Registrar decisão</button>
+        <button disabled={decisions.saving || decisions.loading || decisions.conflict || decisions.migrationCount > 0 || !decision.title.trim()}>Registrar decisão</button>
       </form>
       <ul>{decisions.items.map(item => <li key={item.id}>
         <strong>{item.title}</strong>
         {item.rationale && <p>{item.rationale}</p>}
       </li>)}</ul>
-      {decisions.conflict && <button type="button" onClick={() => decisions.refresh()}>
+      {decisions.conflict && <button type="button" onClick={() => void decisions.refresh()}>
         Carregar decisões atuais
       </button>}
       {decisions.error && <p role="alert">{decisions.error}</p>}
     </details>
     {conflict && <div>
-      <button type="button" onClick={() => {
-        const current = refresh();
+      <button type="button" disabled={loading || saving} onClick={async () => {
+        const current = await refresh();
         if (current) setDraft(current.find(note => note.id === draft.id && !note.archived) ?? { id: "", title: "", markdown: "" });
       }}>Descartar rascunho e carregar notas atuais</button>
-      <button type="button" onClick={() => {
-        if (refresh()) setDraft({ ...draft, id: "", revisions: [] });
+      <button type="button" disabled={loading || saving} onClick={async () => {
+        if (await refresh()) setDraft({ ...draft, id: "", revisions: [] });
       }}>Manter rascunho como nova nota</button>
     </div>}
     {error && <p role="alert">{error}</p>}
