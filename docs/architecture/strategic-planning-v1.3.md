@@ -42,3 +42,21 @@ POST /preview with objective, model, feedback_id (optional), confirmed=true. POS
 
 ## Validation commands
 `uv run --locked pytest -v tests/test_projects.py tests/test_project_planning.py tests/test_projects_api.py` from apps/backend. Model calls are simulated in tests; live Ollama and full native Linux build/smoke remain separate gates. No claim of general autonomous planning or resource accounting.
+
+## Reviewing interrupted work
+
+Open the project again after a backend restart. The authenticated project detail
+lists completed tasks, results awaiting review and the remaining attempt budget.
+Resume changes the project state. Retrying an eligible task makes it available
+for an explicit run. Both actions preserve the record of earlier attempts.
+
+API clients read `GET /api/v1/projects/{project}`. For a paused project, pass
+`recovery.resume` as `expected_checkpoint` with `confirmed: true` to
+`POST /api/v1/projects/{project}/control/resume`. To reconcile a failed or
+interrupted task, use its current `recovery.retry[key]` for
+`POST /api/v1/projects/{project}/tasks/{key}/retry`. Read the detail again
+after each change. A 409 requires a fresh review. A Guardian denial requires
+the operator to check the current authorization before attempting the action.
+
+The checkpoint covers the project in SQLite. Changes to an external Git
+checkout require separate verification by the Developer workspace.

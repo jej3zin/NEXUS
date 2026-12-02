@@ -177,7 +177,8 @@ class ProjectStore:
     def require_recovery(self, state, epoch, action, key, expected):
         view = self.recovery_view(state, epoch)
         observed = view["resume"] if action == "resume" else view["retry"].get(key)
-        if not observed or not isinstance(expected, str) or not hmac.compare_digest(observed, expected):
+        if (not observed or not isinstance(expected, str) or not expected.isascii()
+                or not hmac.compare_digest(observed, expected)):
             raise ValueError("Project changed or is not recoverable; read its current checkpoint")
 
     def collaboration_activity(self,g):

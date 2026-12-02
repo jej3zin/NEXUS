@@ -324,6 +324,8 @@ def test_recovery_receipts_invalidate_on_restart_and_guardian_stop(setup):
     reopened = ProjectStore(store.path)
     with pytest.raises(ValueError):
         reopened.transition(guardian, ident, "resume", True, skills, review["resume"])
+    with pytest.raises(ValueError, match="checkpoint"):
+        reopened.transition(guardian, ident, "resume", True, skills, "ç" * 64)
     reopened_receipt = reopened.get(guardian, ident)["recovery"]["resume"]
     guardian.set_stopped(True)
     guardian.set_stopped(False)
