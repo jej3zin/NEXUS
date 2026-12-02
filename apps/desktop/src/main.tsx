@@ -200,7 +200,7 @@ function App() {
     research: <><ResearchPanel/><SkillsPanel/></>,
     cognition: <><CognitionPanel/><CreativeIdeationPanel/><MetacognitionPanel/></>,
     guardian: <GuardianPanel/>,
-    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DeviceCapabilitiesPanel/><DatabaseCheckPanel/></>,
+    monitor: <><ResourcesPanel visible={page === "monitor"}/><LinuxDiagnosticsPanel/><DeviceCapabilitiesPanel visible={page === "monitor"}/><DatabaseCheckPanel/></>,
     settings: <><section className="scale-setting"><h2>Aparência</h2>
       <label>Escala da interface <input aria-label="Escala da interface" type="range" min={80} max={130}
         step={5} value={scale} onChange={event => setScale(Number(event.target.value))}/></label>

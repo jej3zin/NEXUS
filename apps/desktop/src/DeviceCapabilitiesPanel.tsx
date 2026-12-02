@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { EnvironmentalSensorPanel } from "./EnvironmentalSensorPanel";
 import { useState } from "react";
 
 type NativePlatform = { version: 1; platform: string; architecture: string; linuxVoiceAdapter: boolean };
@@ -9,7 +10,7 @@ type ClientReport = {
   cryptoApi: boolean;
 };
 
-export function DeviceCapabilitiesPanel() {
+export function DeviceCapabilitiesPanel({ visible }: { visible: boolean }) {
   const [report, setReport] = useState<ClientReport>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -34,7 +35,7 @@ export function DeviceCapabilitiesPanel() {
     }
   }
 
-  return <section>
+  return <><section>
     <h2>Capacidades deste cliente</h2>
     <button disabled={busy} onClick={() => void inspect()}>{busy ? "Consultando…" : "Consultar cliente"}</button>
     {error && <p role="alert">{error}</p>}
@@ -45,5 +46,5 @@ export function DeviceCapabilitiesPanel() {
       <dt>API de síntese de voz</dt><dd>{report.speechApi ? "Disponível" : "Indisponível"}</dd>
       <dt>API de verificação de assinaturas</dt><dd>{report.cryptoApi ? "Disponível" : "Indisponível"}</dd>
     </dl>}
-  </section>;
+  </section>{visible && <EnvironmentalSensorPanel/>}</>;
 }

@@ -58,3 +58,10 @@ a disponibilidade das APIs de captura de mídia, síntese de voz e
 verificação de assinaturas. A inspeção não abre dispositivos. Presença
 da API, disponibilidade física e permissão de acesso são condições
 distintas. A validação em cada plataforma segue pendente.
+
+O Monitor oferece uma leitura pontual do serviço Bluetooth SIG Environmental
+Sensing (0x181A) em clientes com Web Bluetooth em contexto seguro. O usuário
+escolhe o sensor no seletor do sistema. O adaptador tenta ler temperatura e
+umidade relativa, aceita sensores com apenas uma delas e encerra a conexão
+ao concluir, cancelar, sair da página ou falhar. As medições ficam na memória
+da tela. A disponibilidade do recurso depende da WebView e do hardware.
