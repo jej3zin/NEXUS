@@ -102,3 +102,20 @@ pub(crate) async fn backend_workspace_vault_history(
     }
     response.json().await.map_err(|_| "Invalid workspace vault response".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_agenda_reminders(
+    action: String, payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "start" | "claim") || payload.to_string().len() > 256 {
+        return Err("Pedido de lembretes inválido.".into());
+    }
+    let response = intelligence_client()?
+        .post(format!("http://127.0.0.1:8765/api/v1/agenda/reminders/{action}"))
+        .bearer_auth(local_token()?).timeout(Duration::from_secs(5)).json(&payload)
+        .send().await.map_err(|_| "Agenda indisponível.")?;
+    if !response.status().is_success() {
+        return Err(format!("Consulta da Agenda recusada (HTTP {}).", response.status().as_u16()));
+    }
+    response.json().await.map_err(|_| "Resposta inválida.".into())
+}

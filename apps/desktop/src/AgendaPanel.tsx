@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AgendaSessionReminders } from "./AgendaSessionReminders";
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
 import { getWorkspaceProject, listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
 import { useWorkspaceCollection } from "./workspaceCollection";
@@ -301,6 +302,7 @@ export function AgendaPanel({ visible }: { visible: boolean }) {
   return <section aria-busy={saving}>
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
+    <AgendaSessionReminders events={items}/>
     {loading && <p role="status">Carregando a Agenda…</p>}
     {migrationCount > 0 && <div><p>{migrationCount} eventos encontrados nesta janela.</p>
       <button disabled={saving || loading || conflict} onClick={() => void migrate()}>Importar eventos para SQLite</button>

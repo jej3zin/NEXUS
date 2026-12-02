@@ -9,6 +9,7 @@ import stat
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from nexus.agenda_scheduler import router as agenda_reminder_router
 from nexus.core import Core
 from nexus.model_router import ModelCatalog
 from nexus.model_router_api import router as model_router
@@ -136,6 +137,7 @@ app.include_router(agents_router)
 app.include_router(learning_router)
 
 app.include_router(resources_router)
+app.include_router(agenda_reminder_router)
 
 app.include_router(integrations_router)
 
