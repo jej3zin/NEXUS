@@ -65,8 +65,8 @@ async def github_public(request: Request,body: ExternalConfirmation):
     guardian=request.app.state.core.guardian
     try:
         transport=configured_transport(request.app.state.db.parent,"github-public")
-        approval=guardian.approve("network.external",transport.endpoint)
-        return await transport.request(guardian,approval)
+        approval=guardian.approve("network.external",transport.endpoint, consumer="integration.github")
+        return await transport.request(guardian,approval, consumer="integration.github")
     except PermissionError:
         raise HTTPException(403,"External access denied")
     except (OSError,ValueError,httpx.HTTPError,TimeoutError):

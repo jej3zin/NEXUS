@@ -3,7 +3,6 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException, Query, Request
 from nexus.guardian import STOP_EXEMPT
 from nexus.intelligence import authorize
-from secrets import token_hex
 from nexus.guardian import Decision
 from pydantic import BaseModel, ConfigDict
 
@@ -64,7 +63,6 @@ def resume(request: Request):
     return {"stopped": False}
 
 LocalAction = Literal["voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview"]
-_INSTANCE = token_hex(16)
 
 
 class LocalInput(BaseModel):
@@ -76,7 +74,7 @@ def input_state(guardian, action):
     # An observation of the current policy, not a capability or authorization token.
     with guardian.lock:
         return {"allowed": not guardian.status()["stopped"] and guardian.policy.evaluate(action) == Decision.ALLOW,
-                "epoch": guardian.epoch, "instance": _INSTANCE}
+                "epoch": guardian.epoch, "instance": guardian.instance}
 
 
 @router.get("/local-input/state")

@@ -45,7 +45,7 @@ VERSION = "1.0.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     root = data_root()
-    with backend_credential(root) as token:
+    with backend_credential(root, serving=True) as token:
         app.state.token = token
         async with foundation_services(app, root):
             yield

@@ -1,5 +1,5 @@
 from time import monotonic
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -18,6 +18,7 @@ from nexus.database_backup import copy_database
 from nexus.intelligence import authorize
 from nexus.linux_diagnostics import inventory
 from nexus.maintenance_check import database_report
+from nexus.local_credentials import private_lock
 from nexus.maintenance_plan import arch_updates, update_plan
 from nexus.resources import snapshot, gpu_snapshot
 
@@ -87,21 +88,16 @@ def database_check(request: Request):
 @contextmanager
 def snapshot_operation(directory):
     # Serializes independent Foundation backend processes using this profile.
-    import fcntl
-    try:
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError as error:
-        raise HTTPException(503, "Snapshot directory unavailable") from error
-    try:
+    with ExitStack() as stack:
         try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            stack.enter_context(private_lock(fd, ".maintenance.lock"))
         except BlockingIOError as error:
             raise HTTPException(409, "Another snapshot operation is running") from error
         except OSError as error:
             raise HTTPException(503, "Snapshot lock unavailable") from error
         yield fd
-    finally:
-        os.close(fd)
 
 
 _backup_name = re.compile(r"backup-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{32}\.db")
