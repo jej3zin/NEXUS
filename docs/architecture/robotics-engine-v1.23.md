@@ -47,3 +47,19 @@ Nenhum teste funcional executado nesta proposta.
 
 ## Estado
 Rascunho — proposta pós-MVP; implementação pendente.
+
+## Simulador de grade no Foundation
+
+Em **Pulso Vital → Simulador de robótica**, monte um percurso virtual a
+partir da origem de uma grade 8 × 8. Marque até 32 obstáculos e adicione
+até 64 passos cardinais ou de espera. Uma falha opcional interrompe o
+percurso antes do passo escolhido. O mapa mostra o traçado percorrido
+e a última posição aceita.
+
+O comando Tauri `simulate_grid` consulta o endpoint autenticado
+`POST /api/v1/robotics/grid-simulation` sob a ação `robotics.simulate`.
+O contrato v1 devolve coordenadas desde a origem, número de passos
+concluídos e motivo de parada. Sair da grade, tocar obstáculo, perder
+telemetria, abrir o intertravamento ou acionar a parada simulada mantém
+a última coordenada aceita. A operação calcula no máximo 64 passos em
+memória. Integração física e validação experimental continuam pendentes.
