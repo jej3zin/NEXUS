@@ -1,6 +1,15 @@
 """Version 3 persistent SQLite objects, in dependency order."""
 
 SCHEMA_OBJECTS = {
+    "agenda": (
+        """CREATE TABLE IF NOT EXISTS agenda_collection (
+        name TEXT PRIMARY KEY CHECK(name='agenda'),
+        revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 9007199254740991),
+        items TEXT NOT NULL, updated_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS agenda_deliveries (
+        event TEXT NOT NULL, day TEXT NOT NULL, zone TEXT NOT NULL, claimed_at TEXT NOT NULL,
+        PRIMARY KEY(event,day,zone))""",
+    ),
     "workspace": (
         """CREATE TABLE IF NOT EXISTS workspace_collections (
         name TEXT PRIMARY KEY CHECK(name IN ('notes','decisions','tables')),

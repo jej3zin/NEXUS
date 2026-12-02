@@ -110,3 +110,24 @@ A Agenda também permite selecionar uma tarefa do projeto. O evento
 guarda a chave da tarefa e mantém a referência se o projeto estiver
 temporariamente indisponível. Trocar de projeto limpa a seleção da
 tarefa anterior. O vínculo não altera a tarefa nem agenda sua execução.
+
+## Agenda no Foundation atual
+
+A Agenda da **Órbita Operacional** usa a coleção revisada `agenda` no
+SQLite. A migração 9 → 10 acrescenta as tabelas da Agenda. Quando a
+coleção está vazia na revisão inicial, o painel oferece importar os
+eventos da WebView. A cópia anterior fica preservada. Concorrência
+entre janelas gera conflito de revisão. A prioridade ordena os
+eventos de um mesmo dia.
+
+Para receber avisos fora da página da Agenda, marque **Avisar também
+na central** no evento e use **Iniciar avisos desta sessão**. O Foundation
+consulta eventos pendentes a cada minuto enquanto a sessão estiver ativa.
+O Guardian registra `agenda.notify`. Parada, perda de comunicação ou
+reinício do backend exigem reativação. A central respeita as preferências
+de silêncio e canais, e recebe somente a contagem de eventos.
+
+Cada ocorrência é reservada em transação no SQLite antes de publicar o
+aviso. Duas janelas compartilham o registro. Se o aplicativo encerrar
+entre a reserva e a exibição, o aviso pode não aparecer na central. O
+lembrete continua acessível na Agenda até ser marcado como visto.
