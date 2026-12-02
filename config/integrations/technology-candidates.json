@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "status": "candidate-inventory-not-runtime-config",
-  "note": "License labels are preliminary, not legal clearance. Pin an upstream revision and review its actual license, dependencies, model licenses, network behavior and security before enabling. This catalog grants no permission and does not change existing Ollama configuration.",
+  "note": "License labels are preliminary, not legal clearance. Each release is pinned to a commit and a license file digest. Review dependencies, model licenses, network behavior and security separately. This catalog grants no permission and does not change existing Ollama configuration.",
   "technologies": [
     {
       "id": "opencode",
