@@ -5,6 +5,15 @@ export type ProjectSummary={id:string;objective:string;state:string};
 type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
 type Project=ProjectSummary&{tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
+export async function listWorkspaceProjects() {
+ const projects = await invoke<ProjectSummary[]>("backend_projects", {
+  action: "list", project: "", key: "", payload: {},
+ });
+ if (!Array.isArray(projects) || !projects.every(item =>
+  typeof item?.id === "string" && typeof item.objective === "string" && typeof item.state === "string"
+ )) throw new Error("Invalid project list");
+ return projects;
+}
 export function getWorkspaceProject(id: string) {
  return invoke<Project>("backend_projects", {action:"get",project:id,key:"",payload:{}});
 }
