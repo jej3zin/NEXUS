@@ -16,6 +16,8 @@ EVENTS = frozenset({'discovered', 'approved', 'validation_started', 'validation_
 
 def state_dir() -> Path:
     # Match the installed systemd units, including installations with custom XDG paths.
+    if os.environ.get("NEXUS_SESSION_MODE") and os.environ.get("XDG_STATE_HOME"):
+        return Path(os.environ["XDG_STATE_HOME"]) / "nexus-local-ci"
     return Path.home() / '.local/state/nexus-local-ci'
 
 

@@ -306,6 +306,12 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if has_images:
         current["images"] = images
     messages.append(current)
+    context_tokens = body.routing.context_tokens if body.routing else 2048
+    options = {"num_predict": 1024, "num_ctx": context_tokens}
+    if request.app.state.session_mode == "economy":
+        options = {"num_predict": 512, "num_ctx": context_tokens, "num_thread": 2}
+    elif request.app.state.session_mode == "performance" and not body.routing:
+        options["num_ctx"] = 4096
 
     async def stream():
         if generation.locked():
@@ -324,7 +330,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                         async with AsyncExitStack() as stack:
                             response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
-                            "stream": True, "options": {"num_predict": 1024, "num_ctx": body.routing.context_tokens if body.routing else 2048},
+                            "stream": True, "options": options,
                             "keep_alive": 0
                             })), interrupted)
                             response.raise_for_status()

@@ -223,7 +223,16 @@ def main():
             By.XPATH, avatar + "//button[.='Restaurar avatar padrão']",
         ))
         wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
-        print("Native Tauri avatar persistence and reset passed")
+        name = wait.until(conditions.element_to_be_clickable((By.XPATH, avatar + "//label[starts-with(., 'Novo perfil')]/input")))
+        name.send_keys("Teste local")
+        click((By.XPATH, avatar + "//button[.='Criar perfil']"))
+        selector = (By.XPATH, avatar + "//label[starts-with(., 'Perfil do Armário')]/select")
+        wait.until(lambda driver: driver.find_element(*selector).get_attribute("value") != "default")
+        Select(wait.until(conditions.element_to_be_clickable(avatar_select))).select_by_value("arthur")
+        click((By.XPATH, avatar + "//button[.='Aplicar aparência']"))
+        Select(browser.find_element(*selector)).select_by_value("default")
+        wait.until(lambda driver: driver.find_element(*avatar_select).get_attribute("value") == "spectral")
+        print("Native Tauri avatar persistence, reset and wardrobe profile isolation passed")
 
         navigate("Órbita Operacional")
         agent_settings = "//section[header/h2='Constelação de Inteligências']"
