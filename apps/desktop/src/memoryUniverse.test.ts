@@ -14,7 +14,8 @@ describe("memory universe",()=>{
  });
  it("does not infer NEXUS authorship from arbitrary provenance",()=>{
   expect(provenance("user")).toBe("Usuário");
-  expect(provenance("learning:abc")).toBe("Aprendizado aprovado");
+  expect(provenance("learning:abc")).toBe("Origem de aprendizado declarada");
+  expect(provenance("learning:abc",true)).toBe("Aprendizado aprovado");
   expect(provenance("external")).toBe("Origem não classificada");
  });
 });

@@ -1,10 +1,10 @@
-export type GraphNode={id:string;excerpt:string;source?:string;created_at?:string;pinned?:boolean;uses?:number};
+export type GraphNode={id:string;excerpt:string;source?:string;reviewed_origin?:boolean;created_at?:string;pinned?:boolean;uses?:number};
 export type GraphEdge={left:string;right:string;kind:"registered"|"topic";reason:string};
 export type GraphPoint={x:number;y:number;radius:number};
-export function provenance(source?:string){
+export function provenance(source?:string, reviewed=false){
  if(source==="user")return "Usuário";
- if(source?.startsWith("learning:"))return "Aprendizado aprovado";
- if(source==="nexus")return "NEXUS";
+ if(source?.startsWith("learning:"))return reviewed ? "Aprendizado aprovado" : "Origem de aprendizado declarada";
+ if(source==="nexus")return "Origem NEXUS declarada";
  return "Origem não classificada";
 }
 export function buildLayout(nodes:readonly GraphNode[],edges:readonly GraphEdge[]){
