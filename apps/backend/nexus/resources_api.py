@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -9,7 +11,7 @@ from threading import Lock
 from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, ConfigDict, StrictBool
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from nexus.database_backup import copy_database
 from nexus.intelligence import authorize
@@ -209,3 +211,75 @@ def prepare_database_recovery(request: Request, filename: str, body: BackupReque
     finally:
         _backup_lock.release()
     return {"filename": target.name, "directory": str(target.parent)}
+
+
+class RetentionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    keep: int = Field(strict=True, ge=1, le=_backup_limit)
+
+
+class RetentionRemoval(RetentionRequest):
+    filename: str = Field(min_length=59, max_length=59)
+    revision: str = Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed: StrictBool
+
+
+def retention_plan(directory, keep, epoch):
+    records = []
+    for path in directory.glob("backup-*.db"):
+        if not _backup_name.fullmatch(path.name):
+            continue
+        try:
+            info = snapshot_stat(path)
+        except FileNotFoundError:
+            continue
+        records.append((info.st_mtime_ns, path.name, info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size))
+    records.sort(reverse=True)
+    digest = sha256(json.dumps([keep, epoch, records], separators=(",", ":")).encode("ascii")).hexdigest()
+    return {
+        "revision": digest,
+        "protected": [row[1] for row in records[:keep]],
+        "eligible": [{"filename": row[1], "bytes": row[-1]} for row in records[keep:]],
+    }
+
+
+@router.post("/backup-retention/preview")
+def preview_retention(request: Request, body: RetentionRequest):
+    with backup_read(request) as directory:
+        return retention_plan(directory, body.keep, request.app.state.core.guardian.epoch)
+
+
+@router.post("/backup-retention/remove")
+def remove_retained_backup(request: Request, body: RetentionRemoval):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "maintenance.backup.prune")
+        epoch = guardian.epoch
+        if not body.confirmed:
+            raise HTTPException(403, "Explicit removal confirmation required")
+    if not _backup_name.fullmatch(body.filename):
+        raise HTTPException(422, "Invalid backup name")
+    if not _backup_lock.acquire(blocking=False):
+        raise HTTPException(409, "Another snapshot operation is running")
+    try:
+        directory = request.app.state.db.parent
+        plan = retention_plan(directory, body.keep, epoch)
+        if plan["revision"] != body.revision or not any(row["filename"] == body.filename for row in plan["eligible"]):
+            raise HTTPException(409, "Retention preview changed or file protected")
+        newest = directory / plan["protected"][0]
+        report = database_report(newest, snapshot=True)
+        if report.get("status") != "ok" or report.get("schema") != "ok":
+            raise HTTPException(409, "Newest protected backup must pass verification")
+        with guardian.lock:
+            if guardian.epoch != epoch or guardian.status()["stopped"]:
+                raise HTTPException(403, "Retention revoked")
+            if retention_plan(directory, body.keep, epoch)["revision"] != body.revision:
+                raise HTTPException(409, "Backups changed during verification")
+            (directory / body.filename).unlink()
+        return {"removed": body.filename}
+    except FileNotFoundError as error:
+        raise HTTPException(409, "Backup changed") from error
+    except OSError as error:
+        raise HTTPException(503, "Retention operation unavailable") from error
+    finally:
+        _backup_lock.release()
