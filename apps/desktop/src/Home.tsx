@@ -24,7 +24,7 @@ export function Home({api,activity="active",conversation=false,successfulUpdateA
  const [visible,setVisible]=useState(()=>!document.hidden);
  useEffect(()=>{const m=window.matchMedia("(prefers-reduced-motion: reduce)");const change=()=>setReduced(m.matches);m.addEventListener("change",change);return()=>m.removeEventListener("change",change);},[]);
  useEffect(()=>{const change=()=>setVisible(!document.hidden);document.addEventListener("visibilitychange",change);return()=>document.removeEventListener("visibilitychange",change);},[]);
- useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(prefs));}catch{/* session-only */}},[prefs]);
+ useEffect(()=>{try{localStorage.setItem(key,JSON.stringify(prefs));}catch{/* session-only */}window.dispatchEvent(new CustomEvent("nexus:spectral-preferences",{detail:{motion:prefs.motion}}));},[prefs]);
  useEffect(()=>{
   if(successfulUpdateAt===undefined||!Number.isFinite(successfulUpdateAt)){setElapsed(Infinity);return;}
   let frame=0;let timer:number|undefined;
