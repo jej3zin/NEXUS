@@ -40,6 +40,7 @@ export function FederationExchangePanel() {
   const [draft, setDraft] = useState(emptyDraft);
   const [prepared, setPrepared] = useState<Exchange>();
   const [preview, setPreview] = useState<ReceivedExchange>();
+  const [expectedKey, setExpectedKey] = useState("");
   const [signing, setSigning] = useState(false);
   const [signed, setSigned] = useState<Awaited<ReturnType<typeof signExchange>>>();
   const [signError, setSignError] = useState("");
@@ -48,8 +49,14 @@ export function FederationExchangePanel() {
   const fileInput = useRef<HTMLInputElement>(null);
   const duplicate = preview && items.some(item => item.id === preview.id);
 
+  const expectedFingerprint = expectedKey.trim().replace(/[:\s]/g, "").toLowerCase();
+  const comparing = Boolean(preview?.fingerprint && expectedKey.trim());
+  const keyMatches = comparing && expectedFingerprint === preview?.fingerprint;
+  const keyMismatch = comparing && !keyMatches;
+
   async function readFile(file: File) {
     setPreview(undefined);
+    setExpectedKey("");
     setStatus("");
     setReading(true);
     try {
@@ -94,7 +101,7 @@ export function FederationExchangePanel() {
   }
 
   async function acceptPreview() {
-    if (!preview || duplicate) return;
+    if (!preview || duplicate || keyMismatch) return;
     if (await save([preview, ...items])) {
       setPreview(undefined);
       setStatus("Pacote salvo na caixa local.");
@@ -152,8 +159,15 @@ export function FederationExchangePanel() {
       <p>{preview.fingerprint
         ? "Compare a impressão digital com a pessoa remetente por um canal de confiança."
         : "Pacote sem assinatura. A origem informada ainda não foi verificada."}</p>
+      {preview.fingerprint && <label>Impressão digital recebida por outro canal
+        <input value={expectedKey} maxLength={192} autoComplete="off" spellCheck={false}
+          onChange={event => setExpectedKey(event.target.value)}/>
+      </label>}
+      {comparing && <p role="status">{keyMatches
+        ? "A impressão digital informada corresponde à chave que assinou o pacote."
+        : "A impressão digital informada diverge da chave do pacote. Confira o valor antes de salvar."}</p>}
       {duplicate && <p role="status">Já existe um pacote com este identificador.</p>}
-      <button disabled={saving || Boolean(duplicate)} onClick={() => void acceptPreview()}>Salvar na caixa local</button>
+      <button disabled={saving || Boolean(duplicate) || keyMismatch} onClick={() => void acceptPreview()}>Salvar na caixa local</button>
       <button disabled={saving} onClick={() => setPreview(undefined)}>Cancelar importação</button>
     </div>}
     {status && <p role="status">{status}</p>}

@@ -67,3 +67,9 @@ um pacote assinado, o painel verifica o conteúdo e mostra a impressão
 digital da chave pública. A confirmação da origem exige comparar essa
 impressão digital por outro canal. Pacotes antigos continuam aceitos
 com aviso de que não estão assinados.
+
+Na revisão de um pacote assinado, a impressão digital obtida por um
+canal independente pode ser colada no campo de conferência. O painel
+compara todos os dígitos hexadecimais e aceita espaços, dois-pontos e
+letras maiúsculas. Enquanto o valor informado divergir, a gravação
+na caixa local fica bloqueada.
