@@ -1,6 +1,7 @@
 import {memoryChanged} from "./memoryChanged";
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+type EmbeddingProfile={identity:string;profile:{name:string;digest:string;context_tokens:number;tasks:string[]}};
 type Memory={id:string;content:string;source:string;layer:string;revision:number;pinned:boolean;review_after:string|null;digest:string};
 export function AdvancedMemoryPanel({selection,visible=true}:{selection?:{id:string;seq:number};visible?:boolean}={}){
  const [query,setQuery]=useState("");
@@ -19,6 +20,14 @@ export function AdvancedMemoryPanel({selection,visible=true}:{selection?:{id:str
  const [busy,setBusy]=useState(false);
  const handledSelection=useRef(0);
  const [model,setModel]=useState("");
+ const [embeddingProvider,setEmbeddingProvider]=useState("ollama");
+ const [embeddingDigest,setEmbeddingDigest]=useState("");
+ const [embeddingContext,setEmbeddingContext]=useState("4096");
+ const [embeddingProfiles,setEmbeddingProfiles]=useState<EmbeddingProfile[]>([]);
+ const embeddingValid=/^(sha256:)?[0-9a-f]{64}$/.test(embeddingDigest)&&Number.isInteger(Number(embeddingContext))&&Number(embeddingContext)>=256&&Number(embeddingContext)<=1048576;
+ const [legacyIndex,setLegacyIndex]=useState(false);
+ const embeddingOptions=legacyIndex?{model}:{model,provider:embeddingProvider,digest:embeddingDigest,context_tokens:Number(embeddingContext)};
+ const indexValid=legacyIndex||embeddingValid;
  const [content,setContent]=useState("");
  const [note,setNote]=useState("");
  const [entity,setEntity]=useState("");
@@ -51,16 +60,27 @@ export function AdvancedMemoryPanel({selection,visible=true}:{selection?:{id:str
   }catch{setStatus("Operação negada, indisponível ou versão desatualizada. Consulte a memória novamente antes de editar.");}
   finally{setBusy(false);}
  }
+ async function loadEmbeddingProfiles(){
+  if(busy)return;
+  setBusy(true);setStatus("");setEmbeddingProfiles([]);
+  try{
+   const data=await invoke<{installed:{name:string;digest:string}[];profiles:EmbeddingProfile[]}>("backend_model_router",{action:"catalog",payload:{provider:embeddingProvider}});
+   const installed=new Set(data.installed.map(p=>p.name+"@"+p.digest));
+   setEmbeddingProfiles(data.profiles.filter(p=>installed.has(p.identity)&&p.profile.tasks.includes("embedding")));
+   setStatus("Perfis revisados carregados.");
+  }catch{setStatus("Catálogo local indisponível ou acesso negado.");}
+  finally{setBusy(false);}
+ }
  async function extended(action:string){
   if(busy)return;
   const readOnly=["history","exports"].includes(action);
-  if(!readOnly&&!window.confirm(action==="delete"?"Excluir memória e histórico local? As cópias Markdown rastreadas precisam ser removidas antes.":"Confirmar "+action+"? Confira o escopo e os dados selecionados."))return;
+  if(!readOnly&&!window.confirm(action==="delete"?"Excluir memória e histórico local? As cópias Markdown rastreadas precisam ser removidas antes.":action==="clear"?"Remover todos os índices vetoriais derivados, inclusive o cache legado? As memórias originais serão preservadas.":"Confirmar "+action+"? Confira o escopo e os dados selecionados."))return;
   setBusy(true);setOutput("");setStatus("");
   try{
    if(action==="rebuild"||action==="clear"){
-    setOutput(JSON.stringify(await call(action,"",action==="rebuild"?{model,confirmed:true}:{confirmed:true}),null,2));
+    setOutput(JSON.stringify(await call(action,"",action==="rebuild"?{...embeddingOptions,confirmed:true}:{confirmed:true}),null,2));
    }else if(action==="hybrid"){
-    const result=await call<{items:Memory[];cached_candidates:number}>("hybrid","",{query,model,limit:20,confirmed:true});
+    const result=await call<{items:Memory[];cached_candidates:number}>("hybrid","",{query,...embeddingOptions,limit:20,confirmed:true});
     setItems(result.items);setStatus("Índice compatível: "+result.cached_candidates+" candidatos; consulta não inclui arquivadas.");
    }else if(selected){
     const expected={expected_digest:selected.digest,expected_revision:selected.revision,confirmed:true};
@@ -90,9 +110,15 @@ export function AdvancedMemoryPanel({selection,visible=true}:{selection?:{id:str
  <label>Consulta <input maxLength={500} disabled={busy} value={query} onChange={e=>setQuery(e.target.value)}/></label>
  <label><input type="checkbox" disabled={busy} checked={archived} onChange={e=>setArchived(e.target.checked)}/>Incluir arquivadas na pesquisa avançada</label>
  <button disabled={busy||!query.trim()} onClick={()=>run("search")}>Pesquisar texto e relações</button>
+ <label><input type="checkbox" checked={legacyIndex} disabled={busy} onChange={e=>{setLegacyIndex(e.target.checked);setEmbeddingProvider("ollama");setModel("");setEmbeddingDigest("");setEmbeddingProfiles([]);}}/>Usar índice legado Ollama (sem perfil revisado)</label>
+ <label>Provedor de embeddings <select disabled={busy||legacyIndex} value={embeddingProvider} onChange={e=>{setEmbeddingProvider(e.target.value);setEmbeddingDigest("");setModel("");setEmbeddingProfiles([]);}}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>
+ <button disabled={busy||legacyIndex} onClick={loadEmbeddingProfiles}>Buscar perfis de embeddings revisados</button>
+ <label>Perfil revisado <select disabled={busy||legacyIndex} value={embeddingProfiles.find(p=>p.profile.name===model&&p.profile.digest===embeddingDigest)?.identity??""} onChange={e=>{const p=embeddingProfiles.find(x=>x.identity===e.target.value);setModel(p?.profile.name??"");setEmbeddingDigest(p?.profile.digest??"");if(p)setEmbeddingContext(String(Math.min(4096,p.profile.context_tokens)));}}><option value="">Selecione ou informe manualmente</option>{embeddingProfiles.map(p=><option key={p.identity} value={p.identity}>{p.identity}</option>)}</select></label>
+ <label>Digest do perfil revisado <input maxLength={71} disabled={busy||legacyIndex} value={embeddingDigest} onChange={e=>setEmbeddingDigest(e.target.value)}/></label>
+ <label>Contexto do índice <input type="number" min={256} max={1048576} disabled={busy||legacyIndex} value={embeddingContext} onChange={e=>setEmbeddingContext(e.target.value)}/></label>
  <label>Modelo de embeddings local instalado <input maxLength={200} disabled={busy} value={model} onChange={e=>setModel(e.target.value)}/></label>
- <button disabled={busy||!model.trim()} onClick={()=>extended("rebuild")}>Reconstruir índice local (64 registros recentes)</button>
- <button disabled={busy||!model.trim()||!query.trim()||archived} onClick={()=>extended("hybrid")}>Pesquisar híbrido</button>
+ <button disabled={busy||!model.trim()||!indexValid} onClick={()=>extended("rebuild")}>Reconstruir índice local (64 registros recentes)</button>
+ <button disabled={busy||!model.trim()||!indexValid||!query.trim()||archived} onClick={()=>extended("hybrid")}>Pesquisar híbrido</button>
  <button disabled={busy} onClick={()=>extended("clear")}>Limpar índice derivado</button>
  <button disabled={busy} onClick={()=>run("review")}>Memórias para revisão</button>
  <button disabled={busy} onClick={()=>run("duplicates")}>Duplicatas exatas</button>
