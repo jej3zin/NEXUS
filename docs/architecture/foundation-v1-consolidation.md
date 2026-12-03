@@ -272,3 +272,33 @@ Blobs inspecionados: memory.py ea9b8ebae0150b14e9bc54520dd00d143f6cdbaf; memory_
 Blobs inspecionados: guardian.py 4d19f44304fb8b9a9c8061300b16c7cd22cec711; guardian_api.py 773adb356640ef37cdb754f6a59a75ce5468e3ec; isolation.py 81a4110477e35587b2fa17e2f66e82e9c7c591ae. Testes test_guardian.py, test_guardian_approval.py, test_guardian_runtime.py e test_isolation.py revisados, não executados. A #30 registra 532 testes backend, 57 frontend e testes Chromium em b87dba1; evidência histórica, não certifica o SHA atual. #40 registra isolamento de terceiros ainda não implementado/validado. Não confundir diagnóstico fail-closed com isolamento geral.
 
 **Parecer:** não homologada. Cinco áreas de correção/validação registradas, incluindo uma inconsistência de auditoria reproduzida em fixture. Nenhum código operacional alterado. Validar regressão real e segurança integrada, inclusive na etapa v1.18.0 (#30). Próxima etapa: Agents v0.5.0 (#7).
+
+
+## 13. Auditoria 05 — Agents v0.5.0 (#7)
+
+**Data:** 02/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #7, merge 9e1c1e126755105ce95a2dc767b0c1d3b587256f. Inspeção estática; testes existentes consultados, não executados nesta rodada.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Fila persistente e lifecycle | agents.py: submit, transition, cancel, pause, resume, __init__ | SQLite, BEGIN IMMEDIATE, comparação de estado, limite 100 ativos; reinício marca execução interrompida. |
+| Planejamento local | agent_planning.py: execute; agents_api.py: plan | Ollama local, metadados de modelo, perfil e ticket, semaphore compartilhado, polling de 100ms e timeout de perfil. |
+| Ferramentas | agent_tools.py: dispatch; agent_planning.py | Allowlist memory_search, research_plan, skill_list, skill_run; máximo três chamadas, sem execução arbitrária. Proposta de pesquisa não executa rede. |
+| Guardian e recursos | agent_controls.py, agents_api.py, agent_planning.py | Perfil versionado, disponibilidade por área/agente, limites RAM/CPU/contexto/saída, epoch e revalidação. |
+| Desktop | AgentPanel.tsx, agents_api.py | Histórico, execução, pausa/cancelamento e recolocação na fila com confirmação; pausa não é checkpoint, UI declara isso. |
+| Agente de programação/autonomia | CATALOG, AgentTasks.submit | Developer reservado e não aceito pelo submit; #60/#86/#63 e #47 tratam integração. Sem scheduler desacompanhado neste núcleo, conforme escopo original. |
+| Teste real | #64, registros históricos | 396 testes backend e 27 grupos de provedores reais em c728467 segundo PR; não certificam master ou o HEAD mais recente. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A05-01 (alta prioridade, confiabilidade):** agent_planning.py rejeita qualquer lote com mais de uma chamada, mesmo quando cabe no orçamento restante. A #64 registrou falha real histórica Tool budget exceeded e já implementa contagem total, tratamento de lotes Ollama, rejeição sem dispatch e deduplicação. Reconciliar #64, não duplicar motor; testar orçamento 0–3, repetição, lote excessivo, ferramentas inválidas, revogação e recuperação. Não ampliar privilégios.
+- [ ] **A05-02 (alta prioridade, escopo):** master oferece research_plan sem conferir no dispatcher se owner/repo/commit/files constam literalmente no objetivo; proposta é offline e não equivale à execução externa. Oferece skill_run quando há store, mesmo sem verificar catálogo elegível antes do envio. #64 já contém research_scope_matches, skill_reference_matches e revalidação do catálogo. Integrar e testar referências inventadas, permissões ausentes, skill desativada e argumentos fora do escopo. Sem alegação de acesso externo ocorrido.
+- [ ] **A05-03 (alta prioridade, robustez):** agent_planning.py usa response.json() sem limite explícito de bytes e aceita mensagem final sem validar identidade declarada/done. #64 contém limite de 1 MiB, validação de envelope e identidade e tratamento de saída inválida; reconciliar e verificar respostas grandes, incompletas, inválidas, timeout e modelo divergente.
+- [ ] **A05-04 (continuidade):** AgentTasks.__init__ altera running/stopping/pausing para interrupted; resume aceita apenas paused e limpa result, recolocando na fila. Não há checkpoint de etapa nem chave de idempotência no submit. O comportamento atual é explicitamente apresentado como reinício de tarefa, não retomada. Para operações futuras com efeitos, exigir checkpoint, revisão, idempotência e nova autorização, sem repetir efeitos; avaliar integração com #113/#122 (projetos) e #60/#86 (Developer) sem confundir domínios.
+- [ ] **A05-05 (autonomia e cancelamento):** catálogo marca Developer não implementado; submit só permite planner/archivist/reviewer. Não apresentar todos os agentes como operacionais. Validar desativação individual/global, cancelamento durante consulta e dispatch, retorno do slot, efetiva interrupção do provedor e transições concorrentes; manter Guardian e núcleo fora de controles opcionais. Diferenciar planejamento e execução; agendamento autônomo e escrita/execução geral não pertenciam à entrega #7.
+- [ ] **A05-06 (evidência e escala):** queue limita ativos a 100; list/history limitam 100/30 e eventos 2000. Revisar paginação, retenção de tarefas terminais, exposição de limites e consistência de auditoria com A04. Testar carga mista de agentes, chat, memória e agenda sem bloquear UI; validar limites efetivos em hardware alvo.
+
+### Evidência inspecionada e limites
+
+Testes test_agent_planning.py incluem planejamento, proposta offline, desativação durante requisição e perfil/contexto; test_agent_tools.py cobre allowlist, argumentos, permissões e ausência de fetch; test_agents_persistence.py cobre reinício e capacidade; test_agents.py cobre API. Nenhum executado nesta rodada. Blobs: agents.py cf9824303b366c90e5a52d775981039dc3b96276; agents_api.py 847d6f9a6d7b69f11212cc3fbc97961add4740ad; agent_planning.py 832279fa5f106fdac71e16c5f051d60a6126721c; agent_tools.py bfe6a7ba3ebd4f71455771b9165304aa64b1ef30; agent_controls.py 7f3a6b908ce12cb6a95860221aed6a1010af1231; AgentPanel.tsx 27ef15b44614a270f75c7553e24d253662d612eb. #64 consultada em b2fdf72e2dead4a3da1e7dea44126e859796ce59; #122 consultada como trabalho de checkpoint para projetos, não prova recuperação de agentes.
+
+**Parecer:** núcleo original presente e evoluído, ainda não homologado. Seis achados registrados. Integrar correções existentes da #64 e dependências de continuidade/Developer antes de validar no candidato. Não implementar scheduler ou acesso geral nesta PR documental. Sem alterações de runtime, novos testes executados ou merge. Próxima etapa: Learning v0.6.0 (#8).
