@@ -13,6 +13,7 @@ import {resolveActivity} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
+import {animationScale, type AnimationSample} from "./resourceTelemetry";
 import "./style.css";
 import {ChatPanel} from "./ChatPanel";
 import {readConversations} from "./conversations";
@@ -121,7 +122,7 @@ function App() {
   const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
   const [updateEvents,setUpdateEvents]=useState<{id:number;timestamp:string;actor:string;event:string;base_sha:string;head_sha:string}[]>([]);
   const [updateAvailable,setUpdateAvailable]=useState(false);
-  const [resourceScale,setResourceScale]=useState(1);
+  const [resourceScale,setResourceScale]=useState(.5);
   useEffect(()=>{
     let alive=true,busy=false;
     let last=0;try{last=Number(localStorage.getItem("nexus.update.last-seen.v1"))||0;}catch{}
@@ -144,10 +145,14 @@ function App() {
     return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
   },[]);
   useEffect(()=>{
+    if(page!=="home")return;
     let alive=true,busy=false;
-    async function poll(){if(!alive||busy||document.hidden)return;busy=true;try{const r=await invoke<{cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null}>("backend_resources");if(!alive)return;const cpu=r.cpu.logical&&r.cpu.load?r.cpu.load[0]/r.cpu.logical:0;const memory=r.ram?.total?r.ram.available/r.ram.total:1;setResourceScale((cpu>.9||memory<.1) ? .25 : (cpu>.65||memory<.2) ? .5 : 1);}catch{if(alive)setResourceScale(.5);}finally{busy=false;}}
-    void poll();const timer=window.setInterval(poll,15000);return()=>{alive=false;clearInterval(timer);};
-  },[]);
+    setResourceScale(.5);
+    async function poll(){if(!alive||busy||document.hidden)return;busy=true;try{const r=await invoke<AnimationSample>("backend_resources");if(alive)setResourceScale(animationScale(r));}catch{if(alive)setResourceScale(.5);}finally{busy=false;}}
+    void poll();const timer=window.setInterval(poll,15000);
+    document.addEventListener("visibilitychange",poll);
+    return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
+  },[page]);
   const onChatActivity=useCallback((state:{thinking:boolean;listening:boolean;conversation:boolean})=>setChatActivity(state),[]);
   useEffect(()=>{if(chatActivity.thinking)setConversationOpen(true);},[chatActivity.thinking]);
   const [model, setModel] = useState("");

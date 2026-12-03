@@ -2,7 +2,13 @@ import React, {useState} from "react";
 import { ComputePlacementPanel } from "./ComputePlacementPanel";
 import {invoke} from "@tauri-apps/api/core";
 import {SpectralFigure} from "./SpectralViews";
-type Resources = {npu?:number|null;cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number}[]};
+import {formatFree, formatInodes, validCapacity, type Capacity, type Filesystem} from "./resourceTelemetry";
+type Resources = {swap?:Capacity|null;temporary_disk?:Filesystem|null;system_tmp?:Filesystem|null;npu?:number|null;cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number}[]};
+function FilesystemMetric({label, sample}: {label:string;sample?:Filesystem|null}){
+ return <div><dt>{label}</dt><dd>{formatFree(sample)}</dd>
+   {validCapacity(sample) && <dd><meter aria-label={label} max={sample.total} value={sample.free}/></dd>}
+   <dd>{formatInodes(sample)}</dd></div>;
+}
 export function ResourcesPanel({ visible }: { visible: boolean }){
  const [data,setData]=useState<Resources|null>(null);
  const [error,setError]=useState("");
@@ -40,6 +46,10 @@ export function ResourcesPanel({ visible }: { visible: boolean }){
       {data.ram && data.ram.total > 0 && <dd><meter aria-label="RAM disponível" max={data.ram.total} value={data.ram.available}/></dd>}</div>
     <div><dt>Disco livre</dt><dd>{gib(data.disk.free)} / {gib(data.disk.total)} GiB</dd>
       {data.disk.total > 0 && <dd><meter aria-label="Disco livre" max={data.disk.total} value={data.disk.free}/></dd>}</div>
+    <div><dt>Swap livre</dt><dd>{formatFree(data.swap,true)}</dd>
+      {validCapacity(data.swap) && <dd><meter aria-label="Swap livre" max={data.swap.total} value={data.swap.free}/></dd>}</div>
+    <FilesystemMetric label="Temporário configurado livre" sample={data.temporary_disk}/>
+    <FilesystemMetric label="/tmp do sistema livre" sample={data.system_tmp}/>
     <div><dt>NPU detectada</dt><dd>{data.npu ?? "Indisponível"}</dd></div>
     {data.gpu.length===0?<div><dt>GPU NVIDIA</dt><dd>Não detectada ou indisponível.</dd></div>:data.gpu.map((g,i)=>
       <div key={i}><dt>{g.name}</dt><dd>{g.used_mib} / {g.total_mib} MiB VRAM · {g.utilization}% GPU</dd>

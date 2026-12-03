@@ -173,6 +173,11 @@ def main():
             By.XPATH, "//section[h2='Integrações']//p[contains(., 'memory-search') and contains(., 'Desativado')]",
         )))
         navigate("Pulso Vital")
+        for metric in ("Swap livre", "Temporário configurado livre", "/tmp do sistema livre"):
+            wait.until(conditions.visibility_of_element_located((
+                By.XPATH, f"//section[h2='Telemetria local']//dt[.='{metric}']/following-sibling::dd[1]",
+            )))
+        print("Native Tauri resource telemetry labels passed")
         diagnostics_button = (By.XPATH, "//button[normalize-space()='Consultar diagnóstico Linux']")
         click(diagnostics_button)
         wait.until(conditions.text_to_be_present_in_element((
