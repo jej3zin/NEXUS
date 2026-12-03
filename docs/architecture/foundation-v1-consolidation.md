@@ -617,3 +617,35 @@ Executado Python local com expressão de comparação literal reproduzida isolad
 Blobs: metacognition.py 90923a64a964ccd2ae6bf264026baf0bb03231bb; metacognition_results.py c848656fd65f56d39baf5cf721743775c205c400; metacognition_neural.py 73aa02b13c3d153908b30ecd85156838f1dd0790; metacognition_api.py 587beae0e39d6a43beeb895288beae87f6e02d34; test_metacognition.py 0977f04854ef7e39fa3b570ef70bc2429530bf26; test_metacognition_extended.py 784b4eda5eca2e23eef79c1f4e8afed55b2e7754; MetacognitionPanel.tsx 04343decc17fcde4d3766638e76d6c4aa6107a89.
 
 **Parecer:** autoavaliação funcional delimitada presente; seis achados, uma limitação reproduzida. Não homologado. Sem patch operacional, suíte integral, build ou merge. Próxima etapa: Advanced Memory v1.6.0 (#18).
+
+
+## 24. Auditoria 16 — Advanced Memory v1.6.0 (#18)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #18, merge 33eba41b949d5627da74f4fc25a9d84e2d4cec5e. Inspeção estática e reprodução das consultas de janela em SQLite isolado.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Camadas e proteção | advanced_memory.py, schema_objects.py | Seis camadas, pin, revisão e proteção de origem learning; governança por registro ainda incompleta. |
+| Histórico e consolidação | change_content, consolidate, duplicates | Revisão por digest, até 20 versões anteriores, arquivamento de duplicata exata e vínculo. |
+| Grafo | memory_graph.py, graph_overview/detail | Grafo paginado, vínculos registrados e tópicos compartilhados, até 200 arestas de retorno. |
+| Busca | search, memory_vectors.py | Janela lexical/relacional 500 recentes, 64 vetores, prefixo 4000 caracteres; não é cobertura integral. |
+| Retenção | review_candidates, mark_used | Revisão supervisionada e adiamento por uso explícito, sem exclusão automática. |
+| Vault | memory_vault.py | Exportação exclusiva, prévia/importação por digest e conflito; troca manual, não watcher de memória. |
+| Integração | advanced_memory_api.py, agentes, #64/#121 | Contratos existentes, evolução de embeddings e procedência em PRs abertas. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A16-01 (alta, cobertura):** search e snapshot selecionam registros recentes antes de aplicar relevância ou gerar vetores. Reprodução das consultas exatas em SQLite em memória: 501 registros ativos, fato exclusivo no mais antigo; janela lexical retorna 500 e vetorial 64, fato ausente de ambas, mas preservado no banco. Limitação deliberada do escopo original, não perda de dados. Implementar recuperação lexical indexada por toda base autorizada, processamento vetorial incremental/segmentado, limites de custo e sinalização de cobertura. Testar 64/65, 500/501, memórias antigas/fixadas e consultas sem correspondência. Não confundir fallback lexical da busca híbrida com busca direta FTS.
+- [ ] **A16-02 (alta, privacidade e consistência):** memory_vectors.model_identity no master valida nome/digest via tags, sem verificar localidade efetiva; rebuild captura snapshot e só compara no commit, podendo transmitir lote desatualizado após arquivamento/edição/exclusão durante geração. Nenhum envio indevido demonstrado. #121 acrescenta verificação local_model_info e revalidação na busca direta, mas o blob consultado ainda usa snapshot inicial até o commit do rebuild; #64 descreve índice por identidade/dimensão/provedor. Reconciliar ambas sem assumir merge ou cobertura completa; revalidar localidade, revisão, permissões por registro e lote antes de envio e publicação; testar egress e cancelamento.
+- [ ] **A16-03 (alta, procedência/governança):** memory_graph.detail consulta confiança de proposta aprovada via prefixo source sem verificar conteúdo/identidade e sem autorização learning.read específica no caminho master. #121 já cobre esses pontos conforme escopo; validar dados legados e origem reservada. #105 continua exigindo classificação revisável, estado epistêmico, confidencialidade e controle de acesso efetivo antes de busca, contagem, grafo, embeddings e exportações. Unificar sem criar banco paralelo.
+- [ ] **A16-04 (integridade e capacidade):** histórico com 20 versões bloqueia novas alterações e recomenda criar memória nova; duplicatas considera apenas 500 recentes, inclusive arquivadas; associações de grafo podem ficar obsoletas após revisão de conteúdo. Projetar retenção/versionamento supervisionado e revalidação de relações, sem eliminar evidências, versões protegidas ou origem. Medir grafo, ranking, paginação, concorrência e quotas. Manter exclusão de arquivadas nos consumidores normais e explicitar limites.
+- [ ] **A16-05 (Vault e recuperação):** export_note grava reserva SQLite antes da criação exclusiva, grava no destino final e fsync do arquivo; falha após criação pode deixar nota parcial e reserva persistente. Não foi reproduzida falha de armazenamento. Testar ENOSPC/crash e recuperação sem sobrescrever edição externa; publicação atômica, confirmação de durabilidade e reconciliação de reservas. Reutilizar padrões do Workspace sem confundir watcher de workspace com sincronização de memória. Validar Obsidian real, importação concorrente, arquivos movidos, backup e rollback; ausência no caminho não é apagamento físico.
+- [ ] **A16-06 (segurança e integração):** operações síncronas de classificação, revisão, consolidação, exportação e exclusão devem ter testes de revogação durante leitura/publicação, incluindo stop que muda epoch independentemente de guardian.lock. Sem bypass demonstrado. Integrar #105/#111/#121/#64 e achados A03/A06/A14; preservar proteções, histórico, revisão humana, DA-001 e limites de recursos. Validar restauração e consumidores reais (chat, agentes, skills, cognição), sem remoção automática de memórias.
+
+### Evidência executada e limites
+
+Executado Python com SQLite em memória e fixture sintética mínima: 501 registros, um fato único no mais antigo, consultas SQL copiadas de search e snapshot. Saída: candidatos lexicais 500, janela vetorial 64, fato antigo ausente de ambas, registro preservado. Três asserções passaram. Não importado módulo integral; nenhuma chamada ao Ollama, Obsidian ou rede. Testes oficiais inspecionados, não executados. #18 registra 282 backend/2 frontend e build Vite em 4ee1db1, não certifica baseline.
+
+Blobs: advanced_memory.py c611649cd0f9e80c9db47f2c5c3bdaf1ff233a9f; memory_vectors.py 68a3f1fc09ea39e2e2bd36f5019e693a70131e6c; memory_vault.py 2731658ed1444ed00c0731ee84df0120bca71891; advanced_memory_api.py 21cd3d0718312f4f58f63154aefcf7711d4259b9; memory_graph.py c161f184108c396dfa5a9c9fd52f13e01e62e25d; schema_objects.py d672f2c2e283aa3bd1ae1068744bcd1fac120d12; test_advanced_memory_extended.py f9298c7b8efbf60b550c44893466d8532b8d2a7f. #121 head 9b1276c6810ee1bc368f75c5c1e9ff528b3c7ac6; #64 head b2fdf72e2dead4a3da1e7dea44126e859796ce59, ambas abertas na consulta.
+
+**Parecer:** escopo delimitado presente, seis achados registrados e uma limitação de cobertura reproduzida. Não homologado. Nenhum patch operacional, suíte integral ou merge. Próxima etapa: Model Router v1.7.0 (#19).
