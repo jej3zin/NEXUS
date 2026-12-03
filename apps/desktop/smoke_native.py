@@ -90,6 +90,9 @@ def main():
             desktop,
             environment,
         ))
+        # Wait on the underlying WebDriver first: probing the proxy early can
+        # generate a connection-refused error while its child is still starting.
+        wait_for_service(f"http://127.0.0.1:{native_port}/status", driver)
         wait_for_service(driver_url + "/status", driver)
         options = ArgOptions()
         options.set_capability("browserName", "wry")

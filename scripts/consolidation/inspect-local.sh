@@ -17,8 +17,11 @@ printf '\nDisk space and inodes\n'
 df -h . /tmp "${TMPDIR:-/tmp}"
 df -i . /tmp "${TMPDIR:-/tmp}"
 printf '\nTool versions\n'
-for tool in python3 uv node npm cargo rustc tauri-driver WebKitWebDriver; do
+for tool in python3 uv node npm cargo rustc; do
     if command -v "$tool" >/dev/null; then "$tool" --version || true; else printf '%s unavailable\n' "$tool"; fi
+done
+for tool in tauri-driver WebKitWebDriver; do
+    if command -v "$tool" >/dev/null; then printf '%s: %s (version flag not supported)\n' "$tool" "$(command -v "$tool")"; else printf '%s unavailable\n' "$tool"; fi
 done
 if command -v pkg-config >/dev/null; then pkg-config --modversion gtk+-3.0 webkit2gtk-4.1 || true; fi
 printf '\nOllama local catalog\n'

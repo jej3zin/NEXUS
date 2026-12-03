@@ -65,3 +65,51 @@ def test_valid_gpu_telemetry_preserves_capacity(monkeypatch):
     monkeypatch.setattr(resources.Path, "is_file", lambda self: True)
     monkeypatch.setattr(resources.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="GPU, 4096, 512, 100"))
     assert resources.gpu_snapshot() == [{"name":"GPU", "total_mib":4096, "used_mib":512, "utilization":100}]
+
+
+def test_memory_snapshot_valid_and_zero_swap(tmp_path):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 1024 kB\nMemAvailable: 512 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB\nHugePages_Total: 0\n")
+    ram, swap = resources.memory_snapshot(meminfo)
+    assert ram == {"total": 1024 * 1024, "available": 512 * 1024}
+    assert swap == {"total": 0, "free": 0}
+
+
+@pytest.mark.parametrize("swap_fields", ["SwapTotal: 10 kB\nSwapFree: 11 kB", "SwapTotal: -1 kB\nSwapFree: 0 kB", "SwapTotal: invalid kB\nSwapFree: 0 kB", "SwapTotal: 10 MB\nSwapFree: 0 kB", "SwapTotal: 10 kB\nSwapTotal: 20 kB\nSwapFree: 0 kB", "SwapTotal: 10 kB"])
+def test_invalid_swap_does_not_hide_valid_ram(tmp_path, swap_fields):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 1024 kB\nMemAvailable: 512 kB\n" + swap_fields)
+    ram, swap = resources.memory_snapshot(meminfo)
+    assert ram["available"] == 512 * 1024
+    assert swap is None
+
+
+def test_missing_memory_snapshot(tmp_path):
+    assert resources.memory_snapshot(tmp_path / "missing") == (None, None)
+
+
+def test_invalid_ram_does_not_hide_valid_swap(tmp_path):
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 100 kB\nMemAvailable: 101 kB\nSwapTotal: 10 kB\nSwapFree: 2 kB\n")
+    ram, swap = resources.memory_snapshot(meminfo)
+    assert ram is None
+    assert swap == {"total": 10240, "free": 2048}
+
+
+def test_snapshot_distinguishes_configured_temp_from_system_tmp(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    seen = []
+    monkeypatch.setattr(resources, "filesystem_snapshot", lambda root: seen.append(root) or {"free": 1})
+    result = resources.snapshot(tmp_path)
+    assert seen == [str(tmp_path), "/tmp"]
+    assert result["temporary_disk"] == result["system_tmp"] == {"free": 1}
+
+
+def test_filesystem_snapshot_missing_is_unknown(tmp_path):
+    assert resources.filesystem_snapshot(tmp_path / "missing") is None
+
+
+def test_filesystem_snapshot_reports_capacity(tmp_path):
+    data = resources.filesystem_snapshot(tmp_path)
+    assert 0 <= data["free"] <= data["total"]
+    assert data["inodes_free"] is None or 0 <= data["inodes_free"] <= data["inodes_total"]
