@@ -98,3 +98,86 @@ def test_noisy_peer_cannot_hold_slot_or_supply_unbounded_result(tmp_path, monkey
         assert client.post("/api/v1/compute/jobs", json=body).status_code == 503
         monkeypatch.setattr(compute_api, "command", original)
         assert client.post("/api/v1/compute/jobs", json=body).status_code == 200
+
+
+@pytest.mark.parametrize("reason", ["generation_busy", "insufficient_ram"])
+def test_local_compute_rejects_before_start_under_resource_pressure(tmp_path, monkeypatch, reason):
+    from nexus import compute_api, intelligence
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    assert compute_api.generation is intelligence.generation
+    launches=[]
+    original=compute_api.command
+    def command(*args):
+        launches.append(True)
+        return original(*args)
+    monkeypatch.setattr(compute_api,"command",command)
+    with TestClient(app,base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"]="Bearer "+app.state.token
+        body={"id":str(uuid4()),"peer":"local","confirmed":True}
+        if reason=="generation_busy":
+            client.portal.call(intelligence.generation.acquire)
+            try:
+                assert client.post("/api/v1/compute/jobs",json=body).status_code==409
+                assert intelligence.generation.locked()
+            finally:
+                client.portal.call(intelligence.generation.release)
+        else:
+            def insufficient(root):
+                raise RuntimeError("Insufficient RAM")
+            with monkeypatch.context() as patch:
+                patch.setattr(compute_api,"admit",insufficient)
+                assert client.post("/api/v1/compute/jobs",json=body).status_code==503
+        assert launches==[]
+        assert not intelligence.generation.locked()
+        assert not app.state.compute_jobs
+        assert client.post("/api/v1/compute/jobs",json=body).status_code==200
+        assert launches==[True]
+        assert not intelligence.generation.locked()
+
+
+def test_local_compute_holds_generation_slot_until_cancel_cleanup(tmp_path, monkeypatch):
+    import sys
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from nexus import compute_api, intelligence
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    marker=tmp_path/"started"
+    program="import sys,time,pathlib;sys.stdin.readline();pathlib.Path(sys.argv[1]).touch();time.sleep(5)"
+    monkeypatch.setattr(compute_api,"command",lambda *_:[sys.executable,"-c",program,str(marker)])
+    with TestClient(app,base_url="http://127.0.0.1") as client, ThreadPoolExecutor() as executor:
+        client.headers["Authorization"]="Bearer "+app.state.token
+        body={"id":str(uuid4()),"peer":"local","confirmed":True}
+        route="/api/v1/compute/jobs"
+        pending=executor.submit(client.post,route,json=body)
+        try:
+            deadline=time.monotonic()+3
+            while not marker.exists() and time.monotonic()<deadline:
+                time.sleep(.01)
+            assert marker.exists()
+            assert intelligence.generation.locked()
+            assert client.post(route,json={**body,"id":str(uuid4())}).status_code==409
+            assert client.post(f"{route}/{body['id']}/cancel").json()["requested"]
+            assert pending.result(timeout=3).status_code==409
+            assert not intelligence.generation.locked()
+            assert not app.state.compute_jobs
+        finally:
+            if not pending.done():
+                client.post(f"{route}/{body['id']}/cancel")
+
+
+def test_local_compute_releases_generation_slot_on_channel_failure(tmp_path, monkeypatch):
+    from nexus import compute_api, intelligence
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    def unavailable():
+        raise OSError("No descriptors")
+    with TestClient(app,base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"]="Bearer "+app.state.token
+        body={"id":str(uuid4()),"peer":"local","confirmed":True}
+        with monkeypatch.context() as patch:
+            # Replace the module-local binding, not socket.socketpair globally.
+            from types import SimpleNamespace
+            patch.setattr(compute_api,"socket",SimpleNamespace(socketpair=unavailable))
+            assert client.post("/api/v1/compute/jobs",json=body).status_code==503
+        assert not intelligence.generation.locked()
+        assert not app.state.compute_jobs
+        assert client.post("/api/v1/compute/jobs",json=body).status_code==200

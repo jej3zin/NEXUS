@@ -13,7 +13,8 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, Field
 
 from nexus.compute_worker import PROTOCOL, ROUNDS, BLOCK
-from nexus.intelligence import authorize
+from nexus.intelligence import authorize, generation
+from nexus.resources import admit
 
 router = APIRouter(prefix="/api/v1/compute")
 PEER = r"^[a-z][a-z0-9_-]{0,31}$"
@@ -129,6 +130,26 @@ async def execute(body: Job, request: Request):
     jobs = request.app.state.compute_jobs
     if jobs:
         raise HTTPException(409, "Compute slot busy")
+    if body.peer == "local":
+        # Share the process-wide model-generation slot. Reject rather than queue
+        # a benchmark behind an interactive request or another heavy operation.
+        if generation.locked():
+            raise HTTPException(409, "Local generation busy")
+        async with generation:
+            try:
+                admit(root)
+            except (RuntimeError, OSError) as error:
+                raise HTTPException(503, "Insufficient or unknown local resources") from error
+            if guardian.epoch != epoch or guardian.status()["stopped"]:
+                raise HTTPException(403, "Compute revoked")
+            authorize(request, "compute.run")
+            if jobs:
+                raise HTTPException(409, "Compute slot busy")
+            return await execute_job(body, request, guardian, epoch, root, config, jobs)
+    return await execute_job(body, request, guardian, epoch, root, config, jobs)
+
+
+async def execute_job(body, request, guardian, epoch, root, config, jobs):
     if body.peer != "local":
         entry = config[body.peer]
         scope = f"compute:{body.peer}:{entry['user']}@{entry['host']}:{entry['port']}:{body.id}"
@@ -137,8 +158,16 @@ async def execute(body: Job, request: Request):
             guardian.require("network.external", approval=grant, scope=scope, consumer="compute.benchmark")
         except PermissionError:
             raise HTTPException(403, "Remote compute denied")
-    incoming, outgoing = socket.socketpair()
-    incoming.setblocking(False)
+    try:
+        incoming, outgoing = socket.socketpair()
+    except OSError as error:
+        raise HTTPException(503, "Compute channel unavailable") from error
+    try:
+        incoming.setblocking(False)
+    except OSError as error:
+        incoming.close()
+        outgoing.close()
+        raise HTTPException(503, "Compute channel unavailable") from error
     stopped = jobs[body.id] = asyncio.Event()
 
     def revoked():
