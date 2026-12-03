@@ -986,3 +986,34 @@ Container, Python e Git local sem rede, diretório temporário descartável. Git
 Blobs: maintenance_check.py 86fd6f9dc25ea949b90717226eb2fa2673d21b87; maintenance_plan.py 3ff3f9dd6b636c850726baed3cd951b0c8d79f0c; database_backup.py 0c1a85bf529e7cc85d3116997586fd004d819d62; resources_api.py 678d5967420ca58bccd8ca267b836c5ab6689382; local_update_status.py 003bdff3169ba61a7d7648235be53b8de27e5869; MaintenanceReportPanel.tsx 53dc887587d97ee9dcdf89ba0d7291f5b5e3691d; test_maintenance_plan.py 74d04484899b9cb3ce7d1cf8fd44aa65994e0b7e; maintenance-v1.17.md a5876309c62134a018dcea9612c14a4bc79c6430. PRs abertas: #63 6a804656efa68792d9cfea0aba29dfcb702d65e2; #86 9c707d429085382055c6b2d2ce9cfd5f6b6d4b85; #118 db647ff08fa2e5939a145b322270b548054b1684.
 
 **Parecer:** manutenção local delimitada presente; seis achados registrados e dois ensaios isolados concluídos. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Guardian Security v1.18.0 (#30).
+
+
+## 36. Auditoria 28 — Advanced Guardian v1.18.0 (#30)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #30, merge 33d0e209195cadddb0d1c6a04b875b9803402c5f. Inspeção estática e ensaio isolado de publicação de credencial sintética.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Política deny-default | guardian.py: Policy/RuntimeGuardian | Ações permitidas, negadas ou sujeitas a aprovação; parada bloqueia ações não isentas. |
+| Aprovações | Approval/approve/require | Uso único, ação/escopo/consumidor, epoch, TTL máximo 15/60s, capacidade 100, emissão interna. |
+| Parada | set_stopped, guardian_api.py | Event e epoch, marcador e SQLite; erro específico se persistência não confirmada. |
+| Auditoria | guardian.py, guardian_api.py | Timestamp/ação/decisão, filtros e cursor, até 100 por página; sem proteção criptográfica. |
+| Credencial | local_credentials.py | Diretório privado, arquivo 0600, bloqueios e rotação offline, um backend por perfil. |
+| Inputs nativos | local-input/state | Observações de epoch/instance e autorização; não são capabilities. Dependem de enforcement nos consumidores. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A28-01 (alta, durabilidade da credencial):** publish_token substitui api-token antes de fsync do diretório. Ensaio com corpo da função copiado, token sintético e falha injetada apenas no fsync do diretório confirmou OSError propagado apesar de a nova credencial já estar visível; temporário removido e modo 0600 preservado. Rotação pode reportar falha com credencial alterada; tratar estado indeterminado mediante consulta segura da impressão digital, não expor bearer nem repetir automaticamente. Reconciliar A09/A25/A27. Não houve rotação de credencial real nem teste de perda de energia.
+- [ ] **A28-02 (alta, parada e persistência):** set_stopped(True) define Event/epoch antes de persistir. Dupla falha de marcador/SQLite retorna estado de persistência não confirmada; reinício não pode depender da memória anterior. Resume persiste stopped=0, remove marcador e sincroniza diretório antes de limpar Event. Testar falhas em cada fronteira, recuperação conservadora e resposta coerente; manter stop prioritário e explícito, sem retorno automático a execução. A04 já registra risco da dupla falha; não duplicar implementação nem alegar bypass observado.
+- [ ] **A28-03 (alta, disponibilidade e auditoria):** require abre SQLite em modo rw e insere auditoria mesmo para ações isentas de parada, inclusive health.read e guardian.read; falha de escrita/lock pode impedir diagnóstico quando mais necessário. Auditoria registra allow antes da última verificação de epoch (A04); decisão de acesso não equivale a efeito concluído. Definir caminho mínimo de diagnóstico/parada resistente a falhas sem relaxar autorização, recibos de decisão/resultado, retenção/limites e evidências de adulteração; testar disco cheio e concorrência. Não guardar segredos/escopos sensíveis no log.
+- [ ] **A28-04 (alta, enforcement):** aprovação vinculada a escopo/consumidor/epoch protege consumo, não é autorização permanente de efeito; controlador interno continua responsável pela correspondência do recurso e parâmetros. Revalidar no início, durante e antes de publicar efeitos; revisar todos os consumidores (A18/A22/A23/A24/A25/A26). Testar revogação cross-process, troca de instância, concorrência e cancelamento de filhos próprios. Não confundir parada lógica com isolamento do sistema operacional; preservar sandbox e desligamento independente (#40/#60/#86).
+- [ ] **A28-05 (fronteira de confiança):** bearer autentica cliente local, não usuário distinto ou aprovação humana independente. Processo do mesmo UID pode ler arquivos privados; rotação não revoga credenciais de provedores. Documentação explicita limite. Consolidar perfis e credenciais isolados, prevenção de egress, identificação de operações privilegiadas, aprovação independente e migração sem copiar segredos; não declarar criptografia integral ou resistência a processo hostil do mesmo usuário. Preservar proteção POSIX e não ampliar privilégios.
+- [ ] **A28-06 (homologação):** reexecutar testes de aprovação, expiração, consumo incompatível, parada/retomada, auditoria, rotação, sessão única, autenticação, pesquisa/integração e IPC nativo; incluir falhas de fsync, SQLite indisponível, reinício, concorrência e operação em curso. #30 registra 532 backend/57 frontend, build web, preflight, leitor Rust isolado e Chromium com ponte IPC de teste em b87dba1; smoke Tauri Linux real pendente. Não certifica baseline atual. Revisar conjunto integrado antes do gate de segurança, com testes negativos de todos os motores.
+
+### Evidência executada e limites
+
+Python no container, diretório temporário descartável, corpo de publish_token reproduzido a partir do blob abaixo, unittest.mock.patch em os.fsync somente para descriptor do diretório. 4/4 asserções passaram: erro propagado; conteúdo do token substituído; temporário removido; modo 0600. Nenhum valor de token exibido. Não importado módulo integral, não executados testes oficiais, backend, IPC, sandbox ou máquina do proprietário. Demais achados são inspeção estática; não demonstram exploração.
+
+Blobs: guardian.py 4d19f44304fb8b9a9c8061300b16c7cd22cec711; guardian_api.py 773adb356640ef37cdb754f6a59a75ce5468e3ec; local_credentials.py 291bd7dde26eed20884108bb427db0908363f07f; test_guardian_approval.py 2e0383e1c5b4e99933a748031811af8610128d02; test_guardian_audit_filters.py 18a180f44cc17e6a252aa39d31d8996dc372a17f; test_local_credentials.py b5e29ffa88f4a2675658631180c66e4ebed2d54c; advanced-guardian-v1.18.md 6b2e4de80554321b561b95db9ea7de625da59bad.
+
+**Parecer:** controles delimitados presentes; seis achados registrados e quatro verificações isoladas executadas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Personalization & Profiles v1.19.0 (#31).
