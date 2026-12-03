@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from nexus.resources import snapshot, admission_ram
+from nexus.intelligence import background_busy
 from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
 
 
@@ -34,7 +35,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     if profile["model"] is not None:
         raise PermissionError("Fixed model profile does not allow comparison")
     provider = provider if provider is not None else local_provider()
-    if provider.generation.locked():
+    if background_busy(provider.generation):
         raise ValueError("Generation busy")
     if store.controls.ticket(agent) != ticket:
         raise PermissionError("Profile changed")

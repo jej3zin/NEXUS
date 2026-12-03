@@ -237,3 +237,66 @@ def test_agent_rejects_invented_or_unavailable_references(tmp_path, monkeypatch,
     assert dispatched==[]
     assert store.get(task)["state"]=="failed"
     assert not planning.generation.locked()
+
+
+def test_concurrent_agent_admission_does_not_mark_waiting_task_running(tmp_path, monkeypatch):
+    from nexus import intelligence
+    path=tmp_path/"tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate"})))
+    first=store.submit("planner","first")["id"]
+    second=store.submit("planner","second")["id"]
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024**3}})
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    calls=[]
+
+    async def scenario():
+        entered=asyncio.Event()
+        release=asyncio.Event()
+        async def models():
+            entered.set()
+            await release.wait()
+            return ["local"]
+        def handler(request):
+            calls.append(request)
+            return httpx.Response(200,json={"message":{"content":"done"}})
+        monkeypatch.setattr(planning,"models",models)
+        monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+        one=asyncio.create_task(planning.execute(store,object(),guardian,first,"local"))
+        two=asyncio.create_task(planning.execute(store,object(),guardian,second,"local"))
+        try:
+            await asyncio.wait_for(entered.wait(),2)
+            with pytest.raises(ValueError,match="Generation busy"):
+                await asyncio.wait_for(two,2)
+            assert store.get(first)["state"]=="running"
+            assert store.get(second)["state"]=="queued"
+            assert intelligence.generation.locked()
+        finally:
+            release.set()
+            await asyncio.gather(one,two,return_exceptions=True)
+        assert store.get(first)["state"]=="completed"
+        assert len(calls)==1
+        assert not intelligence.generation.locked()
+    asyncio.run(scenario())
+
+
+def test_agent_respects_chat_preparation_priority(tmp_path,monkeypatch):
+    from nexus import intelligence
+    from threading import Event
+    from uuid import uuid4
+    path=tmp_path/"tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate"})))
+    task=store.submit("planner","background")["id"]
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024**3}})
+    request=uuid4()
+    intelligence.active_generations[request]=Event()
+    try:
+        with pytest.raises(ValueError,match="Generation busy"):
+            asyncio.run(planning.execute(store,object(),guardian,task,"local"))
+        assert store.get(task)["state"]=="queued"
+        assert not intelligence.generation.locked()
+    finally:
+        intelligence.active_generations.pop(request,None)

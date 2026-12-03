@@ -13,7 +13,7 @@ from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, StrictBool, Field
 
 from nexus.compute_worker import PROTOCOL, ROUNDS, BLOCK
-from nexus.intelligence import authorize, generation
+from nexus.intelligence import authorize, generation, background_busy
 from nexus.resources import admit
 
 router = APIRouter(prefix="/api/v1/compute")
@@ -133,7 +133,7 @@ async def execute(body: Job, request: Request):
     if body.peer == "local":
         # Share the process-wide model-generation slot. Reject rather than queue
         # a benchmark behind an interactive request or another heavy operation.
-        if generation.locked():
+        if background_busy(generation):
             raise HTTPException(409, "Local generation busy")
         async with generation:
             try:

@@ -83,3 +83,64 @@ def test_interruptible_io_cancels_pending_coroutine():
         assert cleaned.is_set()
 
     asyncio.run(scenario())
+
+
+def test_legacy_chat_requests_share_capacity_and_priority(monkeypatch):
+    async def scenario():
+        entered = asyncio.Event()
+        finish = asyncio.Event()
+        count = 0
+
+        async def prepare(*args):
+            nonlocal count
+            count += 1
+            if count == intelligence.MAX_CHAT_REQUESTS:
+                entered.set()
+            await finish.wait()
+            async def chunks():
+                yield "done"
+            return StreamingResponse(chunks())
+
+        monkeypatch.setattr(intelligence, "authorize", lambda *args: None)
+        monkeypatch.setattr(intelligence, "prepare_chat", prepare)
+        body = intelligence.ChatInput(model="local", message="test")
+        pending = [asyncio.create_task(intelligence.chat(body, SimpleNamespace()))
+                   for _ in range(intelligence.MAX_CHAT_REQUESTS)]
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            assert intelligence.background_busy()
+            assert len(intelligence.active_generations) == intelligence.MAX_CHAT_REQUESTS
+            with pytest.raises(HTTPException) as denied:
+                await intelligence.chat(body, SimpleNamespace())
+            assert denied.value.status_code == 429
+        finally:
+            finish.set()
+            for response in await asyncio.gather(*pending):
+                assert [chunk async for chunk in response.body_iterator] == ["done"]
+        assert not intelligence.active_generations
+        assert not intelligence.background_busy()
+
+    asyncio.run(scenario())
+
+
+def test_closing_chat_iterator_releases_generation_and_priority(monkeypatch):
+    async def scenario():
+        async def prepare(*args):
+            async def chunks():
+                async with intelligence.generation:
+                    yield "first"
+                    yield "second"
+            return StreamingResponse(chunks())
+
+        monkeypatch.setattr(intelligence, "authorize", lambda *args: None)
+        monkeypatch.setattr(intelligence, "prepare_chat", prepare)
+        response = await intelligence.chat(intelligence.ChatInput(model="local", message="test"), SimpleNamespace())
+        assert await anext(response.body_iterator) == "first"
+        assert intelligence.generation.locked()
+        assert intelligence.background_busy()
+        await response.body_iterator.aclose()
+        assert not intelligence.generation.locked()
+        assert not intelligence.active_generations
+        assert not intelligence.background_busy()
+
+    asyncio.run(scenario())

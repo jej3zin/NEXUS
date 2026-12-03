@@ -2,7 +2,7 @@ import asyncio
 import json
 import re
 import httpx
-from nexus.intelligence import client, models, generation, supports_local_attachment
+from nexus.intelligence import client, models, generation, supports_local_attachment, background_busy
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
 from nexus.resources import snapshot, admission_ram
 
@@ -32,10 +32,9 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise PermissionError("Insufficient available RAM for specialist")
     if model.endswith((":cloud", "-cloud")):
         raise ValueError("Remote models unavailable")
-    if generation.locked():
+    if background_busy(generation):
         raise ValueError("Generation busy")
-    if not store.transition(task, "queued", "running", expected_ticket=ticket):
-        raise ValueError("Task not queued")
+    started = False
 
     def check():
         if store.controls.ticket(agent)!=ticket:
@@ -45,7 +44,17 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             raise PermissionError("Task stopped")
 
     async def workflow():
+        nonlocal started
+        # No await between the busy check and acquisition on this event loop.
+        # A task that loses admission must stay queued, not overwrite another run.
+        if background_busy(generation):
+            raise ValueError("Generation busy")
         async with generation:
+            if guardian.epoch != epoch or guardian.status()["stopped"]:
+                raise PermissionError("Task stopped")
+            if not store.transition(task, "queued", "running", expected_ticket=ticket):
+                raise ValueError("Task not queued")
+            started = True
             check()
             ram=admission_ram(snapshot(store.path.parent))
             if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
@@ -180,16 +189,18 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         async with asyncio.timeout(profile["timeout_seconds"]):
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.1)
-                if not pending.done():
+                if not pending.done() and started:
                     check()
             await pending
     except BaseException:
-        store.transition(task, "running", "failed")
+        if started:
+            store.transition(task, "running", "failed")
         raise
     finally:
         if not pending.done():
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
-        store.transition(task, "stopping", "interrupted")
-        store.transition(task, "pausing", "paused")
+        if started:
+            store.transition(task, "stopping", "interrupted")
+            store.transition(task, "pausing", "paused")
     return store.get(task)

@@ -6,7 +6,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from typing import Literal
-from uuid import UUID
+from uuid import UUID, uuid4
 from threading import Event
 from base64 import b64encode
 from pydantic import BaseModel, ConfigDict, Field
@@ -26,6 +26,13 @@ STYLE_GUIDANCE = {
 STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
 CANCELED_CHUNK = json.dumps({"error": "Generation canceled", "reason": "user_cancel", "done": True}) + "\n"
 active_generations: dict[UUID, Event] = {}
+MAX_CHAT_REQUESTS = 4
+
+
+def background_busy(slot=None):
+    """Interactive preparation and generation take precedence over new background work."""
+    return bool(active_generations) or (generation if slot is None else slot).locked()
+
 MAX_STREAM_BYTES = 1_048_576
 MAX_FRAME_BYTES = 65_536
 
@@ -143,13 +150,13 @@ async def cancel_chat(request_id: UUID, request: Request):
 async def chat(body: ChatInput, request: Request):
     authorize(request, "chat.generate")
     canceled = Event()
-    request_id = body.request_id
-    if request_id is not None:
-        if request_id in active_generations:
-            raise HTTPException(409, "Duplicate generation identifier")
-        if len(active_generations) >= 4:
-            raise HTTPException(429, "Too many chat requests")
-        active_generations[request_id] = canceled
+    # Requests without an external identifier still consume preparation capacity.
+    request_id = body.request_id or uuid4()
+    if request_id in active_generations:
+        raise HTTPException(409, "Duplicate generation identifier")
+    if len(active_generations) >= MAX_CHAT_REQUESTS:
+        raise HTTPException(429, "Too many chat requests")
+    active_generations[request_id] = canceled
     try:
         response = await prepare_chat(body, request, canceled)
     except MediaCanceled:
@@ -158,8 +165,7 @@ async def chat(body: ChatInput, request: Request):
         response = StreamingResponse(terminal(), media_type="application/x-ndjson")
     except BaseException:
         canceled.set()
-        if request_id is not None:
-            active_generations.pop(request_id, None)
+        active_generations.pop(request_id, None)
         raise
     original = response.body_iterator
     async def release():
@@ -167,7 +173,13 @@ async def chat(body: ChatInput, request: Request):
             async for chunk in original:
                 yield chunk
         finally:
-            if request_id is not None:
+            canceled.set()
+            try:
+                # Closing a partially consumed async generator also releases its slot.
+                close = getattr(original, "aclose", None)
+                if close is not None:
+                    await close()
+            finally:
                 active_generations.pop(request_id, None)
     response.body_iterator = release()
     return response

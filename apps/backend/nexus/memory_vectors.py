@@ -5,7 +5,7 @@ import json
 import math
 import re
 from nexus.advanced_memory import digest, text
-from nexus.intelligence import client, generation, local_model_info
+from nexus.intelligence import client, generation, local_model_info, background_busy
 from nexus.resources import admit
 
 WINDOW=64
@@ -74,7 +74,7 @@ async def run_bounded(g,store,model,confirmed,operation,write=False):
             g.require("memory.write")
         epoch=g.epoch
     admit(store.path.parent)
-    if generation.locked():
+    if background_busy(generation):
         raise ValueError("Local generation busy")
 
     def check():
@@ -82,8 +82,11 @@ async def run_bounded(g,store,model,confirmed,operation,write=False):
             raise PermissionError("Embedding revoked")
 
     async def work():
+        if background_busy(generation):
+            raise ValueError("Local generation busy")
         async with generation:
             check()
+            admit(store.path.parent)
             async with client() as c:
                 identity=await model_identity(c,model)
                 check()

@@ -2,7 +2,7 @@
 import asyncio
 import json
 import httpx
-from nexus.intelligence import client, models, generation, local_model_info
+from nexus.intelligence import client, models, generation, local_model_info, background_busy
 from nexus.resources import admit
 from nexus.projects import validate_graph, validate_plan, bounded
 
@@ -37,7 +37,7 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
         epoch=g.epoch
         catalog=skills.discover(g)
     admit(path.parent)
-    if generation.locked():
+    if background_busy(generation):
         raise ValueError("Generation busy")
 
     def check():
@@ -47,8 +47,11 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
             raise PermissionError("Planning revoked")
 
     async def work():
+        if background_busy(generation):
+            raise ValueError("Generation busy")
         async with generation:
             check()
+            admit(path.parent)
             if model not in await models():
                 raise ValueError("Model not installed")
             check()
