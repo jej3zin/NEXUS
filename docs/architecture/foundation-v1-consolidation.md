@@ -924,3 +924,34 @@ Teste efetivamente executado com Python no container, diretório temporário des
 Blobs: workspace_collections.py f7904462c425049a7191b1ebc2d9cab6444b052e; workspace_api.py e0ebaa561d149b6b27ac5a8379322aa0c139262c; test_workspace_vault_apply.py 6f00f4f12d30c2217f53f4c5491677738472a235; workspaceVaultMonitor.ts 57c2a8de9d762a74a1b5cef80511e7946444324b; workspace-v1.15.md 27ecd5fe3972e233dd1ea53894f1b1df2e7a2373.
 
 **Parecer:** escopo delimitado da v1.15 presente; seis achados registrados e quatro verificações isoladas. Não homologado. Sem patch operacional ou merge. Próxima etapa: Agenda v1.16.0 (#28).
+
+
+## 34. Auditoria 26 — Agenda & Scheduler v1.16.0 (#28)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #28, merge 28991aa7c1f6346cd51626370525ccbd1ab1fa80. Inspeção estática e teste sintético SQLite efetivamente executado.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Eventos e recorrência | agenda_events.py | Até 100 eventos, dias civis 2000–2099, fuso IANA, séries diárias/semanais 2–52. |
+| Persistência | workspace_collections.py, schema_objects.py | Coleção revisada SQLite, migração explícita, reservas por evento/dia/fuso. |
+| Scheduler | agenda_scheduler.py | Consentimento de sessão, tick de 60s, recuperação hoje ou sete dias anteriores, pausa e epoch. |
+| Entrega | AgendaSessionReminders.tsx | Contagem pendente em RAM drenada no claim; reserva durável não equivale a aviso exibido. |
+| iCalendar | agendaCalendar.ts | Subconjunto de dia inteiro, UID e RRULE limitados; preferências locais não transferidas. |
+| Projetos e continuidade | eligible_tasks, #120 | Dependências de tarefa consultadas; não executa agentes. Compromissos/Diário em PR aberta. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A26-01 (alta, confiabilidade):** claim_due reserva ocorrência com INSERT OR IGNORE; collect soma pending em RAM; claim zera pending antes de entregar resposta. Perda de resposta/restart/pausa entre reserva e apresentação pode impedir novo aviso. Limitação já documentada em #28. Fixture SQLite executada com chave primária equivalente e reprodução do estado pending: primeira reserva=1, repetição após resposta perdida=0, histórico=1; três asserções passaram. Não é teste de transporte real. Introduzir recibo durável e estados distintos reservado/entregue/reconhecido, repetição deduplicada e reconsulta autorizada; não prometer entrega exatamente uma vez. Preservar consentimento, silêncio e minimização de conteúdo.
+- [ ] **A26-02 (consistência temporal):** chave evento/dia/fuso permite nova reserva se fuso for alterado; expiração de histórico após 60 dias e relógio do host podem permitir repetições em cenários de alteração temporal. Definir identidade da ocorrência e semântica de edição, testar DST, fusos extremos, mudança de relógio, séries editadas, reconhecimento e recuperação de dias perdidos. Não considerar edição de fuso erro por si só.
+- [ ] **A26-03 (alta, revogação e privacidade):** sessão vinculada ao epoch e guard agenda.notify; collect checa epoch antes do commit, mas pending é entregue sem recibo e UI não faz revalidação final antes de notify. Testar stop/restart durante claim e resposta tardia. Contagem agregada preserva conteúdo; manter autorização específica por domínio, não conceder execução por lembrete. eligible_tasks considera estado atual do projeto/dependências mesmo em recuperação histórica; explicitar semântica. Nenhum bypass demonstrado.
+- [ ] **A26-04 (completude/contratos):** eventos apenas de dia inteiro, sem horário, exceções de recorrência ou alarmes iCalendar. Importação/exportação preserva subconjunto, não equivalência plena: DESCRIPTION/LOCATION aceitos mas não transferidos ao modelo, fuso e preferências locais não exportados. Explicitar perdas antes da confirmação; validar round-trip, UID duplicado, Unicode e limites. Ampliar formatos somente mediante contrato aprovado.
+- [ ] **A26-05 (integração e lifecycle):** #120 (head 307e5656cccc049aa1f0a4aa03f8ae7a0c4e50a7, aberta) estende compromissos e Diário, usa migração 12→13; reconciliar com master schema10 e PRs de migração pendentes. Reutilizar #118 para lifecycle conjunto sem invalidar opção explícita de backend ativo com janela fechada; preservar reautorização após restart, isolamento de perfil e desligamento. Integrar #109/#113/#122 sem iniciar agente ou editar objetivo por evento.
+- [ ] **A26-06 (homologação):** #28 relata 512 backend/57 frontend e build Vite em a7678d7, temporizador real e Chromium com ponte IPC de teste; smoke Tauri e systemd real pendentes no HEAD final. Revalidar concorrência, reserva/entrega, recuperação, pausa, limites de histórico, Agenda/Workspace/Planner, permissões, Linux real, iCalendar externo e notificação gráfica. Atualizar documentação distinguindo legado de Foundation; não modificar código legado.
+
+### Evidência executada e limites
+
+Executado Python/SQLite em memória no container, tabela agenda_deliveries com chave (event,day,zone), INSERT OR IGNORE e modelo do esvaziamento de pending antes do recebimento. Resultado: primeira reserva 1, nova contagem após perda simulada da resposta 0, registro durável 1. Três asserções aprovadas. Não importado scheduler nem executado HTTP, threads, systemd ou notificação gráfica. Testes oficiais inspecionados, não executados: fronteiras civis/DST, concorrência, epoch, recuperação, pausa, reinício e dependências de projeto.
+
+Blobs: agenda_events.py b261096bd03c942d9497a192911a8faaab072d7d; agenda_scheduler.py 9ad2e789cb13d5525cb42a85b341ca8461c95aad; agendaCalendar.ts 56a7683e4229cceb7820673df1a344cd95b120e6; AgendaSessionReminders.tsx 2bc309dfb6d2adaa033d49beb4563d9abbb3ae0e; test_agenda_reminders.py d92506848389332ed84eb3b9b544a380e27fa2f2; schema_objects.py d672f2c2e283aa3bd1ae1068744bcd1fac120d12; agenda-scheduler-v1.16.md 84f83f266146ceae0c49728956435ce113a5bf77.
+
+**Parecer:** escopo delimitado de agenda e lembretes presente; seis achados registrados e três asserções isoladas. Não homologado. Sem patch operacional ou merge. Próxima etapa: Maintenance v1.17.0 (#29).
