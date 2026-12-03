@@ -800,3 +800,34 @@ Python local: reprodução isolada do mapa STYLE_GUIDANCE e condição de montag
 Blobs: intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; test_chat_session.py 0916a364901ab93f18253dc3c0ae96d0d8b6c765; ChatPanel.tsx fa1adadbc1a2f0fa58993353283d9fc64b9d2351; chat.rs e33c6aafb1bdf65833491edb24c9aba77ab9ee6e; avatarPreferences.ts 229ec988efcb9e744e38d881d61fe52fb21028a4; avatarPreferences.test.ts 97417d0d7a949243c88a88aed9f383aa6d76b7b6; AvatarPanel.tsx 37ee738c8dde939e05292d22a5a85975967e4024; Home.tsx 8f9c3b76bed981bbe374d4015269b137afd0c6fc; identity-personality-v1.11.md 72d33c20004b3b2009c91b8ed34c332af85a5494. #124 head 0af49392c0b46803a3d2a8389c8ad89abb8629c1; #116 head c995c329012ed9024b62c8193bad7cc3d651c097, ambas abertas.
 
 **Parecer:** personalização original e evoluções de apresentação presentes, identidade comportamental e avatar oficial incompletos. Seis achados registrados e três asserções isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Autonomy v1.12.0 (#24).
+
+
+## 30. Auditoria 22 — Advanced Autonomy v1.12.0 (#24)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #24, merge 06abe272d776c0c4f4937e11c2eaddf5645616c3. Inspeção estática e fixture SQLite executada isoladamente.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Prévia | autonomy_preview.py: AutonomyPreview/review_proposal | Objetivo até 500 caracteres, até três etapas distintas, 1–60 min por etapa, orçamento declarado de 1–120 min. |
+| Revisão | projects_api.py, Approval/Restore | projects.read/propose, confirmação estrita, rejeição de orçamento excedido e revisão obsoleta. |
+| Histórico | append_revision/read_revision | SQLite, até 50 revisões globais, restauração por nova revisão. |
+| Desktop | AutonomyPreviewPanel.tsx | Prévia e registro manual, consulta da última revisão, restauração da imediatamente anterior. |
+| Execução e iniciativa | #24 e arquitetura | Não cria ou inicia tarefas; orçamento real, iniciativa e rollback operacional ainda pendentes neste módulo. |
+| Integração | #59 mesclada; #39/#60/#86/#122 abertas | Não duplicar histórico, execução, supervisor ou checkpoints existentes. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A22-01 (alta, completude):** review_proposal soma duração declarada; não mede recursos, risco, permissões, efeitos ou duração efetiva. Registro não concede autorização operacional. Integrar projetos/agentes/Guardian e Resources com escopo, orçamento real agregado, prazo e critérios de encerramento. Distinguir aprovação da proposta de aprovação de execução; manter autonomia supervisionada, parada independente e menor privilégio.
+- [ ] **A22-02 (capacidade, reproduzida):** append_revision recusa current>=50; não há arquivamento nem paginação de revisões. Fixture SQLite executada com mesmo esquema, consultas e guarda: 50 revisões permanecem, a 51ª inserção e a restauração de uma revisão anterior são recusadas. Limite deliberado, não perda de dados. Projetar retenção/versionamento sem reutilizar IDs ou descartar evidências; testar restauração, concorrência e resposta perdida.
+- [ ] **A22-03 (alta, procedência/aprovação):** autonomy_reviews contém apenas revision e proposal; não registra autoria, instante, digest da revisão, decisão, justificativa nem revisão de política. Confirmação booleana e revisão otimista não comprovam aprovação independente nem vínculo à instância/epoch. Ao conectar a execução, vincular autorização ao alvo e contrato exato, revalidar no consumo, preservar histórico de rejeições. Testar replay após restart/stop e alteração de escopo. Não afirmar bypass de execução: este módulo não executa.
+- [ ] **A22-04 (revogação e recuperação):** rotas síncronas mantêm guardian.lock e authorize, sem revalidação explícita de epoch após leitura/mutação. Testar interleavings de stop independente do lock e falhas de commit. Restauração é apenas de proposta, não desfaz efeitos reais. Reutilizar checkpoints #122 e mecanismos autorizados de backup/rollback Developer #60/#86. Não implementar retry de efeitos irreversíveis.
+- [ ] **A22-05 (alta, integração):** #39 permanece referência de autodesenvolvimento, #86 sua migração Foundation, #60 Developer local e #122 continuidade de projetos. Reconciliar schemas, eventos, orçamentos e autorizações, sem integrar #39/#86 como motores independentes; separar sugestão, teste isolado, revisão humana e implantação. Nenhuma autoaprovação, ampliação de privilégios, replicação ou resistência ao desligamento. Validar startup, notificações, supervisor, isolamento e revogação cross-process.
+- [ ] **A22-06 (UX e evidência):** formulário pode mudar após prévia; registro usa resultado anterior exibido, não o rascunho novo, sem indicação explícita de divergência. UI restaura apenas revisão anterior apesar da API aceitar qualquer anterior válida. Expor comparação/histórico paginado, estado desatualizado e confirmação precisa do conteúdo. Testar orçamento limítrofe, revisão concorrente, armazenamento cheio, API/IPC, cancelamento e ausência de criação de tarefas. Atualizar documentação de capacidades.
+
+### Evidência executada e limites
+
+Executado Python/SQLite em memória, tabela sintética com mesmo DDL de autonomy_reviews e reprodução das consultas max(revision), seleção de revisão anterior, INSERT e guarda current>=50. Três verificações passaram: 50 registros persistidos, nova inserção rejeitada e restauração rejeitada no limite. Não importado o módulo integral; não executados testes oficiais, modelo, sandbox, build ou smoke. #24 registra 320 backend/2 frontend, Vite e smoke nativo históricos em ddfdee1, não certifica master atual.
+
+Blobs: autonomy_preview.py 93f9a6ad591782d36fa9c8046e23f4758966e5e5; projects_api.py 14725a1cc673fdd706462d029ee06f4524080a21; test_autonomy_preview.py 18c019260b03260dcfe103b24f518041e79e76f3; AutonomyPreviewPanel.tsx 846b33ec58e4f3d6222c76b02abdba668b5e0098; schema_objects.py d672f2c2e283aa3bd1ae1068744bcd1fac120d12; advanced-autonomy-v1.12.md 15b8550ce4568f3c7da6bd3c437b994cdf1c561c. PRs abertas consultadas: #39 42d242bfc5c0353ddc01a4f224aad58a63d1689d; #60 c2a65333745b00ecdcf0024214d8b547f004a2f0; #86 9c707d429085382055c6b2d2ce9cfd5f6b6d4b85; #122 714e4703f2be4a428c6338098b95c2c2953fb83e.
+
+**Parecer:** revisão de propostas implementada, autonomia operacional geral incompleta. Seis achados registrados e três verificações isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Voice v1.13.0 (#25).
