@@ -1,13 +1,23 @@
 from uuid import UUID
 from fastapi import APIRouter, Request, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from nexus.intelligence import authorize
 
 router = APIRouter(prefix="/api/v1/memories")
 
 class MemoryInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=16000)
     source: str = Field(default="user", min_length=1, max_length=500)
+
+    @field_validator("source")
+    @classmethod
+    def require_declared_origin(cls, source):
+        origin = source.strip().casefold()
+        if origin.startswith("learning:") or origin == "nexus":
+            raise ValueError("Origin reserved for internal records")
+        return source
+
 
 @router.post("", status_code=201)
 def add(body: MemoryInput, request: Request):
@@ -62,14 +72,14 @@ async def semantic(request: Request, q: str = Query(min_length=1,max_length=500)
                    model: str = Query(min_length=1,max_length=200), limit: int = Query(20,ge=1,le=100)):
     import httpx
     from nexus.semantic import semantic_search
-    from nexus.intelligence import models
-    authorize(request, "memory.read")
-    authorize(request, "models.read")
+    from nexus.memory_vectors import UnavailableModel
     try:
-        if model not in await models():
-            raise HTTPException(400, "Model not installed locally")
-        return await semantic_search(request.app.state.memory, q, model, limit)
-    except (httpx.HTTPError, ValueError, TypeError, KeyError):
+        return await semantic_search(request.app.state.memory, q, model, limit, request.app.state.core.guardian)
+    except PermissionError as error:
+        raise HTTPException(403, "Embedding access denied or revoked") from error
+    except UnavailableModel as error:
+        raise HTTPException(400, "Model not installed locally") from error
+    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError, TimeoutError, OSError):
         raise HTTPException(503, "Local embeddings unavailable")
 
 @router.post("/vault/export")

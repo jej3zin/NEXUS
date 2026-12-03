@@ -5,7 +5,7 @@ import json
 import math
 import re
 from nexus.advanced_memory import digest, text
-from nexus.intelligence import client, generation
+from nexus.intelligence import client, generation, local_model_info
 from nexus.resources import admit
 
 WINDOW=64
@@ -13,8 +13,8 @@ DIMENSIONS=2048
 PREFIX=4000
 
 
-def normalized(vector):
-    if not isinstance(vector,list) or not 1<=len(vector)<=DIMENSIONS or any(type(v) not in (int,float) or abs(v)>1e100 or not math.isfinite(v) for v in vector):
+def normalized(vector, dimensions=DIMENSIONS):
+    if not isinstance(vector,list) or not 1<=len(vector)<=dimensions or any(type(v) not in (int,float) or abs(v)>1e100 or not math.isfinite(v) for v in vector):
         raise ValueError("Invalid embedding")
     norm=math.hypot(*vector)
     if norm==0:
@@ -27,31 +27,37 @@ def snapshot(store,db):
         WHERE coalesce(a.layer,'unclassified')!='archived' ORDER BY m.created_at DESC,m.id LIMIT ?""",(WINDOW,))]
 
 
-async def response_json(c,method,path,payload=None):
+async def response_json(c,method,path,payload=None,max_bytes=1048576):
     async with c.stream(method,path,**({"json":payload} if payload is not None else {})) as response:
         response.raise_for_status()
         raw=bytearray()
         async for chunk in response.aiter_bytes(chunk_size=4096):
             raw.extend(chunk)
-            if len(raw)>1048576:
+            if len(raw)>max_bytes:
                 raise ValueError("Provider response too large")
         return json.loads(raw)
+
+
+class UnavailableModel(ValueError):
+    pass
 
 
 async def model_identity(c,model):
     data=await response_json(c,"GET","/api/tags")
     rows=[row for row in data["models"] if row.get("name")==model]
     if len(rows)!=1 or not isinstance(rows[0].get("digest"),str) or not re.fullmatch(r"(?:sha256:)?[0-9a-f]{64}",rows[0]["digest"]):
-        raise ValueError("Installed model with digest required")
+        raise UnavailableModel("Installed model with digest required")
+    if await local_model_info(c, model) is None:
+        raise PermissionError("A local embedding model is required")
     return model+"@"+rows[0]["digest"]
 
 
-async def embed(c,model,inputs):
-    data=await response_json(c,"POST","/api/embed",{"model":model,"input":inputs,"truncate":False,"keep_alive":0})
+async def embed(c,model,inputs,*,dimensions=DIMENSIONS,max_bytes=1048576):
+    data=await response_json(c,"POST","/api/embed",{"model":model,"input":inputs,"truncate":False,"keep_alive":0},max_bytes=max_bytes)
     vectors=data["embeddings"]
     if not isinstance(vectors,list) or len(vectors)!=len(inputs):
         raise ValueError("Invalid embedding count")
-    vectors=[normalized(v) for v in vectors]
+    vectors=[normalized(v, dimensions) for v in vectors]
     if len({len(v) for v in vectors})!=1:
         raise ValueError("Incompatible dimensions")
     return vectors
@@ -89,6 +95,7 @@ async def run_bounded(g,store,model,confirmed,operation,write=False):
             while not task.done():
                 await asyncio.wait({task},timeout=0.1)
                 check()
+            check()
             return task.result()
     finally:
         if not task.done():

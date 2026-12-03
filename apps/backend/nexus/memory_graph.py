@@ -7,7 +7,20 @@ ACTIVE = "NOT EXISTS (SELECT 1 FROM memory_metadata a WHERE a.memory_id=m.id AND
 EDGE_LIMIT = 200
 
 
-def overview(db, query, offset, limit):
+def approved_sources(db, ids):
+    if not ids:
+        return {}
+    placeholders = ",".join("?" for _ in ids)
+    # Reviewed promotions use the proposal identity and review time inside the
+    # same SQLite transaction. Old free-form source labels cannot establish this link.
+    rows = db.execute(f"""SELECT p.id,p.confidence,p.review_note,p.reviewed_at
+        FROM learning_proposals p JOIN memories m ON m.id=p.id
+        WHERE p.id IN ({placeholders}) AND p.state='approved' AND m.source='learning:' || p.id
+        AND p.content=m.content AND p.reviewed_at=m.created_at""", ids)
+    return {row["id"]: dict(row) for row in rows}
+
+
+def overview(db, query, offset, limit, *, learning_access=False):
     pattern = query.strip()
     rows = db.execute(f"""
         SELECT m.id, substr(m.content, 1, 100) AS excerpt, m.source, m.created_at,
@@ -22,6 +35,11 @@ def overview(db, query, offset, limit):
     """, (pattern, pattern, pattern, pattern, limit + 1, offset)).fetchall()
     nodes = [dict(row, pinned=bool(row["pinned"])) for row in rows[:limit]]
     ids = [node["id"] for node in nodes]
+    if learning_access:
+        trusted = approved_sources(db, [node["id"] for node in nodes if node["source"].startswith("learning:")])
+        for node in nodes:
+            if node["id"] in trusted:
+                node["reviewed_origin"] = True
     edges = []
     if ids:
         keys = ",".join("?" for _ in ids)
@@ -53,7 +71,7 @@ def overview(db, query, offset, limit):
     }
 
 
-def detail(db, memory_id):
+def detail(db, memory_id, *, learning_access=False):
     row = db.execute(f"""
         SELECT m.id,m.content,m.source,m.created_at,coalesce(a.pinned,0) AS pinned,
                coalesce(a.revision,0) AS revision,coalesce(a.layer,'unclassified') AS layer
@@ -65,12 +83,10 @@ def detail(db, memory_id):
     topics = [topic[0] for topic in db.execute(
         "SELECT name FROM memory_entities WHERE memory_id=? ORDER BY name LIMIT 20", (memory_id,)
     )]
-    confidence = None
-    if row["source"].startswith("learning:"):
-        proposal = db.execute(
-            "SELECT confidence FROM learning_proposals WHERE id=? AND state='approved'",
-            (row["source"][len("learning:"):],)
-        ).fetchone()
-        if proposal is not None:
-            confidence = proposal["confidence"]
-    return dict(row, topics=topics, pinned=bool(row["pinned"]), declared_confidence=confidence)
+    proposal = None
+    if learning_access and row["source"].startswith("learning:"):
+        proposal = approved_sources(db, [memory_id]).get(memory_id)
+    return dict(row, topics=topics, pinned=bool(row["pinned"]), reviewed_origin=proposal is not None,
+                declared_confidence=proposal["confidence"] if proposal else None,
+                review_reason=proposal["review_note"] if proposal else None,
+                reviewed_at=proposal["reviewed_at"] if proposal else None)

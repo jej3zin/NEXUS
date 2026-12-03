@@ -67,22 +67,29 @@ async def models():
         response.raise_for_status()
         return [item["name"] for item in response.json()["models"] if isinstance(item.get("name"), str)]
 
-async def supports_local_attachment(model: str, *, image: bool) -> bool:
-    if model.endswith((":cloud", "-cloud")):
-        return False
+async def local_model_info(c, model):
+    if model.casefold().endswith((":cloud", "-cloud")):
+        return None
     async with asyncio.timeout(10):
-        async with client() as c:
-            async with c.stream("POST", "/api/show", json={"model": model}) as response:
-                response.raise_for_status()
-                raw = bytearray()
-                async for chunk in response.aiter_bytes(chunk_size=4096):
-                    raw.extend(chunk)
-                    if len(raw) > 1_048_576:
-                        raise ValueError("Model metadata too large")
+        async with c.stream("POST", "/api/show", json={"model": model}) as response:
+            response.raise_for_status()
+            raw = bytearray()
+            async for chunk in response.aiter_bytes(chunk_size=4096):
+                raw.extend(chunk)
+                if len(raw) > 1_048_576:
+                    raise ValueError("Model metadata too large")
     metadata = json.loads(raw)
-    capabilities = metadata.get("capabilities", [])
-    if metadata.get("remote_host") or metadata.get("remote_model"):
+    if not isinstance(metadata, dict) or metadata.get("remote_host") or metadata.get("remote_model"):
+        return None
+    return metadata
+
+
+async def supports_local_attachment(model: str, *, image: bool) -> bool:
+    async with client() as c:
+        metadata = await local_model_info(c, model)
+    if metadata is None:
         return False
+    capabilities = metadata.get("capabilities", [])
     return not image or (isinstance(capabilities, list) and "vision" in capabilities)
 
 

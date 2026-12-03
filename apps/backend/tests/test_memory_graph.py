@@ -86,3 +86,33 @@ def test_graph_tracks_changes_and_declared_confidence(tmp_path, monkeypatch):
         assert [node["id"] for node in graph["nodes"]] == [second["id"]]
         assert graph["edges"] == []
         assert client.get(f"{path}/{first['id']}/detail").status_code == 404
+
+
+def test_reviewed_origin_requires_review_identity_content_and_permission(tmp_path, monkeypatch):
+    from nexus.guardian import Policy
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        learning = app.state.learning
+        proposal = learning.propose("knowledge", "Mesmo texto", "observação", 0.8)
+        learning.review(proposal["id"], "approved", "Conferido localmente")
+        source = "learning:" + proposal["id"]
+        for label in (source, " NeXuS ", "LEARNING:qualquer"):
+            assert client.post("/api/v1/memories", json={"content": "Texto", "source": label}).status_code == 422
+        # Prior releases accepted arbitrary source labels, including exact copies.
+        legacy = app.state.memory.add("Mesmo texto", source)
+        graph = "/api/v1/advanced-memory/graph"
+        audited = client.get(graph + "/" + proposal["id"] + "/detail").json()
+        assert audited["reviewed_origin"] and audited["declared_confidence"] == 0.8
+        assert audited["review_reason"] == "Conferido localmente"
+        unbound = client.get(graph + "/" + legacy["id"] + "/detail").json()
+        assert not unbound["reviewed_origin"] and unbound["declared_confidence"] is None
+        nodes = {node["id"]: node for node in client.get(graph).json()["nodes"]}
+        assert nodes[proposal["id"]]["reviewed_origin"] and not nodes[legacy["id"]].get("reviewed_origin")
+        guardian = app.state.core.guardian
+        old = guardian.policy
+        monkeypatch.setattr(guardian, "policy", Policy(old.allowed - {"learning.read"}, old.approval_required))
+        redacted = client.get(graph + "/" + proposal["id"] + "/detail").json()
+        assert redacted["review_reason"] is None and redacted["declared_confidence"] is None
+        assert not redacted["reviewed_origin"]
