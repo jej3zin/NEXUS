@@ -103,8 +103,12 @@ def test_planner_rejects_remote_model_before_sending_context(setup,monkeypatch,m
     assert not planning.generation.locked()
 
 
-@pytest.mark.parametrize("envelope", [{"model":"other"},{"done":False},{"done_reason":"length"}])
-def test_planner_rejects_unexpected_response_identity_or_completion(setup,monkeypatch,envelope):
+@pytest.mark.parametrize("envelope,reason", [
+    ({"model":"other"},"Unexpected model response"),
+    ({"done":False},"Unexpected model response"),
+    ({"done_reason":"length"},"Planner output token budget exhausted"),
+])
+def test_planner_rejects_unexpected_response_identity_or_completion(setup,monkeypatch,envelope,reason):
     store,_,skills=setup
     g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
     def handler(request):
@@ -115,6 +119,7 @@ def test_planner_rejects_unexpected_response_identity_or_completion(setup,monkey
     monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
     monkeypatch.setattr(planning,"admit",lambda _:None)
     monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
-    with pytest.raises(ValueError,match="Unexpected model response"):
+    with pytest.raises(ValueError,match=reason):
         asyncio.run(planning.preview(g,skills,store.path,"Private objective","local"))
     assert store.list(g)==[]
+    assert not planning.generation.locked()
