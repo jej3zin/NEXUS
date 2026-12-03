@@ -302,3 +302,35 @@ Blobs inspecionados: guardian.py 4d19f44304fb8b9a9c8061300b16c7cd22cec711; guard
 Testes test_agent_planning.py incluem planejamento, proposta offline, desativação durante requisição e perfil/contexto; test_agent_tools.py cobre allowlist, argumentos, permissões e ausência de fetch; test_agents_persistence.py cobre reinício e capacidade; test_agents.py cobre API. Nenhum executado nesta rodada. Blobs: agents.py cf9824303b366c90e5a52d775981039dc3b96276; agents_api.py 847d6f9a6d7b69f11212cc3fbc97961add4740ad; agent_planning.py 832279fa5f106fdac71e16c5f051d60a6126721c; agent_tools.py bfe6a7ba3ebd4f71455771b9165304aa64b1ef30; agent_controls.py 7f3a6b908ce12cb6a95860221aed6a1010af1231; AgentPanel.tsx 27ef15b44614a270f75c7553e24d253662d612eb. #64 consultada em b2fdf72e2dead4a3da1e7dea44126e859796ce59; #122 consultada como trabalho de checkpoint para projetos, não prova recuperação de agentes.
 
 **Parecer:** núcleo original presente e evoluído, ainda não homologado. Seis achados registrados. Integrar correções existentes da #64 e dependências de continuidade/Developer antes de validar no candidato. Não implementar scheduler ou acesso geral nesta PR documental. Sem alterações de runtime, novos testes executados ou merge. Próxima etapa: Learning v0.6.0 (#8).
+
+
+## 14. Auditoria 06 — Learning v0.6.0 (#8)
+
+**Data:** 02/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #8, merge 3a0a3cf44534f9333e4c18328d14f1bad9e5d7ca. Inspeção estática e reprodução isolada de consulta SQLite, sem suíte integral.
+
+| Requisito | Rastreabilidade | Estado |
+|---|---|---|
+| Propostas persistentes | learning.py: propose/get/list; learning_api.py: Proposal/propose | Quatro tipos, UUID, origem e confiança declaradas, estado pendente. |
+| Aprovação/rejeição | LearningStore.review; API review; LearningPanel.tsx | Transação única atualiza estado pendente e insere memória se aprovada; justificativa obrigatória, confirmação de aprovação na UI. |
+| Preservação | learning.py; schema_objects.py | Não sobrescreve memória original; triggers protegem registros learning. Requer testes de correção/revogação de conhecimento obsoleto. |
+| Sugestões relacionadas | LearningStore.related | Busca lexical por até 12 termos e 5 memórias ativas; não verifica contradição semântica. |
+| Permissões | learning_api.py; Guardian | Leitura/escrita/revisão e memory.write na aprovação; revalidação no commit não demonstrada. |
+| Desktop | LearningPanel.tsx; agents.rs: backend_learning | Formulário, lista, revisão e atualização da memória; falta paginação e tratamento de resultados ambíguos. |
+| Aprendizado contínuo | #106, #105/#121, #13/#14/#17/#38/#53/#86 | Não confundir fluxo supervisionado com treinamento de pesos, autoaprovação ou autodesenvolvimento; integração pendente. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A06-01 (defeito reproduzido, fila de revisão):** list() retorna os 100 registros mais recentes de todos os estados, sem cursor, filtro ou paginação; UI depende dessa lista para aprovar/rejeitar. Reprodução isolada da consulta SQL em SQLite com 101 registros: 100 propostas recentes aprovadas e 1 antiga pendente; retornadas 100, pendentes retornadas zero, pendente no banco 1. A proposta antiga deixa de ser acessível pela listagem normal, não está apagada. Implementar filtro de estado, prioridade para pendentes e paginação determinística na API/IPC/UI; testar 0, 100, 101+, concorrência e acesso às propostas antigas.
+- [ ] **A06-02 (alta prioridade, revogação):** API review autoriza learning.review e memory.write antes de chamar store.review; não há captura/revalidação explícita de epoch no commit. Como stop pode mudar estado durante operação, testar interleaving determinístico antes do UPDATE/INSERT/commit e garantir que promoção seja negada/rollback quando revogada, conforme contrato Guardian. Não declarar bypass comprovado; verificar também propose e leitura de related durante revogação. Reconciliar A04.
+- [ ] **A06-03 (procedência):** master cria UUID de memória independente e guarda source learning:<proposal_id>; fonte é declarada, confiança não é probabilidade calibrada. #121 cria memória com ID e reviewed_at da proposta na mesma transação e verifica identidade/conteúdo/data no grafo. Integrar e testar registros legados, importados, falsos labels e permissão learning.read; não promover fonte declarada a evidência verificada.
+- [ ] **A06-04 (qualidade e correção):** related só oferece candidatos lexicais; não detecta contradições, validade temporal, evidência insuficiente ou duplicidade. Aprovação de conteúdo idêntico em propostas diferentes não tem deduplicação explícita. Preservar registros originais e resultados negativos; permitir contestação, substituição versionada e revisão de conhecimento sem apagar silenciosamente histórico. Integrar #106 e #105; exigir revisão humana e distinguir confiança declarada da verificada.
+- [ ] **A06-05 (efeitos e escala):** proposals() faz related separadamente por proposta pendente (até 100 consultas adicionais); medir latência e memória com base grande, limitar e carregar sob demanda se necessário. Testar recuperação após falha de escrita/timeout, resposta perdida após commit e nova consulta antes de repetir; transição pending impede reaprovacão do mesmo UUID, mas submit não tem idempotência de operação. Frontend pode mostrar erro após mutação bem-sucedida se refresh falhar; distinguir estado confirmado de atualização visual pendente. Não repetir efeitos automaticamente.
+- [ ] **A06-06 (ciclo de aprendizado):** #106 requer observar/compreender/validar/aprender/aplicar/avaliar, contratos e eventos persistentes idempotentes, evidências, revisão independente, isolamento de experimentos e testes de regressão. Reutilizar LearningStore, memória, metacognição e Developer; não introduzir novo motor concorrente. Treinamento/alteração de pesos, permissões ou código não autorizados por esta auditoria.
+
+### Evidência executada e limitações
+
+Reprodução isolada com SQLite em memória da consulta exata `SELECT * FROM learning_proposals ORDER BY created_at DESC,id LIMIT 100`, em fixture mínima: 101 registros, 100 retornados, 1 pendente persistido, 0 pendentes retornados; asserções aprovadas. Não foi executado o módulo integral nem a suíte oficial. test_learning.py inspecionado: persistência, não promoção antes da aprovação, proteção de memória anterior, rejeição de segunda aprovação, rejeição sem promoção e sugestão lexical. Faltam testes de rollback por falha de INSERT, concorrência/revogação e E2E nativo.
+
+Blobs: learning.py d8fcfb0d6322db059f987e0633a030e900e03fdc; learning_api.py a8f7f14f615c10404ce266cd3aeea495e6eb1e33; test_learning.py 47b0322b29a0abce5428da8dcf3dbab20632a768; LearningPanel.tsx dcb98b79e77771dd68acb3eca610a40a226814d3. #121 consultada em 9b1276c6810ee1bc368f75c5c1e9ff528b3c7ac6, aberta. #106 aberta.
+
+**Parecer:** núcleo original implementado, não homologado. Um defeito reproduzido em consulta isolada e cinco áreas de correção/verificação registradas; nenhum patch operacional ou merge. Próxima etapa: Resources v0.7.0 (#9).
