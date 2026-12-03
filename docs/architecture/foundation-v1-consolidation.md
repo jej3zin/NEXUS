@@ -678,3 +678,34 @@ Blobs: advanced_memory.py c611649cd0f9e80c9db47f2c5c3bdaf1ff233a9f; memory_vecto
 Blobs consultados: model_router.py 75159787ff5974fc31315f6a43617155916dd510; model_providers.py bcfe3bfe355e1f17bf27e5fe923ac4561187441b; model_router_api.py 406a0c56c4e6fbbb25c8deed4aa46b94c352ae4c; test_model_router.py 7d35a5f6d8dc1365ef3f64c55b31839f2c107bfb; intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; model_router_execution.py na #64 7c236946c2b406a298cf6c4079e180182acffc0e. #19 registra 303 backend/2 frontend e build Vite em 5c669fb, não certifica master atual. Testes existentes inspecionados, não executados nesta etapa. Não houve conexão real aos provedores, build ou teste de hardware.
 
 **Parecer:** núcleo consultivo e chat roteado presentes; seis achados registrados, não homologado. Reconciliar #64/#121 antes de novas implementações. Sem alteração operacional ou merge. Próxima etapa: Linux Integration v1.8.0 (#20).
+
+
+## 26. Auditoria 18 — Linux Execution Engine v1.8.0 (#20)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #20, merge d3dee4df7118bbb0178c6dac1f1d276bf58f53d5. Inspeção estática e reprodução isolada dos predicados de diagnóstico em diretório temporário.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Diagnóstico somente leitura | linux_diagnostics.py: inventory | Kernel, PID próprio, tipo do banco/Vault e detecção de três ferramentas em caminhos fixos. |
+| Autorização/revogação | resources_api.py: linux_diagnostics | Permissão linux.diagnostics.read, epoch antes/depois, resposta descartada após stop. |
+| Desktop | LinuxDiagnosticsPanel.tsx | Consulta manual via IPC, presença/ausência e erro genérico. |
+| Isolamento | isolation.py | Probe fixo Bubblewrap, /usr/bin/true, timeout 3s; não é runtime de execução geral. |
+| Ferramentas Linux | #20, docs/architecture/linux-execution-v1.8.md | Contratos de arquivos, processos, aplicativos, prévia e execução autorizada ainda previstos. |
+| Developer e lifecycle | #40/#60/#86/#118 | Entregas delimitadas em PRs abertas; não disponíveis integralmente em master. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A18-01 (alta, completude):** #20 mesclou apenas diagnóstico; não encerra o escopo geral de execução Linux. Definir inventário e contratos de operações permitidas, classificação de risco, autorização por recurso e argumentos, limites e resultados auditados. Reutilizar Guardian, Workspace e Developer; não habilitar shell genérico, sudo automático ou acesso irrestrito. Validar operações de leitura e efeitos autorizados separadamente.
+- [ ] **A18-02 (alta, isolamento):** detecção de bwrap por shutil.which não prova disponibilidade de namespaces; isolated_probe testa comando fixo, não isolamento de código externo. #40 mantém terceiros desabilitados; #60/#86 contêm trabalhos distintos de Developer e supervisor, ainda abertos. Consolidar runtime autorizado sem duplicar controles, com workspace delimitado, rede negada por padrão, isolamento de segredos e limites CPU/RAM/pids/disco, encerramento de descendentes e testes negativos em ambiente descartável. Não executar ferramentas externas por esta auditoria.
+- [ ] **A18-03 (alta, permissões/cancelamento):** diagnóstico já verifica epoch depois da coleta. Para operações com efeitos, comprovar autorização ligada ao alvo, revisão, argumentos e consumidor, revogação cross-process, cancelamento e tratamento de resultado ambíguo; prevenir repetição automática de efeitos. Reconciliar A04/A07/A08/A13 e #60/#86/#113. Não alegar bypass observado.
+- [ ] **A18-04 (diagnóstico):** _has_type verifica apenas tipo do arquivo, não integridade SQLite, propriedade ou permissões; ferramentas detectadas não são necessariamente funcionais. Reprodução isolada: arquivo regular com texto não SQLite retornou presença verdadeira; symlink de entrada e symlink do diretório final foram rejeitados. Comportamento conforme contrato de presença, não defeito de integridade do banco. Distinguir presença, funcionamento e aptidão operacional; integrar database-check, recursos e probe com evidência, sem expor caminhos/segredos nem executar programas arbitrários.
+- [ ] **A18-05 (lifecycle e UX):** #118 implementa launcher e supervisão em branch aberta, sem garantia de limpeza após SIGKILL; atalho/empacotamento ainda precisa usar entrada unificada. Diagnóstico não supervisiona processos. Validar start/stop conjunto, colisão de portas, limpeza de filhos próprios, atualização e rollback no Linux alvo; não afetar serviços externos. Preservar DA-001 e apresentar estados de indisponibilidade/revogação distintos de erro de transporte.
+- [ ] **A18-06 (documentação e homologação):** arquitetura ainda rotula módulo como proposta, embora seção final descreva diagnóstico implementado. Atualizar matriz de capacidades sem marcar execução geral concluída. Reexecutar testes autenticados, symlink/travessia, revogação, isolamento, limites, instalação e smoke no candidato; teste físico de namespaces/cgroup, Intel/NVIDIA e estabilidade depende de ambiente alvo. #20 registra validação nativa histórica em d3dee4d (311 backend/2 frontend, Vite/Tauri e smoke de diagnóstico), não certifica master atual.
+
+### Evidência executada e limites
+
+Python local, diretório temporário, reprodução do predicado _has_type e flags os.open: 3/3 verificações passaram. Arquivo regular não SQLite classificado como presente, entrada symlink rejeitada, diretório final symlink rejeitado. Não importado módulo integral nem executado programa externo, sandbox ou operação no computador do usuário. Testes oficiais inspecionados, não executados nesta rodada.
+
+Blobs: linux_diagnostics.py b9be584a60b7131173f346d0edf9576d491be014; resources_api.py 678d5967420ca58bccd8ca267b836c5ab6689382; isolation.py 81a4110477e35587b2fa17e2f66e82e9c7c591ae; test_linux_diagnostics.py 5abd231b9f514fda4303ed848bad30ca7359d967; LinuxDiagnosticsPanel.tsx 93a93e8e8a18a2e14bef9675936d9a81bada0f5d; linux-execution-v1.8.md d7b6f455fef2be06f2725ddc80e10dd115b66485. PRs abertas consultadas: #40 8384d6ec42d9c85fda165418a55b4e8cb3d8a47b; #60 c2a65333745b00ecdcf0024214d8b547f004a2f0; #86 9c707d429085382055c6b2d2ce9cfd5f6b6d4b85; #118 db647ff08fa2e5939a145b322270b548054b1684.
+
+**Parecer:** diagnóstico original presente; execução Linux geral incompleta. Seis achados registrados, três verificações isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Predictive Intelligence v1.9.0 (#21).
