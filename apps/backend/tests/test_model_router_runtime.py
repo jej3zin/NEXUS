@@ -322,3 +322,23 @@ def test_manifest_rejects_hard_link(tmp_path):
     (tmp_path/"other.json").hardlink_to(path)
     with pytest.raises(PermissionError):
         read_manifest(tmp_path,"localai")
+
+
+@pytest.mark.parametrize("reason,message,code",[
+    ("length",{"thinking":"not a final answer","content":""},"output_budget_exhausted"),
+    ("stop",{"thinking":"not a final answer","content":""},"empty_final_text"),
+    ("length",{"content":"partial"},"output_budget_exhausted"),
+    ("stop",{"tool_calls":[{}]},"unexpected_tool_request"),
+])
+def test_bounded_generation_rejects_nonfinal_qwen_output(monkeypatch,reason,message,code):
+    def handler(request):
+        if request.url.path=="/api/show":
+            return httpx.Response(200,json={"capabilities":["completion","thinking"]})
+        body=json.loads(request.content)
+        assert body["think"] is False
+        assert body["options"]=={"num_ctx":4096,"num_predict":128}
+        return httpx.Response(200,json={"model":"qwen3:4b","done":True,"done_reason":reason,"message":message})
+    monkeypatch.setattr(runtime,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    with pytest.raises(runtime.InferenceResponseError) as error:
+        asyncio.run(runtime.OllamaProvider().generate("qwen3:4b","2+2",4096,128))
+    assert error.value.code==code

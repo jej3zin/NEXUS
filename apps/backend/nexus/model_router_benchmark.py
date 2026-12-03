@@ -12,7 +12,7 @@ from time import monotonic
 import httpx
 from nexus.model_router import identity, integer
 from nexus.local_credentials import data_root, token_directory, read_token
-from nexus.model_router_runtime import unique_object
+from nexus.model_router_runtime import unique_object, RESPONSE_CODES
 
 
 def load_cases(path):
@@ -54,12 +54,21 @@ def benchmark(c, provider, cases, model, digest, context, output):
             "context_tokens": context, "output_tokens": output, "max_attempts": 1,
             "confirmed": True,
         }) as response:
-            response.raise_for_status()
             raw=bytearray()
             for chunk in response.iter_bytes(chunk_size=4096):
                 raw.extend(chunk)
                 if len(raw)>1048576:
                     raise ValueError("Benchmark response too large")
+        if not response.is_success:
+            code="unspecified"
+            if response.status_code==422:
+                try:
+                    detail=json.loads(raw,object_pairs_hook=unique_object).get("detail")
+                    if isinstance(detail,dict) and isinstance(detail.get("code"),str) and detail["code"] in RESPONSE_CODES:
+                        code=detail["code"]
+                except (ValueError,AttributeError):
+                    pass
+            raise RuntimeError(f"Benchmark case {index}: HTTP {response.status_code}, reason={code}")
         result = json.loads(raw,object_pairs_hook=unique_object)
         if result["identity"] != ident or result["provider"] != provider:
             raise ValueError("Unexpected benchmark identity")

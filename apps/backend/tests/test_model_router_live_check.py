@@ -63,3 +63,17 @@ def test_benchmark_rejects_unexpected_identity():
     with httpx.Client(base_url="http://127.0.0.1:8765",transport=httpx.MockTransport(lambda _:httpx.Response(200,json={"identity":"other@"+"a"*64,"provider":"ollama"}))) as client:
         with pytest.raises(ValueError,match="Unexpected benchmark identity"):
             benchmark(client,"ollama",[{"prompt":"2+2","expected":"4"}],"test","a"*64,2048,32)
+
+
+@pytest.mark.parametrize("detail,code",[
+    ({"code":"output_budget_exhausted"},"output_budget_exhausted"),
+    ({"code":"private provider text"},"unspecified"),
+    ("private provider text","unspecified"),
+])
+def test_benchmark_reports_only_safe_diagnostic(detail,code):
+    import httpx
+    from nexus.model_router_benchmark import benchmark
+    with httpx.Client(base_url="http://127.0.0.1:8765",transport=httpx.MockTransport(lambda _:httpx.Response(422,json={"detail":detail}))) as client:
+        with pytest.raises(RuntimeError,match=f"Benchmark case 1: HTTP 422, reason={code}") as error:
+            benchmark(client,"ollama",[{"prompt":"2+2","expected":"4"}],"test","a"*64,2048,32)
+        assert "private provider text" not in str(error.value)

@@ -35,7 +35,7 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
             return httpx.Response(200,json={})
         assert request.url.path == "/api/chat"
         assert request.url.host=="127.0.0.1" and "tools" not in body
-        assert body["format"]=="json"
+        assert body["format"]=="json" and body["think"] is False
         assert request.extensions["timeout"] == {"connect":3,"read":240,"write":60,"pool":60}
         assert json.loads(body["messages"][-1]["content"])["catalog"][0]["slug"]=="normalize"
         if revoke:
@@ -103,7 +103,7 @@ def test_planner_rejects_remote_model_before_sending_context(setup,monkeypatch,m
     assert not planning.generation.locked()
 
 
-@pytest.mark.parametrize("envelope", [{"model":"other"},{"done":False}])
+@pytest.mark.parametrize("envelope", [{"model":"other"},{"done":False},{"done_reason":"length"}])
 def test_planner_rejects_unexpected_response_identity_or_completion(setup,monkeypatch,envelope):
     store,_,skills=setup
     g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))

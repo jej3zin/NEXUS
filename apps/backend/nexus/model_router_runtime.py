@@ -28,6 +28,17 @@ def unique_object(pairs):
     return result
 
 
+RESPONSE_CODES=frozenset({"incomplete_or_mismatched","output_budget_exhausted","unexpected_tool_request","empty_final_text","invalid_final_text","context_mismatch"})
+
+class InferenceResponseError(ValueError):
+    """Allowlisted diagnostics; never include prompts, model text or secrets."""
+    def __init__(self, code):
+        if code not in RESPONSE_CODES:
+            raise ValueError("Invalid diagnostic code")
+        self.code=code
+        super().__init__(code)
+
+
 class OllamaProvider(OllamaCatalog):
     provider_id = "ollama"
 
@@ -51,21 +62,25 @@ class OllamaProvider(OllamaCatalog):
 
     async def generate(self, name, prompt, context, output):
         value = await self._post("/api/chat", {
-            "model": name, "stream": False, "keep_alive": 0,
+            "model": name, "stream": False, "keep_alive": 0, "think": False,
             "messages": [{"role": "user", "content": prompt}],
             "options": {"num_ctx": context, "num_predict": output},
         })
         if value.get("done") is not True or value.get("model") not in (None, name):
-            raise ValueError("Incomplete or mismatched inference")
+            raise InferenceResponseError("incomplete_or_mismatched")
+        if value.get("done_reason")=="length":
+            raise InferenceResponseError("output_budget_exhausted")
         message = value.get("message")
         if not isinstance(message, dict) or message.get("tool_calls"):
-            raise ValueError("Unexpected tool request")
+            raise InferenceResponseError("unexpected_tool_request")
         text = message.get("content")
-        if not isinstance(text, str) or not text.strip() or len(text) > 65536:
-            raise ValueError("Invalid generated text")
+        if not isinstance(text,str) or len(text)>65536:
+            raise InferenceResponseError("invalid_final_text")
+        if not text.strip():
+            raise InferenceResponseError("empty_final_text")
         effective = value.get("context_length")
         if effective is not None and (type(effective) is not int or effective != context):
-            raise ValueError("Context mismatch")
+            raise InferenceResponseError("context_mismatch")
         return {"text": text, "effective_context": effective}
 
     async def embed(self, name, text, context):

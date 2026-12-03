@@ -114,6 +114,8 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             used_call_ids=set()
             async with AsyncExitStack() as stack:
                 c=await stack.enter_async_context(client()) if provider is None else None
+                if c is not None:
+                    c.timeout=httpx.Timeout(60,connect=3,read=profile["timeout_seconds"])
                 for step in range(budget+1):
                     check()
                     guardian.require("chat.generate")
@@ -123,7 +125,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         check()
                     if provider is None:
                         async with c.stream("POST", "/api/chat", json={
-                            "model": selected_model, "stream": False, "keep_alive": 0,
+                            "model": selected_model, "stream": False, "keep_alive": 0, "think": False,
                             "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":profile["cpu_threads"], "temperature":0},
                             "messages": messages, "tools": offered
                         }) as response:
@@ -134,9 +136,12 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                                 raw.extend(chunk)
                                 if len(raw)>1_048_576:
                                     raise ValueError("Agent response too large")
-                        envelope=json.loads(raw)
+                        from nexus.model_router_runtime import unique_object
+                        envelope=json.loads(raw,object_pairs_hook=unique_object)
                         if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
                             raise ValueError("Unexpected agent response")
+                        if envelope.get("done_reason")=="length":
+                            raise ValueError("Agent output token budget exhausted")
                         message=envelope.get("message")
                     else:
                         message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered)

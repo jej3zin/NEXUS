@@ -129,7 +129,7 @@ def test_specialist_consultation_respects_profile_and_context(tmp_path, monkeypa
     assert store.get(remote)["result"] is None
 
 
-@pytest.mark.parametrize("mode", ["batch", "duplicate", "over_budget", "invalid_second", "invalid_arguments", "wrong_model", "incomplete", "oversized"])
+@pytest.mark.parametrize("mode", ["batch", "duplicate", "over_budget", "invalid_second", "invalid_arguments", "wrong_model", "incomplete", "oversized", "thinking_only", "truncated_tools"])
 def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
     import json
     path=tmp_path/"tasks.db"
@@ -146,6 +146,8 @@ def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
     def handler(request):
         body=json.loads(request.content)
         requests.append(body)
+        assert body["think"] is False
+        assert request.extensions["timeout"]["read"]==120
         if len(requests)>1:
             assert body["tools"]==[]
             return httpx.Response(200,json={"message":{"content":"Finished"}})
@@ -162,6 +164,10 @@ def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
             return httpx.Response(200,json={"model":"other","message":{"content":"Invalid"}})
         elif mode=="incomplete":
             return httpx.Response(200,json={"done":False,"message":{"content":"Invalid"}})
+        elif mode=="thinking_only":
+            return httpx.Response(200,json={"done":True,"done_reason":"length","message":{"thinking":"private reasoning","content":""}})
+        elif mode=="truncated_tools":
+            return httpx.Response(200,json={"done":True,"done_reason":"length","message":{"tool_calls":calls}})
         elif mode=="oversized":
             return httpx.Response(200,content=b"x"*1_048_577)
         return httpx.Response(200,json={"message":{"tool_calls":calls}})

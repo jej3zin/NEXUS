@@ -124,7 +124,7 @@ class Embed(Body):
 
 @router.post("/generate")
 async def generate(body: Generate, request: Request, provider: ProviderName = "ollama"):
-    from nexus.model_router_runtime import generate_local
+    from nexus.model_router_runtime import generate_local, InferenceResponseError
     if not body.confirmed:
         raise HTTPException(403, "Explicit inference confirmation required")
     if body.output_tokens >= body.context_tokens:
@@ -140,6 +140,8 @@ async def generate(body: Generate, request: Request, provider: ProviderName = "o
             body.output_tokens, body.preference, body.max_attempts, local_provider(request,provider,True), pinned)
     except PermissionError:
         raise HTTPException(403, "Inference denied or revoked")
+    except InferenceResponseError as error:
+        raise HTTPException(422, detail={"code":error.code})
     except (ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(422, "Invalid inference or provider response")
     except (httpx.HTTPError, TimeoutError, RuntimeError, OSError):
