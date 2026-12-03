@@ -585,3 +585,35 @@ Python local: reprodução isolada da aritmética de estimate (float denominador
 Blobs: cognition.py b5a438707f4b09d88ad88bfec9288ca88861e4da; cognition_logic.py 40024833367b0b472b1474e6b5f851095227021b; cognition_store.py e8abce209549c92f1b0c2604673afec9ed963221; cognition_neural.py 71649d3aa76673686c17683176ef39ced6c81630; cognition_api.py 9d3c8803b0fda0b9c886f9966b3b65ace98bb748; test_cognition_extended.py 30cdd72d874a40f79be55c8691e8ec4e94735a0f.
 
 **Parecer:** núcleo simbólico/neural delimitado presente, seis achados registrados e duas reproduções isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Metacognition v1.5.0 (#17).
+
+
+## 23. Auditoria 15 — Metacognition Engine v1.5.0 (#17)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #17, merge e7182f8dca6eecc2dc26deaad527293b6e3eb4cd. Inspeção estática e reprodução isolada de comparação literal.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Atenção | metacognition.py: attention | Até 30 itens, orçamento 1000–7000 bytes por registro JSON, prioridade, contexto obrigatório, omissões e conflitos; não mede tokens ou relevância semântica. |
+| Memória de trabalho | ReviewSessions | Até 12 sessões RAM, TTL absoluto 600s com purge lazy, epoch, descarte e limpeza no stop. Não equivale a apagamento seguro. |
+| Autoavaliação | review_case, start/revise | Replay determinístico, até três rodadas, revisão desatualizada recusada, caso fixo. Consistência não comprova verdade. |
+| Resultados | metacognition_results.py: compare/inspect_target | Presença literal e diagnóstico estrutural de snapshots autorizados; não verificação factual. |
+| Crítica neural | metacognition_neural.py | Prévia JSON, 16 KiB/45s, sem ferramentas; localidade efetiva do modelo não confirmada. |
+| Correção | ReviewSessions.correction, correction_status | Uma proposta por sessão, confiança zero, revisão humana; eficácia não verificada. |
+| API/desktop | metacognition_api.py, guardian_api.py, MetacognitionPanel.tsx | Rotas de revisão, fontes revalidadas, controles e descarte; cópias de contexto na interface. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A15-01 (alta, privacidade):** critique verifica somente nome em models() e envia objetivo/candidato ao Ollama loopback, sem confirmação de remote_host/remote_model, digest ou execução exclusivamente local. Unificar gate de localidade com A02/A12/A13/A14 e #64; testar modelos remotos/aliases, identidade de resposta, revogação e egress. Nenhum vazamento demonstrado.
+- [ ] **A15-02 (qualidade, limitação reproduzida):** compare usa literal in texto; reprodução isolada Python com baseline 'A operação foi autorizada.', candidate 'A operação não foi autorizada.' e literal 'foi autorizada': baseline=True, candidate=True, regression_detected=False. O comportamento corresponde ao contrato literal documentado, não é erro de implementação desse contrato; é lacuna para autoavaliação semântica. Preservar indicação verified=False; integrar critérios executáveis, testes negativos, contradições, avaliação independente e evidências (#107/#110/#111).
+- [ ] **A15-03 (atenção e incerteza):** attention conta bytes de registros individuais, sem overhead do envelope, tokens ou ranking de relevância; fonte é string declarada, não validação de evidência. start eleva risco por conflitos mas missing_sources não participa da regra; contexto pode estar selecionado sem evidência. revise aceita substituição de entradas mantendo caso fixo; revisar relação com objetivo, relevância e justificativa de omissões. Integrar #111/#105/#91 sem duplicar retrieval; testar orçamento, Unicode, dados hostis e fontes ausentes.
+- [ ] **A15-04 (privacidade de sessão e revogação):** purge lazy mantém dados expirados até nova operação; stop limpa sessões backend, não cópias já entregues à UI. Painel permite limpar cópia local separadamente e informa expiração. Verificar TTL, limpeza em stop/encerramento, revogação durante leitura/correction, sincronização com UI e recuperação de sessão expirada. Não prometer apagamento físico de RAM/swap. Operações síncronas usam guardian.lock/require, sem revalidação explícita de epoch na publicação da proposta; testar interleavings conforme A04/A06.
+- [ ] **A15-05 (procedência e idempotência):** correction_status identifica correções pelo kind e prefixo metacognition:, enquanto Learning master permite fonte declarada livremente; rótulo não comprova origem. correction grava proposta e depois marca correction_id em RAM, sem vínculo idempotente persistente. Testar falhas entre persistência e atualização, resposta perdida, sessão descartada e tentativas repetidas. Reconciliar A06/#105/#121, reservar origem interna e vincular revisão/diagnóstico sem armazenar contexto privado desnecessariamente.
+- [ ] **A15-06 (aprendizado contínuo):** diagnóstico de snapshot e crítica avulsa não constituem monitoramento contínuo, autoaperfeiçoamento ou verificação da eficácia. #106 define ciclo baseado em evidências; #111 define contexto e consolidação. Integrar avaliações antes/depois, resultados negativos, feedback e revisão independente; manter limites de execução, sem loops automáticos ilimitados, autoaprovação ou alteração de permissões. Testar integração real com agentes, projetos, cognição, Learning, Developer e Tauri no candidato final.
+
+### Evidências e limites
+
+Executado Python local com expressão de comparação literal reproduzida isoladamente: dois testes de presença verdadeiros para afirmações opostas e nenhuma regressão detectada. Uma asserção confirmada; não importado módulo integral. Nenhum dado real, provedor ou rede utilizado. Testes oficiais consultados, não executados: atenção/omissão, conflitos, replay, TTL, epoch, revisão obsoleta, correção única, capacidade, diagnósticos, crítica simulada e fontes removidas. #17 registra 252 backend/2 frontend e build Vite em ea4b22f, histórico que não certifica baseline.
+
+Blobs: metacognition.py 90923a64a964ccd2ae6bf264026baf0bb03231bb; metacognition_results.py c848656fd65f56d39baf5cf721743775c205c400; metacognition_neural.py 73aa02b13c3d153908b30ecd85156838f1dd0790; metacognition_api.py 587beae0e39d6a43beeb895288beae87f6e02d34; test_metacognition.py 0977f04854ef7e39fa3b570ef70bc2429530bf26; test_metacognition_extended.py 784b4eda5eca2e23eef79c1f4e8afed55b2e7754; MetacognitionPanel.tsx 04343decc17fcde4d3766638e76d6c4aa6107a89.
+
+**Parecer:** autoavaliação funcional delimitada presente; seis achados, uma limitação reproduzida. Não homologado. Sem patch operacional, suíte integral, build ou merge. Próxima etapa: Advanced Memory v1.6.0 (#18).
