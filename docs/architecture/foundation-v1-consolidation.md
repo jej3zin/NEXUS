@@ -212,3 +212,34 @@ Prioridades iniciais: recuperar diagnóstico de CI; verificar lacunas das versõ
 - Blobs inspecionados: intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; chat_stream.rs c8224df145fd742fd7eb63f01a1c797507355047; ChatPanel.tsx fa1adadbc1a2f0fa58993353283d9fc64b9d2351; conversations.ts a327b6869224c00d188967803a5c535ef9e81317.
 
 **Parecer:** implementação original presente e evoluída; ainda não homologada. Achados A02-01–05 registrados como trabalho obrigatório, sem alterações de runtime nesta PR documental. Priorizar correção junto da #64 para evitar duas implementações concorrentes do chat. CI e testes nativos no candidato final seguem bloqueantes; nenhuma aprovação de teste novo nesta etapa. Próxima etapa: Memory v0.3.0 (#5).
+
+
+## 11. Auditoria 03 — Memory v0.3.0 (#5)
+
+**Data:** 02/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be). **Origem:** #5, merge ce91ca254407e86382570110aca365ac4a53fcc1. Inspeção estática e reprodução isolada com SQLite real e dados sintéticos, sem checkout integral ou execução da suíte oficial.
+
+| Requisito | Evidência no baseline | Estado |
+|---|---|---|
+| Persistência, criação e exclusão | memory.py, memory_api.py, test_memory.py, test_memory_api.py | Implementação presente; testes oficiais não executados. Revisão de conteúdo disponível pelo domínio avançado. |
+| Busca lexical FTS5 | MemoryStore.search_terms, reconstrução temporária por consulta, termos escapados; exclusão de arquivadas | Presente; medir custo em bases grandes e concorrência. |
+| Busca semântica | semantic.py, memory_api.py, test_memory_extensions.py | Janela dos primeiros 100 registros ativos, vetor normalizado e dimensão comparada. Embeddings reais no SHA atual não testados. |
+| Exportação Markdown | MemoryStore.sync_markdown, /vault/export | Criação exclusiva sem sobrescrita; defeito A03-01 reproduzido. |
+| Painel desktop | MemoryPanel.tsx, memory.rs | CRUD básico, busca, exportação e grafo presentes. Lista simples consulta página padrão de 100; testar navegação/paginação e feedback de falhas. |
+| Memória avançada | advanced_memory.py | Classificação, relações, revisão, consolidação, exclusão protegida e busca lexical/relacional limitada a 500 candidatos. Conferir #18/#65/#105 na etapa própria. |
+| Privacidade e origem | memory_api.py, semantic.py, #121 | Guardian consultado antes da busca; ausência de revalidação explícita no caminho semântico original. Correções em andamento na #121. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A03-01 (defeito reproduzido, exportação):** sync_markdown itera sempre self.export(100), offset padrão zero. Em fixture SQLite de 101 registros, reproduzindo os métodos de exportação e escrita inspecionados, primeira operação criou 100 arquivos, segunda criou zero e o registro 101 permaneceu sem arquivo; uma nota editada foi preservada. Correção deve paginar com ordem estável/snapshot ou cursor e orçamento explícito, continuar após arquivos existentes, não sobrescrever, e indicar progresso/limites. Testar 0, 100, 101 e múltiplas páginas, alterações concorrentes, notas externas e falhas parciais. #121 ainda contém self.export(100); alinhar com essa branch e exportação avançada antes de alterar.
+- [ ] **A03-02 (alta prioridade, privacidade):** caminho semântico básico envia consulta e até 100 textos ao /api/embed após verificar modelo anunciado, sem verificar metadados remotos, epoch/revogação e janela de registros antes da devolução. #121 introduz controle de modelo, concorrência, orçamento, cancelamento, remessas e revalidação do snapshot; reconciliar com #64 e confirmar segurança com testes de alias remoto, revogação, arquivamento/exclusão durante busca e egress. Não declarar vazamento ocorrido.
+- [ ] **A03-03 (procedência):** API básica permite source declarado livremente, inclusive etiquetas de origem interna; #121 recusa origens reservadas e verifica procedência transacional. Manter distinção entre autoria declarada e verificada; testar registros importados/legados e não promover conhecimento sem autorização.
+- [ ] **A03-04 (cobertura e desempenho):** janela semântica direta de 100 mais antigos ativos e índice avançado limitado não equivalem a busca de toda a base. FTS temporário reconstruído por consulta pode aumentar custo conforme volume; medir antes de otimizar. Exibir limites da busca, paginar lista, testar recuperação além da janela, invalidar derivados em mutações e preservar separação por modelo/digest/dimensão. Conciliar com #64/#121/#105.
+- [ ] **A03-05 (governança e recuperação):** comparar DELETE básico com revisão/exclusão avançada (digest, revisão, confirmação), verificar triggers de proteção e rastreamento de exportações; testar edição concorrente, memória protegida, backups, vault, falha de escrita, restauração e isolamento de perfis. Não prometer apagamento físico ou exclusão de cópias externas. Sincronização bidirecional Obsidian requer teste próprio; exportação simples não a comprova.
+
+### Evidência executada
+
+Reprodução local, com fixture mínima de SQLite e lógica equivalente aos métodos export/sync_markdown (não execução integral dos blobs do repositório): `fixture=101; first_export=100; second_export=0; record_101_missing=True; manual_edit_preserved=True`. Asserções confirmadas. Nenhum dado real ou produção utilizado. Testes oficiais de persistência, FTS, API, Markdown e semantic MockTransport foram inspecionados, não executados.
+
+Blobs inspecionados: memory.py ea9b8ebae0150b14e9bc54520dd00d143f6cdbaf; memory_api.py 2c2b4f2f0ca864325743eac79ad3309246b23e96; semantic.py 97f6166123aaa6621c3ba0b1b50103885d46d5de; advanced_memory.py c611649cd0f9e80c9db47f2c5c3bdaf1ff233a9f; MemoryPanel.tsx 78b9e503fff3c2235e904029d6dc3548ec53ac06. #121 consultada em 9b1276c6810ee1bc368f75c5c1e9ff528b3c7ac6, ainda aberta; suas correções não certificam master. #64 continua aberta e contém trabalho relacionado de índice/provedores.
+
+**Parecer:** não homologada; um defeito reproduzido em lógica isolada e quatro áreas de verificação/correção registradas. Nenhuma alteração operacional nesta PR documental. Consolidar correções sem duplicar #121/#64 e revalidar integração, CI e hardware no candidato final. Próxima etapa: Guardian v0.4.0 (#6).
