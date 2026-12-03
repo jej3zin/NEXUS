@@ -831,3 +831,34 @@ Executado Python/SQLite em memória, tabela sintética com mesmo DDL de autonomy
 Blobs: autonomy_preview.py 93f9a6ad591782d36fa9c8046e23f4758966e5e5; projects_api.py 14725a1cc673fdd706462d029ee06f4524080a21; test_autonomy_preview.py 18c019260b03260dcfe103b24f518041e79e76f3; AutonomyPreviewPanel.tsx 846b33ec58e4f3d6222c76b02abdba668b5e0098; schema_objects.py d672f2c2e283aa3bd1ae1068744bcd1fac120d12; advanced-autonomy-v1.12.md 15b8550ce4568f3c7da6bd3c437b994cdf1c561c. PRs abertas consultadas: #39 42d242bfc5c0353ddc01a4f224aad58a63d1689d; #60 c2a65333745b00ecdcf0024214d8b547f004a2f0; #86 9c707d429085382055c6b2d2ce9cfd5f6b6d4b85; #122 714e4703f2be4a428c6338098b95c2c2953fb83e.
 
 **Parecer:** revisão de propostas implementada, autonomia operacional geral incompleta. Seis achados registrados e três verificações isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Voice v1.13.0 (#25).
+
+
+## 31. Auditoria 23 — Voice Engine v1.13.0 (#25)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #25, merge dfa054f0644136cc75d74bd2106803eef3d72252. Inspeção estática e simulação isolada de ordenação de eventos, sem dispositivo de áudio.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Ditado | voice_linux.rs | ALSA 16 kHz mono, captura de 15s, Whisper CPU, transcrição parcial e final; revisão antes de enviar. |
+| Síntese | voice_linux.rs, VoicePreviewPanel.tsx | eSpeak NG/aplay, 500 caracteres, voz/volume/velocidade, anúncio opcional de frase fixa. |
+| Preferências | VoicePreviewPanel.tsx | Vozes locais, Ana/Arthur, armazenamento por perfil e preset. |
+| Permissões | voice.rs, guardian.rs, localInputGuard.ts | Autorização antes da operação, monitor periódico, epoch/instance, cancelamento; lacuna de validação final nativa. |
+| Fallback | LocalDictation.tsx | Web Speech com processLocally, síntese localService; texto disponível. |
+| Conversação natural | documentação e painel | Ditado e prévia delimitados, não diálogo contínuo duplex. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A23-01 (alta, revogação):** voice.rs run obtém autorização antes de iniciar e monitora a cada 500ms, com consulta de até 2s. Após spawn_blocking, aborta monitor e retorna resultado sem revalidar epoch/instance. LocalDictation nativo insere texto se session.canceled=false, diferentemente do fallback que verifica autorização antes de publicar. Simulação Python de ordem de eventos confirmou possibilidade lógica de revogação antes do primeiro poll e retorno antes de observá-la; não foi reproduzida corrida Rust/IPC real. Revalidar autorização imediatamente antes da captura/saída, publicação parcial/final e retorno; testar stop/restart, falha de transporte e revogação entre polls. Áudio já reproduzido não pode ser recolhido.
+- [ ] **A23-02 (alta, isolamento e recursos):** caminhos fixos e argumentos allowlist reduzem risco de shell injection, mas executáveis são detectados por is_file e modelo por caminho absoluto existente. Não há atestado do artefato, reserva compartilhada de recursos ou isolamento demonstrado dos subprocessos. Reutilizar A07/A17/A18, verificar identidade e origem local de binários/modelos, controlar ambiente, limites CPU/RAM/disco, cancelamento e descendentes; não instalar nada automaticamente. Preservar fallback seguro e consentimento de microfone.
+- [ ] **A23-03 (alta, privacidade de áudio):** diretório temporário 0700 com limpeza Drop normal; crash/SIGKILL e falha de remoção podem deixar PCM/WAV/texto. A leitura de prévia usa fs::read integral antes de limitar bytes; gravações/saídas são limitadas em leitura final, não por quota de escrita. Testar falta de espaço/inodes, limites no produtor, recuperação segura de resíduos próprios e cancelamento; não prometer apagamento físico nem apagar arquivos de terceiros. Alinhar A09/#118.
+- [ ] **A23-04 (concorrência e UX):** VoiceJob serializa operações nativas, mas voice_control e eventos parciais usam slot/eventos globais sem ID de trabalho. Cancelamento durante autorização anterior à criação do slot e eventos tardios exigem teste; não afirmar cancelamento perdido demonstrado. Vincular operação e sessão, prevenir resultados obsoletos, verificar mudanças de perfil/voz, fechamento e disputa captura/síntese. Falha de persistência deve ser visível.
+- [ ] **A23-05 (funcionalidade):** limite de captura e síntese curta, prévia manual e transcrição parcial única não constituem conversação duplex ou voz contínua. Desenvolver interação por turnos, interrupção natural e leitura segmentada com opt-in, limites e prioridade de áudio; evitar eco e ativação involuntária. Integrar Agenda e estados de atividade apenas com autorização e sem divulgar conteúdo privado em anúncios. Não adicionar escuta permanente por padrão.
+- [ ] **A23-06 (homologação):** testar microfone ALSA/PipeWire, ruído, idiomas pt-BR/en-US/es, qualidade/latência, dispositivo removido, falhas de reconhecimento, síntese real, volume zero, WebKitGTK e cancelamento no EndeavourOS. Verificar fallback local sem egress, observabilidade e integração Tauri/Guardian. #25 relata 329 backend/7 frontend e build web em 16ceda2, testes Rust isolados e Chromium com IPC simulado; Tauri e dispositivos reais desse commit estavam pendentes. Não certifica baseline atual.
+
+### Evidência executada e limites
+
+Nesta rodada, Python executou uma simulação sintética de ordenação: autorização epoch 7, revogação para epoch 8 antes da primeira sondagem, conclusão antes de o monitor cancelar. Três asserções passaram (epoch alterado, retorno no modelo sem check final, incompatibilidade com o epoch original). Não é teste do código Rust, não prova exploração, nem medição de tempo real. Testes existentes inspecionados, não executados. Nenhum microfone, alto-falante, modelo Whisper, rede, build nativo ou sandbox utilizado.
+
+Blobs: voice.rs 4d95a58ab5e45532bfbea316cc4273fba69f8643; voice_linux.rs 99da55770f89cbe45d7e80e471d8556688143046; guardian.rs 7cd198205d3c4d0ef32668487096d0a96dbcfbfb; LocalDictation.tsx 1f1af18241727943e219bcde65e0d9b008a66a58; localInputGuard.ts ead5fab832c4c4d84523d1cb32906f3a64a55ef7; LocalDictation.test.ts 512577d7940746df8f4fab6c61033aaa4087e3ab; VoicePreviewPanel.tsx b9963f20b1f8b159e037942b332350b37bfacb4e; voice-engine-v1.13.md 4bc0b1cb79393a78699744b0885c642b3ef6bce5.
+
+**Parecer:** ditado e síntese delimitados presentes; seis achados registrados, simulação de três asserções. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Multimodal v1.14.0 (#26).
