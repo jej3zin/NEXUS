@@ -366,3 +366,36 @@ Reprodução isolada do predicado de admissão com quatro snapshots sintéticos 
 Blobs: resources.py 562223d7d30c6279c1e1c764593aedb5525bf35c; resources_api.py 678d5967420ca58bccd8ca267b836c5ab6689382; test_resources.py 54b8c97ca0c660e8b5a796a384606fdd22e59a29; ResourcesPanel.tsx a456308b5b0909d65b20ead140de2e34fd9c16fe; model_router.py 75159787ff5974fc31315f6a43617155916dd510; compute_api.py ffe6a590cd85194233e30bebb6acf8b333e7f7c6.
 
 **Parecer:** monitoramento original presente, admissão básica confirmada por reprodução isolada; proteção integrada contra sobrecarga ainda não homologada. Seis achados registrados. Sem alteração operacional, teste físico ou merge. Próxima etapa: Integration v0.8.0 (#10).
+
+
+## 16. Auditoria 08 — Integration v0.8.0 (#10)
+
+**Data:** 03/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #10, merge 3f6697ed0600b20431c99301a0ba2998bc030575. Inspeção estática de código, contratos SDK e testes; nenhum teste novo ou conexão externa executados nesta rodada.
+
+| Requisito | Rastreabilidade | Estado |
+|---|---|---|
+| Registro persistente e desativação por padrão | integrations.py: Manifest, Registry | Metadados persistem; habilitação reinicia desativada. Limite de 100 incluindo builtin; somente memory-search pode ser ativado. |
+| Invocação builtin | Registry.invoke, integrations_api.py | Allowlist, Guardian e busca local de até cinco memórias. Revalidar autorização e revogação na divulgação do resultado. |
+| HTTPS externo | integration_transport.py, external_integrations.py | Endpoint GitHub fixo, confirmação estrita, aprovação por endpoint/consumidor, TLS padrão, sem proxy/redirecionamento, timeout global 10s e resposta máxima de 64 KiB. |
+| Credenciais | integration_credentials.py, #123 | Arquivo regular privado, proprietário correto, link único, sem symlink, entrada limitada. Validar permissões efetivas e ausência de segredos em logs. |
+| MCP | mcp_adapter.py | Inicialização, versão fixa 2025-03-26, notificação initialized e tools/list com allowlist. Sem API pública, tools/call, stdio, SSE ou sessão stateful. Não certificar suporte MCP geral. |
+| SDK | packages/sdk/integrations/manifest.schema.json e README.md | Contrato inicial de registro e rotas locais; não é SDK de execução isolada. |
+| Desktop | IntegrationPanel.tsx, system.rs: backend_integrations | Lista, ativação/desativação do builtin, consulta de memória e GitHub confirmada. Sem gerenciamento completo do ciclo de vida de plugins. |
+| Sandbox | #40; isolation.py | Probe Bubblewrap fixo não comprova isolamento de plugins. Execução de terceiros continua bloqueada, conforme escopo aprovado da #10. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A08-01 (alta prioridade, revogação):** Registry.invoke usa lock do registro e chama guardian.require antes de memory.search, mas não verifica epoch/stop após a leitura. Rotas list/register/toggle também não apresentam revalidação explícita após a operação. Testar interleaving de stop/revogação e desligamento do plugin durante consulta, divulgação e mutações; preservar ordem de locks, sem deadlocks. Não declarar vazamento ou bypass observado; alinhar A04/A03.
+- [ ] **A08-02 (alta prioridade, isolamento):** #40 permanece aberta e seu diff consultado contém documentação e alterações de telemetria/credenciais/visual, não comprova runtime de terceiros. Manter execução externa desabilitada até sandbox real, limites CPU/RAM/disco/processos, isolamento de rede/segredos, encerramento de subprocessos, revogação e testes negativos no Linux alvo. Não incorporar Goose/OpenCode/Aider ou outros runtimes sem revisão e autorização.
+- [ ] **A08-03 (ciclo de vida e capacidade):** Registry limita a 100 entradas incluindo builtin, mas não oferece remoção, atualização versionada, paginação ou limpeza de manifests. API e UI não têm ciclo de vida completo. Após 99 cadastros externos válidos, o registro recusa novas entradas até manutenção fora do contrato disponível. Avaliar remoção/atualização autorizada, limites, conflitos, recuperação e migração; tratar manifests externos como metadados, não como autorização de execução.
+- [ ] **A08-04 (MCP/contratos):** adapter aceita apenas versão e transporte documentados; _request valida envelope/id/result, mas tools/list retorna result sem validação estrutural específica de ferramentas; json.loads não rejeita explicitamente chaves duplicadas. Testar respostas inválidas/ambíguas, limites, reconexão e revogação entre handshake e listagem. Qualquer extensão MCP deve ser escopo separado, com allowlist de operações, aprovação por método e argumentos quando houver efeitos, sem execução automática de ferramentas desconhecidas.
+- [ ] **A08-05 (rede e privacidade):** transporte rejeita redirects/proxy e URLs de argumentos, mas confirmação do cliente local não constitui atestado humano independente; aprovação por endpoint não substitui escopo de método/payload em integrações futuras. Verificar egress em modos offline/private, revogação enquanto conecta/recebe, concorrência/orçamento global, logs saneados e tratamento seguro de respostas não confiáveis. Não alterar configurações de rede nem enviar credenciais em testes. Validar GitHub em fixture controlada antes de ensaio externo explicitamente autorizado.
+- [ ] **A08-06 (UX/SDK e regressão):** UI pode apresentar falha genérica caso listagem falhe após toggle/invoke bem-sucedido; separar confirmação da operação e refresh. Verificar contrato SDK/registro para IDs/versões inválidos, capacidade e compatibilidade; registrar limites MCP e status de plugins externos. Reexecutar smoke Tauri, API autenticada, integração TLS local com SDK MCP, cancelamento e timeout no mesmo SHA final; não transformar documentação histórica em certificação atual.
+
+### Evidências e limites
+
+test_integrations.py contém testes de desativação, schema/registro, URLs inválidas, persistência, credenciais, aprovação única, escopo, limite de resposta, revogação e GitHub simulado. test_mcp.py cobre handshake e rejeições; test_mcp_https.py cobre interoperabilidade com SDK oficial em TLS loopback. Testes inspecionados, não executados. #10 registra 69 testes backend e seis checks aprovados historicamente em 76d265e, além de smoke nativo histórico em fb3e24c; não comprovam o baseline atual.
+
+Blobs: integrations.py 92fdd26a4a3c19e401258edbfe5ca3862110c65f; integrations_api.py ee0122bd867dd2b81605450b8521671cb83efaa1; integration_transport.py 7eae4ae0479bad618b49bbf59e27afad0e1a3836; integration_credentials.py fe78f844698aacc1500045c09df215dacb6fda65; external_integrations.py ea3940f650de3c92522c627acf33243e0bde60eb; mcp_adapter.py cc7e98eff13831a3dcb0985b24b9f83a72ab83d9; manifest.schema.json 686e6220b25d4463476346132483285799fa1aae; IntegrationPanel.tsx 11e1dc61dc949f9b2d692c2dafcbaa5a1c59ceae.
+
+**Parecer:** escopo original limitado presente no código; seis achados de consolidação registrados. MCP geral e execução de terceiros não foram prometidos como concluídos na #10; #40 segue dependência de isolamento. Não homologada no SHA atual. Nenhum patch operacional, novo teste, tráfego externo ou merge realizado. Próxima etapa: Beta v0.9.0 (#11).
