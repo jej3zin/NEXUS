@@ -649,3 +649,32 @@ Executado Python com SQLite em memória e fixture sintética mínima: 501 regist
 Blobs: advanced_memory.py c611649cd0f9e80c9db47f2c5c3bdaf1ff233a9f; memory_vectors.py 68a3f1fc09ea39e2e2bd36f5019e693a70131e6c; memory_vault.py 2731658ed1444ed00c0731ee84df0120bca71891; advanced_memory_api.py 21cd3d0718312f4f58f63154aefcf7711d4259b9; memory_graph.py c161f184108c396dfa5a9c9fd52f13e01e62e25d; schema_objects.py d672f2c2e283aa3bd1ae1068744bcd1fac120d12; test_advanced_memory_extended.py f9298c7b8efbf60b550c44893466d8532b8d2a7f. #121 head 9b1276c6810ee1bc368f75c5c1e9ff528b3c7ac6; #64 head b2fdf72e2dead4a3da1e7dea44126e859796ce59, ambas abertas na consulta.
 
 **Parecer:** escopo delimitado presente, seis achados registrados e uma limitação de cobertura reproduzida. Não homologado. Nenhum patch operacional, suíte integral ou merge. Próxima etapa: Model Router v1.7.0 (#19).
+
+
+## 25. Auditoria 17 — Model Router v1.7.0 (#19)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #19, merge 537754f0252577491969f4d61276c71a8b325ceb. Inspeção estática, comparação com #57 mesclada e #64 aberta.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Catálogo e identidade | model_providers.py, model_router.py | Ollama loopback, nome/digest, 100 modelos, 1 MiB/10s; perfis revisados e revisões monotônicas. |
+| Seleção | route, hardware_budget | Capacidade declarada, contexto, estimativas RAM/VRAM, reserva 512/256 MiB, maior GPU individual, ranking determinístico. |
+| Chat roteado | intelligence.py, #57 | Recomendação confirmada, revalidação de identidade e orçamento, contexto solicitado; caminho manual preservado. |
+| Provedores alternativos e planejamento | #64, model_router_execution.py | Implementação em branch aberta, não disponível integralmente na master. |
+| Fallback, embeddings e benchmark | #64 | Contratos e evidências históricas em branch aberta; revalidar integração. |
+| Segurança/API | model_router_api.py | Guardian, confirmação, epoch após consulta; estimativa não é reserva física nem prova de localidade. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A17-01 (alta, localidade/identidade):** OllamaCatalog.installed valida nome/digest e tamanho, mas não verifica remote_host/remote_model. route confia na presença no catálogo e capacidades declaradas; aplicar verificação uniforme de localidade e identidade antes do envio de dados em todos os consumidores, inclusive manuais (A02/A12–A16). Manifesto de provedor alternativo não é atestado dos pesos carregados. Reconciliar #64/#121; validar isolamento efetivo, aliases remotos, troca de modelo e ausência de egress. Nenhum vazamento demonstrado.
+- [ ] **A17-02 (alta, orçamento):** hardware_budget usa amostras de RAM/VRAM e margens fixas, sem reserva concorrente ou garantia de colocação real. context_tokens compara valor solicitado com perfil declarado; não contabiliza sozinho prompt, resposta, KV cache, offload, overhead e concorrência. Integrar A07/#90/#91/#93/#94; medir pico por digest e contexto, testar degradação, cancelamento, pressão de memória e recusa segura. Não forçar troca de modelo silenciosamente.
+- [ ] **A17-03 (alta, integração):** #57 já integra chat; #64 estende provedores, agentes, Planner e embeddings. Na branch #64 consultada, planning_selection revalida perfis/identidade e orçamento, mas ainda depende do catálogo/provedor. Reconciliar com #121, limites de geração, disponibilidade, envelopes e revogação; preservar contratos IPC, memória canônica e isolamento dos espaços vetoriais. Verificar conflitos de migração e consumidores; não duplicar roteador.
+- [ ] **A17-04 (qualidade):** score combina notas ordinais declaradas (quality e latency), não medições calibradas de desempenho. Benchmark #64 registra exact match e latência, sem medir pico de memória nem comprovar qualidade semântica geral. Definir conjunto independente por tarefa/idioma, hardware/contexto/digest, repetição e distribuição de latência; medir acerto, aderência offline e custo de recursos. A amostra histórica em português foi 1/3, ainda limitação conhecida.
+- [ ] **A17-05 (capacidade e revogação):** catálogo limita 100 perfis ativos e 500 identidades históricas, com tombstones necessários para evitar revisão obsoleta; avaliar retenção sem reutilizar revisões. API checked revalida epoch antes de operation, não após sua conclusão; testar revogação durante coleta e mutações, concorrência SQLite e latência de telemetria. Não afirmar bypass comprovado. Distinguir capacidade declarada, observada e efetivamente disponível.
+- [ ] **A17-06 (homologação):** #64 permanece aberta, head b2fdf72e2dead4a3da1e7dea44126e859796ce59. Registros históricos no c728467: 396/396 backend, 27/27 grupos reais dos três provedores, 8/8 smoke e benchmark 9/9; aderência offline 3/3 em amostra e idioma 1/3 em português. CI hospedada falhou. Reexecutar validações no SHA integrado, inclusive seleção manual/automática, fallback sem efeitos repetidos, cancelamento, embeddings, troca de digest, segurança e desempenho; não substituir checks obrigatórios sem autorização.
+
+### Evidências e limites
+
+Blobs consultados: model_router.py 75159787ff5974fc31315f6a43617155916dd510; model_providers.py bcfe3bfe355e1f17bf27e5fe923ac4561187441b; model_router_api.py 406a0c56c4e6fbbb25c8deed4aa46b94c352ae4c; test_model_router.py 7d35a5f6d8dc1365ef3f64c55b31839f2c107bfb; intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; model_router_execution.py na #64 7c236946c2b406a298cf6c4079e180182acffc0e. #19 registra 303 backend/2 frontend e build Vite em 5c669fb, não certifica master atual. Testes existentes inspecionados, não executados nesta etapa. Não houve conexão real aos provedores, build ou teste de hardware.
+
+**Parecer:** núcleo consultivo e chat roteado presentes; seis achados registrados, não homologado. Reconciliar #64/#121 antes de novas implementações. Sem alteração operacional ou merge. Próxima etapa: Linux Integration v1.8.0 (#20).
