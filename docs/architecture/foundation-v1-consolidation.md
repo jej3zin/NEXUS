@@ -499,3 +499,29 @@ Python/SQLite em memória, fixture sintética mínima reproduzindo o predicado d
 Blobs: research.py 0220fbc05885050f5d4c3298f34699450b6f3498; research_api.py 0973eea0d3ada7c489953dbe370ef746c7cff8ee; research_analysis.py e99028faef470e2328314b2c05037513e812a6e6; ResearchPanel.tsx 32fb28b3334827721dda3d6bb77721e246694150; test_research.py 67c61e5da0c404e76165e8a2a7b07ae197d44d3d.
 
 **Parecer:** escopo delimitado original presente, seis achados de consolidação registrados, um comportamento de duplicação reproduzido isoladamente. Não homologada. Nenhuma alteração operacional ou merge. Próxima etapa: Skills Evolution v1.2.0 (#14).
+
+
+## 20. Auditoria 12 — Skills Evolution v1.2.0 (#14)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #14, merge a0bac3fcb7808135332bd457b44f9e338c6d88e7. Inspeção estática.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Catálogo, versões e origem | skills.py: propose/row | UUID e digest de aprendizado aprovado; 100 versões totais. |
+| Avaliação e revisão | validate/review/compare | Fixtures fixas e específicas, memória simulada, confirmação explícita. |
+| Ativação e rollback | activate/deactivate | Versão aprovada, revisão persistente, dependências fixadas. |
+| Execução e composição | dependencies/pipeline/run | Cinco operações fixas, até três transformações folha, Guardian e revalidação. |
+| Agentes | discover/agent_tools.py | Descoberta até 20, sem gestão de ciclo de vida. |
+| Sugestão | skill_suggestions.py | Prévia sem escrita, 16KiB/45s, sem ferramentas. Localidade do modelo não confirmada. |
+| Desktop/API | SkillsPanel.tsx, skills_api.py | Gestão supervisionada e execução; depende da listagem Learning. |
+
+- [ ] **A12-01 (alta, privacidade):** suggest verifica nome em models(), sem rejeição cloud ou metadados remote_host/remote_model antes de enviar até 2000 caracteres de aprendizado. Loopback não garante execução local. #64 consultada em b2fdf72 mantém mesmo blob de skill_suggestions.py. Integrar identidade/digest/localidade comum e validar resposta do modelo; testar aliases, revogação, egress, envelope incorreto. Nenhum vazamento demonstrado.
+- [ ] **A12-02 (capacidade):** limite de 100 inclui versões rejeitadas e não existe fluxo de arquivamento. Após 100 versões, novas propostas são recusadas, mesmo sem nenhuma aprovada. Validar retenção revisada sem perder referências, histórico ou monotonicidade, não eliminar versões ativas/fixadas.
+- [ ] **A12-03 (procedência):** digest de aprendizado é registrado na proposta, mas validade da fonte não é reconsultada explicitamente na validação, aprovação, ativação ou execução. Integrar contestação e obsolescência com #105/#106/#121; reavaliar dependências sem autoaprovação.
+- [ ] **A12-04 (concorrência):** revisão de ativação global invalida execução mesmo se mudar outra habilidade. Avaliar granularidade sem enfraquecer revogação; testar stop durante transações de gestão e devolução de resultado, concorrência SQLite, prazo de 1s e ausência de deadlock. Não afirmar bypass demonstrado.
+- [ ] **A12-05 (qualidade):** fixtures determinísticas não demonstram competência semântica; comparação usa fixtures do candidato. Criar critérios independentes, negativos, Unicode (expansão upper/lower), limites, conjunto congelado e evidências de desempenho. Integrar #110, sem promover NX por fixtures apenas.
+- [ ] **A12-06 (UX e descoberta):** discover retorna primeiras 20 por slug, listagem Learning limita 100 (A06-01); verificar seleção das versões e origens, paginação/descoberta autorizada, dependências indisponíveis, comunicação de resultado e falha pós-mudança. Reconciliar #64 e testes reais Ollama/Tauri.
+
+**Evidências:** skills.py ee234598863af572b7cbdd50d8922a7e1dfd14bc; skills_api.py 685eb8c53993d532a9401b2c259477e7d4c8d1f2; skill_suggestions.py 6633fa3604f6a0f91ed51953c3db3814bd306331; test_skills.py d53ffa509a7ad5b85e09176e3fec231ec2e50d51; test_skill_suggestions.py 6cd25a2b7e2dbad7f3a36ae1cfd95aa8a0b6771d; SkillsPanel.tsx d912fa9354d8530e798cdaa7085d6648d882115e. Testes existentes inspecionados, não executados. #14 registra 150 backend/2 frontend e build histórico em bb72f61, não certifica baseline.
+
+**Parecer:** seis achados, escopo declarativo original presente, não homologado. Sem novo teste executado, alteração operacional ou merge. Próxima etapa: Strategic Planning v1.3.0 (#15).
