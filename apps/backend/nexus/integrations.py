@@ -1,6 +1,6 @@
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
-from threading import RLock
+from threading import Lock, RLock
 from contextlib import closing
 import sqlite3
 from nexus.schema_objects import initialize_domain
@@ -12,11 +12,17 @@ class Manifest(BaseModel):
     protocol: Literal["builtin", "mcp", "http"]
     capability: Literal["memory.search", "external.read"]
 
+class PluginBusy(RuntimeError):
+    pass
+
+
 class Registry:
     def __init__(self, path=None):
         self.lock = RLock()
         self.items = {}
         self.enabled = set()
+        self.revision = 0
+        self.invocation = Lock()
         self.path = path
         if path is not None:
             with closing(sqlite3.connect(path)) as db, db:
@@ -47,15 +53,37 @@ class Registry:
             m=self.items[item]
             if enabled and (m.id!="memory-search" or m.protocol!="builtin"):
                 raise PermissionError("External transport not enabled")
-            if enabled:
-                self.enabled.add(item)
-            else:
-                self.enabled.discard(item)
+            if enabled != (item in self.enabled):
+                self.revision += 1
+                if enabled:
+                    self.enabled.add(item)
+                else:
+                    self.enabled.discard(item)
 
     def invoke(self, item, query, memory, guardian):
-        with self.lock:
+        if not isinstance(query, str) or not query.strip() or len(query)>200:
+            raise ValueError("Invalid plugin query")
+        # Lock order: Guardian, then Registry. Never hold either during a read.
+        with guardian.lock, self.lock:
+            epoch = guardian.epoch
             guardian.require("integrations.invoke")
             if item!="memory-search" or item not in self.enabled:
                 raise PermissionError("Plugin unavailable")
             guardian.require("memory.read")
-            return memory.search(query,limit=5)
+            revision = self.revision
+            if guardian.epoch != epoch or guardian.status()["stopped"]:
+                raise PermissionError("Plugin access revoked")
+            if not self.invocation.acquire(blocking=False):
+                raise PluginBusy("Plugin already running")
+        try:
+            result = memory.search(query,limit=5)
+            with guardian.lock, self.lock:
+                if guardian.epoch != epoch or guardian.status()["stopped"] or self.revision != revision or item not in self.enabled:
+                    raise PermissionError("Plugin access revoked")
+                guardian.require("integrations.invoke")
+                guardian.require("memory.read")
+                if guardian.epoch != epoch or guardian.status()["stopped"]:
+                    raise PermissionError("Plugin access revoked")
+                return result
+        finally:
+            self.invocation.release()

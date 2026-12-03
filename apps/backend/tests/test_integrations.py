@@ -270,3 +270,82 @@ def test_credentials_require_single_link_and_complete_input(tmp_path):
     os.link(path, tmp_path / "alias")
     with pytest.raises(PermissionError):
         read_token(tmp_path, "remote")
+
+
+@pytest.mark.parametrize("change", ["stop", "stop_resume", "disable", "disable_enable", "policy"])
+def test_builtin_discards_result_after_revocation(tmp_path, change):
+    from nexus.guardian import RuntimeGuardian, Policy
+    path=tmp_path/"guardian.db"
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({
+        "integrations.invoke","memory.read","guardian.stop","guardian.resume"})))
+    registry=Registry()
+    registry.toggle("memory-search",True)
+    class Memory:
+        def search(self,query,limit):
+            if change in {"stop","stop_resume"}:
+                guardian.set_stopped(True)
+                if change=="stop_resume":
+                    guardian.set_stopped(False)
+            elif change in {"disable","disable_enable"}:
+                registry.toggle("memory-search",False)
+                if change=="disable_enable":
+                    registry.toggle("memory-search",True)
+            else:
+                guardian.policy=Policy(allowed=frozenset({"integrations.invoke"}))
+            return [{"content":"private"}]
+    with pytest.raises(PermissionError):
+        registry.invoke("memory-search","example",Memory(),guardian)
+    assert not registry.invocation.locked()
+
+
+def test_builtin_rejects_concurrent_invocation_and_recovers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    from nexus.guardian import RuntimeGuardian, Policy
+    from nexus.integrations import PluginBusy
+    guardian=RuntimeGuardian(tmp_path/"guardian.db",Policy(allowed=frozenset({"integrations.invoke","memory.read"})))
+    registry=Registry()
+    registry.toggle("memory-search",True)
+    entered, release = Event(), Event()
+    class Memory:
+        def search(self,query,limit):
+            entered.set()
+            assert release.wait(5)
+            return []
+    memory=Memory()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending=pool.submit(registry.invoke,"memory-search","one",memory,guardian)
+        try:
+            assert entered.wait(5)
+            with pytest.raises(PluginBusy):
+                registry.invoke("memory-search","two",memory,guardian)
+        finally:
+            release.set()
+        assert pending.result(timeout=5)==[]
+    assert registry.invoke("memory-search","three",memory,guardian)==[]
+
+
+def test_builtin_releases_capacity_after_read_failure(tmp_path):
+    from nexus.guardian import RuntimeGuardian, Policy
+    guardian=RuntimeGuardian(tmp_path/"guardian.db",Policy(allowed=frozenset({"integrations.invoke","memory.read"})))
+    registry=Registry()
+    registry.toggle("memory-search",True)
+    class Memory:
+        def search(self,query,limit):
+            raise RuntimeError("read failed")
+    with pytest.raises(RuntimeError,match="read failed"):
+        registry.invoke("memory-search","example",Memory(),guardian)
+    assert not registry.invocation.locked()
+
+
+def test_builtin_api_busy_status(tmp_path,monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    with TestClient(app,base_url="http://127.0.0.1") as api:
+        api.headers["Authorization"]="Bearer "+app.state.token
+        route="/api/v1/integrations/memory-search"
+        assert api.post(route+"/toggle",json={"enabled":True}).status_code==200
+        with app.state.integrations.invocation:
+            assert api.post(route+"/invoke",json={"query":"example"}).status_code==429
+        assert api.post(route+"/invoke",json={"query":"example"}).status_code==200

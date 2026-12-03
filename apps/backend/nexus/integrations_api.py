@@ -1,6 +1,6 @@
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, ConfigDict, StrictBool
-from nexus.integrations import Manifest
+from nexus.integrations import Manifest, PluginBusy
 from nexus.intelligence import authorize
 
 router=APIRouter(prefix="/api/v1/integrations")
@@ -40,13 +40,16 @@ def toggle(request: Request,item: str,body: Toggle):
 
 @router.post("/{item}/invoke")
 def invoke(request: Request,item: str,body: Invocation):
-    authorize(request,"integrations.invoke")
     if not body.query.strip():
         raise HTTPException(422,"Empty query")
     try:
         return request.app.state.integrations.invoke(item,body.query,request.app.state.memory,request.app.state.core.guardian)
     except PermissionError:
         raise HTTPException(403,"Plugin unavailable")
+    except PluginBusy:
+        raise HTTPException(429,"Plugin already running")
+    except ValueError:
+        raise HTTPException(422,"Invalid plugin query")
 
 
 # Same-user native clients are trusted for explicit confirmation.
