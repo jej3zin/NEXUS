@@ -552,3 +552,36 @@ Blobs: research.py 0220fbc05885050f5d4c3298f34699450b6f3498; research_api.py 097
 **Evidências:** projects.py e439ebd2b3236fa11eacb2371ab403c4c59868fc; projects_api.py 14725a1cc673fdd706462d029ee06f4524080a21; project_planning.py 2c187dc630cff90356ac989611db762c348f525a; test_projects.py 77687083edbaea95e394bc9e2c88eb3710aa310d; ProjectsPanel.tsx 8b5fb32fec4ebca47753881eb5edd34e050c8dd8. Histórico #15: 183 backend, 2 frontend e build Vite em 72ae66c; não certifica baseline. Não executados testes novos, build, Ollama ou alterações operacionais.
 
 **Parecer:** seis achados registrados, escopo original delimitado presente, não homologado. Integrar #122 e #64 sem duplicar módulos. Nenhum merge. Próxima etapa: Cognition v1.4.0 (#16).
+
+
+## 22. Auditoria 14 — Cognition Engine v1.4.0 (#16)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #16, merge 95e611d50b18bd8c94b91d29a20efd81c3b53903. Inspeção estática e duas reproduções isoladas, sem checkout completo.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Evidências e contradições | cognition.py: evidence_report | Agrupa posições por identificador de afirmação; conflito explícito, não verificação semântica. |
+| Causal e contrafactual | graph_order/evaluate/simulate | DAG binário até 24 nós, AND/OR/NOT e intervenção; abstenção por observação incompatível. |
+| Probabilidades | estimate | Atualização bayesiana condicional a premissas, não confiança aprendida. |
+| Abstração | cognition_logic.py: abstract | Taxonomia transitiva e abstenção por ausência ou conflito; sem resolução automática de exceções. |
+| Casos revisados | cognition_store.py: save/get | Até 100 casos, links/digests de fontes, aprendizado aprovado e revalidação na leitura. |
+| Previsões | forecast/resolve/scores, diagnostics | Até 500 registros, resolução única, Brier/ECE, mínimo 20 registros resolvidos. Sem calibração automática. |
+| Proposta neural | cognition_neural.py | JSON validado pelo motor simbólico, 32 KiB/60s, sem ferramentas ou escrita automática. |
+| Planner/API | planner_context, cognition_api.py | Diagnóstico condicional, confirmação e Guardian; não concede autorização de execução. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A14-01 (alta, privacidade):** cognition_neural.propose verifica somente nome em models() antes de transmitir pergunta; não verifica metadados remote_host/remote_model, digest ou localidade efetiva. Unificar gate de provedores com A02/A12/A13 e #64, revalidar antes da transmissão e resultado, testar alias remoto, envelope e egress. Nenhum vazamento demonstrado.
+- [ ] **A14-02 (precisão numérica):** estimate calcula p*a e (1-p)*b em float. Reprodução da expressão com p=a=1e-200 e b=0: denominador float zero, mas cálculo Decimal tem posterior 1 e evidência não nula. Caso extremo, não prova erro em probabilidades usuais. Utilizar cálculo numericamente estável e distinguir evidência impossível de underflow; testar extremos, limites e resultados não finitos.
+- [ ] **A14-03 (qualidade da avaliação):** forecast não vincula identidade de evento independente, horizonte ou evidência de resolução; scores conta linhas resolvidas por coorte. Fixture SQLite mínima com 20 UUIDs/mesmo evento confirmou 20 linhas e apenas um evento distinto. O limiar atual mede registros, não independência; diagnóstico já declara calibrated=False e outcomes_user_asserted=True. Adicionar identidade/horizonte, procedência de resultado, política para duplicatas e correções auditadas; evitar viés retrospectivo/seletivo. Validar métricas, separação por coortes e amostra efetiva.
+- [ ] **A14-04 (contradições e causalidade):** evidence_report agrupa IDs declarados, não detecta conflito entre textos equivalentes, datas ou fontes; abstract não trata exceções com prioridade; simulate depende de equações fornecidas, não descobre causalidade. Reconciliar #107/#119 (0048653953089133fe0623f50d6b35dbc275e1df) com posições e vigências humanas, preservando abstenção e origem. Não anunciar compreensão semântica ou prova de causalidade.
+- [ ] **A14-05 (revogação e continuidade):** store.save/get/forecast/resolve/delete usam guardian.lock e require, mas sem revalidação explícita de epoch após cálculo/leitura/transação. Stop pode mudar epoch independentemente do lock; testar interleavings antes de publicação e resposta, sem alegar bypass. Fonte excluída/alterada invalida leitura de caso; oferecer estado revisável de fonte indisponível, não sobrescrever histórico nem conceder acesso. Alinhar #105/#121 e A04.
+- [ ] **A14-06 (capacidade e integração):** limite 100 casos/500 previsões, sem arquivamento de previsões nem paginação de listing; scores realiza consultas separadas sem snapshot transacional explícito. Avaliar retenção, paginação, consistência de amostra e revisão de resultados. Planner recebe diagnóstico resumido; revalidar atualidade do caso, conflitos e riscos, sem autorização automática. Executar testes oficiais de cognição, API, Planner, Ollama real e desktop no candidato; integrar #106/#107/#110 sem duplicar motores.
+
+### Evidência executada e limites
+
+Python local: reprodução isolada da aritmética de estimate (float denominador=0; Decimal posterior=1), e SQLite em memória com tabela sintética cognition_forecasts, 20 registros resolvidos para um mesmo evento, consulta de scores reproduzida (20 linhas, um evento distinto). Asserções passaram. Não importado módulo integral nem usados dados reais, rede ou credenciais. Testes oficiais inspecionados, não executados nesta etapa. #16 relata 221 backend/2 frontend e build Vite em 6a57b81, não certifica baseline.
+
+Blobs: cognition.py b5a438707f4b09d88ad88bfec9288ca88861e4da; cognition_logic.py 40024833367b0b472b1474e6b5f851095227021b; cognition_store.py e8abce209549c92f1b0c2604673afec9ed963221; cognition_neural.py 71649d3aa76673686c17683176ef39ced6c81630; cognition_api.py 9d3c8803b0fda0b9c886f9966b3b65ace98bb748; test_cognition_extended.py 30cdd72d874a40f79be55c8691e8ec4e94735a0f.
+
+**Parecer:** núcleo simbólico/neural delimitado presente, seis achados registrados e duas reproduções isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Metacognition v1.5.0 (#17).
