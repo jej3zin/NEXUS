@@ -5,6 +5,8 @@ import os
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
 import socket
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -57,6 +59,41 @@ def wait_for_service(url, process, *, headers=None):
     raise RuntimeError(f"Service did not become ready at {url} within 20 seconds") from last_error
 
 
+@contextmanager
+def synthetic_catalog(data):
+    """A loopback-only catalog fixture, never a claim of real inference."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path != "/v1/models":
+                self.send_error(404)
+                return
+            payload=json.dumps({"data":[{"id":"smoke-llama"},{"id":"smoke-localai"}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type","application/json")
+            self.send_header("Content-Length",str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self,*args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        root=Path(data)/"nexus/foundation"
+        root.mkdir(parents=True,mode=0o700)
+        for provider,name,digest in (("llamacpp","smoke-llama","a"*64),("localai","smoke-localai","b"*64)):
+            path=root/("model-"+provider+"-identities.json")
+            fd=os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+            with os.fdopen(fd,"w") as stream:
+                json.dump({"port":server.server_port,"models":{name:digest}},stream)
+        thread=Thread(target=server.serve_forever,daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
 def main():
     desktop = Path(__file__).resolve().parent
     backend = desktop.parent / "backend"
@@ -69,6 +106,7 @@ def main():
     driver_url = f"http://127.0.0.1:{driver_port}"
 
     with TemporaryDirectory() as data, ExitStack() as stack:
+        stack.enter_context(synthetic_catalog(data))
         environment = dict(os.environ, XDG_DATA_HOME=data, GDK_BACKEND="x11")
         api = stack.enter_context(service(
             [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
@@ -186,6 +224,27 @@ def main():
         print("Native Tauri health, plugin listing and Linux diagnostics passed")
 
         navigate("Núcleo Evolutivo")
+        model_router="//section[h2='Roteador de modelos locais']"
+        provider_select=(By.XPATH,model_router+"//label[starts-with(normalize-space(.),'Provedor local')]/select")
+        profile_select=(By.XPATH,model_router+"//label[starts-with(normalize-space(.),'Modelo instalado')]/select")
+        refresh_catalog=(By.XPATH,model_router+"//button[.='Atualizar catálogo']")
+        select_by_keyboard(provider_select,"llamacpp")
+        click(refresh_catalog)
+        llama_identity="smoke-llama@"+"a"*64
+        ai_identity="smoke-localai@"+"b"*64
+        def options_for_catalog(driver):
+            return [option.get_attribute("value") for option in Select(driver.find_element(*profile_select)).options]
+        wait.until(lambda driver: llama_identity in options_for_catalog(driver))
+        assert ai_identity not in options_for_catalog(browser)
+        select_by_keyboard(profile_select,llama_identity)
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR,"textarea[aria-label='Perfil JSON']")))
+        select_by_keyboard(provider_select,"localai")
+        wait.until(lambda driver: options_for_catalog(driver)==[""])
+        click(refresh_catalog)
+        wait.until(lambda driver: ai_identity in options_for_catalog(driver))
+        assert llama_identity not in options_for_catalog(browser)
+        select_by_keyboard(provider_select,"ollama")
+        print("Native Tauri Model Router provider selection and isolated synthetic catalogs passed")
         backtest_button = (By.XPATH, "//button[normalize-space()='Avaliar previsões anteriores']")
         click(backtest_button)
         backtest_output = (By.XPATH, "//section[h2='Cognição e evidências']/pre")
