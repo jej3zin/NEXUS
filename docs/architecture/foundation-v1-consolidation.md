@@ -740,3 +740,33 @@ Python local, fixture sintética de 20 casos com observações e resultado idên
 Blobs: predictive_backtest.py 314ae4eae466e97e240f4fbaaa489dee16e22b82; test_predictive_backtest.py 9a07a25c0324297f49441d0fa4fd7bdc993febdd; cognition_api.py 9d3c8803b0fda0b9c886f9966b3b65ace98bb748; CognitionPanel.tsx 653d14211c854e782d81bf608964687edae208c0; predictive-intelligence-v1.9.md 6ae0b0b0e50f87ec6479b0456f2793d988b1d497.
 
 **Parecer:** avaliação retrospectiva delimitada presente, motor preditivo geral incompleto. Seis achados registrados, uma limitação reproduzida. Não homologado. Sem patch operacional, suíte integral ou merge. Próxima etapa: Creativity v1.10.0 (#22).
+
+
+## 28. Auditoria 20 — Creativity Engine v1.10.0 (#22)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #22, merge 24d79b8bb20490955d04e9466ced83b4ec0258d8. Inspeção estática e execução isolada do módulo exato, com hash Git conferido.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Roteiro | creative_ideation.py: Ideation/worksheet | Objetivo 500 caracteres, cinco restrições de 200, três perspectivas fixas. |
+| Geração contextual | worksheet | Retorna objetivo/restrições e perguntas estáticas; não gera soluções por modelo. |
+| API/Guardian | cognition_api.py: ideation/compute | Autorização cognition.analyze, epoch antes/depois, sem persistência ou rede. |
+| Desktop | CreativeIdeationPanel.tsx | Formulário e exibição de roteiro, sem edição/revisão estruturada de ideias. |
+| Curiosidade, exploração, avaliação | #22, creative-intelligence-v1.10.md | Implementações previstas, ainda não disponíveis neste motor. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A20-01 (completude, limitação confirmada):** worksheet retorna exatamente as mesmas perspectivas para objetivos e restrições diferentes. O teste com organização de notas e redução de RAM confirmou igualdade da lista de perspectivas. Comportamento conforme recorte original, não defeito do roteiro. Implementar alternativas contextualizadas e justificativas, mantendo roteiro determinístico como opção offline sem modelo. Não confundir três perguntas com três soluções.
+- [ ] **A20-02 (avaliação):** não existe avaliação estruturada de novidade, viabilidade, requisitos, custo, risco ou evidências. Reutilizar Cognition, Metacognition, Planner e #110/#112; distinguir hipótese, avaliação e fato, registrar premissas, alternativas rejeitadas e resultados negativos. Não promover competência ou originalidade sem avaliação independente.
+- [ ] **A20-03 (curiosidade e exploração):** não há detector de lacunas ou exploração com orçamento; integrar oportunidades revisáveis de #108, Research e Learning sem ações automáticas, rede implícita ou loops ilimitados. Definir objetivos, prioridade, limite, cancelamento e revisão; nenhuma ideia autoriza experimento.
+- [ ] **A20-04 (segurança futura):** módulo atual não usa modelo ou rede e não grava conhecimento. Caso seja ampliado para geração neural, reutilizar gate de localidade/identidade de A17, permissões por fonte, limites de contexto/resposta, validação estrutural, proteção contra instruções em dados e epoch. Sem execução de ferramentas ou promoção automática; não atribuir risco de egress ao roteiro atual.
+- [ ] **A20-05 (continuidade):** resultado não possui recibo persistente, autoria/evidência, versões ou vínculo com projetos/aprendizado. Implementar fluxo opcional de proposta revisável, referências e transferência autorizada para motores existentes, sem persistir automaticamente conteúdo privado. Reconciliar #106/#108/#112; evitar motor paralelo e duplicação de efeitos.
+- [ ] **A20-06 (UX e regressão):** editar objetivo/restrições após gerar mantém roteiro anterior visível até próxima geração; o resultado mostra seu objetivo original, mas não marca divergência explicitamente. Distinguir rascunho/resultado antigo, negação/revogação e erro de transporte. Testar Unicode e limites Python/JS, acessibilidade, revogação, ausência de efeitos e integração desktop. Atualizar documentação de estado. #22 relata 316 backend/2 frontend e Vite históricos em 1c626c7; smoke do candidato atual pendente.
+
+### Evidência executada e limites
+
+Arquivo creative_ideation.py copiado e conferido com git hash-object (e8da3ad125352317b9c16b48c192ccd87be23458). Python 3.13.5, Pydantic 2.13.5, diretório temporário. 7/7 verificações adicionais passaram: normalização de espaços, igualdade das três perspectivas entre dois objetivos distintos, rejeição de objetivo vazio, objetivo >500, seis restrições, restrição >200 e campo execute extra. Não executados testes oficiais de API, Guardian integrado, suite integral, build ou smoke. Nenhum modelo/rede/dados reais utilizados.
+
+Blobs: creative_ideation.py e8da3ad125352317b9c16b48c192ccd87be23458; test_creative_ideation.py c3bb6037f9c9dc791f59957c888d0fd0134bc9d9; CreativeIdeationPanel.tsx ed875f0661861606d2c1c4ef7ee756a1745381cb; cognition_api.py 9d3c8803b0fda0b9c886f9966b3b65ace98bb748; creative-intelligence-v1.10.md ffe94206565660e5a895967ae4467523c4778e4d.
+
+**Parecer:** roteiro original presente e módulo isolado verificado, motor criativo geral incompleto. Seis achados registrados. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Identity & Personality v1.11.0 (#23).
