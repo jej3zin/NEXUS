@@ -1,4 +1,5 @@
 import asyncio
+from contextlib import AsyncExitStack
 import json
 import re
 import httpx
@@ -6,7 +7,7 @@ from nexus.intelligence import client, models, generation, supports_local_attach
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
 from nexus.resources import snapshot, admission_ram
 
-async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, conversation=False, history=()):
+async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None, conversation=False, history=()):
     if type(conversation) is not bool or len(history)>3 or (history and not conversation):
         raise ValueError("Invalid consultation context")
     for turn in history:
@@ -25,12 +26,14 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     ticket=store.controls.ticket(agent)
     if ticket!=observed["revision"]:
         raise PermissionError("Profile changed")
-    if profile["model"] is not None and model!=profile["model"]:
+    if provider is not None and model is not None:
+        raise ValueError("Alternate provider requires reviewed selection")
+    if profile["model"] is not None and (provider is not None or (model is not None and model!=profile["model"])):
         raise PermissionError("Model not allowed by specialist profile")
     ram=admission_ram(snapshot(store.path.parent))
     if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
         raise PermissionError("Insufficient available RAM for specialist")
-    if model.endswith((":cloud", "-cloud")):
+    if model is not None and model.casefold().endswith((":cloud", "-cloud")):
         raise ValueError("Remote models unavailable")
     if background_busy(generation):
         raise ValueError("Generation busy")
@@ -59,9 +62,18 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             ram=admission_ram(snapshot(store.path.parent))
             if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
                 raise PermissionError("Insufficient available RAM for specialist")
-            if model not in await models():
+            selected_model=model
+            pinned=None
+            if model is None:
+                from nexus.model_router_execution import planning_selection
+                selected=await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",provider=provider,context_tokens=profile["context_tokens"])
+                selected_model=selected["profile"]["name"]
+                pinned=selected["identity"]
+            elif model not in await models():
                 raise ValueError("Model not installed")
-            if not await supports_local_attachment(model,image=False):
+            if profile["model"] is not None and selected_model!=profile["model"]:
+                raise PermissionError("Pinned specialist model changed")
+            if selected_model.casefold().endswith((":cloud","-cloud")) or (provider is None and not await supports_local_attachment(selected_model,image=False)):
                 raise PermissionError("Remote provider denied")
             check()
             item = store.get(task)
@@ -99,28 +111,39 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             budget=profile["max_tool_calls"]
             remaining=budget
             seen=set()
-            async with client() as c:
+            used_call_ids=set()
+            async with AsyncExitStack() as stack:
+                c=await stack.enter_async_context(client()) if provider is None else None
                 for step in range(budget+1):
                     check()
                     guardian.require("chat.generate")
                     offered=tools if remaining and step<budget else []
-                    async with c.stream("POST", "/api/chat", json={
-                        "model": model, "stream": False, "keep_alive": 0,
-                        "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":profile["cpu_threads"], "temperature":0},
-                        "messages": messages, "tools": offered
-                    }) as response:
-                        response.raise_for_status()
-                        raw=bytearray()
-                        async for chunk in response.aiter_bytes(chunk_size=4096):
-                            check()
-                            raw.extend(chunk)
-                            if len(raw)>1_048_576:
-                                raise ValueError("Agent response too large")
+                    if pinned is not None:
+                        await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned,provider=provider,context_tokens=profile["context_tokens"])
+                        check()
+                    if provider is None:
+                        async with c.stream("POST", "/api/chat", json={
+                            "model": selected_model, "stream": False, "keep_alive": 0,
+                            "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":profile["cpu_threads"], "temperature":0},
+                            "messages": messages, "tools": offered
+                        }) as response:
+                            response.raise_for_status()
+                            raw=bytearray()
+                            async for chunk in response.aiter_bytes(chunk_size=4096):
+                                check()
+                                raw.extend(chunk)
+                                if len(raw)>1_048_576:
+                                    raise ValueError("Agent response too large")
+                        envelope=json.loads(raw)
+                        if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
+                            raise ValueError("Unexpected agent response")
+                        message=envelope.get("message")
+                    else:
+                        message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered)
                     check()
-                    envelope=json.loads(raw)
-                    if not isinstance(envelope,dict) or ("model" in envelope and envelope["model"]!=model) or ("done" in envelope and envelope["done"] is not True):
-                        raise ValueError("Unexpected agent response")
-                    message=envelope.get("message")
+                    if pinned is not None:
+                        await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned,provider=provider,context_tokens=profile["context_tokens"])
+                        check()
                     if not isinstance(message,dict):
                         raise ValueError("Invalid agent message")
                     calls=message.get("tool_calls", [])
@@ -131,7 +154,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         if not isinstance(result,str) or not result.strip() or len(result)>16000:
                             raise ValueError("Invalid plan")
                         break
-                    if not offered or len(calls)>remaining:
+                    if not offered or len(calls)>remaining or (provider is not None and len(calls)!=1):
                         raise ValueError("Tool budget exceeded")
                     # Validate the entire batch before performing any dispatch.
                     allowed={tool["function"]["name"] for tool in offered}
@@ -153,18 +176,24 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             raise PermissionError("Research scope not supplied in goal")
                         if name=="skill_run" and not skill_reference_matches(args,skill_catalog):
                             raise PermissionError("Skill not in approved catalog")
-                        batch.append((name,args,(name,encoded)))
+                        call_id=entry.get("id") if provider is not None else None
+                        if provider is not None:
+                            if not isinstance(call_id,str) or not 1<=len(call_id)<=200 or call_id in used_call_ids:
+                                raise ValueError("Invalid or repeated tool call identity")
+                            used_call_ids.add(call_id)
+                        batch.append((name,args,(name,encoded),call_id))
                     # Authorize every proposed call before the first dispatch.
                     with guardian.lock:
                         check()
-                        for name,args,_ in batch:
+                        for name,args,_,_ in batch:
                             guardian.require({"memory_search":"memory.read","research_plan":"research.read","skill_list":"skills.read","skill_run":"skills.run"}[name])
                             if name=="skill_run" and not skill_reference_matches(args,available_skills(skills,guardian)):
                                 raise PermissionError("Skill no longer available")
                         check()
                     remaining-=len(batch)
-                    messages.append({"role":"assistant","content":"","tool_calls":calls})
-                    for name,args,key in batch:
+                    if provider is None:
+                        messages.append({"role":"assistant","content":"","tool_calls":calls})
+                    for name,args,key,call_id in batch:
                         with guardian.lock:
                             check()
                             if name=="skill_run" and not skill_reference_matches(args,available_skills(skills,guardian)):
@@ -175,7 +204,11 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             else:
                                 records=dispatch(name,args,memory,guardian,skills,advanced) if advanced is not None else dispatch(name,args,memory,guardian,skills)
                                 seen.add(key)
-                        messages.append({"role":"tool","tool_name":name,"content":json.dumps(records,ensure_ascii=False)[:4000]})
+                        if provider is None:
+                            messages.append({"role":"tool","tool_name":name,"content":json.dumps(records,ensure_ascii=False)[:4000]})
+                        else:
+                            messages.append({"role":"assistant","content":"","tool_calls":[{"id":call_id,"type":"function","function":{"name":name,"arguments":key[1]}}]})
+                            messages.append({"role":"tool","tool_call_id":call_id,"content":json.dumps(records,ensure_ascii=False)[:4000]})
                 else:
                     raise ValueError("No final plan")
             with guardian.lock:

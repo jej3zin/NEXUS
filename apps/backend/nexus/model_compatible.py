@@ -126,7 +126,7 @@ class CompatibleProvider:
     async def complete_messages(self, name, messages, output, tools=None, json_mode=False):
         if name not in self.config[1]:
             raise ValueError("Unknown reviewed model")
-        if type(output) is not int or not 1 <= output <= 1024:
+        if type(output) is not int or not 1 <= output <= (1800 if json_mode else 1024):
             raise ValueError("Invalid output budget")
         if not isinstance(messages, list) or not 1 <= len(messages) <= 32:
             raise ValueError("Invalid conversation")
