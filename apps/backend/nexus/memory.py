@@ -2,7 +2,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
-from uuid import uuid4
+from uuid import UUID, uuid4
 from nexus.schema_objects import initialize_domain
 
 def active_clause(db):
@@ -72,20 +72,59 @@ class MemoryStore:
             return [dict(row) for row in db.execute(
                 "SELECT * FROM memories WHERE "+(active_clause(db) if active_only else "1=1")+" ORDER BY created_at,id LIMIT ? OFFSET ?", (limit, offset))]
 
-    def sync_markdown(self, directory: Path) -> int:
-        # Explicit export only, never overwrite externally edited notes.
+    def sync_markdown(self, directory: Path, *, check=lambda: None) -> int:
+        """Export a stable SQLite read snapshot in bounded batches, never overwrite.
+
+        The operation is explicit; its total work scales with the number of
+        memories. Completed notes survive interruption and retries skip them.
+        """
         import os
+
+        check()
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if directory.is_symlink() or directory.stat().st_uid != os.getuid():
-            raise ValueError("Unsafe vault directory")
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         count = 0
-        for item in self.export(100):
-            path = directory / (item["id"] + ".md")
-            try:
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-            except FileExistsError:
-                continue
-            with os.fdopen(fd,"w") as f:
-                f.write("# Memory " + item["id"] + "\n\n" + item["content"])
-            count += 1
+        try:
+            info = os.fstat(directory_fd)
+            if info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise ValueError("Unsafe vault directory")
+            with closing(sqlite3.connect(self.path)) as db, db:
+                db.row_factory = sqlite3.Row
+                cursor = db.execute("SELECT id,content FROM memories ORDER BY created_at,id")
+                while batch := cursor.fetchmany(100):
+                    for item in batch:
+                        check()
+                        memory_id = item["id"]
+                        if str(UUID(memory_id)) != memory_id:
+                            raise ValueError("Invalid memory identifier")
+                        name = memory_id + ".md"
+                        try:
+                            os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            continue
+                        raw = ("# Memory " + memory_id + "\n\n" + item["content"]).encode("utf-8")
+                        temporary = ".nexus-export-" + uuid4().hex
+                        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                     0o600, dir_fd=directory_fd)
+                        try:
+                            with os.fdopen(fd, "wb") as handle:
+                                handle.write(raw)
+                                handle.flush()
+                                os.fsync(handle.fileno())
+                            check()
+                            try:
+                                # Atomic publication without replacing a concurrent note.
+                                os.link(temporary, name, src_dir_fd=directory_fd,
+                                        dst_dir_fd=directory_fd, follow_symlinks=False)
+                            except FileExistsError:
+                                continue
+                            count += 1
+                        finally:
+                            os.unlink(temporary, dir_fd=directory_fd)
+                        os.fsync(directory_fd)
+                check()
+        finally:
+            os.close(directory_fd)
         return count

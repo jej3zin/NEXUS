@@ -80,6 +80,12 @@ def vault_export(request: Request):
         with g.lock:
             authorize(request,"memory.write")
             authorize(request,"memory.read")
-            return {"created": store.sync_markdown(store.path.parent / "Vault")}
+            epoch = g.epoch
+            def check():
+                if g.epoch != epoch or g.status()["stopped"]:
+                    raise PermissionError("Vault export revoked")
+            return {"created": store.sync_markdown(store.path.parent / "Vault", check=check)}
+    except PermissionError as error:
+        raise HTTPException(403, "Vault export denied or revoked") from error
     except (OSError, ValueError):
         raise HTTPException(503, "Vault unavailable")
