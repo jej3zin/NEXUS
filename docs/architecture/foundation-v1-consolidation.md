@@ -243,3 +243,32 @@ Reprodução local, com fixture mínima de SQLite e lógica equivalente aos mét
 Blobs inspecionados: memory.py ea9b8ebae0150b14e9bc54520dd00d143f6cdbaf; memory_api.py 2c2b4f2f0ca864325743eac79ad3309246b23e96; semantic.py 97f6166123aaa6621c3ba0b1b50103885d46d5de; advanced_memory.py c611649cd0f9e80c9db47f2c5c3bdaf1ff233a9f; MemoryPanel.tsx 78b9e503fff3c2235e904029d6dc3548ec53ac06. #121 consultada em 9b1276c6810ee1bc368f75c5c1e9ff528b3c7ac6, ainda aberta; suas correções não certificam master. #64 continua aberta e contém trabalho relacionado de índice/provedores.
 
 **Parecer:** não homologada; um defeito reproduzido em lógica isolada e quatro áreas de verificação/correção registradas. Nenhuma alteração operacional nesta PR documental. Consolidar correções sem duplicar #121/#64 e revalidar integração, CI e hardware no candidato final. Próxima etapa: Guardian v0.4.0 (#6).
+
+
+## 12. Auditoria 04 — Guardian v0.4.0 (#6)
+
+**Data:** 02/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be). **Origem:** #6, merge 8a1721a457b51eb8f9d8d7edf8582f3f5ab553db. Inspeção de código e reprodução isolada da ordenação de autorização/auditoria; sem execução da suíte integral.
+
+| Requisito | Rastreabilidade | Estado |
+|---|---|---|
+| Negação padrão | guardian.py Policy.evaluate/require | Presente; política configurada no runtime, estado e auditoria persistentes. |
+| Autorizações de uso único | RuntimeGuardian.approve/require | Ação, escopo, consumidor, TTL (15s para system.execute/files.write, até 60s nos demais), epoch e capacidade 100. Testes versionados, não executados nesta etapa. |
+| Stop/resume | RuntimeGuardian.set_stopped, guardian_api.py | Event e epoch, marcador durável, SQLite e recuperação; stop sinaliza antes de persistir. Testes de contenção presentes; validar falhas combinadas e reinício. |
+| Auditoria | RuntimeGuardian._audit/audit, GuardianPanel.tsx | Filtros/paginação e decisão local sem payload; achado A04-01. SQLite não é inviolável. |
+| Controle desktop | guardian_api.py, GuardianPanel.tsx | Política efetiva/configurada, confirmação visual de resume e tratamento de persistência incerta; verificar Tauri real. |
+| Isolamento | isolation.py: isolated_probe | Diagnóstico fixo Bubblewrap fail-closed; não comprova sandbox geral. #40 permanece aberta. |
+| Revogação e cancelamento | RuntimeGuardian.epoch, intelligence.py e controladores | Presente em caminhos inspecionados; não comprova interrupção de todo trabalho em voo ou cálculo externo. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A04-01 (integridade da auditoria, reprodução isolada):** RuntimeGuardian.require registra a decisão no SQLite antes da verificação final de epoch/stop. Se a parada ocorrer entre o registro e a verificação final, a operação pode ser negada com PermissionError apesar do registro allow. Fixture Python com SQLite real, Event e RLock, que reproduz a ordenação do método e injeta deterministamente uma parada após INSERT, confirmou denied=True e recorded=allow. Não é execução integral do módulo nem prova de bypass: o bloqueio funcionou na reprodução. Implementar distinção entre decisão inicial e resultado efetivo/revogação, com correlação de eventos e tratamento de falha de auditoria; preservar a capacidade de stop sem esperar um lock de auditoria. Adicionar regressão concorrente no RuntimeGuardian real.
+- [ ] **A04-02 (P0, revogação integrada):** inventariar todos os consumidores de autorização e efeitos sensíveis (chat, embeddings, agentes, plugins, pesquisa, arquivos, voz, câmera, compute, atualização). Verificar nova autorização/epoch antes dos efeitos e da divulgação de dados, operação em voo, stop/resume rápido, desconexão, restart, cancelamento e recursos liberados. Reaproveitar #41/#49/#64/#73/#121; não afirmar interrupção do processo Ollama por fechamento do stream.
+- [ ] **A04-03 (P0, persistência):** executar testes com contenção SQLite, disco/tmp cheio, marcador indisponível, falha de fsync e encerramento abrupto em stop/resume. Em especial, investigar falha de sincronização após remoção do marcador durante resume; distinguir estado em memória, banco e recuperação após reinício. Nenhuma falha desse cenário foi reproduzida nesta etapa. Manter fail-closed e estado de persistência incerta visível, sem apagar dados reais.
+- [ ] **A04-04 (isolamento):** #40 permanece aberta e o diagnóstico Bubblewrap executa apenas /usr/bin/true. Comprovar sandbox real em ambiente Linux autorizado, fronteiras de filesystem, rede, subprocessos, recursos e encerramento; não habilitar plugins terceiros sem evidência. Bearer local e loopback não equivalem a autenticação de uma pessoa distinta de processos da mesma conta; manter modelo de confiança documentado, sem ampliar permissões.
+- [ ] **A04-05 (auditoria operacional):** medir volume de registros e custo de polling/contenda, estabelecer retenção e recuperação auditáveis sem perda silenciosa de evidência; validar que logs não incluem segredos. Verificar expiração, consumo único, escopo, consumidor, capacidade, corrida stop/approve e restart. Atualizar guardian-v0.4.md como histórico, reconciliando TTL, controles e escopos atuais na etapa de Guardian avançado #30, sem substituir a política efetiva.
+
+### Evidências e limites
+
+Blobs inspecionados: guardian.py 4d19f44304fb8b9a9c8061300b16c7cd22cec711; guardian_api.py 773adb356640ef37cdb754f6a59a75ce5468e3ec; isolation.py 81a4110477e35587b2fa17e2f66e82e9c7c591ae. Testes test_guardian.py, test_guardian_approval.py, test_guardian_runtime.py e test_isolation.py revisados, não executados. A #30 registra 532 testes backend, 57 frontend e testes Chromium em b87dba1; evidência histórica, não certifica o SHA atual. #40 registra isolamento de terceiros ainda não implementado/validado. Não confundir diagnóstico fail-closed com isolamento geral.
+
+**Parecer:** não homologada. Cinco áreas de correção/validação registradas, incluindo uma inconsistência de auditoria reproduzida em fixture. Nenhum código operacional alterado. Validar regressão real e segurança integrada, inclusive na etapa v1.18.0 (#30). Próxima etapa: Agents v0.5.0 (#7).
