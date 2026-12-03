@@ -26,6 +26,11 @@ def checked_head(root, expected):
     return head
 
 
+def require_benchmark_quality(report):
+    if type(report.get("exact_match_rate")) not in (int,float) or report["exact_match_rate"]!=1:
+        raise ValueError("Benchmark transport completed but exact-match quality gate failed")
+
+
 def run(args):
     root = Path(__file__).resolve().parents[3]
     head = checked_head(root, args.expected_commit)
@@ -85,7 +90,9 @@ def run(args):
                     started = monotonic()
                     try:
                         value = fn()
-                        print(json.dumps(value, ensure_ascii=False, indent=2))
+                        print(json.dumps(value, ensure_ascii=False, indent=2),flush=True)
+                        if label=="benchmark":
+                            require_benchmark_quality(value)
                         results[label] = "PASS"
                     except Exception:
                         traceback.print_exc()
@@ -197,7 +204,7 @@ def run(args):
                                  {"prompt": "Responda somente com a palavra NEXUS.", "expected": "NEXUS"}]
                         print("BENCHMARK_OUTPUT_BUDGET:",args.benchmark_output,flush=True)
                         report=benchmark(c, args.provider, cases, args.model, args.digest, 4096, args.benchmark_output)
-                        # Exact-match quality is reported separately from transport correctness.
+                        # Report transport metrics even when exact-match quality fails the gate.
                         return report
 
                     def security():

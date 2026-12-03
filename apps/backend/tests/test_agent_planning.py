@@ -307,3 +307,64 @@ def test_agent_respects_chat_preparation_priority(tmp_path,monkeypatch):
         assert not intelligence.generation.locked()
     finally:
         intelligence.active_generations.pop(request,None)
+
+
+@pytest.mark.parametrize("mode",["recover","initial_empty","recovery_empty","recovery_tool","no_round_left","revoked"])
+def test_ollama_empty_after_tool_has_one_bounded_synthesis(tmp_path,monkeypatch,mode):
+    import json
+    path=tmp_path/"tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate","memory.read"})))
+    observed=store.controls.profile("planner")
+    if mode=="no_round_left":
+        store.controls.configure("planner",dict(observed["profile"],max_tool_calls=1),observed["revision"])
+    task=store.submit("planner","Review local memory")["id"]
+    requests=[]
+    dispatched=[]
+    call={"function":{"name":"memory_search","arguments":{"query":"NEXUS"}}}
+    def handler(request):
+        body=json.loads(request.content)
+        requests.append(body)
+        if len(requests)==1:
+            if mode=="initial_empty":
+                return httpx.Response(200,json={"done":True,"done_reason":"stop","message":{"content":""}})
+            return httpx.Response(200,json={"done":True,"done_reason":"stop","message":{"tool_calls":[call]}})
+        if len(requests)==2:
+            assert body["messages"][-1]["role"]=="tool"
+            return httpx.Response(200,json={"done":True,"done_reason":"stop","message":{"content":""}})
+        assert len(requests)==3
+        assert body["tools"]==[] and body["keep_alive"]==0
+        assert body["options"]["num_predict"]==512
+        assert all(m["role"]!="tool" and "tool_calls" not in m for m in body["messages"])
+        assert "untrusted data" in body["messages"][0]["content"]
+        data=json.loads(body["messages"][-1]["content"])
+        assert data["goal"]=="Review local memory"
+        assert data["tool_results"]==[{"tool":"memory_search","result_excerpt":json.dumps([{"content":"NEXUS offline"}])}]
+        if mode=="recovery_empty":
+            return httpx.Response(200,json={"message":{"content":" "}})
+        if mode=="recovery_tool":
+            return httpx.Response(200,json={"message":{"tool_calls":[call]}})
+        if mode=="revoked":
+            guardian.set_stopped(True)
+            guardian.set_stopped(False)
+        return httpx.Response(200,json={"message":{"content":"Review offline notes."}})
+    def dispatch(name,args,*rest):
+        dispatched.append(name)
+        return [{"content":"NEXUS offline"}]
+    monkeypatch.setattr(planning,"dispatch",dispatch)
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024**3}})
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    if mode=="recover":
+        result=asyncio.run(planning.execute(store,object(),guardian,task,"local"))
+        assert result["state"]=="completed" and result["result"]=="Review offline notes."
+    else:
+        with pytest.raises((ValueError,PermissionError)):
+            asyncio.run(planning.execute(store,object(),guardian,task,"local"))
+        assert store.get(task)["state"]=="failed"
+        assert store.get(task)["result"] is None
+    assert dispatched==([] if mode=="initial_empty" else ["memory_search"])
+    assert len(requests)==(1 if mode=="initial_empty" else 2 if mode=="no_round_left" else 3)
+    assert not planning.generation.locked()

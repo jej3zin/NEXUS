@@ -77,3 +77,15 @@ def test_benchmark_reports_only_safe_diagnostic(detail,code):
         with pytest.raises(RuntimeError,match=f"Benchmark case 1: HTTP 422, reason={code}") as error:
             benchmark(client,"ollama",[{"prompt":"2+2","expected":"4"}],"test","a"*64,2048,32)
         assert "private provider text" not in str(error.value)
+
+
+@pytest.mark.parametrize("rate", [0.0, 2/3, None, True, "1"])
+def test_live_benchmark_gate_rejects_nonperfect_or_invalid_rate(rate):
+    from nexus.model_router_live_check import require_benchmark_quality
+    with pytest.raises(ValueError,match="quality gate failed"):
+        require_benchmark_quality({"exact_match_rate":rate})
+
+
+def test_live_benchmark_gate_accepts_perfect_rate():
+    from nexus.model_router_live_check import require_benchmark_quality
+    require_benchmark_quality({"exact_match_rate":1.0})
