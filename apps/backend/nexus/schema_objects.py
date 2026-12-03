@@ -124,6 +124,18 @@ SCHEMA_OBJECTS = {
         """CREATE TABLE IF NOT EXISTS model_profile_revisions (
         identity TEXT PRIMARY KEY, revision INTEGER NOT NULL)""",
     ),
+    "model_router_alternates": (
+        """CREATE TABLE IF NOT EXISTS model_profiles_llamacpp (
+        identity TEXT PRIMARY KEY, profile TEXT NOT NULL, revision INTEGER NOT NULL,
+        updated_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS model_profile_revisions_llamacpp (
+        identity TEXT PRIMARY KEY, revision INTEGER NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS model_profiles_localai (
+        identity TEXT PRIMARY KEY, profile TEXT NOT NULL, revision INTEGER NOT NULL,
+        updated_at TEXT NOT NULL)""",
+        """CREATE TABLE IF NOT EXISTS model_profile_revisions_localai (
+        identity TEXT PRIMARY KEY, revision INTEGER NOT NULL)""",
+    ),
     "learning": (
         """CREATE TABLE IF NOT EXISTS learning_proposals (id TEXT PRIMARY KEY, kind TEXT NOT NULL, content TEXT NOT NULL, source TEXT NOT NULL, confidence REAL NOT NULL, state TEXT NOT NULL, created_at TEXT NOT NULL, reviewed_at TEXT, review_note TEXT)""",
     ),

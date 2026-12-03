@@ -101,10 +101,17 @@ def route(profiles,installed,budget,task,context_tokens,preference):
 
 
 class ModelCatalog:
-    def __init__(self,path):
+    def __init__(self,path,provider="ollama"):
+        if provider not in ("ollama","llamacpp","localai"):
+            raise ValueError("Unknown catalog provider")
         self.path=path
+        suffix="" if provider=="ollama" else "_"+provider
+        self.profiles_table="model_profiles"+suffix
+        self.revisions_table="model_profile_revisions"+suffix
         with closing(self.connect()) as db,db:
             initialize_domain(db, "model_router")
+            if provider != "ollama":
+                initialize_domain(db, "model_router_alternates")
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)
@@ -115,12 +122,12 @@ class ModelCatalog:
         with g.lock,closing(self.connect()) as db:
             g.require("models.read")
             return [dict(identity=row["identity"],profile=json.loads(row["profile"]),revision=row["revision"],updated_at=row["updated_at"])
-                    for row in db.execute("SELECT * FROM model_profiles ORDER BY identity")]
+                    for row in db.execute(f"SELECT * FROM {self.profiles_table} ORDER BY identity")]
 
     def revisions(self,g):
         with g.lock,closing(self.connect()) as db:
             g.require("models.read")
-            return {r["identity"]:r["revision"] for r in db.execute("SELECT * FROM model_profile_revisions")}
+            return {r["identity"]:r["revision"] for r in db.execute(f"SELECT * FROM {self.revisions_table}")}
 
     def save(self,g,profile,installed,expected_revision,confirmed):
         if confirmed is not True:
@@ -136,19 +143,19 @@ class ModelCatalog:
             g.require("models.read")
             g.require("models.configure")
             db.execute("BEGIN IMMEDIATE")
-            current=db.execute("SELECT revision FROM model_profiles WHERE identity=?",(ident,)).fetchone()
+            current=db.execute(f"SELECT revision FROM {self.profiles_table} WHERE identity=?",(ident,)).fetchone()
             # Retain revision tombstones so deletion/recreation cannot reuse a stale revision.
-            last=db.execute("SELECT revision FROM model_profile_revisions WHERE identity=?",(ident,)).fetchone()
+            last=db.execute(f"SELECT revision FROM {self.revisions_table} WHERE identity=?",(ident,)).fetchone()
             revision=max(current["revision"] if current else 0,last["revision"] if last else 0)
             if revision!=expected_revision:
                 raise ValueError("Stale profile")
-            if current is None and db.execute("SELECT count(*) FROM model_profiles").fetchone()[0]>=MAX_PROFILES:
+            if current is None and db.execute(f"SELECT count(*) FROM {self.profiles_table}").fetchone()[0]>=MAX_PROFILES:
                 raise ValueError("Catalog capacity")
-            if last is None and db.execute("SELECT count(*) FROM model_profile_revisions").fetchone()[0]>=500:
+            if last is None and db.execute(f"SELECT count(*) FROM {self.revisions_table}").fetchone()[0]>=500:
                 raise ValueError("Revision identity capacity")
             updated=datetime.now(timezone.utc).isoformat()
-            db.execute("INSERT INTO model_profile_revisions VALUES (?,?) ON CONFLICT(identity) DO UPDATE SET revision=excluded.revision",(ident,expected_revision+1))
-            db.execute("""INSERT INTO model_profiles VALUES (?,?,?,?)
+            db.execute(f"INSERT INTO {self.revisions_table} VALUES (?,?) ON CONFLICT(identity) DO UPDATE SET revision=excluded.revision",(ident,expected_revision+1))
+            db.execute(f"""INSERT INTO {self.profiles_table} VALUES (?,?,?,?)
                 ON CONFLICT(identity) DO UPDATE SET profile=excluded.profile,revision=excluded.revision,updated_at=excluded.updated_at""",
                 (ident,json.dumps(profile,ensure_ascii=False),expected_revision+1,updated))
             return {"identity":ident,"profile":profile,"revision":expected_revision+1,"updated_at":updated}
@@ -161,8 +168,8 @@ class ModelCatalog:
             g.require("models.configure")
             db.execute("BEGIN IMMEDIATE")
             ident=identity(name,digest)
-            if not db.execute("DELETE FROM model_profiles WHERE identity=? AND revision=?",
+            if not db.execute(f"DELETE FROM {self.profiles_table} WHERE identity=? AND revision=?",
                               (ident,expected_revision)).rowcount:
                 raise ValueError("Missing or stale profile")
-            db.execute("INSERT INTO model_profile_revisions VALUES (?,?) ON CONFLICT(identity) DO UPDATE SET revision=excluded.revision",(ident,expected_revision+1))
+            db.execute(f"INSERT INTO {self.revisions_table} VALUES (?,?) ON CONFLICT(identity) DO UPDATE SET revision=excluded.revision",(ident,expected_revision+1))
             return {"removed":True,"model_uninstalled":False,"last_revision":expected_revision+1}

@@ -8,6 +8,8 @@ import httpx
 import pytest
 
 from nexus import model_router_runtime as runtime
+from nexus.model_compatible import CompatibleProvider, read_manifest
+from nexus.model_router import ModelCatalog
 
 
 class Guardian:
@@ -173,3 +175,150 @@ def test_runtime_respects_interactive_preparation(env):
         assert not runtime.generation.locked()
     finally:
         intelligence.active_generations.pop(request,None)
+
+
+def test_catalog_namespaces(tmp_path):
+    db = tmp_path / "nexus.db"
+    sqlite3.connect(db).close()
+    g = Guardian()
+    p = profile("same", "a"*64, 3)
+    installed = [{"name": "same", "digest": "a"*64}]
+    ollama = ModelCatalog(db)
+    llama = ModelCatalog(db, "llamacpp")
+    localai = ModelCatalog(db, "localai")
+    assert llama.save(g, p, installed, 0, True)["revision"] == 1
+    assert not ollama.list(g) and not localai.list(g)
+    ollama.save(g, p, installed, 0, True)
+    llama.remove(g, p["name"], p["digest"], 1, True)
+    assert len(ollama.list(g)) == 1
+    assert not llama.list(g)
+    assert llama.revisions(g)["same@" + "a"*64] == 2
+
+
+def manifest(tmp_path, provider):
+    path = tmp_path / ("model-" + provider + "-identities.json")
+    path.write_text(json.dumps({"port": 8080, "models": {"local": "a"*64}}))
+    path.chmod(0o600)
+    return path
+
+
+@pytest.mark.parametrize("provider", ["llamacpp", "localai"])
+def test_compatible_contract(tmp_path, monkeypatch, provider):
+    manifest(tmp_path, provider)
+    adapter = CompatibleProvider(tmp_path, provider)
+    async def request(method, endpoint, payload=None):
+        if endpoint == "/v1/models":
+            assert method == "GET"
+            return {"data": [{"id": "local"}, {"id": "unreviewed"}]}
+        assert method == "POST" and payload["model"] == "local"
+        if endpoint == "/v1/chat/completions":
+            assert payload["max_tokens"] == 64
+            return {"model": "local", "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}
+        assert endpoint == "/v1/embeddings"
+        return {"model": "local", "data": [{"index": 0, "embedding": [0.1, 0.2]}]}
+    monkeypatch.setattr(adapter, "_request", request)
+    assert asyncio.run(adapter.installed())[0]["digest"] == "a"*64
+    assert len(asyncio.run(adapter.installed())) == 1
+    assert asyncio.run(adapter.generate("local", "test", 2048, 64))["effective_context"] is None
+    assert asyncio.run(adapter.embed("local", "test", 2048)) == [0.1, 0.2]
+    with pytest.raises(ValueError):
+        asyncio.run(adapter.generate("unreviewed", "test", 2048, 64))
+
+
+def test_manifest_security(tmp_path):
+    path = manifest(tmp_path, "llamacpp")
+    adapter = CompatibleProvider(tmp_path, "llamacpp")
+    path.write_text(json.dumps({"port": 8081, "models": {"local": "a"*64}}))
+    with pytest.raises(ValueError):
+        adapter._check_config()
+    path.chmod(0o644)
+    with pytest.raises(PermissionError):
+        read_manifest(tmp_path, "llamacpp")
+    path.unlink()
+    path.symlink_to("/dev/null")
+    with pytest.raises(OSError):
+        read_manifest(tmp_path, "llamacpp")
+
+
+def test_manifest_rejects_duplicate_identity(tmp_path):
+    path = manifest(tmp_path, "llamacpp")
+    path.write_text('{"port":8080,"models":{"local":"' + "a"*64 + '","local":"' + "b"*64 + '"}}')
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        read_manifest(tmp_path, "llamacpp")
+
+
+@pytest.mark.parametrize("endpoint", ["http://127.0.0.1:8765/health", "/v1/models?extra=1", "/v1/other"])
+def test_compatible_rejects_unlisted_endpoint(tmp_path, monkeypatch, endpoint):
+    manifest(tmp_path, "localai")
+    adapter = CompatibleProvider(tmp_path, "localai")
+    def denied(*args, **kwargs):
+        pytest.fail("HTTP client must not be constructed for rejected endpoint")
+    monkeypatch.setattr(httpx, "AsyncClient", denied)
+    with pytest.raises(ValueError, match="Unsupported provider endpoint"):
+        asyncio.run(adapter._request("GET", endpoint))
+
+
+def test_compatible_rejects_duplicate_tool_arguments(tmp_path, monkeypatch):
+    manifest(tmp_path, "localai")
+    adapter = CompatibleProvider(tmp_path, "localai")
+    async def request(method, endpoint, payload=None):
+        return {"model":"local", "choices":[{"finish_reason":"tool_calls","message":{"tool_calls":[
+            {"type":"function","id":"call_1","function":{"name":"memory_search","arguments":'{"query":"one","query":"two"}'}}]}}]}
+    monkeypatch.setattr(adapter, "_request", request)
+    tools = [{"type":"function","function":{"name":"memory_search"}}]
+    with pytest.raises(ValueError, match="Duplicate JSON key"):
+        asyncio.run(adapter.complete_messages("local", [{"role":"user","content":"hello"}], 64, tools))
+
+
+@pytest.mark.parametrize("provider", ["llamacpp", "localai"])
+@pytest.mark.parametrize("operation,expected_read", [
+    ("catalog", 60), ("chat", 60), ("embedding", 60), ("structured", 150),
+])
+def test_compatible_read_budget_is_specific_to_structured_chat(tmp_path, monkeypatch, provider, operation, expected_read):
+    manifest(tmp_path, provider)
+    adapter = CompatibleProvider(tmp_path, provider)
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        assert request.url.host == "127.0.0.1"
+        assert request.extensions["timeout"] == {
+            "connect": 3, "read": expected_read, "write": 60, "pool": 60,
+        }
+        if operation == "catalog":
+            assert request.method == "GET" and request.url.path == "/v1/models"
+            return httpx.Response(200, json={"data": [{"id": "local"}]})
+        body = json.loads(request.content)
+        assert body["model"] == "local"
+        if operation == "embedding":
+            assert request.url.path == "/v1/embeddings"
+            return httpx.Response(200, json={"model": "local", "data": [{"index": 0, "embedding": [0.1]}]})
+        assert request.url.path == "/v1/chat/completions"
+        assert ("response_format" in body) == (operation == "structured")
+        assert "tools" not in body
+        return httpx.Response(200, json={"model": "local", "choices": [
+            {"finish_reason": "stop", "message": {"content": "{}"}}]})
+
+    original = httpx.AsyncClient
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handler), **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", client)
+    if operation == "catalog":
+        assert len(asyncio.run(adapter.installed())) == 1
+    elif operation == "embedding":
+        assert asyncio.run(adapter.embed("local", "test", 2048)) == [0.1]
+    else:
+        result = asyncio.run(adapter.complete_messages(
+            "local", [{"role": "user", "content": "test"}], 128,
+            json_mode=operation == "structured"))
+        assert result == {"content": "{}"}
+    assert len(calls) == 1
+
+
+def test_manifest_rejects_hard_link(tmp_path):
+    path=manifest(tmp_path,"localai")
+    (tmp_path/"other.json").hardlink_to(path)
+    with pytest.raises(PermissionError):
+        read_manifest(tmp_path,"localai")

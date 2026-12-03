@@ -9,6 +9,21 @@ from nexus.model_providers import OllamaCatalog
 from nexus.resources import snapshot, gpu_snapshot
 
 router=APIRouter(prefix="/api/v1/model-router")
+ProviderName = Literal["ollama", "llamacpp", "localai"]
+
+
+def model_catalog(request, provider):
+    return request.app.state.model_catalog if provider == "ollama" else request.app.state.model_catalogs[provider]
+
+
+def local_provider(request, provider, inference=False):
+    if provider == "ollama":
+        if inference:
+            from nexus.model_router_runtime import OllamaProvider
+            return OllamaProvider()
+        return OllamaCatalog()
+    from nexus.model_compatible import CompatibleProvider
+    return CompatibleProvider(request.app.state.db.parent, provider)
 
 
 class Body(BaseModel):
@@ -34,13 +49,13 @@ class Preview(Body):
     preference: Literal["balanced","quality","speed"]="balanced"
 
 
-async def checked(request,operation):
+async def checked(request,operation,provider="ollama"):
     g=request.app.state.core.guardian
     try:
         with g.lock:
             g.require("models.read")
             epoch=g.epoch
-        installed=await OllamaCatalog().installed()
+        installed=await local_provider(request,provider).installed()
         with g.lock:
             g.require("models.read")
             if epoch!=g.epoch:
@@ -55,21 +70,21 @@ async def checked(request,operation):
 
 
 @router.get("/catalog")
-async def catalog(request: Request):
-    return await checked(request,lambda g,installed:{"installed":installed,"profiles":request.app.state.model_catalog.list(g),"revisions":request.app.state.model_catalog.revisions(g)})
+async def catalog(request: Request, provider: ProviderName = "ollama"):
+    return await checked(request,lambda g,installed:{"installed":installed,"profiles":model_catalog(request,provider).list(g),"revisions":model_catalog(request,provider).revisions(g),"provider":provider},provider)
 
 
 @router.post("/profiles")
-async def save(body: Profile,request: Request):
+async def save(body: Profile,request: Request,provider: ProviderName = "ollama"):
     if body.confirmed is not True:
         raise HTTPException(403,"Explicit profile approval required")
-    return await checked(request,lambda g,installed:request.app.state.model_catalog.save(g,body.profile,installed,body.expected_revision,body.confirmed))
+    return await checked(request,lambda g,installed:model_catalog(request,provider).save(g,body.profile,installed,body.expected_revision,body.confirmed),provider)
 
 
 @router.post("/profiles/remove")
-def remove(body: Remove,request: Request):
+def remove(body: Remove,request: Request,provider: ProviderName = "ollama"):
     try:
-        return request.app.state.model_catalog.remove(request.app.state.core.guardian,body.name,body.digest,body.expected_revision,body.confirmed)
+        return model_catalog(request,provider).remove(request.app.state.core.guardian,body.name,body.digest,body.expected_revision,body.confirmed)
     except PermissionError:
         raise HTTPException(403,"Profile removal denied")
     except ValueError:
@@ -77,13 +92,13 @@ def remove(body: Remove,request: Request):
 
 
 @router.post("/preview")
-async def preview(body: Preview,request: Request):
+async def preview(body: Preview,request: Request,provider: ProviderName = "ollama"):
     def select(g,installed):
         g.require("resources.read")
         budget=hardware_budget(snapshot(request.app.state.db.parent),gpu_snapshot())
-        profiles=[x["profile"] for x in request.app.state.model_catalog.list(g)]
+        profiles=[x["profile"] for x in model_catalog(request,provider).list(g)]
         return route(profiles,installed,budget,body.task,body.context_tokens,body.preference)
-    return await checked(request,select)
+    return await checked(request,select,provider)
 
 
 class Generate(Body):
@@ -108,7 +123,7 @@ class Embed(Body):
 
 
 @router.post("/generate")
-async def generate(body: Generate, request: Request, provider: Literal["ollama"] = "ollama"):
+async def generate(body: Generate, request: Request, provider: ProviderName = "ollama"):
     from nexus.model_router_runtime import generate_local
     if not body.confirmed:
         raise HTTPException(403, "Explicit inference confirmation required")
@@ -120,9 +135,9 @@ async def generate(body: Generate, request: Request, provider: Literal["ollama"]
         pinned = identity(body.name,body.digest) if body.name is not None else None
         request.app.state.core.guardian.require("models.read")
         return await generate_local(
-            request.app.state.core.guardian, request.app.state.model_catalog,
+            request.app.state.core.guardian, model_catalog(request,provider),
             request.app.state.db.parent, body.prompt, body.task, body.context_tokens,
-            body.output_tokens, body.preference, body.max_attempts, None, pinned)
+            body.output_tokens, body.preference, body.max_attempts, local_provider(request,provider,True), pinned)
     except PermissionError:
         raise HTTPException(403, "Inference denied or revoked")
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -132,16 +147,16 @@ async def generate(body: Generate, request: Request, provider: Literal["ollama"]
 
 
 @router.post("/embed")
-async def embed(body: Embed, request: Request, provider: Literal["ollama"] = "ollama"):
+async def embed(body: Embed, request: Request, provider: ProviderName = "ollama"):
     from nexus.model_router_runtime import embed_local
     if not body.confirmed:
         raise HTTPException(403, "Explicit embedding confirmation required")
     try:
         request.app.state.core.guardian.require("models.read")
         return await embed_local(
-            request.app.state.core.guardian, request.app.state.model_catalog,
+            request.app.state.core.guardian, model_catalog(request,provider),
             request.app.state.db.parent, body.name, body.digest, body.text,
-            body.context_tokens, body.expected_dimensions, None)
+            body.context_tokens, body.expected_dimensions, local_provider(request,provider,True))
     except PermissionError:
         raise HTTPException(403, "Embedding denied or revoked")
     except (ValueError, KeyError, TypeError, AttributeError):

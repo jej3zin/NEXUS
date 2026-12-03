@@ -122,3 +122,39 @@ def test_incompatible_v2_table_rolls_back_entire_migration(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone() == (2,)
         assert db.execute("SELECT name FROM sqlite_schema WHERE name='guardian_state'").fetchone() is None
+
+
+def test_v10_migrates_provider_catalogs_without_changing_ollama(tmp_path):
+    from nexus.schema import SCHEMA_VERSION
+    from nexus.schema_objects import SCHEMA_OBJECTS
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("INSERT INTO model_profiles VALUES ('keep','{}',7,'time')")
+        db.execute("INSERT INTO model_profile_revisions VALUES ('keep',7)")
+        for name in ("model_profiles_llamacpp","model_profile_revisions_llamacpp","model_profiles_localai","model_profile_revisions_localai"):
+            db.execute("DROP TABLE "+name)
+        db.execute("UPDATE schema_version SET version=10")
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone()==(SCHEMA_VERSION,)
+        assert db.execute("SELECT * FROM model_profiles").fetchall()==[("keep","{}",7,"time")]
+        assert db.execute("SELECT * FROM model_profile_revisions").fetchall()==[("keep",7)]
+        assert db.execute("SELECT count(*) FROM model_profiles_llamacpp").fetchone()==(0,)
+        assert db.execute("SELECT count(*) FROM model_profiles_localai").fetchone()==(0,)
+
+
+def test_v10_invalid_alternate_table_rolls_back_migration(tmp_path):
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        for name in ("model_profiles_llamacpp","model_profile_revisions_llamacpp","model_profiles_localai","model_profile_revisions_localai"):
+            db.execute("DROP TABLE "+name)
+        db.execute("CREATE TABLE model_profiles_localai (bad INTEGER)")
+        db.execute("UPDATE schema_version SET version=10")
+    with pytest.raises(ValueError,match="model_profiles_localai"):
+        initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone()==(10,)
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name='model_profiles_llamacpp'").fetchone() is None

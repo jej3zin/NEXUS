@@ -70,6 +70,8 @@ async def foundation_services(app, root):
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)
     app.state.model_catalog = ModelCatalog(app.state.db)
+    app.state.model_catalogs = {provider: ModelCatalog(app.state.db, provider)
+                                for provider in ("llamacpp", "localai")}
     app.state.learning = LearningStore(app.state.db)
     app.state.skills = SkillStore(app.state.db)
     app.state.projects = ProjectStore(app.state.db)
