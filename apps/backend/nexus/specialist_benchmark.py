@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass
 from typing import Callable
 
-from nexus.resources import snapshot
+from nexus.resources import snapshot, admission_ram
 from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
 
 
@@ -42,7 +42,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     def check():
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.controls.ticket(agent) != ticket:
             raise PermissionError("Benchmark revoked")
-        ram = snapshot(store.path.parent)["ram"]
+        ram = admission_ram(snapshot(store.path.parent))
         if ram is None or ram["available"] < profile["minimum_available_ram_mib"] * 1024**2:
             raise PermissionError("Insufficient RAM")
 

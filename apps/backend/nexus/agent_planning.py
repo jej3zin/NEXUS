@@ -4,7 +4,7 @@ import re
 import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
-from nexus.resources import snapshot
+from nexus.resources import snapshot, admission_ram
 
 async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, conversation=False, history=()):
     if type(conversation) is not bool or len(history)>3 or (history and not conversation):
@@ -27,7 +27,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise PermissionError("Profile changed")
     if profile["model"] is not None and model!=profile["model"]:
         raise PermissionError("Model not allowed by specialist profile")
-    ram=snapshot(store.path.parent)["ram"]
+    ram=admission_ram(snapshot(store.path.parent))
     if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
         raise PermissionError("Insufficient available RAM for specialist")
     if model.endswith((":cloud", "-cloud")):
@@ -47,6 +47,9 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     async def workflow():
         async with generation:
             check()
+            ram=admission_ram(snapshot(store.path.parent))
+            if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
+                raise PermissionError("Insufficient available RAM for specialist")
             if model not in await models():
                 raise ValueError("Model not installed")
             if not await supports_local_attachment(model,image=False):

@@ -31,6 +31,64 @@ def memory_snapshot(path=Path("/proc/meminfo")):
             pair("SwapTotal", "SwapFree", "free", allow_zero=True))
 
 
+def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgroup")):
+    """Read visible cgroup v2 hard limits, including ancestor constraints."""
+    unknown = {"status": "unavailable", "limit": None, "available": None}
+    try:
+        entries = [line[3:] for line in membership.read_text().splitlines() if line.startswith("0::")]
+        if not entries:
+            return {"status": "unsupported", "limit": None, "available": None}
+        if len(entries) != 1:
+            return unknown
+        relative = Path(entries[0])
+        if not relative.is_absolute() or ".." in relative.parts:
+            return unknown
+        group = root.joinpath(*relative.parts[1:])
+        if not group.is_dir():
+            return unknown
+        limits, available = [], []
+        while True:
+            try:
+                maximum = (group / "memory.max").read_text().strip()
+            except FileNotFoundError:
+                # A level with no memory controller may inherit an ancestor limit.
+                # At the hierarchy root, memory.max can legitimately be absent.
+                if not group.is_dir() or (group != root and (group / "memory.current").exists()):
+                    return unknown
+            else:
+                if maximum != "max":
+                    current = (group / "memory.current").read_text().strip()
+                    if not maximum.isascii() or not maximum.isdecimal() or not current.isascii() or not current.isdecimal():
+                        return unknown
+                    cap, used = int(maximum), int(current)
+                    limits.append(cap)
+                    available.append(max(0, cap - used))
+            if group == root:
+                break
+            group = group.parent
+        if not limits:
+            return {"status": "unlimited", "limit": None, "available": None}
+        return {"status": "limited", "limit": min(limits), "available": min(available)}
+    except (OSError, ValueError):
+        return unknown
+
+
+def effective_memory(ram, cgroup):
+    """Conservative headroom, not an allocation or model-fit guarantee."""
+    if ram is None or cgroup["status"] == "unavailable":
+        return None
+    if cgroup["status"] != "limited":
+        return ram
+    total = min(ram["total"], cgroup["limit"])
+    return {"total": total, "available": min(ram["available"], cgroup["available"], total)}
+
+
+def admission_ram(sample):
+    # Preserve compatibility with callers providing the original host-only sample.
+    # A present but unknown effective_ram must never fall back to host memory.
+    return sample.get("effective_ram", sample.get("ram"))
+
+
 def filesystem_snapshot(root):
     """Report free bytes and user-available inodes without touching files."""
     try:
@@ -45,6 +103,7 @@ def filesystem_snapshot(root):
 
 def snapshot(root):
     ram, swap = memory_snapshot()
+    cgroup = cgroup_memory()
     disk = shutil.disk_usage(root)
     try:
         load = list(os.getloadavg())
@@ -58,6 +117,7 @@ def snapshot(root):
                       if os.environ.get(name)), "/tmp")
     return {"cpu": {"logical": os.cpu_count(), "load": load}, "ram": ram,
             "disk": {"total": disk.total, "free": disk.free},
+            "cgroup_memory": cgroup, "effective_ram": effective_memory(ram, cgroup),
             "swap": swap, "temporary_disk": filesystem_snapshot(temp_root),
             "system_tmp": filesystem_snapshot("/tmp")}
 
@@ -89,6 +149,6 @@ def gpu_snapshot():
         return []
 
 def admit(root):
-    ram = snapshot(root)["ram"]
+    ram = admission_ram(snapshot(root))
     if ram is None or ram["available"] < 512*1024*1024:
         raise RuntimeError("Insufficient or unknown available memory")

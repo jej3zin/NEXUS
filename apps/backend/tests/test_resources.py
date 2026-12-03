@@ -113,3 +113,69 @@ def test_filesystem_snapshot_reports_capacity(tmp_path):
     data = resources.filesystem_snapshot(tmp_path)
     assert 0 <= data["free"] <= data["total"]
     assert data["inodes_free"] is None or 0 <= data["inodes_free"] <= data["inodes_total"]
+
+
+@pytest.fixture
+def cgroup_tree(tmp_path):
+    root = tmp_path / "cgroup"
+    leaf = root / "user.slice" / "nexus.scope"
+    leaf.mkdir(parents=True)
+    membership = tmp_path / "membership"
+    membership.write_text("0::/user.slice/nexus.scope\n")
+    return membership, root, leaf
+
+
+def test_cgroup_memory_accounts_for_shared_ancestor_usage(cgroup_tree):
+    membership, root, leaf = cgroup_tree
+    (leaf / "memory.max").write_text("1000")
+    (leaf / "memory.current").write_text("200")
+    (leaf.parent / "memory.max").write_text("2000")
+    (leaf.parent / "memory.current").write_text("1900")
+    result = resources.cgroup_memory(membership, root)
+    assert result == {"status": "limited", "limit": 1000, "available": 100}
+    assert resources.effective_memory({"total": 4000, "available": 3000}, result) == {"total": 1000, "available": 100}
+
+
+def test_cgroup_memory_unlimited_child_still_inherits_limit(cgroup_tree):
+    membership, root, leaf = cgroup_tree
+    (leaf / "memory.max").write_text("max")
+    (root / "memory.max").write_text("4096")
+    (root / "memory.current").write_text("8192")
+    assert resources.cgroup_memory(membership, root) == {"status":"limited","limit":4096,"available":0}
+
+
+@pytest.mark.parametrize("maximum,current", [("invalid","0"), ("1000","-1"), ("1000",None)])
+def test_invalid_cgroup_limits_are_unknown(cgroup_tree, maximum, current):
+    membership, root, leaf = cgroup_tree
+    (leaf / "memory.max").write_text(maximum)
+    if current is not None:
+        (leaf / "memory.current").write_text(current)
+    result = resources.cgroup_memory(membership, root)
+    assert result["status"] == "unavailable"
+    assert resources.effective_memory({"total":4096,"available":4096}, result) is None
+
+
+def test_cgroup_unlimited_and_legacy_membership(cgroup_tree):
+    membership, root, leaf = cgroup_tree
+    assert resources.cgroup_memory(membership,root)["status"] == "unlimited"
+    membership.write_text("5:memory:/legacy\n")
+    assert resources.cgroup_memory(membership,root)["status"] == "unsupported"
+
+
+@pytest.mark.parametrize("group", ["/missing", "/../escape", "relative"])
+def test_cgroup_invalid_membership_fails_closed(cgroup_tree, group):
+    membership, root, leaf = cgroup_tree
+    membership.write_text("0::"+group+"\n")
+    assert resources.cgroup_memory(membership,root)["status"] == "unavailable"
+
+
+@pytest.mark.parametrize("effective", [None, {"total": 1024**3, "available": 511*1024**2}])
+def test_admission_rejects_low_or_unknown_effective_memory(tmp_path, monkeypatch, effective):
+    monkeypatch.setattr(resources,"snapshot",lambda _:{"ram":{"total":8*1024**3,"available":4*1024**3},"effective_ram":effective})
+    with pytest.raises(RuntimeError):
+        resources.admit(tmp_path)
+
+
+def test_admission_respects_effective_memory_threshold(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources,"snapshot",lambda _:{"ram":{"total":8*1024**3,"available":4*1024**3},"effective_ram":{"total":1024**3,"available":512*1024**2}})
+    resources.admit(tmp_path)
