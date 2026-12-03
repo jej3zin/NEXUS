@@ -432,3 +432,37 @@ Teste isolado em diretório temporário: SQLite com uma linha sintética; reprod
 Blobs consultados: database_backup.py 0c1a85bf529e7cc85d3116997586fd004d819d62; test_database_backup.py faa89690597c56ddb35aebb1a0c9db13280c1b78; schema.py 61a6fe94777791685fbe588d8f66cafa98c74d6e; validate-foundation.sh 4a9995cb5bf367845fd176244ef828f2ae12024a; smoke_native.py 6a35208e4b884cfc2f2b57cf00064c94f291fb15; beta-v0.9.md 96bed2c74d1dfe14c4d2ddc9e3e0334597334dc2; guia mvp-installation-recovery.md 61d16d30eee76ac45b3e0b1b32d773ad7c910082. #11 registra aprovação histórica de 77 testes e smoke em revisões anteriores; não certifica master atual. Workflows [Foundation](https://github.com/jej3zin/NEXUS/actions/runs/46900963071) e [validation](https://github.com/jej3zin/NEXUS/actions/runs/46900963267) com falha.
 
 **Parecer:** implementação original de backup e validação presente, não homologada. Um cenário de falha pós-publicação reproduzido isoladamente e seis achados registrados. Nenhuma alteração operacional ou merge. Próxima etapa: MVP v1.0.0 (#12).
+
+
+## 18. Auditoria 10 — MVP Foundation v1.0.0 (#12)
+
+**Data:** 03/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #12, merge 6f9f408948cb77dc2233067816d132213092878a. Inspeção estática e execução isolada dos arquivos exatos de preflight/testes, com hashes Git conferidos.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Metadados e locks | release_preflight.py; quatro manifests, três locks, versões runtime/health | Preflight estrutural presente; não equivale a resolução ou build congelado. |
+| Preflight | test_release_preflight.py | 6/6 testes originais passaram em fixture temporária; dois casos adicionais demonstram limitações. |
+| Build Linux | build_linux.sh | Sem root, Node 22, Python >=3.12, locks rastreados, cache offline por padrão e verificação de alterações; não é isolamento de rede ou instalador. |
+| CI | nexus-foundation.yml, nexus-release-prerequisites.yml | Workflows versionados; falhas do baseline permanecem bloqueantes, ver auditoria Beta. |
+| Segurança e dados | schema.py, database_backup.py, Guardian | Migrações e backups evoluíram; aceitação das etapas 01–09 pendente. |
+| Release | docs/architecture/mvp-v1.0.md; docs/releases/v1.0.0-draft.md | Gates e notas históricas presentes; publicação e aprovação de tag não certificadas por merge. |
+| UX e operação | DA-001 e evoluções posteriores, #118 | Design oficial e lifecycle precisam de validação integrada no candidato; não assumir aceite pelo preflight. |
+
+### Achados obrigatórios
+
+- [ ] **A10-01 (defeito reproduzido, preflight):** o regex de health.ts aceita uma ocorrência em comentário, mesmo que a função retorne true para qualquer resposta. Em fixture isolada, substituição do health.ts por comentário com versão correta e função incondicional retornou inspect(root)==[]. Usar verificação semântica/AST e testes executáveis do contrato, incluindo ausência, tipo inválido e versão divergente. O teste não indica que health.ts real esteja adulterado.
+- [ ] **A10-02 (defeito reproduzido, lock):** isinstance(..., int) aceita bool em Python; package-lock com lockfileVersion=true e versão raiz correta passa inspect(root). Rejeitar boolean e versões de formato não suportadas, validar estrutura mínima e manter validação de resolução pelo gerenciador. Preflight continua sendo gate estrutural, não certificação de dependências.
+- [ ] **A10-03 (CI):** workflow de release filtra manifests, locks e scripts, mas omite paths apps/backend/nexus/main.py e apps/desktop/src/health.ts, embora o preflight examine ambos; push limitado a branch histórica. Alterações apenas nesses arquivos podem não disparar esse gate por paths. Reconciliar workflows para candidato e master; exigir locks e remover fallback livre do caminho de release, fixar auxiliares, verificar todos os locks e regras obrigatórias. Causa da falha atual de CI não confirmada; diagnóstico histórico de faturamento em #12 não prova causa atual.
+- [ ] **A10-04 (build reproduzível):** build_linux exige locks limpos, mas não exige árvore de código limpa nem registra SHA/identidade de artefatos por si; versões de uv, toolchain, dependências do sistema e selenium não congeladas integralmente. Validar build em checkout isolado, com manifesto de toolchains, hashes de artefatos e rede efetivamente isolada, revisão de dependências e licenças. Não confundir cache offline com sandbox.
+- [ ] **A10-05 (documentação/versionamento):** arquitetura MVP ainda indica schema 1, guia indica schema 3 e schema atual é 10. Preflight TARGET fixo em 1.0.0; distinguir versão de empacotamento, versão de API/schema e versões de capacidades v1.x; não alterar automaticamente números nem compatibilidade. Atualizar documentação e notas conforme evidência final, sem anunciar publicação.
+- [ ] **A10-06 (certificação):** os gates de #2–#12 não estão integralmente comprovados no SHA atual. Reconciliar achados das auditorias 01–10 com #129 e PRs existentes, corrigir código em branches adequadas, executar regressão integrada, instalação/rollback, isolamento offline, testes físicos e resistência 72h; aprovação independente antes de tag/distribuição. Não promover por merge histórico.
+
+### Evidência executada
+
+Arquivos copiados exatamente do GitHub em diretório temporário, verificados com git hash-object: release_preflight.py ed628a460f7a218ecffc9a0abf71dcc035af5680; test_release_preflight.py 2d4280a090d3a5bcc5dd8620efc56029c778c727. Python 3.13.5 (não 3.12 alvo), python -m unittest -v: 6 testes, 0.022s, OK. Dois casos adicionais confirmados: comment_only_health_contract_accepted=True e boolean_lock_version_accepted=True. Fixtures sintéticas, não alteração de produção. Build Linux, checkout integral, Tauri e CI não executados nesta rodada.
+
+Blobs adicionais: build_linux.sh 694785bec6da463362c7b01bfa6b6e6f761c8660; nexus-release-prerequisites.yml 11e26838f32883cbf1f1afbfba3b84cd0729b1bb; nexus-foundation.yml 034a2122dcd7b3969ca603ea2ce78810a1271941; mvp-v1.0.md e5fdae62fd3120bb6284ef857ee728e00a04d873; v1.0.0-draft.md b4a64ebe785fb8761adb3dd2e37bbf68bb76f257.
+
+### Fechamento do inventário inicial
+
+10/10 etapas iniciais (v0.1.0–v1.0.0) auditadas inicialmente, não 10/10 homologadas. Nenhum gate G1–G8 é encerrado apenas pelo registro documental. Priorizar defeitos e segurança transversal; manter pendências abertas até testes no candidato integrado. Próxima etapa: Research & Learning v1.1.0 (#13), seguida das demais v1.x, antes da consolidação final. Nenhum código operacional alterado, tag, publicação ou merge efetuado.
