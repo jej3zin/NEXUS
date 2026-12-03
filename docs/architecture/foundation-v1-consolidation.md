@@ -709,3 +709,34 @@ Python local, diretório temporário, reprodução do predicado _has_type e flag
 Blobs: linux_diagnostics.py b9be584a60b7131173f346d0edf9576d491be014; resources_api.py 678d5967420ca58bccd8ca267b836c5ab6689382; isolation.py 81a4110477e35587b2fa17e2f66e82e9c7c591ae; test_linux_diagnostics.py 5abd231b9f514fda4303ed848bad30ca7359d967; LinuxDiagnosticsPanel.tsx 93a93e8e8a18a2e14bef9675936d9a81bada0f5d; linux-execution-v1.8.md d7b6f455fef2be06f2725ddc80e10dd115b66485. PRs abertas consultadas: #40 8384d6ec42d9c85fda165418a55b4e8cb3d8a47b; #60 c2a65333745b00ecdcf0024214d8b547f004a2f0; #86 9c707d429085382055c6b2d2ce9cfd5f6b6d4b85; #118 db647ff08fa2e5939a145b322270b548054b1684.
 
 **Parecer:** diagnóstico original presente; execução Linux geral incompleta. Seis achados registrados, três verificações isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Predictive Intelligence v1.9.0 (#21).
+
+
+## 27. Auditoria 19 — Predictive Intelligence v1.9.0 (#21)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #21, merge 50368ba168eba1255355dbf2a86f08db20fd0641. Inspeção estática e reprodução isolada de predicados de elegibilidade e Brier.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Backtest | predictive_backtest.py: Backtest/evaluate_backtest | Até 100 casos, dez observações por caso, identificadores distintos, datas com fuso, coorte declarada. |
+| Controle temporal | exclusion_reason | Observação <= disponibilidade <= corte; corte anterior ao horizonte; resultado observado entre horizonte e as_of. |
+| Revogação | revoked_sources; cognition_api.py | Lista declarada no lote, não consulta estado de fonte persistente; Guardian e epoch antes/depois do cálculo. |
+| Métricas | cognition_logic.diagnostics | Brier/ECE, cinco bins, abstenção abaixo de 20 registros elegíveis; calibrated=False. |
+| Interface | CognitionPanel.tsx | Entrada JSON manual e resultado sob demanda; sem coleta ou persistência do backtest. |
+| Sinais, cenários, alertas | #21 e documentação | Escopo geral ainda pendente; simulações condicionais e previsões declaradas já existem em #16, não são previsão autônoma. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A19-01 (qualidade, limitação reproduzida):** unique_cases rejeita identificadores repetidos, mas vinte registros com conteúdo idêntico e IDs diferentes satisfazem o limiar de amostra. Reprodução isolada confirmou vinte elegíveis, um conteúdo distinto e Brier 0,0625 para probabilidade 0,75 e resultado verdadeiro. A identidade não demonstra independência estatística; alinhar A14-03. Definir identidade de evento, dependência entre amostras, proveniência e janela, sem excluir previsões distintas legítimas.
+- [ ] **A19-02 (alta, integridade temporal):** datas de observação/disponibilidade são declaradas, sem timestamp de criação imutável da previsão, evidência da probabilidade registrada no corte, nem available_at do resultado. O controle formal não comprova ausência de informação retrospectiva. Distinguir avaliação retrospectiva declarada de backtest prospectivo verificável; registrar versões, fontes e eventos antes do resultado, validar corte/horizonte e revisões, evitar seleção retrospectiva. Nenhum vazamento temporal efetivo demonstrado.
+- [ ] **A19-03 (alta, procedência e acesso):** revoked_sources é fornecida pelo cliente; o cálculo não consulta autorização/estado real das fontes. Não tratar essa lista como mecanismo de autorização. Para integração futura, verificar acesso, origem, digest, vigência e revogação antes da recuperação e publicação; considerar metadados sensíveis. Preservar Guardian e minimização de dados, A14/#105/#111. Nenhum acesso indevido demonstrado.
+- [ ] **A19-04 (completude):** não há neste módulo aquisição de sinais, geração de probabilidades, detecção de mudanças, intervalos ou alertas. Reutilizar Cognição, Resources, Planner e Agenda existentes; definir eventos observáveis consentidos, orçamento, horizonte, incerteza, limiares e revisão. Previsão não autoriza ação. Nenhuma vigilância contínua ou rede externa sem escopo aprovado.
+- [ ] **A19-05 (avaliação):** métricas reaproveitam diagnostics sem baseline de frequência, comparação temporal de modelos ou controle de dependência. Relatar cobertura e exclusões, comparar baseline simples com método candidato em janelas temporais separadas, medir falsos alarmes e calibração com tamanho efetivo da amostra; não promover modelo com base em Brier isolado. Reutilizar #38/#110 e A14, sem duplicar motor.
+- [ ] **A19-06 (integração e UX):** UI recebe JSON manual, backtest não persiste recibo/evidência e não vincula casos ao ForecastStore. Definir contrato versionado de avaliação e histórico auditável, sem confundir dados declarados com fatos; manter operações atuais somente leitura. Testar datas equivalentes com fusos, fronteiras do horizonte, duplicatas, fonte revogada, dados tardios, erro/timeout, cancelamento e integração Tauri/Planner. Atualizar documentação histórica, executar regressão no candidato integrado.
+
+### Evidência executada e limites
+
+Python local, fixture sintética de 20 casos com observações e resultado idênticos, identificadores distintos; reprodução dos predicados temporais de eligibility e fórmula Brier. 3/3 asserções passaram: IDs distintos=20, elegíveis=20, Brier=0,0625; um conteúdo distinto excluindo ID. Não importado módulo integral nem executados testes oficiais ou provedor real. Testes existentes inspecionados: disponibilidade tardia, fonte revogada declarada, resultado fora da janela, abstenção, autenticação, data sem fuso e Guardian. #21 registra 314 backend/2 frontend e build Vite em 1eda845, smoke histórico d5a6874; não certifica baseline.
+
+Blobs: predictive_backtest.py 314ae4eae466e97e240f4fbaaa489dee16e22b82; test_predictive_backtest.py 9a07a25c0324297f49441d0fa4fd7bdc993febdd; cognition_api.py 9d3c8803b0fda0b9c886f9966b3b65ace98bb748; CognitionPanel.tsx 653d14211c854e782d81bf608964687edae208c0; predictive-intelligence-v1.9.md 6ae0b0b0e50f87ec6479b0456f2793d988b1d497.
+
+**Parecer:** avaliação retrospectiva delimitada presente, motor preditivo geral incompleto. Seis achados registrados, uma limitação reproduzida. Não homologado. Sem patch operacional, suíte integral ou merge. Próxima etapa: Creativity v1.10.0 (#22).
