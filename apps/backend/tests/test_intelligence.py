@@ -17,6 +17,8 @@ def test_intelligence(tmp_path, monkeypatch, mode, expected_options):
         assert request.url.host == "127.0.0.1"
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
         assert request.url.path == "/api/chat"
         assert json.loads(request.content)["stream"] is True
         assert json.loads(request.content)["options"] == expected_options
@@ -48,6 +50,8 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
     def handler(request):
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
         calls.append(json.loads(request.content))
         return httpx.Response(200, text=json.dumps({"done": True, "context_length": effective[0]}) + "\n")
     monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
@@ -91,6 +95,8 @@ def test_chat_rechecks_admission_before_provider_generation(tmp_path, monkeypatc
     def handler(request):
         if request.url.path=="/api/tags":
             return httpx.Response(200,json={"models":[{"name":"local:latest"}]})
+        if request.url.path=="/api/show":
+            return httpx.Response(200,json={})
         generations.append(request)
         return httpx.Response(200,text='{"done":true}\n')
     monkeypatch.setattr(model_router_api,"preview",preview)
@@ -103,4 +109,65 @@ def test_chat_rechecks_admission_before_provider_generation(tmp_path, monkeypatc
         assert response.status_code==200
         assert json.loads(response.text)["reason"]==("routing_changed" if change=="routing" else "resource_unavailable")
         assert generations==[]
+        assert not intelligence.generation.locked()
+
+
+@pytest.mark.parametrize("mode", ["remote_host","remote_model","uppercase_cloud","changed_alias"])
+def test_chat_rejects_remote_alias_before_private_context(tmp_path,monkeypatch,mode):
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    model="ALIAS:CLOUD" if mode=="uppercase_cloud" else "alias"
+    calls=[]
+    def handler(request):
+        calls.append(request.url.path)
+        if request.url.path=="/api/tags":
+            return httpx.Response(200,json={"models":[{"name":model}]})
+        assert request.url.path=="/api/show"
+        assert json.loads(request.content)=={"model":model}
+        remote=mode in {"remote_host","remote_model"} or (mode=="changed_alias" and calls.count("/api/show")==2)
+        return httpx.Response(200,json={(mode if mode!="changed_alias" else "remote_model"):"remote"} if remote else {})
+    monkeypatch.setattr(intelligence,"client",lambda:httpx.AsyncClient(base_url=intelligence.OLLAMA,transport=httpx.MockTransport(handler)))
+    with TestClient(app,base_url="http://127.0.0.1") as c:
+        c.headers["Authorization"]="Bearer "+app.state.token
+        response=c.post("/api/v1/chat",json={"model":model,"message":"private"})
+        if mode=="changed_alias":
+            assert response.status_code==200
+            assert json.loads(response.text)["reason"]=="model_unavailable"
+        else:
+            assert response.status_code==415
+        assert "/api/chat" not in calls
+        assert not intelligence.generation.locked()
+
+
+@pytest.mark.parametrize("mode", ["wrong_model","tool_call","oversized_frame","oversized_stream","partial_frame","invalid_done"])
+def test_chat_rejects_invalid_provider_stream(tmp_path,monkeypatch,mode):
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    from nexus import resources
+    monkeypatch.setattr(resources,"admit",lambda _:None)
+    frame={"message":{"content":"untrusted"},"done":True}
+    if mode=="wrong_model":
+        frame["model"]="other"
+    elif mode=="tool_call":
+        frame["message"]["tool_calls"]=[{"function":{"name":"unknown","arguments":{}}}]
+    elif mode=="invalid_done":
+        frame["done"]="true"
+    elif mode=="oversized_frame":
+        frame["message"]["content"]="x"*65536
+    raw=json.dumps(frame).encode()+b"\n"
+    if mode=="oversized_stream":
+        raw=b"\n"*1_048_577
+    elif mode=="partial_frame":
+        raw=raw[:-1]
+    def handler(request):
+        if request.url.path=="/api/tags":
+            return httpx.Response(200,json={"models":[{"name":"local"}]})
+        if request.url.path=="/api/show":
+            return httpx.Response(200,json={})
+        assert request.url.path=="/api/chat"
+        return httpx.Response(200,content=raw)
+    monkeypatch.setattr(intelligence,"client",lambda:httpx.AsyncClient(base_url=intelligence.OLLAMA,transport=httpx.MockTransport(handler)))
+    with TestClient(app,base_url="http://127.0.0.1") as c:
+        c.headers["Authorization"]="Bearer "+app.state.token
+        response=c.post("/api/v1/chat",json={"model":"local","message":"hello"})
+        assert response.status_code==200
+        assert json.loads(response.text)=={"error":"Local generation failed","done":True}
         assert not intelligence.generation.locked()

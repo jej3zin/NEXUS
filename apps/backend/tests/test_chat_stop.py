@@ -27,6 +27,8 @@ def test_guardian_stop_finishes_pending_chat_with_valid_ndjson(tmp_path, monkeyp
     def provider(request):
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "fixture"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
         assert request.url.path == "/api/chat"
         return httpx.Response(200, stream=PendingStream())
 

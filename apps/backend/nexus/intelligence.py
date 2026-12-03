@@ -11,6 +11,7 @@ from threading import Event
 from base64 import b64encode
 from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
+from nexus.guardian import Decision
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
@@ -25,6 +26,27 @@ STYLE_GUIDANCE = {
 STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_stop", "done": True}) + "\n"
 CANCELED_CHUNK = json.dumps({"error": "Generation canceled", "reason": "user_cancel", "done": True}) + "\n"
 active_generations: dict[UUID, Event] = {}
+MAX_STREAM_BYTES = 1_048_576
+MAX_FRAME_BYTES = 65_536
+
+
+async def bounded_frames(response):
+    """Bound bytes before parsing NDJSON; do not wait for a full buffer to emit a frame."""
+    frame = bytearray()
+    total = 0
+    async for chunk in response.aiter_bytes():
+        total += len(chunk)
+        if total > MAX_STREAM_BYTES:
+            raise ValueError("Stream too large")
+        for i, part in enumerate(chunk.split(b"\n")):
+            if i:
+                yield bytes(frame).removesuffix(b"\r")
+                frame.clear()
+            if len(frame) + len(part) > MAX_FRAME_BYTES:
+                raise ValueError("Frame too large")
+            frame.extend(part)
+    if frame:
+        raise ValueError("Incomplete NDJSON frame")
 
 def client():
     return httpx.AsyncClient(base_url=OLLAMA, trust_env=False, follow_redirects=False,
@@ -189,8 +211,17 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         if body.memory_query is not None:
             authorize(request, "memory.read")
         epoch = guardian.epoch
+    required = ["chat.generate"]
+    if has_images:
+        required.append("vision.analyze")
+    if has_documents:
+        required.append("documents.read")
+    if body.memory_query is not None:
+        required.append("memory.read")
+
     def interrupted():
-        return canceled.is_set() or guardian.status()["stopped"] or guardian.epoch != epoch
+        return (canceled.is_set() or guardian.status()["stopped"] or guardian.epoch != epoch
+                or any(guardian.policy.evaluate(action) != Decision.ALLOW for action in required))
     if interrupted():
         raise MediaCanceled()
     decoded = []
@@ -215,18 +246,18 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         available = await await_interruptible(models(), interrupted)
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(503, "Local model provider unavailable")
-    if body.model.endswith((":cloud", "-cloud")):
+    if body.model.casefold().endswith((":cloud", "-cloud")):
         raise HTTPException(415, "Cloud models are not allowed")
     if body.model not in available:
         raise HTTPException(400, "Model not installed locally")
     document_text = None
+    try:
+        compatible = await await_interruptible(supports_local_attachment(body.model, image=has_images), interrupted)
+    except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
+        raise HTTPException(503, "Local model capabilities unavailable") from error
+    if not compatible:
+        raise HTTPException(415, "Select a compatible installed local model")
     if attachments:
-        try:
-            compatible = await await_interruptible(supports_local_attachment(body.model, image=has_images), interrupted)
-        except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
-            raise HTTPException(503, "Local model capabilities unavailable") from error
-        if not compatible:
-            raise HTTPException(415, "Select a compatible installed local model")
         if has_documents:
             if document_extraction.locked():
                 raise HTTPException(429, "Document extraction already running")
@@ -330,12 +361,8 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         async with generation:
             try:
                 async with asyncio.timeout(180):
-                    if guardian.status()["stopped"] or guardian.epoch != epoch:
-                        yield STOPPED_CHUNK
-                        return
-                    if canceled.is_set():
-                        yield CANCELED_CHUNK
-                        return
+                    if interrupted():
+                        raise MediaCanceled()
                     # Admission is a fresh observation, not a memory reservation.
                     # Recheck under the generation slot before transmitting content.
                     try:
@@ -356,6 +383,12 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                         yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
                         return
                     async with client() as c:
+                        metadata = await await_interruptible(local_model_info(c, body.model), interrupted)
+                        if metadata is None or (has_images and not (isinstance(metadata.get("capabilities"),list) and "vision" in metadata["capabilities"])):
+                            yield json.dumps({"error": "Local model unavailable", "reason": "model_unavailable", "done": True}) + "\n"
+                            return
+                        if interrupted():
+                            raise MediaCanceled()
                         async with AsyncExitStack() as stack:
                             response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
@@ -363,35 +396,24 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                             "keep_alive": 0
                             })), interrupted)
                             response.raise_for_status()
-                            if excerpts and not guardian.status()["stopped"] and guardian.epoch == epoch:
+                            if interrupted():
+                                raise MediaCanceled()
+                            if excerpts:
                                 yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
-                            lines = response.aiter_lines()
+                            lines = bounded_frames(response)
                             while True:
-                                if guardian.status()["stopped"] or guardian.epoch != epoch:
-                                    yield STOPPED_CHUNK
-                                    return
-                                if canceled.is_set():
-                                    yield CANCELED_CHUNK
-                                    return
+                                if interrupted():
+                                    raise MediaCanceled()
                                 if await request.is_disconnected():
                                     return
                                 pending = asyncio.create_task(anext(lines))
                                 try:
                                     while not pending.done():
                                         await asyncio.wait({pending}, timeout=0.1)
-                                        if guardian.status()["stopped"] or guardian.epoch != epoch:
-                                            pending.cancel()
-                                            await asyncio.gather(pending, return_exceptions=True)
-                                            yield STOPPED_CHUNK
-                                            return
-                                        if canceled.is_set():
-                                            pending.cancel()
-                                            await asyncio.gather(pending, return_exceptions=True)
-                                            yield CANCELED_CHUNK
-                                            return
-                                    if canceled.is_set():
-                                        yield CANCELED_CHUNK
-                                        return
+                                        if interrupted():
+                                            raise MediaCanceled()
+                                    if interrupted():
+                                        raise MediaCanceled()
                                     try:
                                         line = pending.result()
                                     except StopAsyncIteration:
@@ -403,9 +425,12 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                 if not line:
                                     continue
                                 item = json.loads(line)
-                                if item.get("error"):
-                                    raise ValueError("Provider error")
-                                content = item.get("message", {}).get("content", "")
+                                if not isinstance(item,dict) or item.get("error") or ("model" in item and item["model"]!=body.model):
+                                    raise ValueError("Provider error or mismatched model")
+                                message = item.get("message", {})
+                                if not isinstance(message,dict) or message.get("tool_calls") or ("done" in item and type(item["done"]) is not bool):
+                                    raise ValueError("Invalid chat frame")
+                                content = message.get("content", "")
                                 if not isinstance(content, str):
                                     raise ValueError("Invalid content")
                                 done = item.get("done") is True
@@ -417,6 +442,8 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                             yield json.dumps({"error": "Context differs from request", "reason": "context_mismatch", "done": True}) + "\n"
                                             return
                                         chunk["effective_context"] = effective
+                                if interrupted():
+                                    raise MediaCanceled()
                                 yield json.dumps(chunk) + "\n"
                                 if done:
                                     return
