@@ -525,3 +525,30 @@ Blobs: research.py 0220fbc05885050f5d4c3298f34699450b6f3498; research_api.py 097
 **Evidências:** skills.py ee234598863af572b7cbdd50d8922a7e1dfd14bc; skills_api.py 685eb8c53993d532a9401b2c259477e7d4c8d1f2; skill_suggestions.py 6633fa3604f6a0f91ed51953c3db3814bd306331; test_skills.py d53ffa509a7ad5b85e09176e3fec231ec2e50d51; test_skill_suggestions.py 6cd25a2b7e2dbad7f3a36ae1cfd95aa8a0b6771d; SkillsPanel.tsx d912fa9354d8530e798cdaa7085d6648d882115e. Testes existentes inspecionados, não executados. #14 registra 150 backend/2 frontend e build histórico em bb72f61, não certifica baseline.
 
 **Parecer:** seis achados, escopo declarativo original presente, não homologado. Sem novo teste executado, alteração operacional ou merge. Próxima etapa: Strategic Planning v1.3.0 (#15).
+
+
+## 21. Auditoria 13 — Strategic Planning v1.3.0 (#15)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #15, merge 8ac62ccb34fe35af4655c388e89d2fbfd7111bf0. Inspeção estática; testes existentes inspecionados, não executados.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Grafos, objetivos, dependências | projects.py: validate_graph/create | SQLite, validação de DAG e critérios, até 50 projetos/30 tarefas. |
+| Prévia estratégica | project_planning.py: preview | JSON validado, catálogo ativo, alternativas/riscos/hipóteses/marcos; sem persistência ou execução. Timeout atual 300s, leitura 240s, 64 KiB. |
+| Execução e aprovação | _run, finish, batch | Manual, skill, agente consultivo determinístico; máximo 2 tentativas/tarefa, orçamento do projeto, lote sequencial até 3; resultado aguarda aceite. |
+| Controle e revisão | transition, reconcile, checkpoint | Pausa, retomada, cancelamento e retry explícitos; revisão vinculada a checkpoint, preserva predecessor. |
+| Colaboração | accepted_agent_inputs, collaborations | Encaminhamento de resultados aceitos entre especialistas; não comprova execução paralela ou autonomia geral. |
+| API e desktop | projects_api.py, ProjectsPanel.tsx | Operações com confirmação; editor inicial JSON, revisão de checkpoints em #122. |
+
+### Achados
+
+- [ ] **A13-01 (alta, concorrência e recuperação):** _run verifica execução ativa, projeto, estado e orçamento antes de BEGIN IMMEDIATE; construtor marca claims running como interrompidos em reinício. Lock em processo e backend único reduzem risco, mas não garantem segurança entre processos/instâncias. #122 (714e4703f2be4a428c6338098b95c2c2953fb83e) registra correção por reserva transacional e proteção de claims; reconciliar sem duplicar. Testar disputa de duas instâncias, restart, falha de escrita, revogação e orçamento.
+- [ ] **A13-02 (alta, privacidade):** preview envia objetivo, feedback, catálogo e cognição após verificar apenas nome no catálogo models(), sem verificar remote_host/remote_model. #64 (b2fdf72) integra seleção dinâmica/identidade na rota automática e validação de resposta; verificar também o caminho manual. Unificar gate local de A02/A12, testar alias remoto e ausência de egress; nenhum vazamento demonstrado.
+- [ ] **A13-03 (continuidade):** resume/reconcile no master recebem confirmação booleana sem checkpoint esperado na requisição; mudança entre consulta e ação não é detectada por essa confirmação. #122 registra checkpoint explícito e comparação transacional, incluindo instância/epoch e tentativa por tarefa; validar integração UI/API, replay, mudança de revisão e resposta perdida. Não iniciar retry automaticamente.
+- [ ] **A13-04 (limites e cancelamento):** deadline de 5s em _run verifica saída após execução, não preempção rígida; lote não é transação única e resultados anteriores podem permanecer. Preservar estado/resultados parciais, apresentar orçamento consumido e motivos, testar latência, interrupção, revogação, falha pós-claim e retorno de recursos. Não ampliar execução para efeitos externos sem contrato idempotente.
+- [ ] **A13-05 (catálogo e escala):** check_contracts depende das primeiras 20 habilidades retornadas por discover; 50 projetos totais incluem estados terminais. Limites deliberados, mas avaliar busca por identificador autorizado, arquivamento com preservação de dependências, paginação, feedback aprovado e rastreabilidade do conhecimento contestado. Reconciliar A06/A12, #105/#106.
+- [ ] **A13-06 (qualidade e UX):** prévia estrutural não comprova qualidade estratégica; contratos atuais limitam execução a operações locais fixas e sugestões consultivas. Validar planos acíclicos, escopo objetivo, critérios mensuráveis, incerteza, qualidade do modelo real e revisão humana. Consolidar editor e feedback de ações, comparação, recuperação e testes E2E sem alegar scheduler, paralelismo ou execução Developer completa; alinhar #113/#122 e #64.
+
+**Evidências:** projects.py e439ebd2b3236fa11eacb2371ab403c4c59868fc; projects_api.py 14725a1cc673fdd706462d029ee06f4524080a21; project_planning.py 2c187dc630cff90356ac989611db762c348f525a; test_projects.py 77687083edbaea95e394bc9e2c88eb3710aa310d; ProjectsPanel.tsx 8b5fb32fec4ebca47753881eb5edd34e050c8dd8. Histórico #15: 183 backend, 2 frontend e build Vite em 72ae66c; não certifica baseline. Não executados testes novos, build, Ollama ou alterações operacionais.
+
+**Parecer:** seis achados registrados, escopo original delimitado presente, não homologado. Integrar #122 e #64 sem duplicar módulos. Nenhum merge. Próxima etapa: Cognition v1.4.0 (#16).
