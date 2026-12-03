@@ -181,3 +181,34 @@ Prioridades iniciais: recuperar diagnóstico de CI; verificar lacunas das versõ
 - [ ] Executar teste nativo no EndeavourOS, com evidência de startup/shutdown e separação do legado; revalidar após integração.
 
 **Parecer da etapa:** implementação original preservada e evoluída no código inspecionado, pendência histórica de presença de lockfiles resolvida; instalação reproduzível ainda não comprovada. Uma inconsistência documental corrigida. Nenhum defeito de runtime declarado resolvido nesta rodada. Homologação bloqueada pela ausência da validação integrada, CI verde e ambiente Linux alvo. Próxima etapa de inventário: Intelligence v0.2.0 (#4), sem dispensar as pendências da #2.
+
+
+## 10. Auditoria 02 — Intelligence v0.2.0 (#4)
+
+**Data:** 02/12/2026. **Baseline de runtime:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #4, merge 69bea2f90ecde0e3c2224f2914ab1cdd99a7a1d2. Inspeção estática de código e testes, sem execução da suíte ou de Ollama nesta rodada.
+
+| Requisito | Implementação no baseline | Evidência/estado |
+|---|---|---|
+| Descoberta local | intelligence.py: models/list_models; chat.rs: backend_models | Loopback fixo, trust_env=False, redirects desabilitados; auth e models.read. Testes MockTransport presentes, não executados. |
+| Streaming autenticado | intelligence.py: chat/prepare_chat/stream; chat.rs; chat_stream.rs; ChatPanel.tsx | NDJSON, IPC autenticado, limite de uma geração ativa, deadline 180s da geração, timeout IPC 320s. Testes backend e Rust presentes; não executados. |
+| Histórico | ChatInput.history, ChatPanel.tsx, conversations.ts | Três turnos enviados, 1000 caracteres por campo, sessões persistidas em localStorage. #44/#52 são evidência de evolução; testar isolamento de sessões, exclusão, armazenamento e ausência de gravação automática na memória permanente. |
+| Cancelamento | chat/{request_id}/cancel; await_interruptible; ChatPanel.tsx | UUID e sinal Event; frontend distingue user_cancel, guardian_stop, context_mismatch; confirmação do provedor/recursos no Linux pendente. |
+| Guardian | authorize, epoch, checks no streaming | Controle de chat, memória, visão/documentos e revogação presente. #49/#73 tratam NDJSON da parada, #41 ainda aberta para confirmação visual. |
+| Limites de geração | Semaphore, num_predict 512/1024, num_ctx 2048/4096 ou recomendação, admissão RAM | Implementação presente; verificar orçamento global, concorrência de preparação, tamanho real do contexto e recuperação de slots. |
+| Offline / ferramentas | endpoint 127.0.0.1:11434, sem tools explícitas no payload | Não basta para certificar egress; ver achados abaixo e #64. |
+
+### Achados e correções necessárias
+
+- [ ] **A02-01 (alta prioridade, privacidade):** no baseline, sufixos :cloud/-cloud são rejeitados com comparação sensível a maiúsculas; metadados remote_host/remote_model são inspecionados por supports_local_attachment apenas quando há anexos. Chat textual não comprova que modelo anunciado pelo Ollama é local. Testar catálogo com aliases e metadados remotos, caso misto e metadados indisponíveis; rejeitar antes de enviar conteúdo, aplicar política de egress no servidor Ollama. A #64 já normaliza sufixo com casefold, mas a consulta de metadados ainda está no caminho de anexos; revisar contrato e compatibilidade sem assumir que alias remoto foi explorado.
+- [ ] **A02-02 (concorrência):** ChatInput.request_id é opcional e chat() registra/limita active_generations a quatro somente quando UUID fornecido. Chamadas sem ID não passam pelo limite de preparação, embora semaphore limite streaming. Comprovar concorrência, admissão antes de I/O, limpeza em falhas/desconexão e compatibilidade com clientes existentes; preferir ID interno para todas as requisições, preservando cancelamento por ID público e sem alterar contratos desnecessariamente. A mesma condição existe no HEAD da #64 consultado.
+- [ ] **A02-03 (streaming/robustez):** backend master usa aiter_lines sem limite explícito acumulado de bytes/linha e não rejeita tool_calls inesperadas ou identidade divergente declarada pelo provedor. Rust limita buffer de linha a 1 MiB, mas não impede alocação prévia no backend. #64 contém limites de 1 MiB total/64 KiB por linha, rejeição de tool_calls e identidade divergente, e revalidação adicional de Guardian; reconciliar e testar essa correção existente, não duplicar.
+- [ ] **A02-04 (aceitação nativa):** manter #41 aberta até demonstrar Tauri/WebKitGTK exibindo parada Guardian, texto parcial e encerramento sem erro de conexão; testar cancelamento antes do envio, durante metadados, espera e geração, retomada e desconexão. Não declarar que fechar stream necessariamente interrompe o cálculo do Ollama sem medição.
+- [ ] **A02-05 (contexto e sessões):** testar mensagens longas, truncamento de histórico e orçamento efetivo com diferentes modelos/contextos, troca de sessão durante streaming, persistência e falha de localStorage. Não confundir limite de caracteres com limite de tokens ou memória semântica.
+
+### Evidências existentes e limites
+
+- apps/backend/tests/test_intelligence.py: três casos parametrizados de modo e um contrato de roteamento, incluindo auth, modelo desconhecido, NDJSON, opções, digest divergente e contexto efetivo; inspecionados, não executados. Rust chat_stream.rs contém dois testes de HTTP loopback simulado (lotes e parada Guardian).
+- #64 (HEAD consultado b2fdf72e2dead4a3da1e7dea44126e859796ce59, ainda aberta) registra testes reais históricos Ollama/llama.cpp/LocalAI, incluindo 396 backend, 27 grupos reais e 8 smoke em c728467; não são evidência do baseline master nem do HEAD atual. Reaproveitar runner model_router_live_check e evidências após reconciliar a PR; validar chat, contexto, cancelamento e memória com modelos locais reais.
+- Blobs inspecionados: intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; chat_stream.rs c8224df145fd742fd7eb63f01a1c797507355047; ChatPanel.tsx fa1adadbc1a2f0fa58993353283d9fc64b9d2351; conversations.ts a327b6869224c00d188967803a5c535ef9e81317.
+
+**Parecer:** implementação original presente e evoluída; ainda não homologada. Achados A02-01–05 registrados como trabalho obrigatório, sem alterações de runtime nesta PR documental. Priorizar correção junto da #64 para evitar duas implementações concorrentes do chat. CI e testes nativos no candidato final seguem bloqueantes; nenhuma aprovação de teste novo nesta etapa. Próxima etapa: Memory v0.3.0 (#5).
