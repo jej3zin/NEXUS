@@ -466,3 +466,36 @@ Blobs adicionais: build_linux.sh 694785bec6da463362c7b01bfa6b6e6f761c8660; nexus
 ### Fechamento do inventário inicial
 
 10/10 etapas iniciais (v0.1.0–v1.0.0) auditadas inicialmente, não 10/10 homologadas. Nenhum gate G1–G8 é encerrado apenas pelo registro documental. Priorizar defeitos e segurança transversal; manter pendências abertas até testes no candidato integrado. Próxima etapa: Research & Learning v1.1.0 (#13), seguida das demais v1.x, antes da consolidação final. Nenhum código operacional alterado, tag, publicação ou merge efetuado.
+
+
+## 19. Auditoria 11 — Research & Learning v1.1.0 (#13)
+
+**Data:** 03/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #13, merge 63251cd09adcc8d172ef3b1fe9cb91d7649f9ee9. Inspeção estática e reprodução isolada da persistência de evidências em SQLite; sem rede externa.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Pesquisa pública delimitada | research.py: validate/capture | GitHub anônimo, commit e caminho explícitos, verificação de repositório público, diretórios e blob regular UTF-8 até 24.000 bytes. |
+| Integridade e fontes | decode_blob, evidence_source | SHA-1 do objeto blob e SHA-256 dos bytes calculados; associação commit/árvore fornecida pela API autenticada por TLS, não reconstituição criptográfica independente do commit/árvore. |
+| Planejamento e orçamento | plan_files, execute_plan | Até três caminhos, 21 GETs, 120s por plano; 75s por captura; confirmação estrita e epoch. |
+| Documentação | DOCUMENTS, capture_document | Três fontes predefinidas, sem URL livre, digest por captura. |
+| Análise estrutural | research_analysis.py | AST Python, heurísticas lexicais e extração de texto HTML; não executa conteúdo e não constitui auditoria semântica ou completa de código. |
+| Aprendizado | ResearchEngine.propose, LearningStore | Resumo humano, confiança inicial zero, revisão obrigatória. Exclusão da evidência não apaga propostas anteriores. |
+| Desktop/API | ResearchPanel.tsx, research_api.py | Captura, plano, consulta, análise, proposta e exclusão; interrupção parcial não dispõe de recibo de execução persistente. |
+| Validação | test_research.py; registros #13 | Casos de integridade, autorização, orçamento, revogação e API presentes. Histórico de 119 backend/2 frontend e build Vite em 3adf7c3, não certifica baseline. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A11-01 (defeito de eficiência reproduzido isoladamente):** ResearchStore.save gera UUID novo e verifica somente quantidade total antes de INSERT. Não há deduplicação explícita por fonte/revisão/caminho/digest. Em fixture SQLite mínima, 100 inserções da mesma evidência ocuparam todas as vagas, embora houvesse apenas um digest distinto; a 101ª inserção foi rejeitada. Reutilizar evidência idêntica por chave canônica e distinguir captura nova de referência já existente; preservar fontes distintas e histórico de revisão. Testar repetição, concorrência, limite e falha após commit.
+- [ ] **A11-02 (continuidade):** execute_plan devolve IDs somente quando todo plano conclui; resultados parciais permanecem em SQLite, mas a API devolve erro genérico e não há recibo por plano/arquivo nem checkpoint. Nova confirmação pode repetir capturas e consumir quota (A11-01). Registrar plano, estado, orçamento consumido, identidade de resultados e retomada explícita; revalidar autorização/epoch sem ampliar escopo. Reconciliar #113/#122 e #106 sem duplicar mecanismos de execução.
+- [ ] **A11-03 (capacidade):** transporte integrado limita resposta a 64 KiB, inclusive árvore GitHub; árvore truncada é recusada. Limites de 4 componentes, 24.000 bytes, 100 registros, três caminhos e catálogo de três documentos tornam pesquisa geral/repositórios extensos fora do escopo atual. Não remover limites por conveniência; projetar paginação/descoberta delimitada, análise incremental e orçamento por operação com autorização explícita. Testar limites, arquivos grandes e repositórios com árvores extensas sem baixar código arbitrário.
+- [ ] **A11-04 (alta prioridade, revogação e privacidade):** capture verifica epoch antes de save; Guardian stop pode mudar epoch sem aguardar guardian.lock. Testar interleaving antes da publicação SQLite, análise, leitura e proposta (rotas read/analyze só autorizam antes da leitura); assegurar contrato de revogação transversal A04/A06. Testar egress offline/private, nenhuma credencial enviada, timeout, concorrência e resposta não confiável. Não alegar bypass ou vazamento comprovado.
+- [ ] **A11-05 (procedência e licenças):** metadata.license descreve licença declarada pelo repositório no momento da consulta, não necessariamente a revisão/arquivo específico. Análise associa arquivos de licença da mesma revisão por nome e deixa revisão humana obrigatória, sem determinar aplicação a subdiretórios ou compatibilidade jurídica. Preservar digest, evidência original, vínculo de proposta/revisão e estado contestado/excluído; não tratar aprovação de resumo como validação semântica ou autorização de incorporação de código. Reconciliar #121/#105/#106. Distinguir verificação de bytes e confiança no mapeamento retornado pelo provedor.
+- [ ] **A11-06 (integração e validação):** agente master oferece proposta offline sem conferência determinística de escopo do objetivo (A05-02; #64 já trabalha correção). Não habilitar pesquisa desacompanhada, navegação geral ou execução remota por esta auditoria. Testar fluxo desktop/IPC/API, plano interrompido, revogação, armazenamento cheio, recuperação e promoção supervisionada; reexecutar smoke GitHub/documentação apenas com autorização e fixture segura, e regressão integral no candidato.
+
+### Evidência executada e limites
+
+Python/SQLite em memória, fixture sintética mínima reproduzindo o predicado de capacidade e INSERT com UUID do ResearchStore.save; **3 asserções passaram**: 100 registros, um digest distinto, inserção 101 rejeitada. Não importado o módulo integral; não usado banco real, rede ou credenciais. Testes oficiais inspecionados, não executados nesta etapa.
+
+Blobs: research.py 0220fbc05885050f5d4c3298f34699450b6f3498; research_api.py 0973eea0d3ada7c489953dbe370ef746c7cff8ee; research_analysis.py e99028faef470e2328314b2c05037513e812a6e6; ResearchPanel.tsx 32fb28b3334827721dda3d6bb77721e246694150; test_research.py 67c61e5da0c404e76165e8a2a7b07ae197d44d3d.
+
+**Parecer:** escopo delimitado original presente, seis achados de consolidação registrados, um comportamento de duplicação reproduzido isoladamente. Não homologada. Nenhuma alteração operacional ou merge. Próxima etapa: Skills Evolution v1.2.0 (#14).
