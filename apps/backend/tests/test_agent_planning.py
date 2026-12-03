@@ -127,3 +127,58 @@ def test_specialist_consultation_respects_profile_and_context(tmp_path, monkeypa
     with pytest.raises(PermissionError):
         asyncio.run(planning.execute(store,object(),guardian,remote,"local",conversation=True))
     assert store.get(remote)["result"] is None
+
+
+@pytest.mark.parametrize("mode", ["batch", "duplicate", "over_budget", "invalid_second", "wrong_model", "incomplete", "oversized"])
+def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
+    import json
+    path=tmp_path/"tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate","memory.read"})))
+    observed=store.controls.profile("planner")
+    store.controls.configure("planner",dict(observed["profile"],max_tool_calls=2),observed["revision"])
+    task=store.submit("planner","Review local memory")["id"]
+    requests=[]
+    dispatched=[]
+    def call(query):
+        return {"function":{"name":"memory_search","arguments":{"query":query}}}
+    def handler(request):
+        body=json.loads(request.content)
+        requests.append(body)
+        if len(requests)>1:
+            assert body["tools"]==[]
+            return httpx.Response(200,json={"message":{"content":"Finished"}})
+        calls=[call("first"),call("second")]
+        if mode=="duplicate":
+            calls=[call("first"),call("first")]
+        elif mode=="over_budget":
+            calls.append(call("third"))
+        elif mode=="invalid_second":
+            calls[1]={"function":{"name":"forbidden","arguments":{}}}
+        elif mode=="wrong_model":
+            return httpx.Response(200,json={"model":"other","message":{"content":"Invalid"}})
+        elif mode=="incomplete":
+            return httpx.Response(200,json={"done":False,"message":{"content":"Invalid"}})
+        elif mode=="oversized":
+            return httpx.Response(200,content=b"x"*1_048_577)
+        return httpx.Response(200,json={"message":{"tool_calls":calls}})
+    def dispatch(name,args,*rest):
+        dispatched.append(args["query"])
+        return []
+    monkeypatch.setattr(planning,"dispatch",dispatch)
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    if mode in {"batch","duplicate"}:
+        result=asyncio.run(planning.execute(store,object(),guardian,task,"local"))
+        assert result["state"]=="completed"
+        assert dispatched==(["first","second"] if mode=="batch" else ["first"])
+        assert len(requests)==2
+    else:
+        with pytest.raises((ValueError,PermissionError)):
+            asyncio.run(planning.execute(store,object(),guardian,task,"local"))
+        assert dispatched==[]
+        assert store.get(task)["state"]=="failed"
+    assert not planning.generation.locked()
