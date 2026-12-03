@@ -50,3 +50,18 @@ def test_resource_read_revoked_during_gpu_probe(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as denied:
         resources_api.status(request)
     assert denied.value.status_code == 403
+
+
+@pytest.mark.parametrize("line", ["GPU, 0, 0, 10", "GPU, 100, -1, 20", "GPU, 100, 101, 20", "GPU, 100, 50, 101", "GPU, 100, 50, -1", ", 100, 50, 10"])
+def test_invalid_gpu_telemetry_is_unavailable(monkeypatch, line):
+    from types import SimpleNamespace
+    monkeypatch.setattr(resources.Path, "is_file", lambda self: True)
+    monkeypatch.setattr(resources.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=line))
+    assert resources.gpu_snapshot() == []
+
+
+def test_valid_gpu_telemetry_preserves_capacity(monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(resources.Path, "is_file", lambda self: True)
+    monkeypatch.setattr(resources.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout="GPU, 4096, 512, 100"))
+    assert resources.gpu_snapshot() == [{"name":"GPU", "total_mib":4096, "used_mib":512, "utilization":100}]

@@ -39,7 +39,10 @@ def gpu_snapshot():
         devices=[]
         for line in result.stdout.splitlines()[:16]:
             name,total,used,util = line.rsplit(",",3)
-            devices.append({"name":name.strip(),"total_mib":int(total),"used_mib":int(used),"utilization":int(util)})
+            total, used, utilization = int(total), int(used), int(util)
+            if not name.strip() or total <= 0 or not 0 <= used <= total or not 0 <= utilization <= 100:
+                raise ValueError("Invalid GPU telemetry")
+            devices.append({"name":name.strip(),"total_mib":total,"used_mib":used,"utilization":utilization})
         return devices
     except (OSError,subprocess.SubprocessError,ValueError):
         return []
