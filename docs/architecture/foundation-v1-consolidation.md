@@ -862,3 +862,34 @@ Nesta rodada, Python executou uma simulação sintética de ordenação: autoriz
 Blobs: voice.rs 4d95a58ab5e45532bfbea316cc4273fba69f8643; voice_linux.rs 99da55770f89cbe45d7e80e471d8556688143046; guardian.rs 7cd198205d3c4d0ef32668487096d0a96dbcfbfb; LocalDictation.tsx 1f1af18241727943e219bcde65e0d9b008a66a58; localInputGuard.ts ead5fab832c4c4d84523d1cb32906f3a64a55ef7; LocalDictation.test.ts 512577d7940746df8f4fab6c61033aaa4087e3ab; VoicePreviewPanel.tsx b9963f20b1f8b159e037942b332350b37bfacb4e; voice-engine-v1.13.md 4bc0b1cb79393a78699744b0885c642b3ef6bce5.
 
 **Parecer:** ditado e síntese delimitados presentes; seis achados registrados, simulação de três asserções. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Multimodal v1.14.0 (#26).
+
+
+## 32. Auditoria 24 — Vision & Multimodal Engine v1.14.0 (#26)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #26, merge f13ec103b4271dce77c479456c008db237659a20. Inspeção estática e reprodução isolada da validação estrutural PNG.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Imagens | vision_input.py, intelligence.py | PNG/JPEG, até 2048x2048, validação estrutural e envio ao Ollama de visão local declarado. |
+| Documentos/código | documents.py, attachment.ts | TXT/Markdown/código, DOCX OOXML limitado, PDF primeiras dez páginas com prlimit. Sem OCR. |
+| Áudio/vídeo | media_input.py | FFmpeg/Whisper em Bubblewrap, 15s de áudio, primeiro quadro de vídeo; sem compreensão temporal integral. |
+| Anexos | ChatInput, intelligence.py | Até quatro, total decodificado 2 MiB, um arquivo de mídia, 12.000 caracteres de contexto documental. |
+| Câmera | camera.rs, CameraPanel.tsx | Consentimento explícito, janela de permissão 15s, prévia WebView, revalidação e monitor Guardian. |
+| Integração | API/IPC e UI | Processamento de referências não confiáveis, limites e cancelamento; integração multimodal plena e validação real pendentes. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A24-01 (alta, validação de entrada):** validate_png confere assinatura, chunks, CRC, dimensões e presença de IDAT/IEND, mas não decodifica pixels; validate_jpeg retorna após marcador SOS com dimensões válidas, sem verificar o fluxo de imagem. Reprodução isolada Python da lógica PNG: fixture 1x1 com CRC válido e IDAT contendo bytes sem fluxo zlib foi aceita pelo validador estrutural; zlib rejeitou os dados. Duas verificações passaram. Não demonstra exploração do decodificador Ollama. Implementar normalização/decodificação limitada e isolada ou contrato explícito de validação estrutural, testar conteúdo corrompido e limites de pixels/memória, preservar original somente mediante autorização.
+- [ ] **A24-02 (alta, isolamento e orçamento):** extract_pdf usa prlimit para memória, tamanho de saída, CPU e timeout, sem namespace de filesystem/rede como media_input._run. A mídia usa bwrap com /usr somente leitura, /work e modelo montado, limites e cancelamento, mas não há teste real de isolamento no host nesta rodada. Reutilizar runtime seguro A18, verificar identidade e versões dos binários/modelo, compatibilidade de namespaces e bibliotecas, quotas agregadas, limpeza, subprocessos e falhas de disco. Não ampliar privilégios se sandbox indisponível.
+- [ ] **A24-03 (alta, localidade e revogação):** supports_local_attachment rejeita sufixos cloud e metadados remote_host/remote_model antes da extração, mas nome/digest não é novamente conferido imediatamente antes da geração manual; extração pode durar dezenas de segundos. Reconciliar A02/A17/#64/#121 para revalidar identidade, capacidades e autorização antes de cada envio. PDF em to_thread termina por timeout próprio, não é interrompido diretamente pelo Guardian; descartar resultado após revogação e testar interrupção real. Nenhum vazamento comprovado.
+- [ ] **A24-04 (privacidade da câmera):** camera.rs armazena prazo único de 15s após autorização, não vincula o callback nativo de permissão a epoch/instance. CameraPanel já monitora autorização e verifica após getUserMedia, encerrando tracks se inválido. Testar stop/restart entre consentimento e callback, cancelamento, ocultação, mudança de dispositivo e janela; impedir captura/publicação após revogação com contratos vinculados à sessão. Não afirmar captura indevida observada. Sem vigilância permanente.
+- [ ] **A24-05 (qualidade e procedência):** áudio/vídeo fornece amostra inicial, primeiro quadro e transcrição; não comprova eventos posteriores. Múltiplos documentos viram texto/lista sem identificador de origem por trecho; orçamento recorta conteúdo e pode omitir evidências, PDF não possui OCR. Expor formato, página/quadro/tempo, truncamento, falhas parciais e fonte; avaliação temporal e multimodal com amostragem autorizada, limites e incerteza. Integrar Cognition/Memory sem promover conteúdo a instrução ou fato verificado.
+- [ ] **A24-06 (homologação):** documentação original ainda indica vídeo/Office pendentes apesar das evoluções em master. Atualizar inventário de capacidades e limites reais. Testar anexos mistos, arquivos inválidos, decompression bounds, ausência de ferramentas, sandbox, cancelamento, concorrência, egress, UI/IPC e Ollama visual real. #26 relata 329 backend/6 frontend e Vite, build/smoke Tauri em c24c0a4; reprodução manual de congelamento ao enviar anexos e câmera física foram adiadas. O arquivo test_media_input.py não foi encontrado no caminho consultado (404); não concluir ausência de testes de mídia em outros arquivos. Revalidar em candidato integrado.
+
+### Evidência executada e limites
+
+Python local executado com reprodução da lógica de validate_png apresentada no blob abaixo, fixture sintética construída com struct e CRC32. Validação estrutural aceitou IDAT inválido, decompressor zlib rejeitou: duas verificações concluídas. Não importado o módulo integral, não executado parser de imagens do provedor nem suíte oficial. Não utilizada câmera, microfone, Ollama, FFmpeg, Whisper, Poppler, sandbox real ou dados do usuário. Inspeção estática das demais lacunas.
+
+Blobs: vision_input.py 00427913936af7694e84d35d4ccffb8ad4cf277f; documents.py 3d9e370e0ba1e466912320c7c1a59a44bbfc34dd; media_input.py a197fbf8455566c10b693683df5777cb174c4091; intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; camera.rs 5eaa3e8eb7b183bd062c9c2108b33324039fd0a9; CameraPanel.tsx 6c1fbede8c14bb6dc6eddb66bde3e9bc0f6b7063; attachment.ts bbe4cc3ffb4b31012b03ab93b7a2211dd640888d; vision-multimodal-v1.14.md db354b601ba467564f5f1a4928ecd846d3965102.
+
+**Parecer:** processamento multimodal delimitado presente, seis achados registrados e uma limitação estrutural reproduzida. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Workspace v1.15.0 (#27).
