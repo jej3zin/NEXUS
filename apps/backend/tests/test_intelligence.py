@@ -171,3 +171,62 @@ def test_chat_rejects_invalid_provider_stream(tmp_path,monkeypatch,mode):
         assert response.status_code==200
         assert json.loads(response.text)=={"error":"Local generation failed","done":True}
         assert not intelligence.generation.locked()
+
+
+@pytest.mark.parametrize("provider", ["llamacpp","localai"])
+@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment"])
+def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,mode):
+    from nexus import resources, model_router_runtime as runtime
+    from nexus.model_compatible import CompatibleProvider
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
+    monkeypatch.setattr(resources,"admit",lambda _:None)
+    monkeypatch.setattr(runtime,"snapshot",lambda _:{"ram":{"available":4096*1024**2}})
+    monkeypatch.setattr(runtime,"gpu_snapshot",lambda:[])
+    digest="a"*64
+    profile={"name":"local","digest":digest,"tasks":["chat"],"context_tokens":4096,"quantization":"Q4","device":"cpu","ram_mib":512,"vram_mib":0,"quality":3,"latency":4}
+    calls=[]
+    def deny_ollama():
+        pytest.fail("Alternate chat must never invoke Ollama")
+    monkeypatch.setattr(intelligence,"client",deny_ollama)
+
+    async def fake_request(self,method,endpoint,payload=None):
+        self._check_config()
+        assert self.provider_id==provider
+        calls.append(endpoint)
+        if endpoint=="/v1/models":
+            return {"data":[{"id":"local"}]}
+        assert endpoint=="/v1/chat/completions"
+        assert payload["model"]=="local" and payload["stream"] is False
+        assert payload["messages"][-1]["content"]=="private question"
+        if mode=="revoked":
+            app.state.core.guardian.set_stopped(True)
+            app.state.core.guardian.set_stopped(False)
+        if mode=="changed":
+            manifest.write_text(json.dumps({"port":8081,"models":{"local":digest}}))
+        return {"model":"local","choices":[{"finish_reason":"stop","message":{"content":"private answer"}}]}
+
+    monkeypatch.setattr(CompatibleProvider,"_request",fake_request)
+    with TestClient(app,base_url="http://127.0.0.1") as c:
+        c.headers["Authorization"]="Bearer "+app.state.token
+        manifest=app.state.db.parent/("model-"+provider+"-identities.json")
+        manifest.write_text(json.dumps({"port":8080,"models":{"local":digest}}))
+        manifest.chmod(0o600)
+        app.state.model_catalogs[provider].save(app.state.core.guardian,profile,[{"name":"local","digest":digest}],0,True)
+        body={"model":"local","message":"private question","routing":{"provider":provider,"digest":"b"*64 if mode=="wrong_digest" else digest,"context_tokens":2048,"task":"chat","preference":"balanced"}}
+        if mode=="attachment":
+            body["attachment"]={"kind":"txt","data":"aGVsbG8="}
+        response=c.post("/api/v1/chat",json=body)
+        if mode=="normal":
+            assert response.status_code==200,response.text
+            assert json.loads(response.text)=={"content":"private answer","done":True}
+            assert calls.count("/v1/chat/completions")==1
+        elif mode in {"wrong_digest","attachment"}:
+            assert response.status_code==(409 if mode=="wrong_digest" else 415)
+            assert "/v1/chat/completions" not in calls
+        else:
+            assert response.status_code==200,response.text
+            assert json.loads(response.text)["done"] is True
+            assert "private answer" not in response.text
+            assert "error" in json.loads(response.text)
+        assert not intelligence.active_generations
+        assert not intelligence.generation.locked()

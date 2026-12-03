@@ -67,6 +67,7 @@ class ChatTurn(BaseModel):
 
 class RouteSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    provider: Literal["ollama", "llamacpp", "localai"] = "ollama"
     digest: str = Field(min_length=64, max_length=71)
     context_tokens: int = Field(ge=1, le=1048576, strict=True)
     task: Literal["chat", "planning", "coding", "reasoning"]
@@ -204,6 +205,8 @@ async def await_interruptible(awaitable, interrupted):
 
 async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     guardian = request.app.state.core.guardian
+    provider_id = body.routing.provider if body.routing is not None else "ollama"
+    alternate = provider_id != "ollama"
     if body.attachment is not None and body.attachments:
         raise HTTPException(422, "Use one attachment input")
     attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
@@ -211,11 +214,16 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         raise HTTPException(422, "Combined attachments exceed the local limit")
     if sum(a.kind in MEDIA_KINDS for a in attachments) > 1:
         raise HTTPException(422, "Only one media file per request")
+    if alternate and attachments:
+        raise HTTPException(415, "Attachments require a local Ollama model")
     has_images = any(a.kind in {"png", "jpeg"} or a.kind in VIDEO_KINDS for a in attachments)
     has_documents = any(a.kind in {"txt", "pdf", "docx"} or a.kind in MEDIA_KINDS for a in attachments)
     images = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
     with guardian.lock:
         authorize(request, "chat.generate")
+        if body.routing is not None:
+            authorize(request, "models.read")
+            authorize(request, "resources.read")
         if has_images:
             authorize(request, "vision.analyze")
         if has_documents:
@@ -224,6 +232,8 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             authorize(request, "memory.read")
         epoch = guardian.epoch
     required = ["chat.generate"]
+    if body.routing is not None:
+        required.extend(("models.read", "resources.read"))
     if has_images:
         required.append("vision.analyze")
     if has_documents:
@@ -254,21 +264,33 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         admit(request.app.state.db.parent)
     except (RuntimeError, OSError):
         raise HTTPException(503, "Insufficient local resources")
-    try:
-        available = await await_interruptible(models(), interrupted)
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        raise HTTPException(503, "Local model provider unavailable")
+    provider = None
     if body.model.casefold().endswith((":cloud", "-cloud")):
         raise HTTPException(415, "Cloud models are not allowed")
-    if body.model not in available:
-        raise HTTPException(400, "Model not installed locally")
+    if alternate:
+        from nexus.model_router_api import local_provider
+        try:
+            # Retain this manifest snapshot throughout the request; do not silently
+            # accept a changed port or model mapping between preparation and execution.
+            provider = local_provider(request, provider_id, True)
+        except PermissionError:
+            raise HTTPException(403, "Unsafe provider configuration")
+        except (OSError, ValueError):
+            raise HTTPException(503, "Local provider unavailable")
+    else:
+        try:
+            available = await await_interruptible(models(), interrupted)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            raise HTTPException(503, "Local model provider unavailable")
+        if body.model not in available:
+            raise HTTPException(400, "Model not installed locally")
+        try:
+            compatible = await await_interruptible(supports_local_attachment(body.model, image=has_images), interrupted)
+        except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
+            raise HTTPException(503, "Local model capabilities unavailable") from error
+        if not compatible:
+            raise HTTPException(415, "Select a compatible installed local model")
     document_text = None
-    try:
-        compatible = await await_interruptible(supports_local_attachment(body.model, image=has_images), interrupted)
-    except (httpx.HTTPError, ValueError, AttributeError, TimeoutError) as error:
-        raise HTTPException(503, "Local model capabilities unavailable") from error
-    if not compatible:
-        raise HTTPException(415, "Select a compatible installed local model")
     if attachments:
         if has_documents:
             if document_extraction.locked():
@@ -303,20 +325,37 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                 raise HTTPException(422, "No readable text or invalid document") from error
             except (RuntimeError, OSError) as error:
                 raise HTTPException(503, "Local document extractor unavailable") from error
+    async def alternate_candidates(pinned=None):
+        from nexus.model_router_api import model_catalog
+        from nexus.model_router_runtime import candidates
+        choice = body.routing
+        return await await_interruptible(candidates(
+            guardian, model_catalog(request, provider_id), request.app.state.db.parent,
+            provider, epoch, "chat.generate", choice.task, choice.context_tokens,
+            choice.preference, pinned), interrupted)
+
     async def recheck_routing():
         from nexus.model_router_api import preview, Preview
         from nexus.model_router import identity
         choice = body.routing
-        result = await await_interruptible(preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request), interrupted)
-        selected = result["selected"]
+        if alternate:
+            choices = await alternate_candidates()
+            selected = choices[0] if choices else None
+        else:
+            result = await await_interruptible(preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request), interrupted)
+            selected = result["selected"]
         if not selected or selected["identity"] != identity(body.model, choice.digest):
             raise HTTPException(409, "Recommendation no longer available; review routing again")
 
     if body.routing is not None:
         try:
             await recheck_routing()
+        except PermissionError:
+            raise HTTPException(403, "Routing denied")
         except ValueError:
             raise HTTPException(422, "Invalid routing selection")
+        except (httpx.HTTPError, OSError, TimeoutError, RuntimeError, KeyError, TypeError, AttributeError):
+            raise HTTPException(503, "Local provider unavailable")
     if interrupted():
         raise MediaCanceled()
     if generation.locked():
@@ -394,6 +433,29 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                     if interrupted():
                         yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
                         return
+                    if alternate:
+                        from nexus.model_router import identity
+                        if await request.is_disconnected():
+                            return
+                        if interrupted():
+                            raise MediaCanceled()
+                        output = min(options["num_predict"], max(1, context_tokens - 1))
+                        result = await await_interruptible(
+                            provider.complete_messages(body.model, messages, output), interrupted)
+                        # Alternate servers return a bounded completion, not a stream.
+                        # Revalidate the same manifest and reviewed identity before disclosure.
+                        if not await alternate_candidates(identity(body.model, body.routing.digest)):
+                            raise ValueError("Model changed during generation")
+                        if await request.is_disconnected():
+                            return
+                        if interrupted():
+                            raise MediaCanceled()
+                        if excerpts:
+                            yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
+                        if interrupted():
+                            raise MediaCanceled()
+                        yield json.dumps({"content": result["content"], "done": True}) + "\n"
+                        return
                     async with client() as c:
                         metadata = await await_interruptible(local_model_info(c, body.model), interrupted)
                         if metadata is None or (has_images and not (isinstance(metadata.get("capabilities"),list) and "vision" in metadata["capabilities"])):
@@ -462,7 +524,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                             raise ValueError("Incomplete stream")
             except MediaCanceled:
                 yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
-            except (httpx.HTTPError, ValueError, TypeError, AttributeError, TimeoutError, sqlite3.Error):
+            except PermissionError:
+                yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
+            except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, TimeoutError, sqlite3.Error, OSError, RuntimeError):
                 yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
