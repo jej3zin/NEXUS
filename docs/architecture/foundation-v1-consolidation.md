@@ -1017,3 +1017,34 @@ Python no container, diretório temporário descartável, corpo de publish_token
 Blobs: guardian.py 4d19f44304fb8b9a9c8061300b16c7cd22cec711; guardian_api.py 773adb356640ef37cdb754f6a59a75ce5468e3ec; local_credentials.py 291bd7dde26eed20884108bb427db0908363f07f; test_guardian_approval.py 2e0383e1c5b4e99933a748031811af8610128d02; test_guardian_audit_filters.py 18a180f44cc17e6a252aa39d31d8996dc372a17f; test_local_credentials.py b5e29ffa88f4a2675658631180c66e4ebed2d54c; advanced-guardian-v1.18.md 6b2e4de80554321b561b95db9ea7de625da59bad.
 
 **Parecer:** controles delimitados presentes; seis achados registrados e quatro verificações isoladas executadas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Personalization & Profiles v1.19.0 (#31).
+
+
+## 37. Auditoria 29 — Profiles & Personalization v1.19.0 (#31)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #31, merge d0e94255863e21cf1ae9731e7a49ace58e7dc50e. Inspeção estática e ensaio isolado de ambiente temporário realmente executado.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Sessões nomeadas | scripts/start-profile.py | Reserva loopback 8765, API e desktop juntos, XDG DATA/CONFIG/STATE/CACHE separados, token e banco próprios. |
+| Modo privado/offline | start-profile.py, main.py | Diretórios temporários no privado; network.external removida da política de aprovação em ambos. |
+| Modos operacionais | intelligence.py | Economy: 512 tokens de saída e 2 threads; performance: contexto 4096 sem roteamento explícito. Não são quotas globais. |
+| Armário | avatarPreferences.ts, AvatarPanel.tsx | Perfis de aparência/voz dentro da sessão, não identidades de segurança; JSON v1 validado. |
+| Efeitos | profileSounds.ts, ProfileSoundPanel.tsx | WAV mono PCM 16 bits até 2s, consentimento de uso e volume por sessão. |
+| Validação | test_profile_session.py, #31 | Teste versionado de isolamento de memória, token e Guardian; evidências históricas não certificam baseline. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A29-01 (alta, política offline):** modo padrão continua balanced; offline/private removem network.external da política, mas não isolam rede no SO nem controlam egress do Ollama compartilhado. Reconciliar A02/A17/A24/A28 e requisito local-first: autorização explícita, identidade de provedor local, verificação de configuração e ausência de egress em testes controlados. Não declarar vazamento observado. Não alterar rede do usuário nesta auditoria.
+- [ ] **A29-02 (alta, privacidade):** start-profile.py herda os.environ e troca quatro diretórios XDG, mas não vincula TMPDIR/TMP/TEMP ao diretório privado. Ensaio descartável reproduziu a construção de ambiente e confirmou que subprocesso Python usa TMPDIR externo ao perfil. Limpeza normal do perfil não remove esse diretório externo. Isso não demonstra que algum artefato privado real vazou; testar resíduos de voz, mídia, logs, cache, crash e serviços compartilhados; delimitar temporários próprios, retenção e limpeza segura, sem prometer eliminação física. Reconciliar A23/A24/A27.
+- [ ] **A29-03 (alta, lifecycle):** launcher reserva porta e consulta health autenticado; encerra processos diretos via terminate/kill, sem supervisão explícita de grupos de descendentes. Modo privado depende de ExitStack para limpeza normal, SIGKILL não executa cleanup. Reconciliar #118 e #86 sem duplicar launchers: preservar XDG e modos, supervisão de filhos próprios, readiness de schema, recuperação de resíduos e confirmação de desligamento. Não interferir em Ollama ou processos externos.
+- [ ] **A29-04 (fronteira de confiança):** separação de dados e credenciais entre sessões não equivale a isolamento de usuários hostis no mesmo UID. Armários compartilham conversa/memória; efeitos sonoros são deliberadamente da sessão, não do Armário. Documentar limites, testar separação efetiva WebKit e persistência, permissões de diretório e migração/exportação, evitar vazamento por logs e serviços comuns. Preservar dados de outros perfis.
+- [ ] **A29-05 (recursos e personalização):** economy limita saída e threads, mas mantém context_tokens solicitado pelo roteamento; performance não representa reserva de hardware. Integrar #64 e A07/A17 para orçamento agregado e medição real; testar desempenho/consumo em cenários equivalentes. Armário ainda usa figuras estilizadas, não avatar 3D aprovado (#116); preservar A21 e DA-001. Efeitos WAV têm limite individual, mas playWave não mantém controle dos sources ativos; testar repetição/concorrência, silêncio, mudança de sessão e liberação de recursos, sem alegar falha de áudio observada.
+- [ ] **A29-06 (homologação):** #31 relata 535 backend/62 frontend, build/preflight, Chromium e quatro sessões com API real e cliente de teste no HEAD 6427381; smoke Tauri real pendente. Reexecutar testes de perfil, token, modo privado/offline, reabertura, dados temporários, negação de rede, modo econômico, troca de aparência e importação WAV; incluir encerramento anormal e serviços externos simulados. Não certificar isolamento por mera separação XDG. Nenhuma alteração operacional nesta rodada.
+
+### Evidência executada e limites
+
+Container, Python, subprocesso Python real, diretório temporário descartável. Reproduzida a construção do ambiente de start-profile.py com TMPDIR sintético externo e quatro diretórios XDG de modo 0700. 3/3 asserções: diretórios XDG privados; tempfile.gettempdir() do subprocesso aponta ao TMPDIR herdado fora do perfil; limpeza normal remove o perfil, mas não o diretório externo. Não executado launcher integral, API, Tauri, Ollama, áudio, rede ou dados reais. Teste de predicado de ambiente, não reprodução de vazamento. Testes oficiais inspecionados, não executados.
+
+Blobs: start-profile.py 044ca9154c6a81fd4db3ba05e1fa194915744d6b; main.py c75dde0e12233bfa4eb0bb5bd2a3b33de113a5e6; test_profile_session.py 1e9924048cb56db8000288583f83dedce6616137; intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; avatarPreferences.ts 229ec988efcb9e744e38d881d61fe52fb21028a4; profileSounds.ts df68ae736df1cebea335643e210e4e0498630492; ProfileSoundPanel.tsx 4e305f6cccd507122ff055b9c1046768c31403df; profiles-personalization-v1.19.md 29be92a10b0c811de66c9ba0ffe4af5335f873c1.
+
+**Parecer:** escopo delimitado de perfis e personalização presente; seis achados registrados, três asserções isoladas aprovadas. Não homologado. Sem patch operacional ou merge. Próxima etapa: Distributed Intelligence v1.20.0 (#32).
