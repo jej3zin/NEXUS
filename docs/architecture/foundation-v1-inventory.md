@@ -154,3 +154,16 @@ No checkout bcd411b45608ce34e0eeb3e9086a8244eb5fad84, a suíte Foundation retorn
 A validação de faixas da telemetria NVIDIA foi adicionada para rejeitar total zero, memória usada negativa ou acima do total, utilização fora de 0–100 e nomes vazios. O restante de A07-03 continua pendente, incluindo distinção de ausência/falha e métricas de hardware.
 
 A leitura da proteção da master retornou HTTP 403, Resource not accessible by integration. O usuário confirmou que o Linux local será o ambiente alvo para comandos de homologação. Modelo/digest, tolerâncias e revisão independente permanecem por definir.
+
+## Correção inicial de A04-01
+
+O teste test_revoked_authorization_corrects_its_audit_event usa RuntimeGuardian,
+SQLite e uma thread de parada após o INSERT. A chamada termina negada e o
+registro original recebe decisão deny, preservando seu ID. A parada mantém seu
+caminho independente do lock principal e pode persistir pelo marcador enquanto
+a auditoria SQLite está ocupada.
+
+A escrita da correção pode falhar quando o armazenamento está indisponível.
+Nessa situação a exceção de SQLite se propaga, a autorização falha fechada e a
+API responde indisponibilidade. Recuperação da auditoria após falha de escrita
+e o levantamento completo de consumidores continuam pendentes em A04-01/A04-02.

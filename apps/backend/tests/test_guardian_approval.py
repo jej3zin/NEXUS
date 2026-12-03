@@ -34,3 +34,30 @@ def test_grants_are_consumer_bound_and_expire_by_operation(tmp_path, monkeypatch
     with pytest.raises(ValueError):
         g.approve("files.write", "resource", ttl=16)
     assert "resource" not in str(g.audit())
+
+
+def test_revoked_authorization_corrects_its_audit_event(tmp_path, monkeypatch):
+    from nexus.guardian import RuntimeGuardian, Policy
+    from threading import Thread
+    import pytest
+
+    guardian = RuntimeGuardian(tmp_path / "guardian.db", Policy(
+        allowed=frozenset({"memory.read", "guardian.stop"})))
+    audit = guardian._audit
+
+    def stop_after_insert(db, action, decision):
+        event = audit(db, action, decision)
+        if action == "memory.read":
+            thread = Thread(target=lambda: guardian.set_stopped(True))
+            thread.start()
+            thread.join(timeout=2)
+            assert not thread.is_alive(), "stop must remain independent of the audit lock"
+        return event
+
+    monkeypatch.setattr(guardian, "_audit", stop_after_insert)
+    with pytest.raises(PermissionError):
+        guardian.require("memory.read")
+    events = guardian.audit(action="memory.read")
+    assert len(events) == 1
+    assert events[0]["decision"] == "deny"
+    assert guardian.status()["stopped"]

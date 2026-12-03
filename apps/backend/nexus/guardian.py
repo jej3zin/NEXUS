@@ -75,16 +75,20 @@ class RuntimeGuardian:
                 if (grant and grant.action == action and grant.scope == scope and grant.consumer == consumer
                         and grant.expires > monotonic() and grant.epoch == self.epoch):
                     decision = Decision.ALLOW
-            self._audit(db, action, decision.value)
+            audit_id = self._audit(db, action, decision.value)
         if decision != Decision.ALLOW or (
             action not in STOP_EXEMPT and (self._stopped.is_set() or self.epoch != epoch)
         ):
+            if decision == Decision.ALLOW:
+                # Keep the original event identity when revocation wins the final check.
+                with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True, timeout=0.15)) as db, db:
+                    db.execute("UPDATE guardian_audit SET decision='deny' WHERE id=?", (audit_id,))
             raise PermissionError(action)
 
     @staticmethod
     def _audit(db, action, decision):
-        db.execute("INSERT INTO guardian_audit(timestamp,action,decision) VALUES (?,?,?)",
-                   (datetime.now(timezone.utc).isoformat(), action[:200], decision))
+        return db.execute("INSERT INTO guardian_audit(timestamp,action,decision) VALUES (?,?,?)",
+                          (datetime.now(timezone.utc).isoformat(), action[:200], decision)).lastrowid
 
     def set_stopped(self, stopped: bool):
         action = "guardian.stop" if stopped else "guardian.resume"
