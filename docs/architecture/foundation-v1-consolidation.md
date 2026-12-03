@@ -1048,3 +1048,34 @@ Container, Python, subprocesso Python real, diretório temporário descartável.
 Blobs: start-profile.py 044ca9154c6a81fd4db3ba05e1fa194915744d6b; main.py c75dde0e12233bfa4eb0bb5bd2a3b33de113a5e6; test_profile_session.py 1e9924048cb56db8000288583f83dedce6616137; intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; avatarPreferences.ts 229ec988efcb9e744e38d881d61fe52fb21028a4; profileSounds.ts df68ae736df1cebea335643e210e4e0498630492; ProfileSoundPanel.tsx 4e305f6cccd507122ff055b9c1046768c31403df; profiles-personalization-v1.19.md 29be92a10b0c811de66c9ba0ffe4af5335f873c1.
 
 **Parecer:** escopo delimitado de perfis e personalização presente; seis achados registrados, três asserções isoladas aprovadas. Não homologado. Sem patch operacional ou merge. Próxima etapa: Distributed Intelligence v1.20.0 (#32).
+
+
+## 38. Auditoria 30 — Distributed Computing v1.20.0 (#32)
+
+**Data:** 03/12/2026. **Baseline e merge #32:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. Inspeção estática e fixture Python/SQLite executada no container.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Planejamento | computePlacement.ts | Prioridade local, CPU/RAM/VRAM/NPU, digest e custo declarado; sem reserva efetiva. |
+| Transporte | compute_api.py | Até 16 peers cadastrados, OpenSSH com chave dedicada, host key estrita, sem forwarding, aprovação Guardian. |
+| Workload | compute_worker.py | Protocolo sha256-v1, UUID e 16 MiB sintéticos, sem dados de conversa/modelos. |
+| Limites e recibos | compute_worker.py | Um trabalho por executor, 12 novos/min, 10.000 recibos, reserva persistida antes de calcular. |
+| Revogação | compute_api.py | Epoch, cancelamento, desconexão e configuração do peer; prazo de 12s no coordenador. |
+| Inferência distribuída/federação | #32/#33/#64 | Fora do benchmark atual; não confundir roteamento ou execução remota de teste com inferência multi-nó. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A30-01 (alta, capacidade e continuidade):** run_job preserva reservas interrompidas com elapsed=NULL, sem expiração; limite de 10.000 inclui todas as reservas. Fixture SQLite com 10.000 reservas antigas e interrompidas demonstrou ausência de quota recente, capacidade global esgotada e recibo interrompido preservado. Limite deliberado para impedir reexecução silenciosa, não defeito de deduplicação. Definir ciclo de vida de recibos, retenção auditada e mecanismos de capacidade sem reutilizar identidades; separar recuperável, interrompido e concluído. Não excluir automaticamente evidência.
+- [ ] **A30-02 (alta, identidade e revogação):** revoked compara epoch, cancelamento e entrada host/port/user do peer; não fixa identidade criptográfica da chave de host/configuração de credencial ao recibo local. Repetição do UUID é idempotente no mesmo executor, mas não necessariamente após remapeamento do ID do peer ou troca de executor. Vincular solicitação/recibo ao nó autenticado e geração de cadastro; revalidar antes de consumir autorização e receber resultado, exigir nova revisão ao mudar destino. Preservar host key estrita, negação offline e não reenviar dados privados. Nenhuma conexão indevida demonstrada.
+- [ ] **A30-03 (alta, evidência):** worker valida digest conhecido dos dados sintéticos; coordenador aceita protocolo, UUID e elapsed_ns positivo dentro do limite, não comprova tempo medido ou capacidade física do nó. SSH autentica endpoint, não atesta execução honesta. Para avaliações, registrar identidade e versão do worker, parâmetros/hardware, origem do recibo, duração total e incerteza. Benchmark CPU não mede NPU/VRAM, latência de inferência ou inteligência. Reutilizar #38/#64 sem promover resultados declarados a evidência verificada.
+- [ ] **A30-04 (recursos):** placement avalia capacidade informada, prioriza local e custo relativo, sem reserva, atualização de disponibilidade remota ou coordenação multi-nó. Coordenador limita um benchmark; não constitui quota global compartilhada com geração, mídia ou agentes. Reconciliar A07/A17/A22 e #64; medir carga real, filas, orçamento, falhas e recuperação, sem introduzir inferência distribuída antes dos contratos e autorizações.
+- [ ] **A30-05 (completude e continuidade):** #33 aberta descreve federação autenticada, ainda proposta; #64 aberta integra provedores locais, não inferência distribuída. Projetar colaboração opt-in, identidade, proveniência, permissões por tarefa, revogação, compatibilidade, isolamento e recuperação. Não permitir confiança transitiva, replicação não autorizada, compartilhamento automático de memórias ou comando arbitrário. Manter benchmark sintético como contrato independente e limitado; persistir recibo/identidade do trabalho no coordenador para recuperação após reinício, respeitando retenção.
+- [ ] **A30-06 (homologação):** #32 relata 542 backend/65 frontend, build/preflight e OpenSSH real em loopback no HEAD bf6eaf8, recuperação de recibo e rejeição de host key incorreta. Smoke Tauri no Linux alvo e medições entre máquinas físicas pendentes. Reexecutar suite no SHA integrado, incluindo interrupção, quota/capacidade, mudança de configuração, perda de resposta/restart, ausência de rede no offline, isolamento da conta do worker e medição real sob autorização. Não confundir loopback histórico com validação física atual.
+
+### Evidência executada e limites
+
+Python no container: cálculo SHA-256 de 64 blocos de 256 KiB zerados, digest igual a EXPECTED; SQLite em memória com DDL equivalente a receipts e 10.000 registros sintéticos antigos elapsed=NULL. 4/4 asserções passaram: digest esperado; zero reservas recentes; limite global alcançado; reserva interrompida mantida. Reprodução de cálculo/consultas, não importação do módulo integral nem execução do protocolo SSH. Testes oficiais inspecionados, não executados nesta rodada. Nenhuma conexão remota, máquina física, credencial real, build ou smoke.
+
+Blobs: compute_api.py ffe6a590cd85194233e30bebb6acf8b333e7f7c6; compute_worker.py 866dc797fc467ec03bfc1402043db5533e591caf; computePlacement.ts ad7fa7a75edb31a72c50dd47f31c7e3df686babd; ComputeBenchmarkPanel.tsx 7e017f66a247fa6538caa4b7cda6ac87cab5e97a; test_compute_jobs.py 5b837d100e93f360716d6c8d91ad1127b721f199; distributed-computing-v1.20.md 5fc8fb42faf89f58685b88d24accf9dc73d06141. PRs abertas consultadas: #33 788c2cad8b91e2fc6a13be6c0cadb94f31299c80; #38 f5acbef8a480668f26d3fe1146d60092cee8c2d9; #64 b2fdf72e2dead4a3da1e7dea44126e859796ce59.
+
+**Parecer:** benchmark distribuído delimitado presente; inteligência distribuída geral incompleta. Seis achados registrados; quatro asserções isoladas aprovadas. Não homologado. Sem patch operacional ou merge. Concluído o inventário individual das 30 etapas v0.1.0–v1.20.0. Próximo passo: consolidar e deduplicar os achados, revisar demais PRs mescladas e issues encerradas contra evidência de código/testes, organizar dependências e plano de correção antes do gate integrado. Não fechar G1–G8 com base nesta inspeção.
