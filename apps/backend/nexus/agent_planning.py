@@ -1,8 +1,9 @@
 import asyncio
 import json
+import re
 import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment
-from nexus.agent_tools import dispatch
+from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
 from nexus.resources import snapshot
 
 async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, conversation=False, history=()):
@@ -63,14 +64,19 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                 messages[1:1]=[message for turn in history for message in (
                     {"role":"user","content":turn["user"]},{"role":"assistant","content":turn["assistant"]})]
             tools = [{"type": "function", "function": {"name": "memory_search", "description": "Search local memory context; associated excerpts are unverified", "parameters": {"type": "object", "properties": {"query": {"type": "string"}}, "required": ["query"], "additionalProperties": False}}}]
-            tools.append({"type": "function", "function": {"name": "research_plan",
+            if re.search(r"(?<![0-9a-fA-F])[0-9a-f]{40}(?![0-9a-fA-F])", item["goal"]):
+                tools.append({"type": "function", "function": {"name": "research_plan",
                 "description": "Prepare an offline proposal for up to three explicitly scoped public GitHub files; no network or execution. User confirmation is required separately.",
                 "parameters": {"type": "object", "properties": {
                     "owner": {"type": "string"}, "repo": {"type": "string"},
                     "commit": {"type": "string", "description": "Exact user-provided 40-character commit SHA"},
                     "files": {"type": "array", "items": {"type": "string"}, "maxItems": 3}},
                     "required": ["owner", "repo", "commit", "files"], "additionalProperties": False}}})
-            if skills is not None:
+            with guardian.lock:
+                check()
+                skill_catalog=available_skills(skills, guardian) if {"skill_list","skill_run"}.intersection(profile["tools"]) else set()
+                check()
+            if skill_catalog:
                 tools.append({"type":"function","function":{"name":"skill_list","description":"List permitted active skills, without descriptions or source content.","parameters":{"type":"object","properties":{},"additionalProperties":False}}})
                 tools.append({"type": "function", "function": {"name": "skill_run",
                     "description": "Run an already active approved local skill by exact slug/version. No network or lifecycle operations.",
@@ -130,11 +136,27 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         encoded=json.dumps(args,sort_keys=True,ensure_ascii=False,allow_nan=False)
                         if len(encoded)>8192:
                             raise ValueError("Tool arguments too large")
+                        validate_arguments(name,args)
+                        if name=="research_plan" and not research_scope_matches(item["goal"],args):
+                            raise PermissionError("Research scope not supplied in goal")
+                        if name=="skill_run" and not skill_reference_matches(args,skill_catalog):
+                            raise PermissionError("Skill not in approved catalog")
                         batch.append((name,args,(name,encoded)))
+                    # Authorize every proposed call before the first dispatch.
+                    with guardian.lock:
+                        check()
+                        for name,args,_ in batch:
+                            guardian.require({"memory_search":"memory.read","research_plan":"research.read","skill_list":"skills.read","skill_run":"skills.run"}[name])
+                            if name=="skill_run" and not skill_reference_matches(args,available_skills(skills,guardian)):
+                                raise PermissionError("Skill no longer available")
+                        check()
                     remaining-=len(batch)
                     messages.append({"role":"assistant","content":"","tool_calls":calls})
                     for name,args,key in batch:
                         with guardian.lock:
+                            check()
+                            if name=="skill_run" and not skill_reference_matches(args,available_skills(skills,guardian)):
+                                raise PermissionError("Skill no longer available")
                             check()
                             if key in seen:
                                 records={"notice":"Tool already called with these arguments; use the previous result."}

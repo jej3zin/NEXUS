@@ -1,5 +1,57 @@
+import re
+
+
+def validate_arguments(name, arguments):
+    """Side-effect-free validation, shared by preflight and dispatch."""
+    if not isinstance(arguments, dict):
+        raise ValueError("Invalid tool arguments")
+    if name == "memory_search":
+        query = arguments.get("query")
+        if set(arguments) != {"query"} or not isinstance(query, str) or not query.strip() or len(query) > 200:
+            raise ValueError("Invalid query")
+    elif name == "skill_list":
+        if arguments:
+            raise ValueError("Invalid skill discovery")
+    elif name == "skill_run":
+        from nexus.skills import SLUG, LIMIT, validate_input
+        if set(arguments) != {"slug", "version", "text"}:
+            raise ValueError("Invalid skill invocation")
+        slug, version = arguments["slug"], arguments["version"]
+        if not isinstance(slug, str) or not SLUG.fullmatch(slug) or type(version) is not int or not 1 <= version <= LIMIT:
+            raise ValueError("Invalid skill reference")
+        validate_input(arguments["text"])
+    elif name == "research_plan":
+        from nexus.research import plan_files
+        if set(arguments) != {"owner", "repo", "commit", "files"} or not all(isinstance(arguments[k], str) for k in ("owner", "repo", "commit")) or not isinstance(arguments["files"], list) or not all(isinstance(p, str) for p in arguments["files"]):
+            raise ValueError("Invalid research plan arguments")
+        plan_files(**arguments)
+    else:
+        raise ValueError("Unsupported tool")
+
+
+def research_scope_matches(goal, arguments):
+    def literal(value):
+        return bool(re.search(r"(?<![A-Za-z0-9_./-])" + re.escape(value) + r"(?![A-Za-z0-9_./-])", goal))
+    repository = arguments["owner"] + "/" + arguments["repo"]
+    return (literal(repository) or literal("https://github.com/" + repository)) and literal(arguments["commit"]) and all(literal(path) for path in arguments["files"])
+
+
+def skill_reference_matches(arguments, catalog):
+    return (arguments["slug"], arguments["version"]) in catalog
+
+
+def available_skills(skills, guardian):
+    if skills is None:
+        return set()
+    try:
+        return {(item["slug"], item["version"]) for item in skills.discover(guardian)}
+    except PermissionError:
+        return set()
+
+
 def dispatch(name, arguments, memory, guardian, skills=None, advanced=None):
     guardian.require("agents.run")
+    validate_arguments(name, arguments)
     if name == "skill_list":
         if skills is None or arguments != {}:
             raise ValueError("Invalid skill discovery")

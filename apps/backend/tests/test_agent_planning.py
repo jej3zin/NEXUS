@@ -44,7 +44,7 @@ def test_agent_research_plan_cannot_fetch(tmp_path, monkeypatch):
     store = AgentTasks(path)
     guardian = RuntimeGuardian(path, Policy(allowed=frozenset({"agents.run","models.read","chat.generate","research.read"})))
     args = {"owner":"Example","repo":"Project","commit":"a"*40,"files":["README.md"]}
-    task = store.submit("planner","Prepare a research plan for Example/Project at " + args["commit"])["id"]
+    task = store.submit("planner","Prepare a research plan for Example/Project README.md at " + args["commit"])["id"]
     calls = []
     def handler(request):
         import json
@@ -129,7 +129,7 @@ def test_specialist_consultation_respects_profile_and_context(tmp_path, monkeypa
     assert store.get(remote)["result"] is None
 
 
-@pytest.mark.parametrize("mode", ["batch", "duplicate", "over_budget", "invalid_second", "wrong_model", "incomplete", "oversized"])
+@pytest.mark.parametrize("mode", ["batch", "duplicate", "over_budget", "invalid_second", "invalid_arguments", "wrong_model", "incomplete", "oversized"])
 def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
     import json
     path=tmp_path/"tasks.db"
@@ -156,6 +156,8 @@ def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
             calls.append(call("third"))
         elif mode=="invalid_second":
             calls[1]={"function":{"name":"forbidden","arguments":{}}}
+        elif mode=="invalid_arguments":
+            calls[1]=call(" ")
         elif mode=="wrong_model":
             return httpx.Response(200,json={"model":"other","message":{"content":"Invalid"}})
         elif mode=="incomplete":
@@ -181,4 +183,57 @@ def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
             asyncio.run(planning.execute(store,object(),guardian,task,"local"))
         assert dispatched==[]
         assert store.get(task)["state"]=="failed"
+    assert not planning.generation.locked()
+
+
+@pytest.mark.parametrize("mode", ["invented_repo", "invented_commit", "invented_file", "no_revision", "missing_skill", "changed_skill", "wrong_version"])
+def test_agent_rejects_invented_or_unavailable_references(tmp_path, monkeypatch, mode):
+    import json
+    path=tmp_path/"tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate","research.read","skills.read","skills.run"})))
+    goal="Review Example/Project README.md at " + "a"*40
+    args={"owner":"Example","repo":"Project","commit":"a"*40,"files":["README.md"]}
+    name="research_plan"
+    class Skills:
+        catalog=[{"slug":"normalize","version":1}]
+        def discover(self,g):
+            return list(self.catalog)
+    skills=Skills()
+    if mode=="invented_repo":
+        args["repo"]="Other"
+    elif mode=="invented_commit":
+        args["commit"]="b"*40
+    elif mode=="invented_file":
+        args["files"]=["secret.txt"]
+    elif mode=="no_revision":
+        goal="Review local notes"
+    else:
+        goal="Normalize text"
+        name="skill_run"
+        args={"slug":"normalize","version":1,"text":"hello"}
+        if mode=="missing_skill":
+            skills.catalog=[]
+        elif mode=="wrong_version":
+            args["version"]=2
+    task=store.submit("planner",goal)["id"]
+    dispatched=[]
+    def handler(request):
+        body=json.loads(request.content)
+        offered={tool["function"]["name"] for tool in body["tools"]}
+        if mode in {"missing_skill","no_revision"}:
+            assert name not in offered
+        if mode=="changed_skill":
+            skills.catalog=[]
+        return httpx.Response(200,json={"message":{"tool_calls":[{"function":{"name":name,"arguments":args}}]}})
+    monkeypatch.setattr(planning,"dispatch",lambda *args:dispatched.append(args))
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    with pytest.raises(PermissionError):
+        asyncio.run(planning.execute(store,object(),guardian,task,"local",skills))
+    assert dispatched==[]
+    assert store.get(task)["state"]=="failed"
     assert not planning.generation.locked()
