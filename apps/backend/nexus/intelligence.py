@@ -260,15 +260,18 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                 raise HTTPException(422, "No readable text or invalid document") from error
             except (RuntimeError, OSError) as error:
                 raise HTTPException(503, "Local document extractor unavailable") from error
-    if body.routing is not None:
+    async def recheck_routing():
         from nexus.model_router_api import preview, Preview
         from nexus.model_router import identity
+        choice = body.routing
+        result = await await_interruptible(preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request), interrupted)
+        selected = result["selected"]
+        if not selected or selected["identity"] != identity(body.model, choice.digest):
+            raise HTTPException(409, "Recommendation no longer available; review routing again")
+
+    if body.routing is not None:
         try:
-            choice = body.routing
-            result = await await_interruptible(preview(Preview(task=choice.task, context_tokens=choice.context_tokens, preference=choice.preference), request), interrupted)
-            selected = result["selected"]
-            if not selected or selected["identity"] != identity(body.model, choice.digest):
-                raise HTTPException(409, "Recommendation no longer available; review routing again")
+            await recheck_routing()
         except ValueError:
             raise HTTPException(422, "Invalid routing selection")
     if interrupted():
@@ -332,6 +335,25 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                         return
                     if canceled.is_set():
                         yield CANCELED_CHUNK
+                        return
+                    # Admission is a fresh observation, not a memory reservation.
+                    # Recheck under the generation slot before transmitting content.
+                    try:
+                        admit(request.app.state.db.parent)
+                    except (RuntimeError, OSError):
+                        yield json.dumps({"error": "Insufficient local resources", "reason": "resource_unavailable", "done": True}) + "\n"
+                        return
+                    if body.routing is not None:
+                        try:
+                            await recheck_routing()
+                        except (HTTPException, ValueError):
+                            if interrupted():
+                                yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
+                            else:
+                                yield json.dumps({"error": "Recommendation unavailable; review routing again", "reason": "routing_changed", "done": True}) + "\n"
+                            return
+                    if interrupted():
+                        yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
                         return
                     async with client() as c:
                         async with AsyncExitStack() as stack:

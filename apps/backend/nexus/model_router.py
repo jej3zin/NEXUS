@@ -5,6 +5,7 @@ import re
 import sqlite3
 from datetime import datetime, timezone
 from nexus.schema_objects import initialize_domain
+from nexus.resources import admission_ram
 
 TASKS=("chat","planning","coding","reasoning","embedding","vision")
 MAX_PROFILES=100
@@ -48,13 +49,17 @@ def validate_profile(profile):
 
 
 def hardware_budget(resources,gpus):
-    ram=resources.get("ram")
+    ram=admission_ram(resources)
     available=ram.get("available") if isinstance(ram,dict) else None
-    ram_mib=max(0,available//MIB-512) if type(available) is int and available>=0 else None
+    total=ram.get("total") if isinstance(ram,dict) else None
+    valid=type(available) is int and available>=0 and (total is None or (type(total) is int and 0<=available<=total))
+    ram_mib=max(0,available//MIB-512) if valid else None
     free=[]
     for gpu in gpus:
+        if not isinstance(gpu,dict):
+            continue
         total,used=gpu.get("total_mib"),gpu.get("used_mib")
-        if type(total) is int and type(used) is int and 0<=used<=total:
+        if type(total) is int and type(used) is int and total>0 and 0<=used<=total:
             free.append(max(0,total-used-256))
     return {"ram_mib":ram_mib,"vram_mib":max(free) if free else None}
 

@@ -136,3 +136,22 @@ def test_api_permission_and_revocation(setup,monkeypatch):
         assert c.post(base+"/profiles",json=dict(body,confirmed=True)).status_code==200
         assert c.get(base+"/catalog").status_code==403
         assert len(store.list(g))==1
+
+
+@pytest.mark.parametrize("effective,expected", [
+    ({"total":2048*MIB,"available":1536*MIB},1024),
+    ({"total":2048*MIB,"available":256*MIB},0),
+    (None,None),
+    ({"total":1024*MIB,"available":2048*MIB},None),
+])
+def test_router_budget_respects_effective_memory(effective,expected):
+    sample={"ram":{"total":8192*MIB,"available":4096*MIB},"effective_ram":effective}
+    budget=hardware_budget(sample,[])
+    assert budget["ram_mib"]==expected
+    p=profile()
+    selected=route([p],installed(p),budget,"chat",2048,"balanced")["selected"]
+    assert (selected is not None)==(expected==1024)
+
+
+def test_router_budget_ignores_invalid_gpu_samples():
+    assert hardware_budget({"ram":{"available":4096*MIB}},[None,{"total_mib":0,"used_mib":0},{"total_mib":1024,"used_mib":2048}])["vram_mib"] is None

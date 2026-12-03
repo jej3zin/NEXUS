@@ -8,3 +8,7 @@ GET /api/v1/model-router/catalog lists installed models (provider metadata only)
 
 ## Initial verification
 From apps/backend: `uv run --locked pytest -v tests/test_model_router.py tests/test_model_router_api.py`. Twenty component cases passed in a local isolated Python 3.13.5 environment (pytest 9.0.2), with real SQLite, Guardian and FastAPI routes; Ollama catalog mocked, hardware inputs synthetic. The isolated harness substitutes a fail-closed intelligence client and does not exercise the complete Foundation middleware/lifespan. Full integration test, native compilation, real Ollama and hardware benchmarks remain pending.
+
+
+## Consolidação v1 — orçamento efetivo e revalidação
+A recomendação usa `effective_ram` quando disponível, sem recorrer à RAM física se a margem efetiva for desconhecida. Mantém reserva de 512 MiB RAM e 256 MiB de VRAM em um único dispositivo. Amostras GPU inválidas são descartadas. O chat reavalia a admissão sob o slot de geração e, quando roteado, repete a recomendação antes de transmitir conteúdo; se ela mudar, encerra com `routing_changed`, sem fallback automático. RAM insuficiente encerra com `resource_unavailable`. Escolha manual continua disponível, sujeita à admissão básica. Estimativas de RAM/VRAM continuam revisadas por perfil; tamanho em disco não comprova consumo real, cache KV, offload ou pico de alocação. Revalidação não é reserva física nem impede mudanças externas posteriores. Quotas CPU/VRAM e avaliação de hardware real continuam pendentes.
