@@ -29,6 +29,9 @@ jobs:
             python -m pytest -v
             uv lock
           fi
+      - name: Test consolidation validator orchestration
+        working-directory: .
+        run: python -m unittest discover -s scripts/consolidation -p 'test_*.py' -v
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-python-lock
@@ -49,9 +52,9 @@ jobs:
       - run: npm run build
       - run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev webkit2gtk-driver xvfb xauth
       - run: if [ -f src-tauri/Cargo.lock ]; then cargo check --locked --manifest-path src-tauri/Cargo.toml; else cargo check --manifest-path src-tauri/Cargo.toml; fi
-      - name: Run Rust chat stream regression tests
+      - name: Run all Rust test targets
         run: |
-          cargo test --locked --manifest-path src-tauri/Cargo.toml chat_stream::tests::
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
       - uses: actions/upload-artifact@v4
         with:
           name: foundation-desktop-locks
@@ -59,7 +62,7 @@ jobs:
             apps/desktop/package-lock.json
             apps/desktop/src-tauri/Cargo.lock
           if-no-files-found: error
-      - run: npm run tauri -- build --no-bundle
+      - run: npm run tauri -- build --no-bundle -- --locked
       - name: Verify tracked dependency locks remain unchanged
         run: git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
       - uses: actions/setup-python@v5
