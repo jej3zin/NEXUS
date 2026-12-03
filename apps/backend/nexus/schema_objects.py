@@ -196,6 +196,19 @@ SCHEMA_OBJECTS = {
         DELETE FROM memory_links WHERE left_id=OLD.id OR right_id=OLD.id;
         END""",
     ),
+    "routed_memory": (
+        """CREATE TABLE IF NOT EXISTS routed_memory_vectors (
+        space TEXT NOT NULL, memory_id TEXT NOT NULL, digest TEXT NOT NULL,
+        vector TEXT NOT NULL, PRIMARY KEY(space,memory_id))""",
+        """CREATE TRIGGER IF NOT EXISTS routed_vector_delete AFTER DELETE ON memories
+        BEGIN DELETE FROM routed_memory_vectors WHERE memory_id=OLD.id; END""",
+        """CREATE TRIGGER IF NOT EXISTS routed_vector_revise AFTER UPDATE OF content ON memories
+        BEGIN DELETE FROM routed_memory_vectors WHERE memory_id=OLD.id; END""",
+        """CREATE TRIGGER IF NOT EXISTS routed_vector_archive_insert AFTER INSERT ON memory_metadata
+        WHEN NEW.layer='archived' BEGIN DELETE FROM routed_memory_vectors WHERE memory_id=NEW.memory_id; END""",
+        """CREATE TRIGGER IF NOT EXISTS routed_vector_archive_update AFTER UPDATE OF layer ON memory_metadata
+        WHEN NEW.layer='archived' BEGIN DELETE FROM routed_memory_vectors WHERE memory_id=NEW.memory_id; END""",
+    ),
 }
 
 

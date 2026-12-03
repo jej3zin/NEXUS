@@ -158,3 +158,25 @@ def test_v10_invalid_alternate_table_rolls_back_migration(tmp_path):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT version FROM schema_version").fetchone()==(10,)
         assert db.execute("SELECT name FROM sqlite_schema WHERE name='model_profiles_llamacpp'").fetchone() is None
+
+
+def test_v11_adds_routed_cache_without_moving_canonical_memory(tmp_path):
+    from nexus.schema import SCHEMA_VERSION
+    path=tmp_path/"nexus.db"
+    initialize_schema(path)
+    from nexus.memory import MemoryStore
+    memory=MemoryStore(path)
+    row=memory.add("Keep canonical memory")
+    with closing(sqlite3.connect(path)) as db,db:
+        db.execute("INSERT INTO memory_vectors VALUES (?,?,?,?)",(row["id"],"old","legacy","[1]"))
+        db.execute("DROP TABLE routed_memory_vectors")
+        for name in ("routed_vector_delete","routed_vector_revise","routed_vector_archive_insert","routed_vector_archive_update"):
+            db.execute("DROP TRIGGER "+name)
+        db.execute("UPDATE schema_version SET version=11")
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone()==(SCHEMA_VERSION,)
+        assert db.execute("SELECT content FROM memories WHERE id=?",(row["id"],)).fetchone()==("Keep canonical memory",)
+        assert db.execute("SELECT model FROM memory_vectors").fetchone()==("legacy",)
+        assert db.execute("SELECT count(*) FROM routed_memory_vectors").fetchone()==(0,)
