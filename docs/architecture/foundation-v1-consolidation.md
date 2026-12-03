@@ -334,3 +334,35 @@ Reprodução isolada com SQLite em memória da consulta exata `SELECT * FROM lea
 Blobs: learning.py d8fcfb0d6322db059f987e0633a030e900e03fdc; learning_api.py a8f7f14f615c10404ce266cd3aeea495e6eb1e33; test_learning.py 47b0322b29a0abce5428da8dcf3dbab20632a768; LearningPanel.tsx dcb98b79e77771dd68acb3eca610a40a226814d3. #121 consultada em 9b1276c6810ee1bc368f75c5c1e9ff528b3c7ac6, aberta. #106 aberta.
 
 **Parecer:** núcleo original implementado, não homologado. Um defeito reproduzido em consulta isolada e cinco áreas de correção/verificação registradas; nenhum patch operacional ou merge. Próxima etapa: Resources v0.7.0 (#9).
+
+
+## 15. Auditoria 07 — Resources v0.7.0 (#9)
+
+**Data:** 02/12/2026. **Baseline:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be), master. **Origem:** #9, merge 34ff57bdbd910e142608133f6aefdf74ee9d1d84. Inspeção estática e reprodução isolada do predicado de admissão; não executada suíte oficial ou teste físico.
+
+| Requisito | Rastreabilidade | Estado |
+|---|---|---|
+| CPU/RAM/disco | resources.py: snapshot | /proc/meminfo, loadavg, cpu_count e disk_usage do diretório de dados. Carga não equivale a percentual de CPU. |
+| GPU/NPU | gpu_snapshot, npu_count | NVIDIA por comando fixo, timeout 2s; NPU por drivers conhecidos; ausência/falha NVIDIA retorna lista vazia. |
+| API/desktop | resources_api.py, ResourcesPanel.tsx, main.tsx | Guardian com epoch antes/depois da coleta, cache GPU 5s (#123), polling sem sobreposição no painel e suspensão quando oculto. |
+| Admissão | resources.py: admit; intelligence.py, agents_api.py | RAM disponível mínima de 512 MiB, desconhecida rejeitada; sem reserva global nesse predicado. |
+| Roteamento | model_router.py: hardware_budget/route; #19/#57/#64 | Estimativas RAM/VRAM e margens, não garantem alocação ou dispositivo real. |
+| Distribuição | compute_api.py; #32 | Benchmark sintético fixo em nó autorizado; não é inferência distribuída. |
+| Testes físicos | #43 e #123 | RTX 2050, Intel iGPU/NPU, recuperação e desempenho precisam de comprovação no Linux alvo; resultados históricos não certificam baseline. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A07-01 (alta prioridade, admissão):** admit verifica exclusivamente RAM >=512 MiB; mesmo com disco livre zero o predicado aceita. O escopo original exigia RAM, logo é uma lacuna para o gate atual e não uma violação daquele requisito. Introduzir admissão por tipo de operação, incluindo espaço no volume de dados e temporários, inodes, estimativa de escrita e margens configuradas; não bloquear operações somente leitura sem justificativa. Testar ENOSPC, recuperação e preservação dos dados, sem limpeza automática do ambiente do usuário.
+- [ ] **A07-02 (alta prioridade, concorrência):** amostras pontuais e orçamentos estimados não reservam recursos entre chat, agentes, embeddings, backup, Developer e outros processos. Auditar semáforos, quotas e fronteiras entre perfis; implementar orçamento compartilhado e liberação em cancelamento/falha/restart, com limites compatíveis com cgroups/host. Integrar #64/#121/#63/#86; não duplicar gerenciadores. Validar ausência de OOM, starvation e bloqueio da UI com carga simultânea.
+- [ ] **A07-03 (telemetria):** gpu_snapshot retorna [] tanto para ausência como erro, e parser não verifica faixas de total/used/utilização; snapshot não inclui swap, tmpfs, inodes, pressão de memória, limites cgroup, temperatura, nem métricas por processo. Diferenciar desconhecido/ausente/falha/amostra obsoleta, validar faixas e amostrar fontes Linux de modo limitado. Cobertura de Intel/AMD/NPU conforme hardware real; não inferir capacidade a partir de driver instalado. Medir RTX 2050 e Intel no ambiente alvo (#43, #93).
+- [ ] **A07-04 (degradação adaptativa):** main.tsx trata RAM desconhecida como proporção 1 e carga desconhecida como 0 na escolha do nível de animação; erro de IPC já reduz escala. Avaliar fallback conservador para dados ausentes, histerese e compartilhamento de amostras entre painel de recursos e espectro; preservar opção global de desativar animações e DA-001. Testar ocultação, retorno, amostras inválidas e uso prolongado.
+- [ ] **A07-05 (dimensionamento):** #19 usa estimativas declaradas de RAM/VRAM e maior GPU individual; #64 amplia provedores e benchmarks. Não confundir modelo recomendado com alocação efetiva, consumo máximo, capacidade de contexto ou offload garantido. Medir pico por workload e digest, registrar dispositivo efetivo e recusar ou degradar explicitamente quando necessário; não alterar driver, matar processos alheios ou reduzir segurança para liberar recursos.
+- [ ] **A07-06 (estabilidade e documentação):** docs/architecture/resources-v0.7.md ainda descreve admissão como planejada, embora admit exista. Atualizar descrição após reconciliação. Testar telemetria lenta/indisponível, disco/tmpfs cheio, RAM/VRAM sob pressão, reinício, concorrência e teste prolongado de 72h. Manter #32 separado para aceitação distribuída, sem alegar execução distribuída geral.
+
+### Evidência executada e limites
+
+Reprodução isolada do predicado de admissão com quatro snapshots sintéticos (não importação do módulo integral): RAM desconhecida negada; 511 MiB negados; 512 MiB admitidos; 512 MiB com disco livre zero admitidos. 4/4 asserções confirmaram o comportamento previsto da lógica. Não foi realizado teste de esgotamento de disco real ou medição de hardware. test_resources.py inspecionado: snapshot, limiar RAM, GPU ausente, cache e revogação durante coleta. #123 registra 487 testes backend/32 frontend aprovados no checkout histórico; não reutilizar como aprovação deste SHA.
+
+Blobs: resources.py 562223d7d30c6279c1e1c764593aedb5525bf35c; resources_api.py 678d5967420ca58bccd8ca267b836c5ab6689382; test_resources.py 54b8c97ca0c660e8b5a796a384606fdd22e59a29; ResourcesPanel.tsx a456308b5b0909d65b20ead140de2e34fd9c16fe; model_router.py 75159787ff5974fc31315f6a43617155916dd510; compute_api.py ffe6a590cd85194233e30bebb6acf8b333e7f7c6.
+
+**Parecer:** monitoramento original presente, admissão básica confirmada por reprodução isolada; proteção integrada contra sobrecarga ainda não homologada. Seis achados registrados. Sem alteração operacional, teste físico ou merge. Próxima etapa: Integration v0.8.0 (#10).
