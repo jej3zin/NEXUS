@@ -336,7 +336,7 @@ def test_bounded_generation_rejects_nonfinal_qwen_output(monkeypatch,reason,mess
             return httpx.Response(200,json={"capabilities":["completion","thinking"]})
         body=json.loads(request.content)
         assert body["think"] is False
-        assert body["options"]=={"num_ctx":4096,"num_predict":128}
+        assert body["options"]=={"num_ctx":4096,"num_predict":128,"temperature":0}
         return httpx.Response(200,json={"model":"qwen3:4b","done":True,"done_reason":reason,"message":message})
     monkeypatch.setattr(runtime,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
     with pytest.raises(runtime.InferenceResponseError) as error:

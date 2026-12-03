@@ -6,6 +6,7 @@ network discovery, project execution, or permission changes are performed.
 """
 import argparse
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -194,7 +195,8 @@ def run(args):
                         cases = [{"prompt": "Responda somente com o número: 2+2.", "expected": "4"},
                                  {"prompt": "Responda somente com o número: 10*5.", "expected": "50"},
                                  {"prompt": "Responda somente com a palavra NEXUS.", "expected": "NEXUS"}]
-                        report=benchmark(c, args.provider, cases, args.model, args.digest, 4096, 128)
+                        print("BENCHMARK_OUTPUT_BUDGET:",args.benchmark_output,flush=True)
+                        report=benchmark(c, args.provider, cases, args.model, args.digest, 4096, args.benchmark_output)
                         # Exact-match quality is reported separately from transport correctness.
                         return report
 
@@ -233,6 +235,7 @@ def main():
     p.add_argument("--embed-quantization", default="F16")
     p.add_argument("--dimensions", type=int, default=768)
     p.add_argument("--planning-only", action="store_true")
+    p.add_argument("--benchmark-output",type=int,default=128,help="Explicit per-case output budget; default preserves baseline")
     p.add_argument("--confirm", action="store_true", required=True)
     args = p.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.expected_commit):
@@ -243,6 +246,7 @@ def main():
     try:
         identity(args.model,args.digest)
         integer(args.ram_mib,128,1048576)
+        integer(args.benchmark_output,1,1024)
         if not args.planning_only:
             identity(args.embed_model,args.embed_digest)
             integer(args.embed_context,256,1048576)
@@ -252,7 +256,16 @@ def main():
         p.error(str(error))
     if not args.planning_only and (not args.embed_model or not args.embed_digest or args.embed_model == args.model):
         p.error("Full validation requires a distinct reviewed embedding model and digest")
-    results = run(args)
+    logger=logging.getLogger("nexus.ollama_metrics")
+    previous_level=logger.level
+    handler=logging.StreamHandler()
+    logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    try:
+        results = run(args)
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
     print("\n=== FINAL ===")
     print(json.dumps(results, indent=2))
     required = {"profiles", "selection", "agent", "planner"}

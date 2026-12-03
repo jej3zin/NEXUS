@@ -9,6 +9,7 @@ import httpx
 
 from nexus.intelligence import client, generation, background_busy, local_model_info
 from nexus.model_providers import OllamaCatalog
+from nexus.ollama_metrics import record
 from nexus.model_router import hardware_budget, identity, route
 from nexus.resources import snapshot, gpu_snapshot
 
@@ -61,11 +62,17 @@ class OllamaProvider(OllamaCatalog):
         return value
 
     async def generate(self, name, prompt, context, output):
-        value = await self._post("/api/chat", {
-            "model": name, "stream": False, "keep_alive": 0, "think": False,
-            "messages": [{"role": "user", "content": prompt}],
-            "options": {"num_ctx": context, "num_predict": output},
-        })
+        started=monotonic()
+        record("generate","start",started,output_budget=output)
+        try:
+            value = await self._post("/api/chat", {
+                "model": name, "stream": False, "keep_alive": 0, "think": False,
+                "messages": [{"role": "user", "content": prompt}],
+                "options": {"num_ctx": context, "num_predict": output,"temperature":0},
+            })
+            record("generate","response",started,output_budget=output,envelope=value)
+        finally:
+            record("generate","end",started,output_budget=output)
         if value.get("done") is not True or value.get("model") not in (None, name):
             raise InferenceResponseError("incomplete_or_mismatched")
         if value.get("done_reason")=="length":

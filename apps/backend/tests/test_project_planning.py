@@ -35,7 +35,10 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
             return httpx.Response(200,json={})
         assert request.url.path == "/api/chat"
         assert request.url.host=="127.0.0.1" and "tools" not in body
-        assert body["format"]=="json" and body["think"] is False
+        assert body["format"]==planning.preview_schema() and body["think"] is False
+        assert body["format"]["required"]==["tasks","plan"]
+        assert body["format"]["additionalProperties"] is False
+        assert body["options"]["temperature"]==0
         assert request.extensions["timeout"] == {"connect":3,"read":240,"write":60,"pool":60}
         assert json.loads(body["messages"][-1]["content"])["catalog"][0]["slug"]=="normalize"
         if revoke:

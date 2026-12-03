@@ -147,6 +147,7 @@ def test_agent_tool_budget_and_response_bounds(tmp_path, monkeypatch, mode):
         body=json.loads(request.content)
         requests.append(body)
         assert body["think"] is False
+        assert body["keep_alive"]==(30 if body["tools"] else 0)
         assert request.extensions["timeout"]["read"]==120
         if len(requests)>1:
             assert body["tools"]==[]

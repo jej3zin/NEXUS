@@ -1,6 +1,8 @@
 """Local model creates a validated preview, never executes or persists a plan."""
 import asyncio
 import json
+from time import monotonic
+from nexus.ollama_metrics import record
 import httpx
 from nexus.intelligence import client, models, generation, local_model_info, background_busy
 from nexus.resources import admit
@@ -9,6 +11,23 @@ from nexus.projects import validate_graph, validate_plan, bounded
 # Non-streaming Ollama responses may take several minutes on CPU-only systems.
 PREVIEW_READ_TIMEOUT = 240
 PREVIEW_TOTAL_TIMEOUT = 300
+
+def preview_schema():
+    """Constrain generation; validate_graph/validate_plan remain authoritative."""
+    def obj(properties):
+        return {"type":"object","properties":properties,"required":list(properties),"additionalProperties":False}
+    def text(maximum):
+        return {"type":"string","minLength":1,"maxLength":maximum}
+    key={"type":"string","pattern":"^[a-z][a-z0-9-]{0,39}$"}
+    arguments={"anyOf":[obj({}),obj({"slug":text(100),"version":{"type":"integer","minimum":1,"maximum":100},"text":text(200)}),
+                        obj({"role":{"enum":["planner","archivist","reviewer"]},"goal":text(2000)})]}
+    task=obj({"key":key,"title":text(200),"acceptance":text(500),
+              "depends_on":{"type":"array","items":key,"maxItems":30},
+              "kind":{"enum":["manual","skill","agent"]},"arguments":arguments})
+    plan=obj({**{name:{"type":"array","items":text(500),"maxItems":5} for name in ("alternatives","risks","assumptions")},
+              "milestones":{"type":"array","items":key,"maxItems":10},
+              "max_attempts":{"type":"integer","minimum":1,"maximum":60}})
+    return obj({"tasks":{"type":"array","items":task,"minItems":1,"maxItems":30},"plan":plan})
 
 
 def parse_preview(value, allowed):
@@ -76,9 +95,11 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                         raise PermissionError("A local planning model is required")
                     check()
                     c.timeout = httpx.Timeout(PREVIEW_READ_TIMEOUT, connect=3, write=60, pool=60)
+                    started_at=monotonic()
+                    record("planner","start",started_at,output_budget=1800)
                     async with c.stream("POST","/api/chat",json={
-                        "model":selected_model,"stream":False,"format":"json","keep_alive":0,"think":False,
-                        "options":{"num_predict":1800,"num_ctx":4096,"temperature":0.1},
+                        "model":selected_model,"stream":False,"format":preview_schema(),"keep_alive":0,"think":False,
+                        "options":{"num_predict":1800,"num_ctx":4096,"temperature":0},
                         "messages":messages
                     }) as response:
                         response.raise_for_status()
@@ -90,6 +111,7 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                                 raise ValueError("Preview too large")
                 from nexus.model_router_runtime import unique_object
                 envelope=json.loads(raw,object_pairs_hook=unique_object)
+                record("planner","response",started_at,output_budget=1800,envelope=envelope)
                 if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
                     raise ValueError("Unexpected model response")
                 if envelope.get("done_reason")=="length":
