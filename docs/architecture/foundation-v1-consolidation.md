@@ -955,3 +955,34 @@ Executado Python/SQLite em memória no container, tabela agenda_deliveries com c
 Blobs: agenda_events.py b261096bd03c942d9497a192911a8faaab072d7d; agenda_scheduler.py 9ad2e789cb13d5525cb42a85b341ca8461c95aad; agendaCalendar.ts 56a7683e4229cceb7820673df1a344cd95b120e6; AgendaSessionReminders.tsx 2bc309dfb6d2adaa033d49beb4563d9abbb3ae0e; test_agenda_reminders.py d92506848389332ed84eb3b9b544a380e27fa2f2; schema_objects.py d672f2c2e283aa3bd1ae1068744bcd1fac120d12; agenda-scheduler-v1.16.md 84f83f266146ceae0c49728956435ce113a5bf77.
 
 **Parecer:** escopo delimitado de agenda e lembretes presente; seis achados registrados e três asserções isoladas. Não homologado. Sem patch operacional ou merge. Próxima etapa: Maintenance v1.17.0 (#29).
+
+
+## 35. Auditoria 27 — Maintenance Engine v1.17.0 (#29)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #29, merge d623ae40bf9cc27824ae0246790932c0efc9d49a. Inspeção estática e dois ensaios isolados efetivamente executados em Git/SQLite sintéticos.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Integridade SQLite | maintenance_check.py | quick_check, objetos/schema, estimativa de espaço, prazo de 1s com progress handler. |
+| Backup e recuperação | database_backup.py, resources_api.py | Cópia verificada, publicação exclusiva, lock entre processos, recuperação separada com Guardian parado. |
+| Retenção | retention_plan/remove_retained_backup | Revisão vinculada a instância/epoch/metadados, confirmação por arquivo e verificação da cópia protegida mais recente. |
+| Monitor | MaintenanceReportPanel.tsx | Consulta opt-in por sessão visível, 5/15/60min, alertas de mudança, uma chamada por vez. |
+| Atualizações | maintenance_plan.py, local_update_status.py | Evidências locais, origem/refs/ancestralidade, cache pacman; sem implantação. |
+| Automanutenção | #63/#86/#118 abertas | Validação independente, atualização e lifecycle ainda em consolidação. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A27-01 (alta, atualização):** update_plan usa dirty do relatório anterior (validade de até 20min para status local), confirma URL, commits e ancestralidade, mas não recalcula estado do worktree. Ensaio Git descartável confirmou que editar arquivo rastreado após coleta mantém flag limpa armazenada, HEAD/ref e ancestralidade válidos. Revalidar estado real imediatamente antes de apresentar candidato e, sobretudo, antes da implantação; vincular evidência e aprovação ao SHA e estado exatos, não tratar URL como autenticação criptográfica. Plano atual é somente leitura; nenhuma implantação indevida demonstrada. Reconciliar #63.
+- [ ] **A27-02 (alta, durabilidade):** copy_database publica hardlink antes de fsync do diretório; retenção executa unlink antes de fsync. Falha posterior pode retornar 503 embora efeito esteja visível. Reconciliar A09/A25, recibos idempotentes e estados de durabilidade incerta; conferir nome/digest e preservar dados, não repetir exclusões automaticamente. Teste histórico de fsync com ENOSPC não demonstra todas as fronteiras de publicação. Exigir testes específicos de falhas após link/unlink, crash e recuperação. Nesta rodada não se repetiu o ensaio de fsync.
+- [ ] **A27-03 (alta, integridade semântica):** quick_check e integrity_check não substituem foreign_key_check nem verificação de invariantes entre domínios. Fixture SQLite sintética confirmou ambas retornando ok com referência órfã detectada por foreign_key_check. Não comprova corrupção no banco NEXUS; adicionar verificação de referências aplicável ao schema e integridade lógica entre projetos/memórias/Workspace/Agenda, distinguir compatibilidade, integridade física e consistência lógica. Limites de tempo e autorização preservados.
+- [ ] **A27-04 (recuperação integral):** backup cobre SQLite, não Vault, configurações, artefatos, serviços externos ou chaves. Limites de 20 backups/20 recuperações, retenção confere apenas a cópia protegida mais recente; preservar cópias de recuperação e verificar capacidade/destino, WAL, inodes, versões e restauração em instalação descartável. Definir manifesto e recuperação autorizada de conjunto consistente; nunca substituir banco ativo automaticamente. Reconciliar A07/A09/A16/A25/#118.
+- [ ] **A27-05 (monitoramento e autodesenvolvimento):** monitor do painel encerra ao ocultar/sair; update_plan consulta o monitor independente, não testa código nem instala atualizações. findings não sinaliza explicitamente todo estado indisponível (por exemplo update unavailable/disabled e pacman unavailable), apesar de texto do relatório indicar indisponibilidade; não anunciar resolução sem evidência suficiente. Consolidar #63/#86 com validação de backend/frontend na inicialização, notificações de falha, orçamento, isolamento, aprovação independente e rollback supervisionado; sem autoaprovação ou alteração de permissões.
+- [ ] **A27-06 (homologação):** verificar deadline/cancelamento em SQLite e subprocessos, concorrência, revogação, retenção, recuperação e startup/shutdown, dados simulados e falhas de armazenamento. #29 registra 522 backend/57 frontend e build em a483d37, Chromium com IPC de teste; smoke Tauri e systemd real ficaram pendentes, CI não executou jobs por restrição histórica de cobrança. Revalidar candidato integrado com #43, #63, #118 e #86. Não declarar autoatualização pronta nem certificar master por evidência histórica.
+
+### Evidência executada e limites
+
+Container, Python e Git local sem rede, diretório temporário descartável. Git: commits base/candidato, referência origin/master local, relatório dirty=False, alteração rastreada posterior; git status confirmou modificação, refs permaneceram idênticas e merge-base --is-ancestor passou. SQLite em memória: esquema sintético parent/child com FK órfã, quick_check e integrity_check retornaram ok; foreign_key_check detectou uma violação (3 asserções). Ensaios de predicados/semântica, não importação integral dos módulos NEXUS. Testes oficiais inspecionados, não executados nesta rodada; nenhum dado real, atualização, serviço, build ou smoke.
+
+Blobs: maintenance_check.py 86fd6f9dc25ea949b90717226eb2fa2673d21b87; maintenance_plan.py 3ff3f9dd6b636c850726baed3cd951b0c8d79f0c; database_backup.py 0c1a85bf529e7cc85d3116997586fd004d819d62; resources_api.py 678d5967420ca58bccd8ca267b836c5ab6689382; local_update_status.py 003bdff3169ba61a7d7648235be53b8de27e5869; MaintenanceReportPanel.tsx 53dc887587d97ee9dcdf89ba0d7291f5b5e3691d; test_maintenance_plan.py 74d04484899b9cb3ce7d1cf8fd44aa65994e0b7e; maintenance-v1.17.md a5876309c62134a018dcea9612c14a4bc79c6430. PRs abertas: #63 6a804656efa68792d9cfea0aba29dfcb702d65e2; #86 9c707d429085382055c6b2d2ce9cfd5f6b6d4b85; #118 db647ff08fa2e5939a145b322270b548054b1684.
+
+**Parecer:** manutenção local delimitada presente; seis achados registrados e dois ensaios isolados concluídos. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Guardian Security v1.18.0 (#30).
