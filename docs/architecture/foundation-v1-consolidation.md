@@ -770,3 +770,33 @@ Arquivo creative_ideation.py copiado e conferido com git hash-object (e8da3ad125
 Blobs: creative_ideation.py e8da3ad125352317b9c16b48c192ccd87be23458; test_creative_ideation.py c3bb6037f9c9dc791f59957c888d0fd0134bc9d9; CreativeIdeationPanel.tsx ed875f0661861606d2c1c4ef7ee756a1745381cb; cognition_api.py 9d3c8803b0fda0b9c886f9966b3b65ace98bb748; creative-intelligence-v1.10.md ffe94206565660e5a895967ae4467523c4778e4d.
 
 **Parecer:** roteiro original presente e módulo isolado verificado, motor criativo geral incompleto. Seis achados registrados. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Identity & Personality v1.11.0 (#23).
+
+
+## 29. Auditoria 21 — Identity & Personality v1.11.0 (#23)
+
+**Data:** 03/12/2026. **Baseline:** 5574f54302ee5ef5d9635f9e4ae696be86fb54be. **Origem:** #23, merge 8a5f55acc1a5fb321e5a5e2d76195fbf95938f91. Inspeção estática e reprodução isolada da condição de composição de instruções, sem inferência real.
+
+| Requisito | Evidência | Estado |
+|---|---|---|
+| Estilo de resposta | intelligence.py, ChatPanel.tsx, chat.rs | Três estilos allowlist, persistência local e reset; padrão não injeta identidade explícita. |
+| Identidade comportamental | STYLE_GUIDANCE | Instrução NEXUS e respeito nos dois estilos personalizados; registro protegido/versionado geral pendente. |
+| Avatar e identidade visual | #59, #31, avatarPreferences.ts, AvatarPanel.tsx, Home.tsx | Forma espectral, Ana/Arthur estilizados, apelido, opções de figura/voz e armários. Home ainda renderiza SVG espectral. |
+| Importação e perfis | avatarPreferences.ts | JSON v1 limitado, rejeita campos extras e vozes não reconhecidas; perfis de aparência não equivalem a sessões isoladas. |
+| Arte oficial e valores | #116, #124 | PRs abertas documentais; PNG aprovado ainda não versionado/malha 3D inexistente, comportamento descrito não implementado. |
+
+### Achados e ações obrigatórias
+
+- [ ] **A21-01 (alta, consistência):** STYLE_GUIDANCE contém somente concise e step_by_step. A identificação "You are NEXUS" e orientação de não alegar emoções/consciência ficam dentro da condição de estilo. standard não injeta essas instruções; test_chat_session.py espera mensagem de usuário sem system nesse caso. Reprodução isolada 3/3: standard=False, concise=True, step_by_step=True. Separar identidade invariável de estilo mutável; reset deve remover apenas preferência. Reconciliar testes atuais e #124; preservar honestidade, segurança, revisão e respeito à autonomia do proprietário. Não afirmar que modelo real perdeu identidade: não houve inferência.
+- [ ] **A21-02 (completude da personalidade):** não há neste recorte identidade comportamental versionada e aplicada de modo consistente entre chat, agentes, Planner e demais provedores. #124 documenta gratidão e dedicação sem alegações de sentimentos subjetivos; é alteração documental. Integrar valores e preferências autorizadas sem substituir permissões Guardian, sem manipulação, dependência ou obediência irrestrita. Testar conflitos de contexto, prompt injection, reset e consistência em todos os provedores. Não confundir instrução com garantia de adesão.
+- [ ] **A21-03 (identidade visual):** Home.tsx renderiza o círculo SVG sem receber preset ativo; Armário usa figura estilizada e permite aplicar aparência. A troca para o avatar oficial 3D Ana na tela inicial e apresentação de rosto/corpo não está comprovada. #116 ainda documental; versionar apenas assets autorizados, validar hash/licença, aparência aprovada, olhos roxos quando presentes, voz, retorno ao espectro e desempenho no Linux. Preservar DA-001 e não alegar revisão visual executada.
+- [ ] **A21-04 (perfil e persistência):** STYLE_KEY global do WebView, não específico do perfil de aparência; Armário distingue explicitamente aparência/voz da conversa e memória da sessão. Não tratar como isolamento de usuário. changeStyle ignora falha de persistência; comunicar preferência temporária e testar reset, reabertura, armazenamento indisponível e troca de perfil/sessão. Manter separação XDG #31, não migrar dados reais.
+- [ ] **A21-05 (invariantes e contratos):** importAppearance rejeita atributos extras, mas decodeAvatar descarta extras/valores de voz/figura incompatíveis; documentar diferença entre recuperação tolerante de preferências locais e importação estrita. Testar dados corrompidos, versões incompatíveis, apelidos Unicode, aliases, campos protegidos, rollback da aparência e eventos de atualização. Invariantes de apresentação não são fronteira de segurança.
+- [ ] **A21-06 (homologação e integração):** avaliar aderência à identidade por testes de comportamento, não apenas presença textual de prompt. Reutilizar metacognição e benchmark, cobertura de modelo real/manual/roteado (#64), testes de UI/IPC, voz, consumo de recursos, DA-001, perfis e modo privado. #23 relata 318 backend/2 frontend e build Vite em aaadc63 e smoke histórico; #31/#59 relatam evoluções posteriores. Não certificam baseline atual. Atualizar documentação histórica sem anunciar avatar 3D ou personalidade completa.
+
+### Evidência executada e limites
+
+Python local: reprodução isolada do mapa STYLE_GUIDANCE e condição de montagem de instrução, 3/3 asserções passaram. Resultado: standard sem instrução de identidade; concise e step_by_step com instrução. Não importado módulo integral, nem executados suíte oficial, modelo, build ou smoke nesta etapa. Testes oficiais inspecionados: estilo allowlist, preservação de memória, padrão sem system, preferências de avatar, perfis e importação.
+
+Blobs: intelligence.py d7d7a70fd067ce7b0aa013c8f959231aee5316b2; test_chat_session.py 0916a364901ab93f18253dc3c0ae96d0d8b6c765; ChatPanel.tsx fa1adadbc1a2f0fa58993353283d9fc64b9d2351; chat.rs e33c6aafb1bdf65833491edb24c9aba77ab9ee6e; avatarPreferences.ts 229ec988efcb9e744e38d881d61fe52fb21028a4; avatarPreferences.test.ts 97417d0d7a949243c88a88aed9f383aa6d76b7b6; AvatarPanel.tsx 37ee738c8dde939e05292d22a5a85975967e4024; Home.tsx 8f9c3b76bed981bbe374d4015269b137afd0c6fc; identity-personality-v1.11.md 72d33c20004b3b2009c91b8ed34c332af85a5494. #124 head 0af49392c0b46803a3d2a8389c8ad89abb8629c1; #116 head c995c329012ed9024b62c8193bad7cc3d651c097, ambas abertas.
+
+**Parecer:** personalização original e evoluções de apresentação presentes, identidade comportamental e avatar oficial incompletos. Seis achados registrados e três asserções isoladas. Não homologado. Nenhum patch operacional ou merge. Próxima etapa: Autonomy v1.12.0 (#24).
