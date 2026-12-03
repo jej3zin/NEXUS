@@ -2,7 +2,7 @@
 import asyncio
 import json
 import httpx
-from nexus.intelligence import client, models, generation
+from nexus.intelligence import client, models, generation, local_model_info
 from nexus.resources import admit
 from nexus.projects import validate_graph, validate_plan, bounded
 
@@ -53,6 +53,9 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                 raise ValueError("Model not installed")
             check()
             async with client() as c:
+                if await local_model_info(c, model) is None:
+                    raise PermissionError("A local planning model is required")
+                check()
                 # Scope the longer read deadline to planning; keep the local connection bounded.
                 c.timeout = httpx.Timeout(PREVIEW_READ_TIMEOUT, connect=3, write=60, pool=60)
                 async with c.stream("POST","/api/chat",json={
@@ -70,7 +73,10 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                         raw.extend(chunk)
                         if len(raw)>65536:
                             raise ValueError("Preview too large")
-            message=json.loads(raw)["message"]
+            envelope=json.loads(raw)
+            if not isinstance(envelope,dict) or ("model" in envelope and envelope["model"]!=model) or ("done" in envelope and envelope["done"] is not True):
+                raise ValueError("Unexpected model response")
+            message=envelope["message"]
             if message.get("tool_calls") or not isinstance(message.get("content"),str):
                 raise ValueError("Invalid model response")
             with g.lock:

@@ -30,6 +30,10 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
     def handler(request):
         calls.append(request)
         body=json.loads(request.content)
+        if request.url.path == "/api/show":
+            assert body == {"model":"local"}
+            return httpx.Response(200,json={})
+        assert request.url.path == "/api/chat"
         assert request.url.host=="127.0.0.1" and "tools" not in body
         assert body["format"]=="json"
         assert request.extensions["timeout"] == {"connect":3,"read":240,"write":60,"pool":60}
@@ -48,7 +52,7 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
         result=asyncio.run(planning.preview(g,skills,store.path,"Normalize","local"))
         assert result["tasks"]==candidate["tasks"]
         assert result["plan"]["milestones"]==["execute"]
-    assert len(calls)==1 and store.list(g)==[]
+    assert [request.url.path for request in calls] == ["/api/show","/api/chat"] and store.list(g)==[]
 
 
 def test_preview_total_deadline_cancels_provider(setup,monkeypatch):
@@ -56,6 +60,9 @@ def test_preview_total_deadline_cancels_provider(setup,monkeypatch):
     g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
     cancelled=[]
     async def handler(request):
+        if request.url.path == "/api/show":
+            return httpx.Response(200,json={})
+        assert request.url.path == "/api/chat"
         try:
             await asyncio.Event().wait()
         finally:
@@ -69,4 +76,45 @@ def test_preview_total_deadline_cancels_provider(setup,monkeypatch):
         asyncio.run(planning.preview(g,skills,store.path,"Normalize","local"))
     assert cancelled == [True]
     assert not planning.generation.locked()
+    assert store.list(g)==[]
+
+
+@pytest.mark.parametrize("model,metadata,expected", [
+    ("alias", {"remote_model":"external"}, ["/api/show"]),
+    ("alias", {"remote_host":"https://example.invalid"}, ["/api/show"]),
+    ("ALIAS:CLOUD", {}, []),
+    ("alias", [], ["/api/show"]),
+])
+def test_planner_rejects_remote_model_before_sending_context(setup,monkeypatch,model,metadata,expected):
+    store,_,skills=setup
+    g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
+    calls=[]
+    def handler(request):
+        calls.append(request.url.path)
+        assert request.url.path=="/api/show"
+        assert json.loads(request.content)=={"model":model}
+        return httpx.Response(200,json=metadata)
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=[model]))
+    monkeypatch.setattr(planning,"admit",lambda _:None)
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    with pytest.raises(PermissionError):
+        asyncio.run(planning.preview(g,skills,store.path,"Private objective",model))
+    assert calls==expected and store.list(g)==[]
+    assert not planning.generation.locked()
+
+
+@pytest.mark.parametrize("envelope", [{"model":"other"},{"done":False}])
+def test_planner_rejects_unexpected_response_identity_or_completion(setup,monkeypatch,envelope):
+    store,_,skills=setup
+    g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
+    def handler(request):
+        if request.url.path=="/api/show":
+            return httpx.Response(200,json={})
+        assert request.url.path=="/api/chat"
+        return httpx.Response(200,json={**envelope,"message":{"content":json.dumps({"tasks":[task("a")],"plan":{}})}})
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"admit",lambda _:None)
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    with pytest.raises(ValueError,match="Unexpected model response"):
+        asyncio.run(planning.preview(g,skills,store.path,"Private objective","local"))
     assert store.list(g)==[]
