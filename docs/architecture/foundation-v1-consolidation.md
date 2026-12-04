@@ -194,6 +194,31 @@ Prioridades iniciais: recuperar diagnóstico de CI; verificar lacunas das versõ
 
 [NEXUS Mission](nexus-mission.md) registra o conceito, níveis A0–A5, continuidade, composição dos motores e aplicação do PQD-001. Planejamento documental aprovado; implementação condicionada à homologação da base mesclada v1.20.0, sem antecipar motores não mesclados ou V2. Nenhuma nova capacidade de runtime é declarada disponível por este registro.
 
+### 8.5 Organização integral e retirada definitiva do legado — 04/12/2026
+
+**Decisão do proprietário:** no fechamento da V1, organizar integralmente a arquitetura e retirar o código legado do produto ativo, depois de preservar e validar tudo que for útil. Esta etapa é requisito de conclusão da V1, não autorização de exclusão imediata. Aplicar [NEXUS-PQD-001](../governance/NEXUS-PQD-001.md), #54 e #71; preservar a prioridade de corrigir a base já mesclada antes dos novos motores. Preparar inventário e correções de organização durante a estabilização; realizar a consolidação final antes de homologar a V1 e iniciar a V2.
+
+#### Organização arquitetural
+
+- [ ] Inventariar os componentes do Foundation, seus pontos de entrada, dependências, responsabilidades, APIs, eventos, schemas e fronteiras de confiança. Produzir mapa do estado real e arquitetura-alvo revisável; distinguir o Core técnico (EventBus e Guardian em core.py, composição em main.py) dos motores conectados. A arquitetura já é modular; não confundir organização insuficiente ou integração incompleta com ausência de arquitetura.
+- [ ] Avaliar sete áreas conceituais sugeridas: identidade, cognição, memória, propósito, orquestração, governança e evolução. São eixos de organização a validar, não módulos novos obrigatórios nem autorização de mover todos os motores para dentro de Core. Manter núcleo enxuto, independente de provedor de IA, com contratos explícitos e sem acoplamento indevido; preservar o Guardian como fronteira de autorização.
+- [ ] Consolidar responsabilidades sobrepostas, fontes canônicas de estado, eventos, lifecycle, API/IPC e recursos. Integrar Mission, Developer, editor e Local CI conforme roadmap aprovado, sem criar núcleos concorrentes ou antecipar motores pendentes. Preservar DA-001 e capacidades já homologadas.
+- [ ] Organizar diretórios, nomenclatura, imports, testes, configurações, scripts, dependências e documentação de backend, frontend e Rust. Avaliar cada refatoração por impacto e benchmark; evitar reestruturação cosmética ampla ou mudanças incompatíveis sem benefício comprovado. Manter histórico Git, rastreabilidade, interfaces e migrações verificadas.
+- [ ] Entregar documentação arquitetural atualizada, mapa de dependências, limites do núcleo e dos motores, matriz de responsabilidades e evidência de regressão/integridade no candidato final.
+
+#### Retirada controlada do legado (#54 / #71)
+
+- [ ] Revalidar inventário atual: #54 registra historicamente 59 arquivos versionados em app/ na revisão d3c5d7a, classificados, mas não integralmente portados. Mapear 100% dos caminhos e comportamentos atuais para reaproveitar/adaptar, equivalência comprovada, substituir com justificativa ou arquivar como referência histórica. Não copiar falhas, credenciais, permissões inseguras, vetores obsoletos ou runtime paralelo.
+- [ ] Completar paridade dos comportamentos úteis e testes pertinentes, incluindo Timeline, Developer, Agenda, Workspace, diagnósticos, memória e bandeja, conforme escopo aprovado. Vincular cada destino ao requisito, commit, teste e evidência.
+- [ ] Mapear dados, formatos e dependências de serviço. Exportar/migrar seletivamente com prévia, backup consistente, comparação de integridade e teste de restauração em perfil descartável. Preservar bases de dados, Vault, configurações e credenciais locais; retirada de código não significa apagamento de dados nem migração de segredos ou execução automática de tarefas antigas.
+- [ ] Validar instalação limpa, atualização, lifecycle, build, testes e smoke nativo do Foundation sem depender de app/ ou da API legada na porta 8000. Atualizar workflows, instaladores, unidades systemd, scripts, guias e referências ativas; preservar serviços alheios.
+- [ ] Registrar estado "pronto para exclusão" com matriz de paridade, referência Git recuperável, plano de desativação do serviço e rollback testado. Solicitar autorização explícita para executar a retirada efetiva no candidato; nenhuma remoção no ambiente ativo por este registro.
+- [ ] Remover somente o código legado e referências obsoletas autorizadas em branch isolada. Não reescrever histórico Git. Reexecutar auditoria, testes integrados, segurança, desempenho, migração/restauração e homologação do candidato conforme PQD-001 e G1–G8; merge somente depois de aprovado.
+
+**Aceite final:** Foundation como única implementação ativa, arquitetura e responsabilidades documentadas, nenhum comportamento obrigatório perdido, nenhuma dependência operacional do legado, dados preservados e recuperação comprovada. Sem achados bloqueantes conhecidos. A retirada do legado não dispensa nenhum gate de release, inclusive resistência de 72 horas. Se alguma dependência não estiver resolvida, a V1 permanece bloqueada para conclusão; manter legado isolado até o aceite da retirada.
+
+**Estado:** planejamento registrado; organização, paridade, migração, desativação, exclusão, testes e homologação ainda dependem de execução e evidência. Não há remoção de código, alteração operacional ou merge nesta atualização.
+
 ## 9. Auditoria 01 — Foundation v0.1.0 (#2)
 
 **Data:** 02/12/2026. **Baseline de runtime:** [5574f543](https://github.com/jej3zin/NEXUS/commit/5574f54302ee5ef5d9635f9e4ae696be86fb54be). **Origem:** #2, merge 50b5023273e97e5e8868f0334713f5483e3d0084. Avaliação do Foundation atual, não downgrade para o código histórico.
