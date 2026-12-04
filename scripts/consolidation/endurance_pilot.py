@@ -3,6 +3,7 @@
 import argparse
 import errno
 import json
+import math
 import os
 from pathlib import Path
 import signal
@@ -64,6 +65,25 @@ def verify_network():
                     "External route probe not blocked")
 
 
+def parse_gpu_rows(rows):
+    """Accept fractional NVIDIA telemetry without rounding safety thresholds."""
+    require(bool(rows), "GPU telemetry unavailable")
+    gpu = []
+    for row in rows:
+        fields = row.split(",")
+        require(len(fields) == 4, "Invalid GPU telemetry")
+        try:
+            values = [float(field.strip()) for field in fields]
+        except ValueError as exc:
+            raise RuntimeError("Invalid GPU telemetry") from exc
+        require(all(math.isfinite(value) for value in values), "Invalid GPU telemetry")
+        temperature, used, total, utilization = values
+        require(0 <= temperature <= 150 and 0 <= used <= total
+                and total > 0 and 0 <= utilization <= 100, "Invalid GPU telemetry")
+        gpu.append(values)
+    return gpu
+
+
 def resources(root):
     memory = {}
     for line in Path("/proc/meminfo").read_text().splitlines():
@@ -75,10 +95,7 @@ def resources(root):
     tmp = os.statvfs("/tmp")
     rows = command("nvidia-smi", "--query-gpu=temperature.gpu,memory.used,memory.total,utilization.gpu",
                    "--format=csv,noheader,nounits").splitlines()
-    gpu = [list(map(int, row.split(","))) for row in rows]
-    require(bool(gpu) and all(len(row) == 4 for row in gpu), "GPU telemetry unavailable")
-    require(all(0 <= t <= 150 and 0 <= used <= total and total > 0 and 0 <= util <= 100
-                for t, used, total, util in gpu), "Invalid GPU telemetry")
+    gpu = parse_gpu_rows(rows)
     cpu_temps = []
     for hw in Path("/sys/class/hwmon").glob("hwmon*"):
         try:
