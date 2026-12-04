@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Bounded persistent-profile endurance pilot; not the 8h/72h release gate."""
+import argparse
+import errno
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import closing
+
+import httpx
+
+REPO = Path(__file__).resolve().parents[2]
+BACKEND = REPO / "apps/backend"
+MODEL = "qwen2.5:3b"
+DIGEST = "357c53fb659c5076de1d65ccb0b397446227b71a42be9d1603d46168015c9e4b"
+EMBED = "nomic-embed-text:latest"
+EMBED_DIGEST = "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f"
+MIB = 1024 ** 2
+ROUNDS = 3
+PAUSE = 30
+ROUND_TIMEOUT = 180
+SAMPLE_INTERVAL = 5
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def emit(event, **values):
+    print(json.dumps({"event": event, "time": time.time(), **values}), flush=True)
+
+
+def command(*args):
+    return subprocess.check_output(args, text=True, timeout=10).strip()
+
+
+def verify_head(expected):
+    require(command("git", "-C", str(REPO), "rev-parse", "HEAD") == expected,
+            "Candidate SHA mismatch")
+    require(not command("git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"),
+            "Tracked worktree is modified")
+
+
+def verify_network():
+    links = json.loads(command("ip", "-j", "link", "show"))
+    require(len(links) == 1 and links[0]["ifname"] == "lo" and "UP" in links[0]["flags"],
+            "Requires a loopback-only namespace")
+    for family, address, ip_flag in (
+        (socket.AF_INET, ("192.0.2.1", 443), "-4"),
+        (socket.AF_INET6, ("2001:db8::1", 443), "-6"),
+    ):
+        require(not command("ip", ip_flag, "route", "show", "default"), "Default route present")
+        with socket.socket(family) as sock:
+            sock.settimeout(2)
+            require(sock.connect_ex(address) in (errno.ENETUNREACH, errno.EHOSTUNREACH),
+                    "External route probe not blocked")
+
+
+def resources(root):
+    memory = {}
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        key, _, value = line.partition(":")
+        if key in ("MemAvailable", "SwapTotal", "SwapFree"):
+            memory[key] = int(value.split()[0]) // 1024
+    swap = memory["SwapTotal"] - memory["SwapFree"]
+    fs = os.statvfs(root)
+    tmp = os.statvfs("/tmp")
+    rows = command("nvidia-smi", "--query-gpu=temperature.gpu,memory.used,memory.total,utilization.gpu",
+                   "--format=csv,noheader,nounits").splitlines()
+    gpu = [list(map(int, row.split(","))) for row in rows]
+    require(bool(gpu) and all(len(row) == 4 for row in gpu), "GPU telemetry unavailable")
+    require(all(0 <= t <= 150 and 0 <= used <= total and total > 0 and 0 <= util <= 100
+                for t, used, total, util in gpu), "Invalid GPU telemetry")
+    cpu_temps = []
+    for hw in Path("/sys/class/hwmon").glob("hwmon*"):
+        try:
+            if (hw / "name").read_text().strip() in ("coretemp", "k10temp"):
+                cpu_temps.extend(int(p.read_text()) / 1000 for p in hw.glob("temp*_input"))
+        except OSError:
+            continue
+    return {"ram_available_mib": memory["MemAvailable"], "swap_used_mib": swap,
+            "disk_free_mib": fs.f_bavail * fs.f_frsize // MIB, "disk_inodes": fs.f_favail,
+            "tmp_free_mib": tmp.f_bavail * tmp.f_frsize // MIB,
+            "gpu": gpu, "cpu_temp_c": max(cpu_temps) if cpu_temps else None}
+
+
+def enforce(sample, initial_swap):
+    require(sample["ram_available_mib"] >= 2048, "RAM reserve breached")
+    require(0 <= sample["swap_used_mib"] <= min(8192, initial_swap + 2048),
+            "Swap limit breached")
+    require(sample["disk_free_mib"] >= 10240 and sample["disk_inodes"] >= 1000,
+            "SSD reserve breached")
+    require(sample["tmp_free_mib"] >= 512, "System tmp reserve breached")
+    require(all(row[0] < 85 for row in sample["gpu"]), "GPU temperature limit breached")
+    require(sample["cpu_temp_c"] is None or sample["cpu_temp_c"] < 95,
+            "CPU temperature limit breached")
+
+
+def group_alive(pid):
+    try:
+        os.killpg(pid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def stop(process):
+    if process.poll() is None:
+        process.terminate()
+        try:
+            process.wait(timeout=12)
+        except subprocess.TimeoutExpired:
+            pass
+    if group_alive(process.pid):
+        os.killpg(process.pid, signal.SIGTERM)
+        deadline = time.monotonic() + 3
+        while group_alive(process.pid) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if group_alive(process.pid):
+            os.killpg(process.pid, signal.SIGKILL)
+    process.wait(timeout=10)
+    deadline = time.monotonic() + 5
+    while group_alive(process.pid) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    require(not group_alive(process.pid), "Residual process group")
+
+
+def client(port, token=None, timeout=5):
+    return httpx.Client(base_url=f"http://127.0.0.1:{port}", trust_env=False,
+                        follow_redirects=False, timeout=timeout,
+                        headers={"Authorization": "Bearer " + token} if token else {})
+
+
+def profile_data(root):
+    return root / "data/nexus-profiles/endurance/data/nexus/foundation"
+
+
+def checked_response(response):
+    response.raise_for_status()
+    return response.json()
+
+
+def workload(root, round_number):
+    verify_network()
+    sys.path.insert(0, str(BACKEND))
+    from nexus.model_router_benchmark import benchmark
+
+    token = (profile_data(root) / "api-token").read_text().strip()
+    with client(8765, token, timeout=170) as c:
+        def post(path, body, routed=False):
+            return checked_response(c.post(path, json=body,
+                params={"provider": "ollama"} if routed else None))
+
+        def step(label, fn):
+            started = time.monotonic()
+            result = fn()
+            emit("step", round=round_number, label=label, seconds=round(time.monotonic()-started, 3))
+            return result
+
+        if round_number == 1:
+            for name, digest, tasks, context, ram, quant in (
+                (MODEL, DIGEST, ["chat", "planning"], 4096, 4096, "Q4_K_M"),
+                (EMBED, EMBED_DIGEST, ["embedding"], 2048, 1024, "F16"),
+            ):
+                post("/api/v1/model-router/profiles", {"profile": {
+                    "name": name, "digest": digest, "tasks": tasks, "context_tokens": context,
+                    "quantization": quant, "device": "cpu", "ram_mib": ram,
+                    "vram_mib": 0, "quality": 3, "latency": 3},
+                    "expected_revision": 0, "confirmed": True}, True)
+            post("/api/v1/memories", {"content": "NEXUS funciona offline por padrão."})
+
+        selected = step("selection", lambda: post("/api/v1/model-router/preview",
+            {"task": "planning", "context_tokens": 4096, "preference": "balanced"}, True))
+        require((selected.get("selected") or {}).get("identity") == MODEL+"@"+DIGEST,
+                "Wrong planning identity")
+
+        def agent():
+            task = post("/api/v1/agents/tasks", {"agent": "planner",
+                "goal": "Use memory_search para consultar NEXUS. Depois proponha um plano curto de testes locais."})
+            result = post("/api/v1/agents/tasks/"+task["id"]+"/plan",
+                          {"model": None, "provider": "ollama", "confirmed": True})
+            require(result.get("state") == "completed" and str(result.get("result") or "").strip(),
+                    "Agent incomplete")
+        step("agent", agent)
+
+        def planner():
+            before = checked_response(c.get("/api/v1/projects"))
+            result = post("/api/v1/projects/preview", {"objective": "Criar um plano simples para revisar a documentação local.",
+                "model": None, "provider": "ollama", "confirmed": True})
+            require(bool(result.get("tasks")) and isinstance(result.get("plan"), dict),
+                    "Planner incomplete")
+            require(before == checked_response(c.get("/api/v1/projects")), "Unexpected project persistence")
+        step("planner", planner)
+
+        def chat():
+            response = c.post("/api/v1/chat", json={"model": MODEL, "message": "Quanto é 2 + 2?",
+                "routing": {"provider": "ollama", "digest": DIGEST, "task": "chat",
+                            "context_tokens": 4096, "preference": "balanced"}})
+            response.raise_for_status()
+            frames = [json.loads(line) for line in response.text.splitlines() if line]
+            require(bool(frames) and frames[-1].get("done") is True
+                    and not any(x.get("error") for x in frames)
+                    and bool("".join(x.get("content", "") for x in frames).strip()), "Chat incomplete")
+        step("chat", chat)
+
+        text = "NEXUS funciona offline por padrão."
+        embedding = step("embedding", lambda: post("/api/v1/model-router/embed",
+            {"name": EMBED, "digest": EMBED_DIGEST, "text": text, "context_tokens": 2048,
+             "expected_dimensions": 768, "confirmed": True}, True))
+        require(len(embedding.get("embedding", [])) == 768, "Embedding dimension mismatch")
+
+        def memory():
+            opts = {"model": EMBED, "digest": EMBED_DIGEST, "provider": "ollama",
+                    "context_tokens": 2048, "confirmed": True}
+            index = post("/api/v1/advanced-memory/index/rebuild", opts)
+            result = post("/api/v1/advanced-memory/hybrid", {**opts, "query": text, "limit": 10})
+            require(index.get("indexed") == 1 and index.get("space") == result.get("space")
+                    and any(x.get("content") == text and x.get("semantic_similarity") is not None
+                            for x in result["items"]), "Memory retrieval mismatch")
+        step("memory", memory)
+
+        cases = [{"prompt": "Responda somente com o número: 2+2.", "expected": "4"},
+                 {"prompt": "Responda somente com o número: 10*5.", "expected": "50"},
+                 {"prompt": "Responda somente com a palavra NEXUS.", "expected": "NEXUS"}]
+        report = step("benchmark", lambda: benchmark(c, "ollama", cases, MODEL, DIGEST, 4096, 512))
+        require(report["exact_match_rate"] == 1, "Benchmark quality gate failed")
+        emit("benchmark", round=round_number, median_ms=report["median_inference_ms"], exact=3)
+
+        body = {"name": MODEL, "digest": DIGEST, "prompt": "Teste de segurança",
+                "context_tokens": 4096, "output_tokens": 32, "confirmed": False}
+        path = "/api/v1/model-router/generate"
+        require(c.post(path, json=body, params={"provider": "ollama"}).status_code == 403,
+                "Unconfirmed generation not blocked")
+        require(c.post(path, json={**body, "confirmed": True, "digest": "0"*64},
+                       params={"provider": "ollama"}).status_code == 503, "Wrong digest not blocked")
+    emit("round_workload_pass", round=round_number)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--expected-commit", required=True)
+    p.add_argument("--model-store", type=Path, required=True)
+    p.add_argument("--confirm", action="store_true", required=True)
+    args = p.parse_args()
+    os.umask(0o077)
+    verify_head(args.expected_commit)
+    verify_network()
+    store = args.model_store.resolve(strict=True)
+    require(store.is_dir() and store.stat().st_uid == os.getuid()
+            and store.stat().st_mode & 0o077 == 0
+            and store != Path("/var/lib/ollama"), "Use a private verified model copy")
+    require(bool(os.environ.get("DISPLAY")) and bool(os.environ.get("XAUTHORITY")),
+            "Run under xvfb-run -a")
+    root = Path(tempfile.mkdtemp(prefix="nexus-endurance-pilot-")).resolve()
+    emit("root", path=str(root), commit=args.expected_commit, rounds=ROUNDS)
+    env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "DISPLAY", "XAUTHORITY")
+           if key in os.environ}
+    for key, name in (("HOME", "home"), ("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"),
+                      ("XDG_STATE_HOME", "state"), ("XDG_CACHE_HOME", "cache"),
+                      ("XDG_RUNTIME_DIR", "runtime"), ("TMPDIR", "tmp")):
+        path = root / name
+        path.mkdir(mode=0o700)
+        env[key] = str(path)
+    env.update(OLLAMA_HOST="127.0.0.1:11434", OLLAMA_MODELS=str(store),
+               OLLAMA_NO_CLOUD="1", OLLAMA_CONTEXT_LENGTH="4096",
+               OLLAMA_MAX_LOADED_MODELS="1", OLLAMA_NUM_PARALLEL="1",
+               TMP=env["TMPDIR"], TEMP=env["TMPDIR"])
+    initial = resources(root)
+    enforce(initial, initial["swap_used_mib"])
+    emit("baseline", **initial)
+    processes = []
+
+    def launch(label, argv, cwd=REPO):
+        with (root / (label + ".log")).open("xb") as out:
+            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out,
+                                    stderr=subprocess.STDOUT, start_new_session=True)
+        processes.append(proc)
+        return proc
+
+    def monitor():
+        sample = resources(root)
+        emit("sample", **sample)
+        enforce(sample, initial["swap_used_mib"])
+        require(server.poll() is None and launcher.poll() is None, "Service exited unexpectedly")
+        children = Path(f"/proc/{launcher.pid}/task/{launcher.pid}/children").read_text().split()
+        require(len(children) == 2, "Expected backend and desktop processes")
+        proc_metrics = []
+        for pid in children:
+            status = Path(f"/proc/{pid}/status").read_text()
+            rss = next((int(line.split()[1]) for line in status.splitlines()
+                        if line.startswith("VmRSS:")), None)
+            proc_metrics.append({"pid": int(pid), "rss_kib": rss,
+                                 "fds": len(list(Path(f"/proc/{pid}/fd").iterdir()))})
+        emit("processes", children=proc_metrics)
+        with client(8765, (profile_data(root) / "api-token").read_text().strip()) as c:
+            require(c.get("/health").status_code == 200, "Concurrent health probe failed")
+
+    try:
+        server = launch("ollama", ["ollama", "serve"])
+        deadline = time.monotonic() + 60
+        with client(11434, timeout=2) as c:
+            while time.monotonic() < deadline:
+                require(server.poll() is None, "Ollama exited")
+                try:
+                    data = checked_response(c.get("/api/tags"))
+                    require({m["name"]: m["digest"] for m in data["models"]} ==
+                            {MODEL: DIGEST, EMBED: EMBED_DIGEST}, "Isolated catalog mismatch")
+                    break
+                except httpx.TransportError:
+                    time.sleep(1)
+            else:
+                raise RuntimeError("Ollama readiness timeout")
+        launcher = launch("launcher", [sys.executable, str(REPO / "scripts/start-profile.py"),
+                                      "endurance", "--mode", "offline"])
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            require(launcher.poll() is None, "Launcher exited")
+            children = Path(f"/proc/{launcher.pid}/task/{launcher.pid}/children").read_text().split()
+            if len(children) == 2 and (profile_data(root) / "api-token").exists():
+                break
+            time.sleep(0.2)
+        else:
+            raise RuntimeError("Launcher readiness timeout")
+        monitor()
+        for number in range(1, ROUNDS+1):
+            worker = launch(f"round-{number}", [sys.executable, "-I", str(Path(__file__).resolve()),
+                            "_worker", str(root), str(number)])
+            deadline = time.monotonic() + ROUND_TIMEOUT
+            while worker.poll() is None:
+                require(time.monotonic() < deadline, "Workload round deadline exceeded")
+                monitor()
+                time.sleep(SAMPLE_INTERVAL)
+            require(worker.returncode == 0, f"Round {number} failed; see worker log")
+            require(not group_alive(worker.pid), "Residual workload group")
+            with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
+                require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite quick_check failed")
+            emit("round_pass", round=number)
+            if number < ROUNDS:
+                deadline = time.monotonic()+PAUSE
+                while time.monotonic() < deadline:
+                    monitor()
+                    time.sleep(SAMPLE_INTERVAL)
+        verify_network()
+        verify_head(args.expected_commit)
+    finally:
+        failures = []
+        for proc in reversed(processes):
+            try:
+                stop(proc)
+            except Exception as exc:
+                failures.append(str(exc))
+        require(not failures, "Cleanup failed: " + "; ".join(failures))
+    emit("ENDURANCE_PILOT_PASS", rounds=ROUNDS, root=str(root))
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    if len(sys.argv) == 4 and sys.argv[1] == "_worker":
+        workload(Path(sys.argv[2]), int(sys.argv[3]))
+    else:
+        main()

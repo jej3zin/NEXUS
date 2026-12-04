@@ -1,0 +1,9 @@
+# Piloto G6 de resistência (não certificação)
+
+Três rodadas com perfil Foundation persistente, desktop Tauri real sob Xvfb, Ollama independente com os dois modelos já verificados, e namespace somente loopback. Cada rodada exercita seleção, agente, planner, chat, embedding, memória semântica, benchmark de três casos e rejeições de segurança. Health concorrente, SQLite quick_check e amostragem de recursos/processos a cada 5 s; pausa de 30 s entre rodadas. Dados e logs privados, sem alteração do perfil ativo. Executar com a venv do backend e binário release preparados.
+
+Limites conservadores propostos para o piloto: RAM disponível >= 2048 MiB, swap <= 8192 MiB e crescimento <= 2048 MiB sobre baseline, SSD livre >= 10240 MiB e >= 1000 inodes, /tmp >= 512 MiB, GPU < 85 °C, CPU < 95 °C quando sensor disponível, deadline de 180 s por rodada, health HTTP 200. Telemetria GPU indisponível ou erro de amostragem interrompe o piloto. Encerramento dirigido aos grupos criados, sem matar processos globais. Logs da pasta TEST_ROOT (evento root) são preservados.
+
+O perfil declara estimativas de admissão CPU, não atesta offload. Amostras não capturam picos entre leituras. Sem interação UI, comprovação de despacho de ferramenta no agente via HTTP, CPU percentual, filas, comparação baseline/candidato, isolamento IPC integral ou certificação de carga longa. O catálogo deve ser idêntico aos digests aprovados; use somente a cópia privada cujos blobs foram verificados anteriormente. A proteção de rede do serviço principal não é alterada. Não executar outros jobs de inferência em paralelo.
+
+A aprovação do piloto permite avaliar o desenho do pré-teste de 8h; não substitui as 8h, 72h, concorrência representativa e gates G1–G8. Os limites de longo prazo e tolerâncias comparativas precisam de aceite e evidência do piloto. Não publicar nem promover release.
