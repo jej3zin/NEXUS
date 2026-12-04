@@ -163,6 +163,31 @@ Prioridades iniciais: recuperar diagnóstico de CI; verificar lacunas das versõ
 
 **Status:** exigências aprovadas pelo proprietário e registradas; todos os itens de implementação e testes permanecem pendentes até evidência. Esta especificação não executa nem habilita os mecanismos descritos.
 
+### 8.3 Regras preventivas e não regressão evolutiva — 03/12/2026
+
+**Decisão aprovada pelo proprietário:** incorporar as dez regras preventivas abaixo ao ciclo obrigatório da seção 8.1. Aplicação a correções, novas funcionalidades, integrações, autodesenvolvimento, versões futuras e gerações NX. Complementam, sem duplicar ou enfraquecer, a política da seção 8 e os gates G1–G8.
+
+| Regra | Exigência verificável |
+|---|---|
+| Q01 — Critérios de aceitação prévios | Antes de implementar, definir escopo, requisitos funcionais e não funcionais, dependências, contratos, riscos, cenários positivos/negativos, limites de recursos e evidências necessárias para declarar conclusão. Mudança de escopo exige registro e aceite. |
+| Q02 — Bloqueio automático de merge | Proteger a branch principal com checks obrigatórios vinculados ao candidato integrado, revisão independente e autorização aplicável. Falha, indisponibilidade ou evidência vencida bloqueia merge. Não contornar controles por alteração de configuração ou privilégios. Verificar a proteção efetiva mediante teste controlado. |
+| Q03 — Testes de interferência | Executar cenários cruzados com módulos afetados, backend, frontend, IPC, schema, permissões, recursos, lifecycle e dados compartilhados. Não aceitar ausência de conflito Git como prova de compatibilidade funcional. |
+| Q04 — Proteção contra regressão | Para cada defeito corrigido, manter teste reproduzível ou critério equivalente justificado, com evidências antes/depois. Reexecutar a suíte pertinente no candidato; não remover ou enfraquecer testes para obter aprovação. |
+| Q05 — Auditoria independente | Desenvolvedor ou agente não aprova sozinho o próprio código. Revisão independente verifica escopo, qualidade, segurança, limitações e evidências; homologação humana conforme escopo. Mudanças relevantes invalidam aprovação anterior. |
+| Q06 — Benchmark comparativo | Comparar baseline e candidato em condições equivalentes, com metodologia, métricas, tolerâncias previamente definidas e resultados reais. Regressões acima dos limites aprovados bloqueiam homologação; não sacrificar segurança ou qualidade para obter desempenho. |
+| Q07 — Rollback obrigatório | Antes de atualização operacional, preparar e validar recuperação/rollback de código, dependências, configurações e dados afetados em ambiente isolado. Migrations irreversíveis exigem estratégia de restauração comprovada e autorização explícita. Não restaurar ou excluir dados ativos sem autorização. |
+| Q08 — Documentação sincronizada | Atualizar contratos, arquitetura, instruções, versões, limitações, configuração, changelog e estado funcional conforme a alteração. Não declarar funcionalidade planejada, mock ou protótipo como disponível. |
+| Q09 — Rastreabilidade | Vincular requisito, issue/PR, arquivos/símbolos, decisões, riscos, testes, ambiente, resultado, SHA, revisão e aprovação. Separar evidência histórica, inspeção estática, teste simulado e execução real. Não fabricar resultados nem marcar teste ausente como aprovado. |
+| Q10 — Validação pós-merge | Confirmar SHA integrado, executar checks e smoke pertinentes, verificar regressões e registrar evidência. Se houver falha, interromper promoção/implantação e aplicar correção ou rollback autorizado. Manter monitoramento contínuo dentro dos limites e permissões existentes. |
+
+**Princípio de não regressão evolutiva:** nenhuma versão ou geração NX poderá perder ou degradar capacidades anteriormente homologadas sem justificativa técnica, análise de impacto, documentação, alternativa ou plano de migração quando aplicável e aprovação expressa do proprietário. A regra preserva capacidades úteis e seguras, não impede remoção justificada de vulnerabilidades ou código morto. Não enfraquecer Guardian, privacidade, limites ou autorização.
+
+**Fluxo definitivo:** Planejamento e critérios de aceitação → Implementação → Validação → Auditoria → Correção e otimização → Revalidação e nova auditoria quando necessário → Homologação → Merge → Validação pós-merge → Monitoramento contínuo. O ciclo central da seção 8.1 permanece obrigatório; planejamento antecede a implementação e monitoramento sucede a integração. Retornar à etapa afetada sempre que houver falha ou alteração de candidato. Teste pós-merge não substitui homologação prévia. Resistência de 72 horas e G1–G8 continuam exigidos para release.
+
+**Autodesenvolvimento:** aplicar as mesmas regras ao Developer, Local CI e demais agentes que propõem ou executam alterações. Integrar os controles com #39/#60/#63/#86, evitando mecanismos duplicados. Aprovação independente, permissões, budgets e isolamento não são modificáveis pelo próprio candidato. Notificar falhas e bloqueios conforme configuração autorizada. Não iniciar desenvolvimento de novos motores enquanto a estabilização da base mesclada estiver pendente, salvo correções necessárias a essa estabilização, conforme 8.1.
+
+**Estado:** política aprovada e documentada. Implementação técnica e verificação dos mecanismos de proteção, CI, rastreabilidade, validação, rollback e monitoramento devem ser comprovadas antes de declarar enforcement concluído. Nenhum check ou proteção de branch é habilitado por este texto; não autoriza merge, implantação ou alteração de dados.
+
 
 ## 9. Auditoria 01 — Foundation v0.1.0 (#2)
 
