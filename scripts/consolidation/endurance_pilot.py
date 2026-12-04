@@ -28,6 +28,10 @@ ROUNDS = 3
 PAUSE = 30
 ROUND_TIMEOUT = 180
 SAMPLE_INTERVAL = 5
+PRETEST_SECONDS = 8 * 3600
+MAX_SAMPLE_GAP = 30
+MAX_SUSPEND_GAP = 2
+MIN_PRETEST_ROUNDS = 120
 
 
 def require(condition, message):
@@ -261,12 +265,65 @@ def workload(root, round_number):
     emit("round_workload_pass", round=round_number)
 
 
+def clock_sample():
+    return time.monotonic(), time.clock_gettime(time.CLOCK_BOOTTIME)
+
+
+def check_clock(previous, current):
+    active = current[0] - previous[0]
+    boot = current[1] - previous[1]
+    require(0 <= active <= MAX_SAMPLE_GAP, "Monitoring gap exceeded")
+    require(abs(boot - active) <= MAX_SUSPEND_GAP, "Suspend or clock discontinuity detected")
+
+
+def continue_rounds(number, elapsed, duration):
+    return elapsed < duration if duration else number < ROUNDS
+
+
+def cpu_ticks():
+    fields = Path("/proc/stat").read_text().splitlines()[0].split()
+    require(fields[0] == "cpu" and len(fields) >= 9, "CPU telemetry unavailable")
+    ticks = list(map(int, fields[1:9]))
+    return sum(ticks), ticks[3] + ticks[4]
+
+
+def cpu_percent(previous, current):
+    total = current[0] - previous[0]
+    idle = current[1] - previous[1]
+    require(total > 0 and 0 <= idle <= total, "Invalid CPU counters")
+    return round(100 * (total - idle) / total, 2)
+
+
+def worker_evidence(path, number):
+    require(path.stat().st_size <= 1048576, "Worker log too large")
+    events = []
+    for line in path.read_text().splitlines():
+        if line.startswith('{"event":'):
+            event = json.loads(line)
+            require(event.get("round") == number, "Worker evidence round mismatch")
+            events.append(event)
+    steps = [event["label"] for event in events if event["event"] == "step"]
+    require(steps == ["selection", "agent", "planner", "chat", "embedding", "memory", "benchmark"],
+            "Missing workload step evidence")
+    reports = [event for event in events if event["event"] == "benchmark"]
+    require(len(reports) == 1 and reports[0].get("exact") == 3, "Missing benchmark evidence")
+    require(events[-1]["event"] == "round_workload_pass", "Missing worker completion evidence")
+    for event in events:
+        if event["event"] in ("step", "benchmark"):
+            value = event["seconds"] if event["event"] == "step" else event["median_ms"]
+            require(type(value) in (int, float) and math.isfinite(value) and value >= 0,
+                    "Invalid workload metric")
+    return events
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--expected-commit", required=True)
     p.add_argument("--model-store", type=Path, required=True)
     p.add_argument("--confirm", action="store_true", required=True)
+    p.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
     args = p.parse_args()
+    duration = PRETEST_SECONDS if args.pretest_8h else 0
     os.umask(0o077)
     verify_head(args.expected_commit)
     verify_network()
@@ -277,7 +334,8 @@ def main():
     require(bool(os.environ.get("DISPLAY")) and bool(os.environ.get("XAUTHORITY")),
             "Run under xvfb-run -a")
     root = Path(tempfile.mkdtemp(prefix="nexus-endurance-pilot-")).resolve()
-    emit("root", path=str(root), commit=args.expected_commit, rounds=ROUNDS)
+    emit("root", path=str(root), commit=args.expected_commit,
+         duration_seconds=duration, rounds=None if duration else ROUNDS)
     env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "DISPLAY", "XAUTHORITY")
            if key in os.environ}
     for key, name in (("HOME", "home"), ("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"),
@@ -294,6 +352,8 @@ def main():
     enforce(initial, initial["swap_used_mib"])
     emit("baseline", **initial)
     processes = []
+    last_clock = None
+    last_cpu = cpu_ticks()
 
     def launch(label, argv, cwd=REPO):
         with (root / (label + ".log")).open("xb") as out:
@@ -303,7 +363,16 @@ def main():
         return proc
 
     def monitor():
+        nonlocal last_clock, last_cpu
+        current = clock_sample()
+        if last_clock is not None:
+            check_clock(last_clock, current)
+        last_clock = current
         sample = resources(root)
+        current_cpu = cpu_ticks()
+        if current_cpu[0] > last_cpu[0]:
+            sample["cpu_percent"] = cpu_percent(last_cpu, current_cpu)
+        last_cpu = current_cpu
         emit("sample", **sample)
         enforce(sample, initial["swap_used_mib"])
         require(server.poll() is None and launcher.poll() is None, "Service exited unexpectedly")
@@ -318,7 +387,9 @@ def main():
                                  "fds": len(list(Path(f"/proc/{pid}/fd").iterdir()))})
         emit("processes", children=proc_metrics)
         with client(8765, (profile_data(root) / "api-token").read_text().strip()) as c:
+            started = time.monotonic()
             require(c.get("/health").status_code == 200, "Concurrent health probe failed")
+            emit("health", seconds=round(time.monotonic() - started, 4))
 
     try:
         server = launch("ollama", ["ollama", "serve"])
@@ -347,7 +418,10 @@ def main():
         else:
             raise RuntimeError("Launcher readiness timeout")
         monitor()
-        for number in range(1, ROUNDS+1):
+        run_started = time.monotonic()
+        number = 0
+        while continue_rounds(number, time.monotonic()-run_started, duration):
+            number += 1
             worker = launch(f"round-{number}", [sys.executable, "-I", str(Path(__file__).resolve()),
                             "_worker", str(root), str(number)])
             deadline = time.monotonic() + ROUND_TIMEOUT
@@ -357,14 +431,24 @@ def main():
                 time.sleep(SAMPLE_INTERVAL)
             require(worker.returncode == 0, f"Round {number} failed; see worker log")
             require(not group_alive(worker.pid), "Residual workload group")
+            processes.remove(worker)
+            for event in worker_evidence(root / f"round-{number}.log", number):
+                if event["event"] in ("step", "benchmark"):
+                    print(json.dumps(event), flush=True)
             with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
                 require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite quick_check failed")
-            emit("round_pass", round=number)
-            if number < ROUNDS:
+            monitor()
+            verify_head(args.expected_commit)
+            emit("round_pass", round=number, elapsed_seconds=round(time.monotonic()-run_started, 3))
+            if continue_rounds(number, time.monotonic()-run_started, duration):
                 deadline = time.monotonic()+PAUSE
                 while time.monotonic() < deadline:
                     monitor()
                     time.sleep(SAMPLE_INTERVAL)
+        monitor()
+        elapsed = time.monotonic() - run_started
+        if duration:
+            require(elapsed >= duration and number >= MIN_PRETEST_ROUNDS, "Pretest duration or workload count insufficient")
         verify_network()
         verify_head(args.expected_commit)
     finally:
@@ -375,7 +459,10 @@ def main():
             except Exception as exc:
                 failures.append(str(exc))
         require(not failures, "Cleanup failed: " + "; ".join(failures))
-    emit("ENDURANCE_PILOT_PASS", rounds=ROUNDS, root=str(root))
+    with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
+        require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Final SQLite integrity_check failed")
+    emit("ENDURANCE_PRETEST_8H_PASS" if duration else "ENDURANCE_PILOT_PASS",
+         rounds=number, elapsed_seconds=round(elapsed, 3), root=str(root))
 
 
 if __name__ == "__main__":

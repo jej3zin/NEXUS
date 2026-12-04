@@ -65,3 +65,44 @@ def test_fractional_temperature_does_not_bypass_limit(temperature):
 def test_invalid_gpu_rows_fail_closed(rows):
     with pytest.raises(RuntimeError, match="GPU telemetry"):
         pilot.parse_gpu_rows(rows)
+
+
+def test_pretest_duration_and_pilot_round_count():
+    assert pilot.continue_rounds(2, 1000, 0)
+    assert not pilot.continue_rounds(3, 0, 0)
+    assert pilot.continue_rounds(350, 28799, pilot.PRETEST_SECONDS)
+    assert not pilot.continue_rounds(350, 28800, pilot.PRETEST_SECONDS)
+
+
+def test_clock_continuity():
+    pilot.check_clock((10, 20), (15, 25))
+
+
+@pytest.mark.parametrize("current", [(41, 51), (15, 30), (9, 19)])
+def test_clock_discontinuity(current):
+    with pytest.raises(RuntimeError):
+        pilot.check_clock((10, 20), current)
+
+
+def test_cpu_percent():
+    assert pilot.cpu_percent((100, 40), (200, 65)) == 75
+    with pytest.raises(RuntimeError):
+        pilot.cpu_percent((100, 40), (200, 141))
+
+
+def test_missing_worker_evidence(tmp_path):
+    path = tmp_path / "round-1.log"
+    path.write_text('{"event":"round_workload_pass","round":1}\n')
+    with pytest.raises(RuntimeError, match="Missing workload"):
+        pilot.worker_evidence(path, 1)
+
+
+def test_complete_worker_evidence(tmp_path):
+    import json
+    path = tmp_path / "round-1.log"
+    events = [{"event": "step", "round": 1, "label": label, "seconds": 1.2}
+              for label in ("selection", "agent", "planner", "chat", "embedding", "memory", "benchmark")]
+    events += [{"event": "benchmark", "round": 1, "median_ms": 3000, "exact": 3},
+               {"event": "round_workload_pass", "round": 1}]
+    path.write_text("\n".join(json.dumps(event) for event in events))
+    assert pilot.worker_evidence(path, 1) == events
