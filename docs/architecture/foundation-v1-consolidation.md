@@ -123,6 +123,8 @@ Este documento não autoriza merge, lançamento, alteração de permissões, des
 
 ## 8. Política permanente de qualidade — aprovada em 02/12/2026
 
+**Referência normativa permanente:** [NEXUS-PQD-001 v1.0.0](../governance/NEXUS-PQD-001.md). Protocolo oficial unificado solicitado em 03/12/2026, aplicável também ao editor nativo e ao Developer. As seções seguintes preservam decisões e histórico; os critérios específicos de release e a matriz de validação continuam obrigatórios. A documentação não comprova aplicação técnica.
+
 Aplicável à consolidação v1.x e a todas as versões futuras, incluindo correções e evolução NX. Aprovação do plano não significa execução, homologação ou autorização automática de merge/release.
 
 - [ ] **Rastreabilidade completa:** inventariar requisitos de PRs merged e issues fechadas, inclusive pendências históricas; vincular cada requisito a arquivo/símbolo, API/IPC, interface (quando aplicável), teste positivo/negativo, evidência no SHA final, estado e responsável. Reavaliar critérios obsoletos somente com justificativa e aceite; não reabrir automaticamente itens já comprovados.
