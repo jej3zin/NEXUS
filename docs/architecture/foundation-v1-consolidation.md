@@ -190,6 +190,9 @@ Prioridades iniciais: recuperar diagnóstico de CI; verificar lacunas das versõ
 
 **Estado:** política aprovada e documentada. Implementação técnica e verificação dos mecanismos de proteção, CI, rastreabilidade, validação, rollback e monitoramento devem ser comprovadas antes de declarar enforcement concluído. Nenhum check ou proteção de branch é habilitado por este texto; não autoriza merge, implantação ou alteração de dados.
 
+### 8.4 Arquitetura proativa aprovada — 03/12/2026
+
+[NEXUS Mission](nexus-mission.md) registra o conceito, níveis A0–A5, continuidade, composição dos motores e aplicação do PQD-001. Planejamento documental aprovado; implementação condicionada à homologação da base mesclada v1.20.0, sem antecipar motores não mesclados ou V2. Nenhuma nova capacidade de runtime é declarada disponível por este registro.
 
 ## 9. Auditoria 01 — Foundation v0.1.0 (#2)
 
