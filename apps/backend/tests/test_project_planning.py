@@ -39,6 +39,11 @@ def test_local_preview_does_not_execute(setup,monkeypatch,revoke):
         assert body["format"]["required"]==["tasks","plan"]
         assert body["format"]["additionalProperties"] is False
         assert body["options"]["temperature"]==0
+        instruction=body["messages"][0]["content"]
+        assert "distinct exact task key strings copied from tasks" in instruction
+        assert "Never duplicate a milestone" in instruction
+        assert "use []" in instruction
+        assert body["format"]["properties"]["plan"]["properties"]["milestones"]["maxItems"]==10
         assert request.extensions["timeout"] == {"connect":3,"read":240,"write":60,"pool":60}
         assert json.loads(body["messages"][-1]["content"])["catalog"][0]["slug"]=="normalize"
         if revoke:
@@ -126,3 +131,17 @@ def test_planner_rejects_unexpected_response_identity_or_completion(setup,monkey
         asyncio.run(planning.preview(g,skills,store.path,"Private objective","local"))
     assert store.list(g)==[]
     assert not planning.generation.locked()
+
+
+@pytest.mark.parametrize("milestones", [["unknown"], ["a","a"], ["Task A"], ["a","b"]+["a"]*9])
+def test_preview_rejects_invalid_milestone_references(milestones):
+    with pytest.raises(ValueError,match="Invalid milestones"):
+        planning.parse_preview({"tasks":[task("a"),task("b")],"plan":{"milestones":milestones}},set())
+
+
+@pytest.mark.parametrize("milestones", [[],["a"],["b","a"]])
+def test_preview_preserves_valid_milestone_subset(milestones):
+    candidate={"tasks":[task("a"),task("b")],"plan":{"milestones":milestones}}
+    result=planning.parse_preview(candidate,set())
+    assert result["plan"]["milestones"]==milestones
+    assert result["tasks"]==candidate["tasks"]
