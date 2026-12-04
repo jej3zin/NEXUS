@@ -136,9 +136,24 @@ Aplicável à consolidação v1.x e a todas as versões futuras, incluindo corre
 - [ ] **Autovalidação permanente:** integrar o agente Developer (#39/#60/#86) e Local CI (#63) à validação versionada do backend, frontend, Rust e contratos no startup e após alterações autorizadas. Startup rápido com diagnóstico limitado e checks pesados isolados, assíncronos no próprio NEXUS, com orçamento, cancelamento, notificação, prevenção de duplicidade e sem bloquear a interface. O agente não aprova seus próprios patches, não altera gates/Guardian, não implanta automaticamente sem autorização exigida.
 - [ ] **Certificação por versão:** publicar relatório de evidências de G1–G8 com SHA, cobertura por requisito, métricas comparativas, testes de resistência/caos, defeitos e riscos residuais, revisão independente e aceite. Zero falhas críticas conhecidas; falhas altas não mitigadas e regressões bloqueantes também impedem homologação. Não prometer ausência absoluta de bugs.
 
-### 8.1 Ciclo obrigatório
+### 8.1 Ciclo obrigatório — regra de seis etapas — 03/12/2026
 
-Implementação completa → integração em candidato isolado → auditoria → correção → otimização → regressão → validação independente → homologação → merge autorizado. Repetir quando houver falha; após merge, confirmar o SHA integrado e revalidar o que mudou antes de release. Merge de incrementos não equivale a conclusão de requisito nem homologação de versão. Alterações documentais podem ser integradas separadamente sem simular aprovação de runtime.
+**Decisão do proprietário:** Implementação → Validação → Auditoria → Correção → Homologação → Merge. Esta ordem é obrigatória para alterações operacionais da Foundation, correções da V1, versões futuras e evolução NX. Substitui qualquer interpretação anterior que permita integrar código incompleto em master antes da homologação.
+
+| Etapa | Critério de passagem |
+|---|---|
+| 1. Implementação | Escopo aprovado integralmente entregue em branch/worktree isolada; código, contratos, documentação e testes correspondentes. |
+| 2. Validação | Executar testes positivos, negativos, integração, regressão e build pertinentes no candidato; registrar comando, ambiente, SHA e resultado real. |
+| 3. Auditoria | Revisão independente do código, segurança, desempenho, dependências, concorrência, conflitos, redundâncias, perda de dados e interferência entre motores. |
+| 4. Correção | Resolver causas-raiz, otimizar com evidência, adicionar regressões e retornar à validação e auditoria até resolver bloqueios. Se não houver achados, registrar a etapa como sem correções necessárias, com justificativa. |
+| 5. Homologação | Candidato integrado isoladamente com a base de destino, requisitos comprovados, checks pertinentes aprovados, ausência de falhas bloqueantes, revisão independente e aceite humano conforme escopo. Para release, todos os gates G1–G8 e resistência de 72h. |
+| 6. Merge | Somente o candidato homologado e autorizado pode entrar na branch principal/protegida. Conferir SHA, base e checks imediatamente antes, sem contornar proteção. Confirmar o resultado integrado e revalidar alterações relevantes antes de implantação/release. |
+
+**Regras de bloqueio:** nenhuma etapa pode ser pulada; PR draft e integração em branch candidata isolada são permitidas antes da homologação, mas não merge operacional em master. Mudança no código, dependências ou base após o aceite invalida as evidências afetadas e exige revalidação e nova aprovação do candidato resultante. Falha, teste obrigatório não executado, skip não justificado, revisão ausente, CI indisponível ou risco crítico/alto não mitigado bloqueiam a passagem. Não aprovar os próprios patches nem desabilitar Guardian, testes ou gates para prosseguir. Relatos de execução devem corresponder a evidências efetivamente obtidas; distinguir inspeção estática, simulação, teste real e resultados históricos. Nunca usar contagem de PRs merged como prova de completude.
+
+**Aplicação imediata à V1:** primeiro auditar e corrigir as entregas já mescladas, incluindo PRs complementares e issues encerradas; concluir a validação e homologação da base até v1.20.0 antes de desenvolver os novos motores v1.21.0–v1.27.0. PRs abertas de correção necessárias à estabilização seguem as seis etapas. Depois, desenvolver e homologar os motores restantes antes de consolidar definitivamente a V1 e liberar a V2. Documentação do processo pode ser revisada separadamente, sem declarar homologação de runtime.
+
+**Enforcement:** manter a regra como política obrigatória e implementar/verificar proteção de branch, checks vinculados ao SHA, revisão independente e bloqueio efetivo de merge em trabalho separado de configuração/CI. Até essa comprovação, não alegar que GitHub já bloqueia tecnicamente merges. Esta regra não autoriza merge ou implantação por si só.
 
 ### 8.2 Evidência inicial da auditoria pós-merge (02/12/2026)
 
