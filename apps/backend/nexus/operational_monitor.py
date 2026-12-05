@@ -15,6 +15,7 @@ from nexus.guardian import Decision
 from nexus.maintenance_check import database_report
 from nexus.resources import admission_ram, snapshot
 from nexus import operational_history, operational_processes
+from nexus.operational_investigation import investigate
 
 logger = logging.getLogger(__name__)
 MIB = 1024 ** 2
@@ -179,6 +180,7 @@ class OperationalMonitor:
         self.closed = Event()
         self.lock = Lock()
         self.trends = Trends()
+        self.investigation = None
         self.epoch = None
         self.unavailable = False
         self.thread = Thread(target=self.run, name="foundation-operational-monitor", daemon=True)
@@ -191,6 +193,7 @@ class OperationalMonitor:
     def reset(self):
         # Called with self.lock held.
         self.trends.clear()
+        self.investigation = None
         self.epoch = None
         self.unavailable = False
         self.history_last = None
@@ -214,6 +217,9 @@ class OperationalMonitor:
                     self.reset()
                     return
                 self.trends.clear()
+                self.investigation = None
+                self.history_session = token_hex(16)
+                self.history_last = None
                 if not self.unavailable:
                     logger.warning("Operational telemetry unavailable")
                 self.unavailable = True
@@ -232,6 +238,8 @@ class OperationalMonitor:
             for signal in self.trends.add(sample):
                 logger.warning("Operational review signal: %s", signal)
             signals = sorted(self.trends.active)
+            self.investigation = investigate(self.trends.report(sample.at),
+                                             list(self.trends.samples), self.trends.baseline)
             due = (self.history_version is not None and
                    (self.history_last is None or sample.at-self.history_last >= 300
                     or before != self.trends.active))
@@ -297,6 +305,18 @@ class OperationalMonitor:
             return dict(self.trends.report(self.clock()), history_state=(
                 "disabled" if self.history_version is None else
                 "unavailable" if self.history_unavailable else "enabled"))
+
+    def investigation_report(self):
+        with self.guardian.lock, self.lock:
+            state = ("disabled" if not self.enabled else
+                     "paused" if self.closed.is_set() or not self.permitted() else
+                     "warming_up" if self.epoch != self.guardian.epoch else
+                     "unavailable" if self.unavailable else self.trends.report(self.clock())["state"])
+            if state in ("observing", "needs_review") and self.investigation is not None:
+                # Never return an internal mutable reference.
+                from copy import deepcopy
+                return deepcopy(self.investigation)
+            return investigate({"state": state}, [], None)
 
     def run(self):
         # Delay first collection to avoid competing with startup.

@@ -423,3 +423,19 @@ def operational_alerts(request: Request):
                 or any(guardian.policy.evaluate(action).value != "allow" for action in permissions)):
             raise HTTPException(403, "Operational alerts revoked")
         return result
+
+
+
+@router.get("/operational-investigation")
+def operational_investigation(request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        permissions = ("resources.read", "linux.diagnostics.read", "guardian.read")
+        for permission in permissions:
+            authorize(request, permission)
+        epoch = guardian.epoch
+        result = request.app.state.operational_monitor.investigation_report()
+        if (guardian.epoch != epoch or guardian.status()["stopped"]
+                or any(guardian.policy.evaluate(action).value != "allow" for action in permissions)):
+            raise HTTPException(403, "Operational investigation revoked")
+        return result
