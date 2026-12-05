@@ -5,9 +5,11 @@ from fastapi.testclient import TestClient
 
 from nexus.compute_worker import run_job
 from nexus.main import app
+from nexus import resources
 
 
 def test_compute_api_local_receipt_is_idempotent(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     with TestClient(app, base_url="http://127.0.0.1") as client:
         route = "/api/v1/compute/jobs"
@@ -86,6 +88,7 @@ def test_inflight_revocation_and_slot_release(tmp_path, monkeypatch, operation):
 
 
 def test_noisy_peer_cannot_hold_slot_or_supply_unbounded_result(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     import sys
     from nexus import compute_api
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
@@ -102,6 +105,7 @@ def test_noisy_peer_cannot_hold_slot_or_supply_unbounded_result(tmp_path, monkey
 
 @pytest.mark.parametrize("reason", ["generation_busy", "insufficient_ram"])
 def test_local_compute_rejects_before_start_under_resource_pressure(tmp_path, monkeypatch, reason):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     from nexus import compute_api, intelligence
     monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
     assert compute_api.generation is intelligence.generation
@@ -136,6 +140,7 @@ def test_local_compute_rejects_before_start_under_resource_pressure(tmp_path, mo
 
 
 def test_local_compute_holds_generation_slot_until_cancel_cleanup(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     import sys
     import time
     from concurrent.futures import ThreadPoolExecutor
@@ -166,6 +171,7 @@ def test_local_compute_holds_generation_slot_until_cancel_cleanup(tmp_path, monk
 
 
 def test_local_compute_releases_generation_slot_on_channel_failure(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     from nexus import compute_api, intelligence
     monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
     def unavailable():
