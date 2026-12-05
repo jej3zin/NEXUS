@@ -32,7 +32,7 @@ CHECKS = (
     ("rust", "apps/desktop", ("cargo", "check", "--locked", "--offline", "--manifest-path", "src-tauri/Cargo.toml")),
     ("rust", "apps/desktop", ("cargo", "test", "--locked", "--offline", "--manifest-path", "src-tauri/Cargo.toml", "--all-targets")),
     ("release", "apps/desktop", ("npm", "run", "tauri", "--", "build", "--no-bundle", "--", "--locked")),
-    ("native_smoke", "apps/desktop", ("uv", "run", "--project", "../backend", "--locked", "--offline", "--with", "selenium>=4.30,<5", "/bin/sh", "-c", XVFB_WRAPPER, "nexus-native-smoke", "python", "-u", "smoke_native.py", "src-tauri/target/release/nexus-desktop")),
+    ("native_smoke", "apps/desktop", ("uv", "run", "--project", "../backend", "--locked", "--offline", "--with", "selenium>=4.30,<5", "/bin/sh", "-c", XVFB_WRAPPER, "nexus-native-smoke", "python", "-u", "smoke_native.py", "src-tauri/target/release/nexus-desktop", "--expect-resource-denial")),
 )
 
 
