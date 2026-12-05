@@ -1,0 +1,132 @@
+from contextlib import closing
+import os
+import sqlite3
+
+import pytest
+
+from nexus.local_update_policy import Candidate
+from nexus.local_update_state import prepare_state, DATABASE
+from nexus.local_update_release import selected
+from nexus.schema import initialize_schema
+
+C = Candidate("a" * 40, "b" * 40)
+CONFIG = "nexus/foundation/Vault/note.md"
+
+
+@pytest.fixture
+def managed(tmp_path):
+    root = tmp_path / "managed"
+    root.mkdir(mode=0o700)
+    for sha in (C.base_sha, C.head_sha):
+        (root / "releases" / sha).mkdir(mode=0o700, parents=True)
+    (root / "current").symlink_to("releases/" + C.base_sha)
+    (root / "state").mkdir(mode=0o700)
+    source = root / "state" / C.base_sha
+    for path in (source, source / "nexus", source / "nexus/foundation"):
+        path.mkdir(mode=0o700)
+    initialize_schema(source / DATABASE)
+    with closing(sqlite3.connect(source / DATABASE)) as db, db:
+        db.execute("INSERT INTO memories VALUES ('fixture','original','test','time')")
+    (source / DATABASE).chmod(0o600)
+    note = source / CONFIG
+    note.parent.mkdir(mode=0o700)
+    note.write_text("private note")
+    note.chmod(0o600)
+    (source / "nexus/foundation/empty").mkdir(mode=0o700)
+    token = source / "nexus/foundation/api-token"
+    token.write_text("old-token")
+    token.chmod(0o600)
+    security = tmp_path / "security"
+    security.mkdir(mode=0o700)
+    (security / "guardian.db").write_bytes(b"stable security")
+    return root, source, security
+
+
+def test_prepares_independent_state_and_backup(managed):
+    root, source, security = managed
+    result = prepare_state(root, C, config_paths=(CONFIG,))
+    target = result["state"]
+    assert target == root / "state" / C.head_sha
+    assert selected(root) == C.base_sha
+    assert (target / CONFIG).read_text() == "private note"
+    assert (target / "nexus/foundation/empty").is_dir()
+    assert not (target / "nexus/foundation/api-token").exists()
+    assert not (target / "nexus/security").exists()
+    assert (security / "guardian.db").read_bytes() == b"stable security"
+    with closing(sqlite3.connect(target / DATABASE)) as db, db:
+        assert db.execute("SELECT content FROM memories").fetchone() == ("original",)
+        db.execute("UPDATE memories SET content='candidate'")
+    with closing(sqlite3.connect(source / DATABASE)) as db:
+        assert db.execute("SELECT content FROM memories").fetchone() == ("original",)
+    assert (root / "backups" / result["backup"] / "database.sqlite").is_file()
+    with pytest.raises(FileExistsError):
+        prepare_state(root, C, config_paths=(CONFIG,))
+
+
+def test_empty_configuration_is_explicit_and_supported(managed):
+    root, source, _ = managed
+    (source / CONFIG).unlink()
+    result = prepare_state(root, C, config_paths=())
+    assert (result["state"] / DATABASE).is_file()
+    assert (result["state"] / "nexus/foundation/Vault").is_dir()
+
+
+def test_unknown_file_blocks_without_backup_or_state(managed):
+    root, source, _ = managed
+    with pytest.raises(ValueError, match="explicit review"):
+        prepare_state(root, C, config_paths=())
+    assert not (root / "backups").exists()
+    assert not (root / "state" / C.head_sha).exists()
+
+
+def test_security_inside_state_blocks(managed):
+    root, source, _ = managed
+    (source / "nexus/security").mkdir(mode=0o700)
+    with pytest.raises(PermissionError, match="Security state"):
+        prepare_state(root, C, config_paths=(CONFIG,))
+    assert not (root / "backups").exists()
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "public"])
+def test_unsafe_state_blocks(managed, kind):
+    root, source, _ = managed
+    path = source / CONFIG
+    if kind == "symlink":
+        path.unlink()
+        path.symlink_to("/etc/passwd")
+    elif kind == "hardlink":
+        os.link(path, path.with_name("other"))
+    else:
+        path.chmod(0o666)
+    with pytest.raises(PermissionError):
+        prepare_state(root, C, config_paths=(CONFIG,))
+    assert not (root / "state" / C.head_sha).exists()
+
+
+def test_bootstrap_import_preserves_source_and_does_not_select(managed, tmp_path):
+    from nexus.local_update_state import bootstrap_state
+    import shutil
+    root, source, security = managed
+    (root / "current").unlink()
+    independent = tmp_path / "reviewed-source"
+    shutil.copytree(source, independent)
+    result = bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+    assert not (root / "current").exists()
+    assert result["state"] == root / "state" / C.head_sha
+    assert (independent / CONFIG).read_text() == "private note"
+    assert (result["state"] / CONFIG).read_text() == "private note"
+    assert not (result["state"] / "nexus/foundation/api-token").exists()
+    assert (security / "guardian.db").read_bytes() == b"stable security"
+    with pytest.raises(FileExistsError):
+        bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+
+
+def test_bootstrap_refuses_existing_selection(managed, tmp_path):
+    from nexus.local_update_state import bootstrap_state
+    import shutil
+    root, source, _ = managed
+    independent = tmp_path / "reviewed-source"
+    shutil.copytree(source, independent)
+    with pytest.raises(FileExistsError, match="already initialized"):
+        bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+    assert selected(root) == C.base_sha
