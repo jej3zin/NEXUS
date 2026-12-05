@@ -35,6 +35,9 @@ from nexus.learning_api import router as learning_router
 from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
+from nexus.guardian_storage import open_guardian
+from nexus.managed_guardian import managed_identity
+from contextlib import closing
 from nexus.guardian_api import router as guardian_router
 from nexus.home_timeline import router as home_timeline_router
 from nexus.local_update_api import router as local_update_router
@@ -48,15 +51,17 @@ VERSION = "1.0.0"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     root = data_root()
+    managed = managed_identity(root)
     with backend_credential(root, serving=True) as token:
         app.state.token = token
-        async with foundation_services(app, root):
+        async with foundation_services(app, root, managed=managed):
             yield
 
 
 @asynccontextmanager
-async def foundation_services(app, root):
-    mode = os.environ.get("NEXUS_SESSION_MODE", "balanced")
+async def foundation_services(app, root, *, managed=None):
+    mode = os.environ.get("NEXUS_SESSION_MODE", "offline" if managed else "balanced")
+    app.state.release_sha = managed.release_sha if managed else None
     if mode not in {"economy", "balanced", "performance", "offline", "private", "development"}:
         raise ValueError("Unknown Foundation session mode")
     app.state.session_mode = mode
@@ -66,7 +71,21 @@ async def foundation_services(app, root):
     app.state.compute_jobs = {}
     app.state.maintenance_instance = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
+    policy = Policy(
+        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune",
+                           "health.read", "models.read", "models.configure", "models.embed", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
+                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
+        approval_required=frozenset(approvals)
+    )
+    # Open the authoritative, pre-provisioned security store before touching
+    # application schema. Failure must not fall back to legacy permissions.
+    guardian = open_guardian(managed.security_root, policy) if managed else None
     initialize_schema(app.state.db)
+    if managed:
+        # The embedded Guardian is retained for schema compatibility only.
+        # A data-only copy must not implicitly revive an active legacy policy.
+        with closing(sqlite3.connect(app.state.db.as_uri()+"?mode=rw", uri=True)) as db, db:
+            db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)
@@ -81,12 +100,9 @@ async def foundation_services(app, root):
     app.state.research = ResearchEngine(ResearchStore(app.state.db))
     app.state.integrations = Registry(app.state.db)
     app.state.agents = AgentTasks(app.state.db)
-    app.state.core = Core(guardian=RuntimeGuardian(app.state.db, Policy(
-        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune",
-                           "health.read", "models.read", "models.configure", "models.embed", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
-                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review"}),
-        approval_required=frozenset(approvals)
-    )))
+    app.state.core = Core(guardian=guardian or RuntimeGuardian(app.state.db, policy))
+    if managed and managed_identity(root) != managed:
+        raise PermissionError("Managed release changed during initialization")
     app.state.core.events.publish("ready", {"version": VERSION})
     logger.info("NEXUS Foundation initialized")
     app.state.agenda_scheduler = ReminderScheduler(app.state.db, app.state.core.guardian)
@@ -137,7 +153,10 @@ def health():
         check_schema(app.state.db)
     except (OSError, ValueError, sqlite3.Error):
         raise HTTPException(status_code=503, detail="Database unavailable")
-    return {"status": "ok", "version": VERSION, "database": "ok"}
+    result = {"status": "ok", "version": VERSION, "database": "ok"}
+    if getattr(app.state, "release_sha", None) is not None:
+        result["release_sha"] = app.state.release_sha
+    return result
 
 app.include_router(intelligence_router)
 app.include_router(compute_router)
