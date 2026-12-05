@@ -1,0 +1,73 @@
+import subprocess
+
+import pytest
+
+from nexus.guardian import Policy, RuntimeGuardian
+from nexus.local_update_guardian import ACTION, CONSUMER, scope
+from nexus.local_update_policy import Candidate
+from nexus.local_update_supervisor import supervise_unit
+import nexus.local_update_supervisor as supervisor
+
+
+@pytest.mark.parametrize("revoke, status, expected", [
+    (False, "ActiveState=active\nSubState=exited\nResult=success\nExecMainStatus=0\n", 0),
+    (False, "ActiveState=failed\nResult=exit-code\nExecMainStatus=1\n", 1),
+    (True, "", None),
+])
+def test_managed_unit_lifecycle(tmp_path, monkeypatch, revoke, status, expected):
+    policy = Policy(allowed=frozenset({"guardian.stop", "guardian.resume"}),
+                    approval_required=frozenset({ACTION}))
+    path = tmp_path / "db"
+    RuntimeGuardian(path, policy)
+    path.chmod(0o600)
+    guardian = RuntimeGuardian(path, policy, shared_control=True)
+    other = RuntimeGuardian(path, policy, shared_control=True)
+    candidate = Candidate("a" * 40, "b" * 40)
+    calls = []
+    observed_units = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[0] == "/usr/bin/systemd-run" and revoke:
+            other.set_stopped(True)
+            other.set_stopped(False)
+        return subprocess.CompletedProcess(argv, 0, stdout=status, stderr="")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", run)
+    token = guardian.approve(ACTION, scope(candidate), consumer=CONSUMER)
+    if revoke:
+        with pytest.raises(PermissionError):
+            supervise_unit(guardian, candidate, token, ("/trusted/executor",), on_unit=observed_units.append)
+    else:
+        assert supervise_unit(guardian, candidate, token, ("/trusted/executor",), on_unit=observed_units.append) == expected
+    start, stop = calls[0], calls[-1]
+    unit = next(arg.split("=", 1)[1] for arg in start if arg.startswith("--unit="))
+    assert observed_units == [unit]
+    assert start[-2:] == ["--service-unit", unit]
+    assert "--property=KillMode=control-group" in start
+    assert stop == ["/usr/bin/systemctl", "--user", "stop", unit]
+    if revoke:
+        assert len(calls) == 2
+
+
+def test_local_guardian_cannot_launch(tmp_path, monkeypatch):
+    policy = Policy(approval_required=frozenset({ACTION}))
+    guardian = RuntimeGuardian(tmp_path/"db", policy)
+    candidate = Candidate("a"*40, "b"*40)
+    token = guardian.approve(ACTION, scope(candidate), consumer=CONSUMER)
+    monkeypatch.setattr(supervisor.subprocess, "run", lambda *a, **kw: pytest.fail("Launched without shared Guardian"))
+    with pytest.raises(PermissionError):
+        supervise_unit(guardian, candidate, token, ("/trusted/executor",))
+
+
+def test_wrong_consumer_cannot_launch(tmp_path, monkeypatch):
+    policy = Policy(approval_required=frozenset({ACTION}))
+    path = tmp_path/"db"
+    RuntimeGuardian(path, policy)
+    path.chmod(0o600)
+    guardian = RuntimeGuardian(path, policy, shared_control=True)
+    candidate = Candidate("a"*40, "b"*40)
+    token = guardian.approve(ACTION, scope(candidate))
+    monkeypatch.setattr(supervisor.subprocess, "run", lambda *a, **kw: pytest.fail("Launched with wrong consumer"))
+    with pytest.raises(PermissionError):
+        supervise_unit(guardian, candidate, token, ("/trusted/executor",))
