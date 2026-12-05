@@ -21,6 +21,8 @@ DATABASE = "nexus/foundation/nexus.db"
 TRANSIENT = frozenset({
     DATABASE, DATABASE + "-wal", DATABASE + "-shm",
     "nexus/foundation/api-token",
+    "nexus/foundation/.backend.lock",
+    "nexus/foundation/.operational-history.lock",
 })
 MAX_STATE_FILES = 256
 
