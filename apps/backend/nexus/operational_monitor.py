@@ -14,7 +14,7 @@ import sqlite3
 from nexus.guardian import Decision
 from nexus.maintenance_check import database_report
 from nexus.resources import admission_ram, snapshot
-from nexus import operational_history
+from nexus import operational_history, operational_processes
 
 logger = logging.getLogger(__name__)
 MIB = 1024 ** 2
@@ -40,6 +40,13 @@ class Sample:
     tmp_free: int | None
     gpu_used_mib: int | None
     database: str
+    backend_tree_rss_bytes: int | None = None
+    backend_tree_fds: int | None = None
+    backend_tree_processes: int | None = None
+    desktop_tree_rss_bytes: int | None = None
+    desktop_tree_fds: int | None = None
+    desktop_tree_processes: int | None = None
+    desktop_state: str = "not_managed"
 
 
 def process_metrics(proc=Path("/proc/self")):
@@ -71,13 +78,18 @@ def collect(path, gpu, now=monotonic):
         database = "ok"
     else:
         database = "unavailable"
+    trees = operational_processes.observe()
+    backend_tree = trees["backend"] or {}
+    desktop_tree = trees["desktop"] or {}
     return Sample(now(), os.getpid(), start, rss, fds,
                   ram["available"] if ram else None,
                   effective["available"] if effective else None,
                   swap["total"] - swap["free"] if swap else None,
                   data["disk"]["free"], tmp["free"] if tmp else None,
                   sum(row["used_mib"] for row in devices) if devices else None,
-                  database)
+                  database, backend_tree.get("rss_bytes"), backend_tree.get("fds"),
+                  backend_tree.get("processes"), desktop_tree.get("rss_bytes"),
+                  desktop_tree.get("fds"), desktop_tree.get("processes"), trees["desktop_state"])
 
 
 class Trends:

@@ -58,6 +58,15 @@ def start(profile, mode):
         root = (Path(stack.enter_context(TemporaryDirectory(dir=profiles))) if mode == "private"
                 else private_directory(profiles / profile))
         env = dict(os.environ, NEXUS_SESSION_MODE=mode, NEXUS_GITHUB_AUTH="0")
+        # The observer validates the actual parent and its starttime before
+        # inspecting a desktop sibling. No PID supplied by an API client.
+        if mode != "private":
+            start_ticks = int(Path("/proc/self/stat").read_text().rsplit(")", 1)[1].split()[19])
+            env["NEXUS_PROFILE_LAUNCHER"] = f"{os.getpid()}:{start_ticks}"
+            env["NEXUS_PROFILE_DESKTOP"] = str(binary.resolve())
+        else:
+            env.pop("NEXUS_PROFILE_LAUNCHER", None)
+            env.pop("NEXUS_PROFILE_DESKTOP", None)
         for key in ("DATA", "CONFIG", "STATE", "CACHE"):
             env[f"XDG_{key}_HOME"] = str(private_directory(root / key.lower()))
         api = subprocess.Popen([python, "-m", "uvicorn", "nexus.main:app", "--fd", str(listener.fileno()),

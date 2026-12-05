@@ -101,3 +101,16 @@ def test_backward_clock_does_not_delete_evidence(tmp_path):
 def test_bad_metric(tmp_path, value):
     with pytest.raises(ValueError):
         put(tmp_path, metrics={**METRICS, "fds": value})
+
+
+def test_old_history_preserves_unknown_tree_metrics(tmp_path):
+    put(tmp_path)
+    path = tmp_path/history.NAME
+    rows = json.loads(path.read_text())
+    rows[0]["metrics"] = {key: rows[0]["metrics"][key] for key in history.LEGACY_METRICS}
+    path.write_text(json.dumps(rows))
+    first = history.read_history(tmp_path, NOW)[0]
+    assert first["metrics"]["desktop_tree_rss_bytes"] is None
+    assert first["metrics"]["rss_bytes"] == [100, 100]
+    put(tmp_path)
+    assert history.read_history(tmp_path, NOW)[0]["count"] == 2

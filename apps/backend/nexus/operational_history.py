@@ -12,8 +12,10 @@ NAME = "operational-history.json"
 MAX_BYTES = 512 * 1024
 MAX_ROWS = 256
 HOURS = 168
-METRICS = ("rss_bytes", "fds", "host_ram_available", "effective_ram_available",
-           "host_swap_used", "disk_free", "tmp_free", "gpu_used_mib")
+LEGACY_METRICS = ("rss_bytes", "fds", "host_ram_available", "effective_ram_available",
+                  "host_swap_used", "disk_free", "tmp_free", "gpu_used_mib")
+METRICS = LEGACY_METRICS + ("backend_tree_rss_bytes", "backend_tree_fds", "backend_tree_processes",
+                           "desktop_tree_rss_bytes", "desktop_tree_fds", "desktop_tree_processes")
 SIGNALS = frozenset({"effective_ram_low", "disk_low", "system_tmp_low",
                      "database_needs_review", "database_unavailable",
                      "resource_metrics_unavailable", "backend_rss_growth", "backend_fd_growth"})
@@ -77,6 +79,9 @@ def read_rows(fd):
         raise ValueError("Invalid operational history")
     seen = set()
     for row in rows:
+        # Older evidence has no process-tree totals. Preserve it as unknown.
+        if isinstance(row, dict) and isinstance(row.get("metrics"), dict) and set(row["metrics"]) == set(LEGACY_METRICS):
+            row["metrics"].update({key: None for key in METRICS if key not in row["metrics"]})
         validate_row(row)
         identity = row["session"], row["hour"]
         if identity in seen:
