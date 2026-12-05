@@ -24,13 +24,15 @@ class Policy:
             raise PermissionError(action)
 
 from contextlib import closing, contextmanager
+import fcntl
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 import logging
 import os
 import sqlite3
 from threading import Event, Lock, RLock
-from time import monotonic
+from time import monotonic, sleep
 from secrets import token_hex, token_urlsafe
 
 logger = logging.getLogger(__name__)
@@ -47,8 +49,24 @@ class Approval:
 
 
 class RuntimeGuardian:
-    def __init__(self, path: Path, policy: Policy):
+    def __init__(self, path: Path, policy: Policy, *, shared_control: bool = False):
         self.path = path
+        self.shared_control = shared_control
+        self._generation_lock = Lock()
+        self._generation = None
+        self._shared_state = None
+        self._shared_identity = None
+        self._epoch = 0
+        if shared_control:
+            # Only explicitly provisioned, private security storage is eligible.
+            # Do not silently turn an ordinary profile into a shared controller.
+            parent, info = path.parent.lstat(), path.lstat()
+            if (not path.is_absolute() or not stat.S_ISDIR(parent.st_mode)
+                    or parent.st_uid != os.getuid() or parent.st_mode & 0o077
+                    or not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1):
+                raise PermissionError("Unsafe shared Guardian storage")
+            self._shared_identity = (info.st_dev, info.st_ino)
         self.policy = policy
         self.lock = RLock()
         self.approvals = {}
@@ -56,17 +74,106 @@ class RuntimeGuardian:
         self._stopped = Event()
         self._stop_path = path.with_name(path.name + ".guardian-stop")
         self.instance = token_hex(16)
-        self.epoch = 0
-        with closing(sqlite3.connect(path)) as db, db:
-            initialize_domain(db, "guardian")
-            if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0] or os.path.lexists(self._stop_path):
-                self._stopped.set()
+        self._control_path = path.with_name(path.name + ".guardian-control")
+        if shared_control:
+            # Provisioning/migration is a distinct reviewed operation.
+            # Never create missing tables or reopen a replaced security DB.
+            self._refresh_shared()
+            if self._generation is None:
+                raise PermissionError("Shared Guardian state unavailable")
+        else:
+            with closing(sqlite3.connect(path)) as db, db:
+                initialize_domain(db, "guardian")
+                if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone()[0] or os.path.lexists(self._stop_path):
+                    self._stopped.set()
+
+    def _check_shared_identity(self):
+        parent, info = self.path.parent.lstat(), self.path.lstat()
+        if (not stat.S_ISDIR(parent.st_mode) or parent.st_uid != os.getuid()
+                or parent.st_mode & 0o077 or not stat.S_ISREG(info.st_mode)
+                or info.st_uid != os.getuid() or info.st_mode & 0o077
+                or info.st_nlink != 1 or (info.st_dev, info.st_ino) != self._shared_identity):
+            raise PermissionError("Shared Guardian identity changed")
+
+    def _shared_snapshot(self):
+        self._check_shared_identity()
+        before = os.path.lexists(self._stop_path)
+        with closing(sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
+            row = db.execute(
+                "SELECT stopped, (SELECT COALESCE(MAX(id),0) FROM guardian_audit "
+                "WHERE action IN ('guardian.stop','guardian.resume') AND decision='allow') "
+                "FROM guardian_state WHERE id=1").fetchone()
+        self._check_shared_identity()
+        if row is None or row[0] not in (0, 1) or type(row[1]) is not int or row[1] < 0:
+            raise ValueError("Invalid shared Guardian state")
+        return row[1], bool(row[0] or before or os.path.lexists(self._stop_path))
+
+    def _refresh_shared(self, *, strict=False):
+        # Independent of self.lock: emergency stop must not wait for a
+        # running authorization/audit operation to release that lock.
+        with self._generation_lock:
+            try:
+                generation, stopped = self._shared_snapshot()
+                if self._generation is not None and generation < self._generation:
+                    raise PermissionError("Shared Guardian generation regressed")
+            except (OSError, sqlite3.Error, ValueError) as error:
+                if self._shared_state != "unavailable":
+                    self._epoch += 1
+                self._shared_state = "unavailable"
+                if strict:
+                    raise PermissionError("Shared Guardian state unavailable") from error
+                return True
+            state = "stopped" if stopped else "running"
+            if self._generation is not None and (generation != self._generation or state != self._shared_state):
+                self._epoch += 1
+            self._generation, self._shared_state = generation, state
+            return stopped
+
+    @property
+    def epoch(self):
+        if self.shared_control:
+            self._refresh_shared()
+        return self._epoch
+
+    def stop_generation(self):
+        """Persistent revocation generation for the independent Local CI supervisor."""
+        if not self.shared_control:
+            raise PermissionError("Shared Guardian provisioning required")
+        self._refresh_shared(strict=True)
+        with self._generation_lock:
+            return self._generation
+
+    @contextmanager
+    def _shared_control(self):
+        if not self.shared_control:
+            yield
+            return
+        self._check_shared_identity()
+        fd = os.open(self._control_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1):
+                raise PermissionError("Unsafe shared Guardian lock")
+            deadline = monotonic() + 1
+            while True:
+                try:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if monotonic() >= deadline:
+                        raise TimeoutError("Shared Guardian control busy")
+                    sleep(0.01)
+            self._check_shared_identity()
+            yield
+        finally:
+            os.close(fd)
 
     def require(self, action: str, *, scope: str = "", approval: str | None = None,
                 consumer: str = "controller") -> None:
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
+            stopped = self.status()["stopped"]
             epoch = self.epoch
-            stopped = self._stopped.is_set()
             decision = self.policy.evaluate(action)
             if stopped and action not in STOP_EXEMPT:
                 decision = Decision.DENY
@@ -77,7 +184,7 @@ class RuntimeGuardian:
                     decision = Decision.ALLOW
             audit_id = self._audit(db, action, decision.value)
         if decision != Decision.ALLOW or (
-            action not in STOP_EXEMPT and (self._stopped.is_set() or self.epoch != epoch)
+            action not in STOP_EXEMPT and (self.status()["stopped"] or self.epoch != epoch)
         ):
             if decision == Decision.ALLOW:
                 # Keep the original event identity when revocation wins the final check.
@@ -96,40 +203,55 @@ class RuntimeGuardian:
         if stopped:
             with self._control_lock:
                 self._stopped.set()
-                self.epoch += 1
-                marker_error = None
-                try:
-                    fd = os.open(self._stop_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-                except FileExistsError:
-                    fd = None
-                except OSError as error:
-                    fd = None
-                    marker_error = error
-                if marker_error is None:
-                    try:
-                        if fd is not None:
-                            os.close(fd)
-                        self._sync_stop_directory()
-                    except OSError as error:
-                        marker_error = error
-                try:
-                    self._persist_state(action, True)
-                except sqlite3.Error:
-                    if marker_error is not None:
-                        raise marker_error
-                    logger.warning("Guardian stopped; could not persist SQLite audit")
+                with self._generation_lock:
+                    self._epoch += 1
+                # A failed shared lease/persistence leaves the local latch set
+                # and propagates an error; never report global stop as confirmed.
+                with self._shared_control():
+                    self._record_stop(action)
+                    if self.shared_control:
+                        self._refresh_shared(strict=True)
+                        self._stopped.clear()
             return
 
-        with self.lock, self._control_lock:
+        with self.lock, self._control_lock, self._shared_control():
+            # Require a readable, non-regressed generation before shared resume.
+            if self.shared_control:
+                self._refresh_shared(strict=True)
             self._persist_state(action, False)
             self._stop_path.unlink(missing_ok=True)
             self._sync_stop_directory()
+            if self.shared_control:
+                self._refresh_shared(strict=True)
             self._stopped.clear()
+
+    def _record_stop(self, action):
+        marker_error = None
+        try:
+            fd = os.open(self._stop_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            fd = None
+        except OSError as error:
+            fd = None
+            marker_error = error
+        if marker_error is None:
+            try:
+                if fd is not None:
+                    os.close(fd)
+                self._sync_stop_directory()
+            except OSError as error:
+                marker_error = error
+        try:
+            self._persist_state(action, True)
+        except sqlite3.Error:
+            if marker_error is not None:
+                raise marker_error
+            logger.warning("Guardian stopped; could not persist SQLite audit")
 
     @contextmanager
     def observation_publication(self, epoch):
         """Linearize a staged diagnostic rename against emergency stop."""
-        with self.lock, self._control_lock:
+        with self.lock, self._control_lock, self._shared_control():
             if (self.epoch != epoch or self.status()["stopped"]
                     or any(self.policy.evaluate(action) != Decision.ALLOW
                            for action in ("resources.read", "linux.diagnostics.read"))):
@@ -149,7 +271,8 @@ class RuntimeGuardian:
             self._audit(db, action, "allow")
 
     def status(self):
-        return {"stopped": self._stopped.is_set()}
+        shared_stopped = self._refresh_shared() if self.shared_control else False
+        return {"stopped": self._stopped.is_set() or shared_stopped}
 
     def audit(self, limit: int = 100, *, decision: str | None = None, action: str | None = None, before_id: int | None = None):
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
@@ -180,7 +303,7 @@ class RuntimeGuardian:
                 raise PermissionError("Approval capacity")
             token = token_urlsafe(32)
             epoch = self.epoch
-            if self._stopped.is_set():
+            if self.status()["stopped"] or self.epoch != epoch:
                 raise PermissionError(action)
             self._audit(db, action, "approved")
             self.approvals[token] = Approval(action, scope, consumer, now+lifetime, epoch)
