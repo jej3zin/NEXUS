@@ -16,6 +16,7 @@ from nexus.maintenance_check import database_report
 from nexus.resources import admission_ram, snapshot
 from nexus import operational_history, operational_processes
 from nexus.operational_investigation import investigate
+from nexus.operational_reproduction import replay_active
 
 logger = logging.getLogger(__name__)
 MIB = 1024 ** 2
@@ -181,6 +182,7 @@ class OperationalMonitor:
         self.lock = Lock()
         self.trends = Trends()
         self.investigation = None
+        self.reproduction = {}
         self.epoch = None
         self.unavailable = False
         self.thread = Thread(target=self.run, name="foundation-operational-monitor", daemon=True)
@@ -194,6 +196,7 @@ class OperationalMonitor:
         # Called with self.lock held.
         self.trends.clear()
         self.investigation = None
+        self.reproduction = {}
         self.epoch = None
         self.unavailable = False
         self.history_last = None
@@ -218,6 +221,7 @@ class OperationalMonitor:
                     return
                 self.trends.clear()
                 self.investigation = None
+                self.reproduction = {}
                 self.history_session = token_hex(16)
                 self.history_last = None
                 if not self.unavailable:
@@ -235,6 +239,7 @@ class OperationalMonitor:
                     or not 0 < sample.at - previous.at <= MAX_GAP):
                 self.history_session = token_hex(16)
                 self.history_last = None
+                self.reproduction = {}
             for signal in self.trends.add(sample):
                 logger.warning("Operational review signal: %s", signal)
             signals = sorted(self.trends.active)
@@ -244,8 +249,34 @@ class OperationalMonitor:
                    (self.history_last is None or sample.at-self.history_last >= 300
                     or before != self.trends.active))
             session = self.history_session
+            # A recovered signal may be replayed again on a new incident.
+            self.reproduction = {key: row for key, row in self.reproduction.items()
+                                 if key in signals}
+            pending = [signal for signal in signals if signal not in self.reproduction]
+        if pending:
+            self.reproduce(pending, session, epoch)
         if due:
             self.persist(sample, signals, session, epoch)
+
+    def reproduce(self, signals, session, epoch):
+        def revoked():
+            return (self.closed.is_set() or self.guardian.epoch != epoch or not self.permitted())
+        try:
+            rows = replay_active(signals, cancelled=revoked)
+        except PermissionError:
+            return
+        except TimeoutError:
+            # Do not retry on every tick of the same incident.
+            rows = [{"signal": signal, "kind": "synthetic_detector_replay",
+                     "state": "budget_exhausted", "live_failure_reproduced": False,
+                     "root_cause_confirmed": False, "correction_validated": False}
+                    for signal in signals]
+        with self.guardian.lock, self.lock:
+            if revoked() or self.history_session != session:
+                return
+            for row in rows:
+                if row["signal"] in self.trends.active:
+                    self.reproduction[row["signal"]] = row
 
     def persist(self, sample, signals, session, epoch):
         @contextmanager
@@ -317,6 +348,17 @@ class OperationalMonitor:
                 from copy import deepcopy
                 return deepcopy(self.investigation)
             return investigate({"state": state}, [], None)
+
+    def reproduction_report(self):
+        with self.guardian.lock, self.lock:
+            state = ("disabled" if not self.enabled else
+                     "paused" if self.closed.is_set() or not self.permitted() else
+                     "warming_up" if self.epoch != self.guardian.epoch else
+                     "unavailable" if self.unavailable else self.trends.report(self.clock())["state"])
+            from copy import deepcopy
+            rows = deepcopy(list(self.reproduction.values())) if state == "needs_review" else []
+            return {"state": state, "items": rows, "live_failure_reproduced": False,
+                    "execution_allowed": False, "installation_allowed": False}
 
     def run(self):
         # Delay first collection to avoid competing with startup.
