@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded persistent-profile endurance pilot; not the 8h/72h release gate."""
+"""Persistent-profile endurance pilot, 8h pretest and comparable 72h soak; not release certification."""
 import argparse
 import errno
 import json
@@ -32,6 +32,8 @@ PRETEST_SECONDS = 8 * 3600
 MAX_SAMPLE_GAP = 30
 MAX_SUSPEND_GAP = 2
 MIN_PRETEST_ROUNDS = 120
+SOAK_SECONDS = 72 * 3600
+MIN_SOAK_ROUNDS = 9 * MIN_PRETEST_ROUNDS
 
 
 def require(condition, message):
@@ -280,6 +282,52 @@ def continue_rounds(number, elapsed, duration):
     return elapsed < duration if duration else number < ROUNDS
 
 
+def run_spec(pretest=False, soak=False):
+    require(not (pretest and soak), "Choose one endurance mode")
+    if soak:
+        return SOAK_SECONDS, MIN_SOAK_ROUNDS, "ENDURANCE_SOAK_72H_PASS"
+    if pretest:
+        return PRETEST_SECONDS, MIN_PRETEST_ROUNDS, "ENDURANCE_PRETEST_8H_PASS"
+    return 0, ROUNDS, "ENDURANCE_PILOT_PASS"
+
+
+def require_completion(elapsed, rounds, duration, minimum):
+    require(elapsed >= duration and rounds >= minimum,
+            "Endurance duration or workload count insufficient")
+
+
+def process_identity(pid):
+    # /proc stat field 22, after the parenthesized comm field.
+    fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
+    return (int(pid), int(fields[19]))
+
+
+def stable_children(previous, current):
+    require(len(current) == 2 and len(set(current)) == 2, "Expected two distinct children")
+    current = tuple(sorted(current))
+    require(previous is None or previous == current, "Backend or desktop process replaced")
+    return current
+
+
+def update_range(summary, key, value):
+    if value is None:
+        return
+    if key not in summary:
+        summary[key] = {"min": value, "max": value, "last": value}
+    else:
+        row = summary[key]
+        row["min"] = min(row["min"], value)
+        row["max"] = max(row["max"], value)
+        row["last"] = value
+
+
+def process_growth(warm, latest):
+    require(warm.keys() == latest.keys(), "Process metrics identity mismatch")
+    return [{"pid": pid, "rss_delta_kib": latest[pid]["rss_kib"] - warm[pid]["rss_kib"],
+             "fds_delta": latest[pid]["fds"] - warm[pid]["fds"]}
+            for pid in sorted(warm)]
+
+
 def cpu_ticks():
     fields = Path("/proc/stat").read_text().splitlines()[0].split()
     require(fields[0] == "cpu" and len(fields) >= 9, "CPU telemetry unavailable")
@@ -321,9 +369,11 @@ def main():
     p.add_argument("--expected-commit", required=True)
     p.add_argument("--model-store", type=Path, required=True)
     p.add_argument("--confirm", action="store_true", required=True)
-    p.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
+    modes = p.add_mutually_exclusive_group()
+    modes.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
+    modes.add_argument("--soak-72h", action="store_true", help="Comparable 72-hour monitored soak")
     args = p.parse_args()
-    duration = PRETEST_SECONDS if args.pretest_8h else 0
+    duration, minimum, pass_event = run_spec(args.pretest_8h, args.soak_72h)
     os.umask(0o077)
     verify_head(args.expected_commit)
     verify_network()
@@ -335,7 +385,7 @@ def main():
             "Run under xvfb-run -a")
     root = Path(tempfile.mkdtemp(prefix="nexus-endurance-pilot-")).resolve()
     emit("root", path=str(root), commit=args.expected_commit,
-         duration_seconds=duration, rounds=None if duration else ROUNDS)
+         duration_seconds=duration, minimum_rounds=minimum, rounds=None if duration else ROUNDS)
     env = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL", "DISPLAY", "XAUTHORITY")
            if key in os.environ}
     for key, name in (("HOME", "home"), ("XDG_DATA_HOME", "data"), ("XDG_CONFIG_HOME", "config"),
@@ -354,6 +404,12 @@ def main():
     processes = []
     last_clock = None
     last_cpu = cpu_ticks()
+    child_identity = None
+    warm_processes = None
+    latest_processes = {}
+    ranges = {}
+    samples = 0
+    last_summary_hour = 0
 
     def launch(label, argv, cwd=REPO):
         with (root / (label + ".log")).open("xb") as out:
@@ -363,7 +419,7 @@ def main():
         return proc
 
     def monitor():
-        nonlocal last_clock, last_cpu
+        nonlocal last_clock, last_cpu, child_identity, latest_processes, samples
         current = clock_sample()
         if last_clock is not None:
             check_clock(last_clock, current)
@@ -375,21 +431,34 @@ def main():
         last_cpu = current_cpu
         emit("sample", **sample)
         enforce(sample, initial["swap_used_mib"])
+        samples += 1
+        for key in ("ram_available_mib", "swap_used_mib", "disk_free_mib", "disk_inodes",
+                    "tmp_free_mib", "cpu_temp_c", "cpu_percent"):
+            update_range(ranges, key, sample.get(key))
+        update_range(ranges, "gpu_temp_c", max(row[0] for row in sample["gpu"]))
+        update_range(ranges, "gpu_vram_mib", max(row[1] for row in sample["gpu"]))
+        update_range(ranges, "gpu_util_percent", max(row[3] for row in sample["gpu"]))
         require(server.poll() is None and launcher.poll() is None, "Service exited unexpectedly")
         children = Path(f"/proc/{launcher.pid}/task/{launcher.pid}/children").read_text().split()
-        require(len(children) == 2, "Expected backend and desktop processes")
+        child_identity = stable_children(child_identity, [process_identity(pid) for pid in children])
         proc_metrics = []
         for pid in children:
             status = Path(f"/proc/{pid}/status").read_text()
             rss = next((int(line.split()[1]) for line in status.splitlines()
                         if line.startswith("VmRSS:")), None)
-            proc_metrics.append({"pid": int(pid), "rss_kib": rss,
-                                 "fds": len(list(Path(f"/proc/{pid}/fd").iterdir()))})
+            require(rss is not None and rss >= 0, "Process RSS unavailable")
+            fds = len(list(Path(f"/proc/{pid}/fd").iterdir()))
+            proc_metrics.append({"pid": int(pid), "rss_kib": rss, "fds": fds})
+            update_range(ranges, f"pid_{pid}_rss_kib", rss)
+            update_range(ranges, f"pid_{pid}_fds", fds)
+        latest_processes = {row["pid"]: row for row in proc_metrics}
         emit("processes", children=proc_metrics)
         with client(8765, (profile_data(root) / "api-token").read_text().strip()) as c:
             started = time.monotonic()
             require(c.get("/health").status_code == 200, "Concurrent health probe failed")
-            emit("health", seconds=round(time.monotonic() - started, 4))
+            latency = round(time.monotonic() - started, 4)
+            update_range(ranges, "health_seconds", latency)
+            emit("health", seconds=latency)
 
     try:
         server = launch("ollama", ["ollama", "serve"])
@@ -435,11 +504,24 @@ def main():
             for event in worker_evidence(root / f"round-{number}.log", number):
                 if event["event"] in ("step", "benchmark"):
                     print(json.dumps(event), flush=True)
+                if event["event"] == "step":
+                    update_range(ranges, event["label"] + "_seconds", event["seconds"])
+                elif event["event"] == "benchmark":
+                    update_range(ranges, "benchmark_median_ms", event["median_ms"])
             with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
                 require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite quick_check failed")
             monitor()
             verify_head(args.expected_commit)
-            emit("round_pass", round=number, elapsed_seconds=round(time.monotonic()-run_started, 3))
+            elapsed_round = time.monotonic() - run_started
+            if warm_processes is None:
+                warm_processes = latest_processes
+            emit("round_pass", round=number, elapsed_seconds=round(elapsed_round, 3))
+            hour = int(elapsed_round // 3600)
+            if hour > last_summary_hour:
+                last_summary_hour = hour
+                verify_network()
+                emit("hourly_summary", hour=hour, rounds=number, samples=samples, ranges=ranges,
+                     process_growth=process_growth(warm_processes, latest_processes))
             if continue_rounds(number, time.monotonic()-run_started, duration):
                 deadline = time.monotonic()+PAUSE
                 while time.monotonic() < deadline:
@@ -447,8 +529,7 @@ def main():
                     time.sleep(SAMPLE_INTERVAL)
         monitor()
         elapsed = time.monotonic() - run_started
-        if duration:
-            require(elapsed >= duration and number >= MIN_PRETEST_ROUNDS, "Pretest duration or workload count insufficient")
+        require_completion(elapsed, number, duration, minimum)
         verify_network()
         verify_head(args.expected_commit)
     finally:
@@ -461,8 +542,10 @@ def main():
         require(not failures, "Cleanup failed: " + "; ".join(failures))
     with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
         require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Final SQLite integrity_check failed")
-    emit("ENDURANCE_PRETEST_8H_PASS" if duration else "ENDURANCE_PILOT_PASS",
-         rounds=number, elapsed_seconds=round(elapsed, 3), root=str(root))
+    emit("endurance_summary", rounds=number, samples=samples, ranges=ranges,
+         process_growth=process_growth(warm_processes, latest_processes),
+         initial_swap_mib=initial["swap_used_mib"], benchmark_exact_matches=number * 3)
+    emit(pass_event, rounds=number, elapsed_seconds=round(elapsed, 3), root=str(root))
 
 
 if __name__ == "__main__":

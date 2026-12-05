@@ -106,3 +106,47 @@ def test_complete_worker_evidence(tmp_path):
                {"event": "round_workload_pass", "round": 1}]
     path.write_text("\n".join(json.dumps(event) for event in events))
     assert pilot.worker_evidence(path, 1) == events
+
+
+def test_72h_mode():
+    assert pilot.run_spec(soak=True) == (259200, 1080, "ENDURANCE_SOAK_72H_PASS")
+    assert pilot.run_spec(pretest=True) == (28800, 120, "ENDURANCE_PRETEST_8H_PASS")
+    assert pilot.run_spec() == (0, 3, "ENDURANCE_PILOT_PASS")
+    with pytest.raises(RuntimeError):
+        pilot.run_spec(pretest=True, soak=True)
+
+
+@pytest.mark.parametrize("elapsed,rounds", [(259199.99, 1080), (259200, 1079)])
+def test_72h_completion_rejects_short_run(elapsed, rounds):
+    with pytest.raises(RuntimeError, match="duration or workload"):
+        pilot.require_completion(elapsed, rounds, pilot.SOAK_SECONDS, pilot.MIN_SOAK_ROUNDS)
+
+
+def test_72h_completion_boundary():
+    pilot.require_completion(259200, 1080, pilot.SOAK_SECONDS, pilot.MIN_SOAK_ROUNDS)
+    assert pilot.continue_rounds(1080, 259199, pilot.SOAK_SECONDS)
+    assert not pilot.continue_rounds(1080, 259200, pilot.SOAK_SECONDS)
+
+
+def test_stable_children_order_independent():
+    first = pilot.stable_children(None, [(10, 100), (11, 110)])
+    assert pilot.stable_children(first, [(11, 110), (10, 100)]) == first
+
+
+@pytest.mark.parametrize("children", [[(10, 100)], [(10, 100), (10, 100)],
+                                        [(10, 100), (12, 110)], [(10, 100), (11, 111)]])
+def test_changed_process_identity_rejected(children):
+    with pytest.raises(RuntimeError):
+        pilot.stable_children(((10, 100), (11, 110)), children)
+
+
+def test_range_and_growth_summary():
+    summary = {}
+    for value in (10, 5, None, 20, 12):
+        pilot.update_range(summary, "rss", value)
+    assert summary == {"rss": {"min": 5, "max": 20, "last": 12}}
+    warm = {10: {"rss_kib": 100, "fds": 5}}
+    latest = {10: {"rss_kib": 120, "fds": 4}}
+    assert pilot.process_growth(warm, latest) == [{"pid": 10, "rss_delta_kib": 20, "fds_delta": -1}]
+    with pytest.raises(RuntimeError):
+        pilot.process_growth(warm, {})
