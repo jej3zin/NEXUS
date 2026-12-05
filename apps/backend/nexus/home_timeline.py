@@ -19,7 +19,7 @@ QUERIES = (
 )
 
 
-def recent_events(path, limit=200, now=None):
+def recent_events(path, limit=200, now=None, *, guardian_path=None):
     now = now or datetime.now(timezone.utc)
     if now.tzinfo is None:
         raise ValueError("Timeline requires timezone-aware time")
@@ -27,27 +27,43 @@ def recent_events(path, limit=200, now=None):
     limit = max(1, min(limit, 500))
     cutoff = (now - timedelta(days=7)).isoformat()
     rows = []
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
-        db.execute("PRAGMA query_only=ON")
-        for category, sql in QUERIES:
-            for identifier, timestamp, action, source in db.execute(sql, (cutoff, now.isoformat(), limit)):
-                try:
-                    date = datetime.fromisoformat(timestamp)
-                    if date.tzinfo is None or not now-timedelta(days=7) <= date <= now:
+    def collect(source_path, queries):
+        with closing(sqlite3.connect(source_path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)) as db:
+            db.execute("PRAGMA query_only=ON")
+            for category, sql in queries:
+                for identifier, timestamp, action, source in db.execute(sql, (cutoff, now.isoformat(), limit)):
+                    try:
+                        date = datetime.fromisoformat(timestamp)
+                        if date.tzinfo is None or not now-timedelta(days=7) <= date <= now:
+                            continue
+                    except (TypeError, ValueError):
                         continue
-                except (TypeError, ValueError):
-                    continue
-                rows.append({"id": f"{category}:{identifier}", "timestamp": date.astimezone(timezone.utc).isoformat(),
-                             "category": category, "action": str(action)[:120],
-                             "source": str(source)[:120]})
+                    rows.append({"id": f"{category}:{identifier}", "timestamp": date.astimezone(timezone.utc).isoformat(),
+                                 "category": category, "action": str(action)[:120],
+                                 "source": str(source)[:120]})
+    if guardian_path is not None and guardian_path != path:
+        collect(path, tuple(query for query in QUERIES if query[0] != "guardian"))
+        collect(guardian_path, tuple(query for query in QUERIES if query[0] == "guardian"))
+    else:
+        collect(path, QUERIES)
     rows.sort(key=lambda item: item["timestamp"], reverse=True)
     return rows[:limit]
 
 
 @router.get("/timeline")
 def timeline(request: Request, limit: int = Query(200, ge=1, le=500)):
-    authorize(request, "guardian.read")
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "guardian.read")
+        epoch = guardian.epoch
     try:
-        return {"days": 7, "events": recent_events(request.app.state.db, limit)}
+        generation = guardian.stop_generation() if guardian.shared_control else None
+        events = recent_events(request.app.state.db, limit, guardian_path=guardian.path)
+        with guardian.lock:
+            if guardian.shared_control and guardian.stop_generation() != generation:
+                raise HTTPException(409, "Security timeline changed during inspection")
+            if guardian.epoch != epoch:
+                raise HTTPException(409, "Security timeline changed during inspection")
+        return {"days": 7, "events": events}
     except (sqlite3.Error, OSError):
         raise HTTPException(503, "Local timeline unavailable")

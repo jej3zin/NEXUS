@@ -58,6 +58,10 @@ def start(profile, mode):
         root = (Path(stack.enter_context(TemporaryDirectory(dir=profiles))) if mode == "private"
                 else private_directory(profiles / profile))
         env = dict(os.environ, NEXUS_SESSION_MODE=mode, NEXUS_GITHUB_AUTH="0")
+        # A disposable or ordinary profile must never adopt a managed release
+        # identity or security store inherited from its invoking shell.
+        env.pop("NEXUS_GUARDIAN_ROOT", None)
+        env.pop("NEXUS_MANAGED_RELEASE", None)
         # The observer validates the actual parent and its starttime before
         # inspecting a desktop sibling. No PID supplied by an API client.
         if mode != "private":

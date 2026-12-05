@@ -176,9 +176,7 @@ def database_backup(request: Request, body: BackupRequest):
 
     @contextmanager
     def publication():
-        with guardian.lock:
-            if guardian.epoch != epoch or guardian.status()["stopped"]:
-                raise PermissionError("Backup revoked")
+        with guardian.authorized_publication(epoch, ("maintenance.backup.create",)):
             if not os.path.samestat(before, snapshot_stat(source)):
                 raise PermissionError("Backup source changed")
             yield
@@ -192,6 +190,7 @@ def database_backup(request: Request, body: BackupRequest):
             stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
             target = source.with_name(f"backup-{stamp}-{uuid4().hex}.db")
             copy_database(source, target, publication=publication,
+                          independent_security=guardian.shared_control,
                           cancelled=lambda: guardian.epoch != epoch or guardian.status()["stopped"])
         except PermissionError as error:
             raise HTTPException(403, "Backup denied or revoked") from error
@@ -225,9 +224,7 @@ def prepare_database_recovery(request: Request, filename: str, body: BackupReque
 
             @contextmanager
             def publication():
-                with guardian.lock:
-                    if guardian.epoch != epoch or guardian.status()["stopped"]:
-                        raise PermissionError("Recovery revoked")
+                with guardian.authorized_publication(epoch, ("maintenance.backup.recover",)):
                     after = snapshot_stat(source)
                     if (before.st_ino, before.st_dev, before.st_size, before.st_ctime_ns) != (
                         after.st_ino, after.st_dev, after.st_size, after.st_ctime_ns
@@ -236,6 +233,7 @@ def prepare_database_recovery(request: Request, filename: str, body: BackupReque
                     yield
 
             copy_database(source, target, publication=publication, recovery_copy=True,
+                          independent_security=guardian.shared_control,
                           cancelled=lambda: guardian.epoch != epoch or guardian.status()["stopped"])
         except FileNotFoundError as error:
             raise HTTPException(404, "Managed backup unavailable") from error
@@ -307,9 +305,7 @@ def remove_retained_backup(request: Request, body: RetentionRemoval):
             report = database_report(newest, snapshot=True)
             if report.get("status") != "ok" or report.get("schema") != "ok":
                 raise HTTPException(409, "Newest protected backup must pass verification")
-            with guardian.lock:
-                if guardian.epoch != epoch or guardian.status()["stopped"]:
-                    raise HTTPException(403, "Retention revoked")
+            with guardian.authorized_publication(epoch, ("maintenance.backup.prune",)):
                 if retention_plan(directory, body.keep, epoch, request.app.state.maintenance_instance)["revision"] != body.revision:
                     raise HTTPException(409, "Backups changed during verification")
                 os.unlink(body.filename, dir_fd=directory_fd)
@@ -317,6 +313,8 @@ def remove_retained_backup(request: Request, body: RetentionRemoval):
             return {"removed": body.filename}
         except FileNotFoundError as error:
             raise HTTPException(409, "Backup changed") from error
+        except PermissionError as error:
+            raise HTTPException(403, "Retention denied or revoked") from error
         except OSError as error:
             raise HTTPException(503, "Retention operation unavailable") from error
 

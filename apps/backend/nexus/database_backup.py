@@ -18,6 +18,7 @@ def copy_database(
     *,
     publication: Callable[[], AbstractContextManager] = nullcontext,
     recovery_copy: bool = False,
+    independent_security: bool = False,
     cancelled: Callable[[], bool] | None = None,
 ) -> None:
     source = source.resolve(strict=True)
@@ -45,11 +46,14 @@ def copy_database(
                     if copied.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
                         raise ValueError("SQLite integrity check failed")
                     version = read_schema_version(copied)
-                    if recovery_copy and version != SCHEMA_VERSION:
+                    if (recovery_copy or independent_security) and version != SCHEMA_VERSION:
                         raise ValueError("Recovery copy requires the current Foundation schema")
                     if version == SCHEMA_VERSION:
                         check_current_objects(copied)
-                    if recovery_copy or os.path.lexists(source.with_name(source.name + ".guardian-stop")):
+                    # When security lives outside release data, the embedded
+                    # legacy state is non-authoritative and must never restore
+                    # an active policy on a data-only copy.
+                    if recovery_copy or independent_security or os.path.lexists(source.with_name(source.name + ".guardian-stop")):
                         with copied:
                             copied.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
                 except sqlite3.OperationalError as error:

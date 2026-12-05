@@ -261,13 +261,21 @@ class RuntimeGuardian:
             logger.warning("Guardian stopped; could not persist SQLite audit")
 
     @contextmanager
-    def observation_publication(self, epoch):
-        """Linearize a staged diagnostic rename against emergency stop."""
+    def authorized_publication(self, epoch, actions):
+        """Linearize final trusted-controller publication against emergency stop.
+
+        Not an approval or an entry point for arbitrary code. Only previously
+        authorized, explicitly allowed actions may use this short final lease.
+        """
         with self.lock, self._control_lock, self._shared_control():
-            if (self.epoch != epoch or self.status()["stopped"]
-                    or any(self.policy.evaluate(action) != Decision.ALLOW
-                           for action in ("resources.read", "linux.diagnostics.read"))):
-                raise PermissionError("Diagnostic observation revoked")
+            if (not actions or self.epoch != epoch or self.status()["stopped"]
+                    or any(self.policy.evaluate(action) != Decision.ALLOW for action in actions)):
+                raise PermissionError("Publication revoked")
+            yield
+
+    @contextmanager
+    def observation_publication(self, epoch):
+        with self.authorized_publication(epoch, ("resources.read", "linux.diagnostics.read")):
             yield
 
     def _sync_stop_directory(self):
