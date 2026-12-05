@@ -100,7 +100,7 @@ def test_native_smoke_uses_locked_backend_python_and_offline_selenium():
     assert smoke == [("native_smoke", "apps/desktop", (
         "uv", "run", "--project", "../backend", "--locked", "--offline",
         "--with", "selenium>=4.30,<5", "/bin/sh", "-c", planner.XVFB_WRAPPER,
-        "nexus-native-smoke", "python", "-u", "smoke_native.py", "src-tauri/target/release/nexus-desktop"))]
+        "nexus-native-smoke", "python", "-u", "smoke_native.py", "src-tauri/target/release/nexus-desktop", "--expect-resource-denial"))]
 
 
 def test_only_disposable_home_is_mounted(tmp_path):
