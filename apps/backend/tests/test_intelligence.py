@@ -3,7 +3,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from nexus.main import app
-from nexus import intelligence
+from nexus import intelligence, resources
 
 @pytest.mark.parametrize(("mode", "expected_options"), [
     ("balanced", {"num_ctx": 2048, "num_predict": 1024}),
@@ -11,6 +11,7 @@ from nexus import intelligence
     ("performance", {"num_ctx": 4096, "num_predict": 1024}),
 ])
 def test_intelligence(tmp_path, monkeypatch, mode, expected_options):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     monkeypatch.setenv("NEXUS_SESSION_MODE", mode)
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     def handler(request):
@@ -38,6 +39,7 @@ def test_intelligence(tmp_path, monkeypatch, mode, expected_options):
 
 
 def test_routed_chat_contract(tmp_path, monkeypatch):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     from nexus import model_router_api
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     digest = "a" * 64
@@ -114,6 +116,7 @@ def test_chat_rechecks_admission_before_provider_generation(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("mode", ["remote_host","remote_model","uppercase_cloud","changed_alias"])
 def test_chat_rejects_remote_alias_before_private_context(tmp_path,monkeypatch,mode):
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path))
     model="ALIAS:CLOUD" if mode=="uppercase_cloud" else "alias"
     calls=[]
