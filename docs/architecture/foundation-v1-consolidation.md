@@ -1179,3 +1179,21 @@ A branch `feature/local-ci-self-update` contém `scripts/local-ci/monitor.py`, s
 - [ ] Antes da homologação: revisar risco residual, carga representativa, regressões, concorrência, segurança, integridade e recuperação. Exigir 72h se o risco justificar; nenhuma redução de G1–G8 ou das obrigações de retirada controlada do legado.
 
 **Estado:** decisão registrada e inventário estático inicial; monitoramento longitudinal e autocorreção ainda não implementados nesta alteração.
+
+
+### Evidência nativa e reconciliação do Local CI (#63)
+
+Evidência local do SHA 821d1d35e6fa02f326084bb7e51d8f7b16669f87: [registro da PR #129](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7431683524). Build release, 828 testes backend, 74 frontend, 2 Rust selecionados, 12 harness, smoke 125,835s com duas amostras reais, backend/desktop identificados, revogação de sete rotas, reinício e integridade SQLite aprovados. Não comprova entrega de alerta nativo, tendência prolongada, carga real de inferência nesta versão ou execução de correções.
+
+Comparação estática com #63 no SHA 6a804656efa68792d9cfea0aba29dfcb702d65e2: 26 arquivos scripts/local-ci e módulos de atualização/controladores ausentes do candidato; guardian.py, guardian_api.py, main.py, resources_api.py, schema.py, schema_objects.py e local_update_status.py divergem. Não sobrescrever arquivos nem copiar a branch inteira como resolução de conflitos.
+
+| Área | Obrigação de reconciliação antes de executar candidato |
+|---|---|
+| Guardian | #129 tem consumidor, TTL, epoch, instance, audit cursor/filtros e publicação protegida; #63 tem stop_generation persistente, controle interprocesso e storage gerenciado. Unificar revogação entre processos, preservar todas as proteções atuais, testar stop/resume rápido, contenção SQLite, reinício e falhas de persistência. |
+| Persistência | #129 schema12 e perfil isolado; #63 Guardian estável fora dos dados por release. Migração explícita do estado e auditoria, sem perder stop ou restaurar grants; compatibilidade com backup e rollback. |
+| Executor | validate-candidate.py, UpdateController e supervise_unit já existem na #63; manter unidade/transiente, Bubblewrap, quotas e ambiente offline; confirmar identidade e integridade de controlador confiável, aprovação de base/head e cancelamento. Não expor argv a modelos ou API de diagnóstico. |
+| Plano de validação | Harmonizar locks, Node22, testes Rust completos, regressões do autodiagnóstico e testes locais de #63; revisão independente do uso de Selenium não integralmente pinado e comando Tauri release sem argumento Cargo --locked no plano antigo. Não certificar checks somente pelo código de saída ou por replay sintético. |
+| Evidências | Status local é leitura consultiva, não grant, atestado de código ou validação. Rejeitar JSON ambíguo, dados não finitos, symlink/hardlink e timestamps sem fuso; preservar estado inválido/obsoleto. Journal é histórico, não autorização. |
+| Incidentes | Vincular incidente real e causa reproduzida, candidato e patch revisado ao resultado do executor canônico; nenhuma correção validada sem evidência independente e aprovação aplicável. Aprendizado só com proveniência e revisão. |
+
+Estado desta alteração: endurecimento do leitor de evidências e inventário de incompatibilidades. Nenhuma mudança em #63, nenhum serviço instalado ou merge; a reconciliação efetiva de Guardian/schema/controladores permanece bloqueante para autocorreção. Não usar processo alternativo para contornar a dependência. A auditoria e testes de regressão do novo leitor não fecham G1–G8.

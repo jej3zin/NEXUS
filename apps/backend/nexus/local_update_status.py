@@ -24,7 +24,8 @@ def state_dir() -> Path:
 def _private(path: Path, directory: bool):
     meta = path.lstat()
     valid = stat.S_ISDIR(meta.st_mode) if directory else stat.S_ISREG(meta.st_mode)
-    if not valid or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
+    if (not valid or meta.st_uid != os.getuid() or meta.st_mode & 0o077
+            or (not directory and meta.st_nlink != 1)):
         raise PermissionError('Unsafe local update state')
 
 
@@ -32,20 +33,46 @@ def _sha(value):
     return isinstance(value, str) and re.fullmatch(r'[0-9a-f]{40}', value) is not None
 
 
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate monitor report key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(_):
+    raise ValueError("Nonfinite monitor report value")
+
+
 def monitor_status(root: Path, remote: bool = False) -> dict:
     name = 'remote-status.json' if remote else 'status.json'
     try:
-        _private(root, True)
-        fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, 'rb') as stream:
-            meta = os.fstat(stream.fileno())
-            if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid() or meta.st_mode & 0o077:
-                raise PermissionError('Unsafe monitor report')
-            raw = stream.read(8193)
+        if not root.is_absolute():
+            raise ValueError("Expected absolute local CI state directory")
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(directory)
+            if info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise PermissionError("Unsafe local update state")
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+            with os.fdopen(fd, 'rb') as stream:
+                meta = os.fstat(stream.fileno())
+                if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                        or meta.st_mode & 0o077 or meta.st_nlink != 1):
+                    raise PermissionError('Unsafe monitor report')
+                raw = stream.read(8193)
+        finally:
+            os.close(directory)
         if len(raw) > 8192:
             raise ValueError('Oversized monitor report')
-        report = json.loads(raw)
+        report = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
+        if not isinstance(report, dict):
+            raise ValueError("Invalid monitor report")
         checked = datetime.fromisoformat(report['checked_at'])
+        if checked.tzinfo is None or checked.utcoffset() is None:
+            raise ValueError("Expected timezone-aware observation")
         age = datetime.now(timezone.utc) - checked
         stale = age < timedelta(0) or age > timedelta(minutes=45 if remote else 20)
         result = {'state': report['state'], 'checked_at': checked.isoformat(), 'stale': stale}
@@ -62,7 +89,7 @@ def monitor_status(root: Path, remote: bool = False) -> dict:
         return result
     except FileNotFoundError:
         return {'state': 'unavailable'}
-    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return {'state': 'invalid'}
 
 
