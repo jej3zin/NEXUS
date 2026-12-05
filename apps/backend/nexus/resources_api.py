@@ -455,3 +455,18 @@ def operational_reproduction(request: Request):
                 or any(guardian.policy.evaluate(action).value != "allow" for action in permissions)):
             raise HTTPException(403, "Operational reproduction revoked")
         return result
+
+
+@router.get("/operational-corrections")
+def operational_corrections(request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        permissions = ("resources.read", "linux.diagnostics.read", "guardian.read")
+        for permission in permissions:
+            authorize(request, permission)
+        epoch = guardian.epoch
+        result = request.app.state.operational_monitor.correction_report()
+        if (guardian.epoch != epoch or guardian.status()["stopped"]
+                or any(guardian.policy.evaluate(action).value != "allow" for action in permissions)):
+            raise HTTPException(403, "Operational correction preview revoked")
+        return result

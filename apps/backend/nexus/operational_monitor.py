@@ -360,6 +360,20 @@ class OperationalMonitor:
             return {"state": state, "items": rows, "live_failure_reproduced": False,
                     "execution_allowed": False, "installation_allowed": False}
 
+    def correction_report(self):
+        # Capture a consistent current snapshot; no Git, disk or inference.
+        from copy import deepcopy
+        from nexus.operational_correction import prepare_corrections
+        with self.guardian.lock, self.lock:
+            state = ("disabled" if not self.enabled else
+                     "paused" if self.closed.is_set() or not self.permitted() else
+                     "warming_up" if self.epoch != self.guardian.epoch else
+                     "unavailable" if self.unavailable else self.trends.report(self.clock())["state"])
+            investigation = (self.investigation if state == "needs_review" and self.investigation
+                             else {"state": state, "findings": []})
+            return deepcopy(prepare_corrections(investigation, self.reproduction,
+                                                self.history_session, self.history_version))
+
     def run(self):
         # Delay first collection to avoid competing with startup.
         while not self.closed.wait(INTERVAL):
