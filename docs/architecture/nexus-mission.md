@@ -83,3 +83,29 @@ Critério de sucesso: a missão autorizada progride e recupera estado com evidê
 ## 8. Decisão vigente
 
 A arquitetura e o conceito NEXUS Mission, as dez capacidades proativas, a composição de motores e os níveis A0–A5 estão aprovados. Este registro não é implementação, release, merge, alteração de permissões ou autorização para iniciar motores novos. A prioridade continua sendo a consolidação das entregas já mescladas da V1, conforme #129. A versão alvo e detalhes executáveis são decisões de planejamento posteriores.
+
+## 9. Dots subordinados — delegação persistente por agente
+
+**Decisão aprovada pelo proprietário em 05/12/2026.** Cada agente principal poderá criar e supervisionar seus próprios Dots (subagentes especializados temporários, permanentes ou recorrentes), dentro de escopo previamente autorizado. Trata-se de extensão da Mission, integrada à Constelação de Inteligências (UX-009) e à orquestração de subagentes (#100), não de outro motor, scheduler, modelo neural ou instância independente do NEXUS. O nível A4 permite delegação quando autorizada; A5 permanece sujeito ao PQD-001. Nenhum nível concede permissões automaticamente.
+
+### 9.1 Organização e ciclo de vida
+- Hierarquia inicial: NEXUS → agentes principais → Dots subordinados. Exemplos: Developer (programação, testes, auditoria), Researcher (pesquisa, tecnologias, modelos), Planner (projetos, agenda, estratégia). As especializações são exemplos, não uma lista fixa ou novos processos obrigatórios.
+- Cada Dot tem identidade única, agente responsável, missão/objetivo, critério de conclusão, tipo (temporário, permanente, recorrente), contexto e memória no escopo do perfil/projeto, competências, estado, dependências, checkpoint, limites, validade, histórico e evidências. Memória persistente não equivale a autorização persistente.
+- Temporário: conclui e libera recursos ao cumprir objetivo ou expirar. Permanente: configuração persistente, execução somente quando necessária e autorizada. Recorrente: ciclos delimitados pelo scheduler compartilhado, com deduplicação e pausa/cancelamento.
+- Colaboração entre Dots por mensagens tipadas e dados mínimos autorizados, sem herança de privilégios. Agente principal responde pela supervisão, revisão, acompanhamento e encerramento de seus subordinados. Resultados discordantes são preservados para avaliação. Dot autor de alteração não pode aprovar a própria mudança; separar revisão e homologação independentes.
+
+### 9.2 Segurança e recursos
+- Criar Dot é ação sujeita ao Guardian: permitir somente dentro de missão, perfil, agente, ações, recursos, prazo e orçamento previamente aprovados. O escopo efetivo é a interseção dos limites aplicáveis; sem autorização válida, negar ou solicitar revisão humana.
+- Proibir criação recursiva de Dots por Dots na arquitetura inicial e criação ilimitada. Fixar limites globais e por agente, frequência de criação, concorrência, consumo agregado e retenção no P0/M0; não inventar valores definitivos. Aplicar quotas antes da criação e execução, incluindo tarefas filhas. Nenhuma multiplicação de privilégios, orçamento, credenciais ou acesso à rede por delegação.
+- Reutilizar Model Router, Resource Manager, Memory, Projects, Agenda e Guardian. Dots ociosos não exigem modelos residentes nem processo permanente; carregar modelos sob demanda e compartilhar inferência de modo controlado. Uma falha de Dot não deve derrubar o agente principal nem o núcleo.
+- Pausa, desativação, revogação e parada do agente responsável propagam-se aos Dots dependentes; interromper efeitos conforme contrato, preservar checkpoints e impedir reativação não autorizada. Retomada exige revalidação de permissões, identidade, orçamento e estado. Não replicar, instalar serviços, persistir ocultamente ou resistir ao desligamento.
+- Exibir hierarquia na Constelação e Mission, com objetivos, estado real, recursos, responsável, controles individuais e agregados, histórico e justificativa de bloqueio. Proprietário pode inspecionar, limitar, pausar ou cancelar qualquer Dot; não ocultar trabalho nem inventar progresso.
+
+### 9.3 Aceite adicional
+- [ ] Criação autorizada e recusa fora de escopo, quota ou profundidade.
+- [ ] Ciclos temporário/permanente/recorrente, deduplicação, colaboração sem vazamento de contexto e recuperação sem efeitos duplicados.
+- [ ] Cancelamento/revogação em cascata, desativação do agente principal, restart sem reativação indevida, falha isolada e liberação de recursos.
+- [ ] Medir admissão, RAM/VRAM/CPU e concorrência no hardware local; verificar que ociosidade não exige um modelo por Dot.
+- [ ] Validar controles também na API/backend, interface DA-001 e PQD-001, incluindo independência de revisão e ausência de autoaprovação.
+
+**Estado:** escopo conceitual aprovado; implementação e homologação pendentes. Integrar ao roadmap M0–M6 existente, depois da estabilização/homologação da base v1.20, sem antecipar motores ou alterar prioridades da V1. Esta decisão não autoriza criação de agentes reais, permissões adicionais, acesso externo, implantação ou merge.
