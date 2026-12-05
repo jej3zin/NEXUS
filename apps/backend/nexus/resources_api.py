@@ -369,3 +369,20 @@ def operational_monitor(request: Request):
         if guardian.epoch != epoch or guardian.status()["stopped"]:
             raise HTTPException(403, "Operational monitor read revoked")
     return report
+
+
+@router.get("/operational-history")
+def operational_history(request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        for permission in ("resources.read", "linux.diagnostics.read"):
+            authorize(request, permission)
+        epoch = guardian.epoch
+    try:
+        result = request.app.state.operational_monitor.history_report()
+    except PermissionError as error:
+        raise HTTPException(403, "Operational history revoked") from error
+    with guardian.lock:
+        if guardian.epoch != epoch or guardian.status()["stopped"]:
+            raise HTTPException(403, "Operational history revoked")
+        return result

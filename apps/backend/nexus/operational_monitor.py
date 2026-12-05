@@ -4,7 +4,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from statistics import median
 from threading import Event, Lock, Thread
-from time import monotonic
+from time import monotonic, time
+from secrets import token_hex
+from contextlib import contextmanager
 import logging
 import os
 import sqlite3
@@ -12,6 +14,7 @@ import sqlite3
 from nexus.guardian import Decision
 from nexus.maintenance_check import database_report
 from nexus.resources import admission_ram, snapshot
+from nexus import operational_history
 
 logger = logging.getLogger(__name__)
 MIB = 1024 ** 2
@@ -148,13 +151,19 @@ class Trends:
 
 
 class OperationalMonitor:
-    def __init__(self, path, guardian, gpu, *, enabled=True, collector=collect, clock=monotonic):
+    def __init__(self, path, guardian, gpu, *, enabled=True, collector=collect, clock=monotonic,
+                 history_version=None, wall_clock=time):
         self.path = path
         self.guardian = guardian
         self.gpu = gpu
         self.enabled = enabled
         self.collector = collector
         self.clock = clock
+        self.history_version = history_version
+        self.wall_clock = wall_clock
+        self.history_session = token_hex(16)
+        self.history_last = None
+        self.history_unavailable = False
         self.closed = Event()
         self.lock = Lock()
         self.trends = Trends()
@@ -172,6 +181,8 @@ class OperationalMonitor:
         self.trends.clear()
         self.epoch = None
         self.unavailable = False
+        self.history_last = None
+        self.history_session = token_hex(16)
 
     def tick(self):
         # Lock order is always Guardian then monitor. Never hold either during I/O.
@@ -200,8 +211,66 @@ class OperationalMonitor:
                 self.reset()
                 return
             self.unavailable = False
+            before = self.trends.active.copy()
+            previous = self.trends.samples[-1] if self.trends.samples else None
+            if previous is not None and ((sample.pid, sample.start_ticks) != (previous.pid, previous.start_ticks)
+                    or not 0 < sample.at - previous.at <= MAX_GAP):
+                self.history_session = token_hex(16)
+                self.history_last = None
             for signal in self.trends.add(sample):
                 logger.warning("Operational review signal: %s", signal)
+            signals = sorted(self.trends.active)
+            due = (self.history_version is not None and
+                   (self.history_last is None or sample.at-self.history_last >= 300
+                    or before != self.trends.active))
+            session = self.history_session
+        if due:
+            self.persist(sample, signals, session, epoch)
+
+    def persist(self, sample, signals, session, epoch):
+        @contextmanager
+        def publication():
+            with self.guardian.observation_publication(epoch), self.lock:
+                if self.closed.is_set() or self.history_session != session:
+                    raise PermissionError("Observation session ended")
+                yield
+
+        try:
+            operational_history.record(
+                self.path.parent, session=session, version=self.history_version,
+                now=int(self.wall_clock()),
+                metrics={key: getattr(sample, key) for key in operational_history.METRICS},
+                signals=signals, database=sample.database, publication=publication)
+        except (OSError, ValueError, TypeError, OverflowError):
+            with self.guardian.lock, self.lock:
+                if self.guardian.epoch == epoch and self.permitted() and not self.closed.is_set():
+                    if not self.history_unavailable:
+                        logger.warning("Operational history unavailable")
+                    self.history_unavailable = True
+                    # Bound retries under persistent disk or format errors.
+                    self.history_last = sample.at
+        else:
+            with self.guardian.lock, self.lock:
+                if self.guardian.epoch == epoch and self.history_session == session:
+                    self.history_unavailable = False
+                    self.history_last = sample.at
+
+    def history_report(self):
+        with self.guardian.lock, self.lock:
+            if not self.enabled or self.history_version is None:
+                return {"state": "disabled", "items": []}
+            if not self.permitted() or self.closed.is_set():
+                raise PermissionError("Operational history revoked")
+            epoch = self.guardian.epoch
+        try:
+            rows = operational_history.read_history(self.path.parent, int(self.wall_clock()))
+            result = {"state": "available", "items": rows}
+        except (OSError, ValueError, TypeError, OverflowError):
+            result = {"state": "unavailable", "items": []}
+        with self.guardian.lock, self.lock:
+            if self.closed.is_set() or self.guardian.epoch != epoch or not self.permitted():
+                raise PermissionError("Operational history revoked")
+            return result
 
     def report(self):
         with self.guardian.lock, self.lock:
@@ -213,7 +282,9 @@ class OperationalMonitor:
                 return {"state": "warming_up", "samples": 0, "signals": [], "latest": None}
             if self.unavailable:
                 return {"state": "unavailable", "samples": 0, "signals": [], "latest": None}
-            return self.trends.report(self.clock())
+            return dict(self.trends.report(self.clock()), history_state=(
+                "disabled" if self.history_version is None else
+                "unavailable" if self.history_unavailable else "enabled"))
 
     def run(self):
         # Delay first collection to avoid competing with startup.

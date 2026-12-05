@@ -151,3 +151,42 @@ def test_private_profile_disabled(tmp_path, monkeypatch):
     with TestClient(app, base_url="http://127.0.0.1") as client:
         assert app.state.operational_monitor.report()["state"] == "disabled"
         assert not app.state.operational_monitor.thread.is_alive()
+
+
+def test_persistent_monitor_samples_and_guardian(tmp_path):
+    from nexus.guardian import RuntimeGuardian
+    from nexus.schema import initialize_schema
+    path = tmp_path/"nexus.db"
+    initialize_schema(path)
+    guardian = RuntimeGuardian(path, Policy(allowed=frozenset(
+        {"resources.read", "linux.diagnostics.read", "guardian.stop", "guardian.resume"})))
+    clock = [0]
+    monitor = OperationalMonitor(path, guardian, lambda: [], collector=lambda *a: sample(clock[0]),
+                                 clock=lambda: clock[0], history_version="1.0.0",
+                                 wall_clock=lambda: 1680000+clock[0])
+    for i in range(6):
+        clock[0] = i*60
+        monitor.tick()
+    report = monitor.history_report()
+    assert report["state"] == "available"
+    assert sum(row["count"] for row in report["items"]) == 2
+    guardian.set_stopped(True)
+    with pytest.raises(PermissionError):
+        monitor.history_report()
+    guardian.set_stopped(False)
+    clock[0] += 60
+    monitor.tick()
+    assert len(monitor.history_report()["items"]) == 2
+
+
+def test_history_endpoint_private_and_auth(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "private")
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        url = "/api/v1/resources/operational-history"
+        assert client.get(url).status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        assert client.get(url).json() == {"state": "disabled", "items": []}
+        assert not (tmp_path/"nexus/foundation/operational-history.json").exists()

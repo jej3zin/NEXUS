@@ -23,7 +23,7 @@ class Policy:
         if self.evaluate(action) != Decision.ALLOW:
             raise PermissionError(action)
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 import logging
@@ -125,6 +125,16 @@ class RuntimeGuardian:
             self._stop_path.unlink(missing_ok=True)
             self._sync_stop_directory()
             self._stopped.clear()
+
+    @contextmanager
+    def observation_publication(self, epoch):
+        """Linearize a staged diagnostic rename against emergency stop."""
+        with self.lock, self._control_lock:
+            if (self.epoch != epoch or self.status()["stopped"]
+                    or any(self.policy.evaluate(action) != Decision.ALLOW
+                           for action in ("resources.read", "linux.diagnostics.read"))):
+                raise PermissionError("Diagnostic observation revoked")
+            yield
 
     def _sync_stop_directory(self):
         descriptor = os.open(self._stop_path.parent, os.O_RDONLY | os.O_DIRECTORY)

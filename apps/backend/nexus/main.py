@@ -92,7 +92,8 @@ async def foundation_services(app, root):
     app.state.agenda_scheduler = ReminderScheduler(app.state.db, app.state.core.guardian)
     app.state.agenda_scheduler.thread.start()
     app.state.operational_monitor = OperationalMonitor(
-        app.state.db, app.state.core.guardian, recent_gpu_devices, enabled=mode != "private")
+        app.state.db, app.state.core.guardian, recent_gpu_devices, enabled=mode != "private",
+        history_version=VERSION)
     try:
         if app.state.operational_monitor.enabled:
             app.state.operational_monitor.thread.start()
