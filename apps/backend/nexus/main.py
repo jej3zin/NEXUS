@@ -28,7 +28,8 @@ from nexus.research_api import router as research_router
 from nexus.schema import check_schema, initialize_schema
 from nexus.integrations import Registry
 from nexus.integrations_api import router as integrations_router
-from nexus.resources_api import router as resources_router
+from nexus.resources_api import router as resources_router, recent_gpu_devices
+from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
 from nexus.learning_api import router as learning_router
 from nexus.agents import AgentTasks
@@ -90,9 +91,16 @@ async def foundation_services(app, root):
     logger.info("NEXUS Foundation initialized")
     app.state.agenda_scheduler = ReminderScheduler(app.state.db, app.state.core.guardian)
     app.state.agenda_scheduler.thread.start()
+    app.state.operational_monitor = OperationalMonitor(
+        app.state.db, app.state.core.guardian, recent_gpu_devices, enabled=mode != "private")
     try:
+        if app.state.operational_monitor.enabled:
+            app.state.operational_monitor.thread.start()
         yield
     finally:
+        app.state.operational_monitor.closed.set()
+        if app.state.operational_monitor.thread.ident is not None:
+            app.state.operational_monitor.thread.join()
         app.state.agenda_scheduler.closed.set()
         app.state.agenda_scheduler.thread.join()
         app.state.metacognition.clear()

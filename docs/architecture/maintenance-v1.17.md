@@ -75,3 +75,12 @@ a cópia escolhida. O Foundation preserva o banco em uso ao preparar uma
 recuperação. A ativação da cópia exige parar os processos e seguir o
 guia de recuperação. Atualizações do sistema operacional continuam sob
 controle do administrador; a implantação de código é tratada na PR #63.
+
+
+## Autodiagnóstico operacional — núcleo inicial da consolidação
+
+O backend mantém um observador local vinculado ao seu ciclo de vida (não um segundo serviço systemd). Em perfis não privados, a primeira amostra ocorre após 60 segundos e as seguintes em intervalos de 60 segundos após cada coleta. Reutiliza snapshot de recursos, cache GPU e verificação SQLite somente leitura existentes. Mede RSS e descritores do próprio backend com identidade PID/starttime. Nenhum conteúdo de conversa, credencial ou caminho é coletado; sem inferência, rede, ação corretiva, limpeza ou reinício automático. Estado em memória, até 120 amostras, não persistido entre reinícios; perfil privado desativado. O Guardian autoriza os coletores pela política de leitura e descarta resultados se revogados durante a coleta. A consulta autenticada GET /api/v1/resources/operational-monitor exige resources.read e linux.diagnostics.read.
+
+Sinais iniciais para revisão (critérios provisórios, não diagnósticos confirmados): RAM efetiva abaixo de 512 MiB, disco abaixo de 1 GiB, /tmp abaixo de 256 MiB, indisponibilidade de métricas ou SQLite em três amostras consecutivas; incompatibilidade/corrupção detectada pelo check SQLite gera sinal imediato. Tendência do backend compara mediana das cinco últimas amostras a uma baseline fixa de cinco amostras após cinco de aquecimento, com pelo menos 3600 s de observação depois da baseline. RSS +64 MiB e +50% ou FD +32, persistentes por três amostras, são hipóteses de investigação; cache e atividade legítima podem explicar crescimento. Lacuna >150 s, identidade diferente ou revogação reiniciam baseline. Swap e GPU são métricas do host, não atribuídas ao backend. Loga somente transições de sinais; não envia notificação externa.
+
+Limites desta etapa: não mede frontend, descendentes, temperatura, latências, filas ou tendência entre sessões; ausência de GPU fica desconhecida, não zero. Não há configuração de retenção persistente, integração do local CI, painel/alerta do proprietário, diagnóstico causal ou autocorreção. Reconciliar esses pontos com serviço canônico e #129 antes de considerar autodiagnóstico completo. Não equivale a homologação de resistência.

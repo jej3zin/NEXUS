@@ -356,3 +356,16 @@ def maintenance_report(request: Request, session: str | None = None):
             raise HTTPException(403, "Maintenance review revoked")
     return {"session": current_session, "checked_at": datetime.now(timezone.utc).isoformat(), "database":current, "backup":backup,
             "inventory":system, "update":update, "packages":packages}
+
+
+@router.get("/operational-monitor")
+def operational_monitor(request: Request):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        for permission in ("resources.read", "linux.diagnostics.read"):
+            authorize(request, permission)
+        epoch = guardian.epoch
+        report = request.app.state.operational_monitor.report()
+        if guardian.epoch != epoch or guardian.status()["stopped"]:
+            raise HTTPException(403, "Operational monitor read revoked")
+    return report
