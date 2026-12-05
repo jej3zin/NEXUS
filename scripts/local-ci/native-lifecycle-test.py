@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Native lifecycle test using two real exported packages and private fixtures.
+
+Publication uses a real transient backend service in an isolated network
+namespace and a private Unix socket, not the production TCP port or units.
+No real user data, Guardian, or installed service is accessed.
+"""
+import argparse
+from contextlib import closing, contextmanager
+import hashlib
+import http.client
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parents[1] / "apps/backend")]
+import managed_services as services
+import managed_runtime as runtime_module
+from stage_release import stage_release, _read_private, _sync
+from nexus.guardian import Policy
+from nexus.guardian_storage import provision_guardian
+from nexus.local_update_guardian import scope
+from nexus.local_update_install import Installer, ACTION
+from nexus.local_update_journal import UpdateJournal
+from nexus.local_update_policy import Candidate, Evidence, REQUIRED_CHECKS
+from nexus.local_update_release import selected, switch_release
+from nexus.local_update_state import DATABASE, bootstrap_state, state_root
+from nexus.schema import initialize_schema
+from nexus.memory import MemoryStore
+
+NOTE = "nexus/foundation/Vault/fixture.md"
+MEMORY = "native lifecycle synthetic memory"
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), HERE / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def report_options(report):
+    raw = _read_private(report, 128 * 1024)
+    doc = json.loads(raw)
+    artifact = doc["artifact"]
+    name = artifact["name"]
+    if not re.fullmatch(doc["head_sha"] + r"-[0-9a-f]{32}", name):
+        raise ValueError("Invalid artifact name")
+    source = report.parent / "artifacts" / name
+    return source, dict(base=doc["base_sha"], head=doc["head_sha"],
+        artifact_sha256=artifact["sha256"], report_sha256=hashlib.sha256(raw).hexdigest(),
+        executor_sha256=doc["executor_sha256"],
+        seed_sha256=doc["preflight"]["dependency_seed"]["sha256"])
+
+
+@contextmanager
+def fixture_services(root, security, scratch):
+    """Only the systemd/transport boundary is replaced for test isolation."""
+    launcher = load("launch-managed")
+    sandbox = load("sandbox-check")
+    home = scratch / "home"
+    home.mkdir(mode=0o700)
+    config = sandbox.write_guest_config(scratch / "etc")
+    sockets = scratch / "socket"
+    sockets.mkdir(mode=0o700)
+    endpoint = sockets / "api.sock"
+    if len(os.fsencode(endpoint)) >= 100:
+        raise ValueError("Test socket path too long")
+    name = "nexus-lifecycle-test-" + uuid.uuid4().hex
+    backend, desktop = name + "-backend.service", name + "-desktop.service"
+    saved = (services.BACKEND, services.DESKTOP, services.systemctl,
+             services.require_inactive, services.http.client.HTTPConnection)
+    connection = saved[-1]
+
+    class UnixHTTP(connection):
+        def connect(self):
+            self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            self.sock.settimeout(self.timeout)
+            try:
+                self.sock.connect(str(endpoint))
+            except BaseException:
+                self.sock.close()
+                raise
+
+    def inactive(unit):
+        if unit not in (backend, desktop):
+            raise AssertionError("Not a fixture unit")
+        result = subprocess.run(["/usr/bin/systemctl", "--user", "show", unit,
+            "--property=ActiveState,LoadState,ControlGroup"], capture_output=True,
+            text=True, timeout=15)
+        fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+        if fields.get("LoadState") == "not-found" and fields.get("ActiveState") == "inactive":
+            return
+        if result.returncode or fields.get("ActiveState") != "inactive" or fields.get("ControlGroup"):
+            raise RuntimeError("Fixture service not inactive")
+
+    def control(action, *units):
+        if not units or any(unit not in (backend, desktop) for unit in units):
+            raise AssertionError("Not a fixture unit")
+        if action == "is-active":
+            return subprocess.run(["/usr/bin/systemctl", "--user", action, *units],
+                                  capture_output=True, text=True, timeout=15)
+        if action == "stop":
+            for unit in units:
+                result = subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit],
+                                        capture_output=True, text=True, timeout=20)
+                inactive(unit)
+            endpoint.unlink(missing_ok=True)
+            return
+        if action != "start" or units != (backend,):
+            raise AssertionError("Fixture supports backend only")
+        inactive(backend)
+        # Wait for --collect to unload the previous transient unit before
+        # reusing its unique test name during activation or rollback.
+        deadline = time.monotonic() + 8
+        while True:
+            status = subprocess.run(["/usr/bin/systemctl", "--user", "show", backend,
+                "--property=LoadState", "--value"], capture_output=True, text=True, timeout=5)
+            if status.stdout.strip() == "not-found":
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Previous fixture unit did not unload")
+            time.sleep(0.2)
+        endpoint.unlink(missing_ok=True)
+        cwd, argv, env = launcher.launch_plan(root, security, "backend")
+        sha = env["NEXUS_MANAGED_RELEASE"]
+        release = root / "releases" / sha
+        state = root / "state" / sha
+        if Path(argv[0]) != release / "runtime/python/bin/python3.12":
+            raise ValueError("Unexpected launcher interpreter")
+        command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=home, config_dir=config) + [
+            "--dir", "/fixture",
+            "--ro-bind", str(root), "/fixture/managed",
+            "--ro-bind", str(release), "/release",
+            "--bind", str(state), "/fixture/managed/state/" + sha,
+            "--bind", str(security), "/fixture/security",
+            "--bind", str(sockets), "/socket",
+            "--setenv", "XDG_DATA_HOME", "/fixture/managed/state/" + sha,
+            "--setenv", "NEXUS_GUARDIAN_ROOT", "/fixture/security",
+            "--setenv", "NEXUS_SESSION_MODE", "offline",
+            "--setenv", "NEXUS_GITHUB_AUTH", "0",
+            "--setenv", "OLLAMA_NO_CLOUD", "1",
+            "--setenv", "NEXUS_MANAGED_RELEASE", sha,
+            "--chdir", "/release/apps/backend", "--",
+            "/release/runtime/python/bin/python3.12", "-I", "-B", "-m", "uvicorn",
+            "nexus.main:app", "--app-dir", "/release/apps/backend", "--uds", "/socket/api.sock",
+        ]
+        return subprocess.run(["/usr/bin/systemd-run", "--user", "--collect",
+            "--unit=" + backend, "--property=Type=exec", "--property=KillMode=control-group",
+            "--property=RuntimeMaxSec=180", "--property=TimeoutStopSec=5s",
+            "--property=MemoryMax=4G", "--property=CPUQuota=200%",
+            "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
+            "--property=LimitCORE=0", "--property=UMask=0077", "--", *command],
+            check=True, timeout=30, stdin=subprocess.DEVNULL)
+
+    services.BACKEND, services.DESKTOP = backend, desktop
+    services.systemctl, services.require_inactive = control, inactive
+    services.http.client.HTTPConnection = UnixHTTP
+    try:
+        yield
+    finally:
+        try:
+            control("stop", desktop, backend)
+            print("Fixture service stopped:", backend, flush=True)
+        finally:
+            (services.BACKEND, services.DESKTOP, services.systemctl,
+             services.require_inactive, services.http.client.HTTPConnection) = saved
+
+
+def scenario(base_report, head_report, candidate, *, failure=False):
+    with tempfile.TemporaryDirectory(prefix=".nxl-", dir=Path.home()) as temporary:
+        fixture = Path(temporary)
+        root, security, source, scratch = (fixture / x for x in ("managed", "security", "source", "scratch"))
+        for path in (root, security, source, scratch):
+            path.mkdir(mode=0o700)
+        for report in (base_report, head_report):
+            artifact, options = report_options(report)
+            stage_release(root, artifact, report, confirmed=True, **options)
+        foundation = source / "nexus/foundation"
+        (foundation / "Vault").mkdir(mode=0o700, parents=True)
+        initialize_schema(source / DATABASE)
+        MemoryStore(source / DATABASE).add(MEMORY)
+        (source / NOTE).write_text("synthetic private note")
+        (source / NOTE).chmod(0o600)
+        bootstrap_state(root, source, candidate.base_sha, config_paths=(NOTE,))
+        (root / "current").symlink_to("releases/" + candidate.base_sha)
+        _sync(root)
+        guardian = provision_guardian(security, source / DATABASE, Policy(
+            allowed=frozenset({"guardian.stop", "guardian.resume"}),
+            approval_required=frozenset({ACTION})), confirmed_quiesced=True)
+        guardian.set_stopped(False)
+        journal = UpdateJournal(fixture / "events.db")
+
+        class FaultRuntime(runtime_module.ManagedRuntime):
+            def prepare(self, value):
+                super().prepare(value)
+                if failure:
+                    # Historically supported version, incompatible required object.
+                    # Canonical backup accepts the historical snapshot; the real
+                    # packaged migration must reject it in the isolated probe.
+                    with closing(sqlite3.connect(state_root(root, value.head_sha) / DATABASE)) as db, db:
+                        db.execute("UPDATE schema_version SET version=11")
+                        db.execute("DROP TRIGGER memory_protected_update")
+
+        with fixture_services(root, security, scratch):
+            runtime = FaultRuntime(root, security, guardian=guardian, config_paths=(NOTE,), desktop=False)
+            # Prove the previous version can really serve authenticated requests.
+            runtime.start(candidate.base_sha)
+            runtime.publish(candidate.base_sha)
+            installer = Installer(root, guardian, runtime, journal)
+            try:
+                installer.install(candidate, Evidence(candidate, REQUIRED_CHECKS),
+                                  guardian.approve(ACTION, scope(candidate)))
+            except RuntimeError as exc:
+                if not failure or "Isolated restored-state health check failed" not in str(exc):
+                    raise
+            else:
+                if failure:
+                    raise AssertionError("Invalid candidate was installed")
+            expected = candidate.base_sha if failure else candidate.head_sha
+            assert selected(root) == expected and not installer.pending.exists()
+            active_state = state_root(root, expected)
+            assert services.healthy(active_state / "nexus/foundation", expected)
+            assert MemoryStore(active_state / DATABASE).search(MEMORY)[0]["content"] == MEMORY
+            assert (active_state / NOTE).read_text() == "synthetic private note"
+            assert MemoryStore(source / DATABASE).search(MEMORY)[0]["content"] == MEMORY
+            assert guardian.status() == {"stopped": False}
+            assert journal.recent()[0]["event"] == ("rolled_back" if failure else "deployed")
+            print("NATIVE ROLLBACK: PASS" if failure else "NATIVE INSTALL: PASS", flush=True)
+            if failure:
+                # Simulate a process interruption after pointer switch, then
+                # revoke authority before recovery. Real services must stop.
+                with installer._lock():
+                    installer._mark(candidate, guardian.stop_generation())
+                    switch_release(root, candidate.base_sha, candidate.head_sha)
+                guardian.set_stopped(True)
+                assert installer.recover_interrupted()
+                assert selected(root) == candidate.base_sha
+                assert not installer.pending.exists() and guardian.status()["stopped"]
+                assert services.systemctl("is-active", services.BACKEND).returncode != 0
+                print("NATIVE INTERRUPTED RECOVERY + GUARDIAN STOP: PASS", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base-report", type=Path, required=True)
+    parser.add_argument("--head-report", type=Path, required=True)
+    parser.add_argument("--base", required=True)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--confirm-fixture-test", action="store_true")
+    args = parser.parse_args()
+    if os.getuid() == 0 or not args.confirm_fixture_test:
+        parser.error("Explicit normal-user fixture test required")
+    os.umask(0o077)
+    candidate = Candidate(args.base, args.head)
+    checkout = HERE.parents[1]
+    actual = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
+    if actual != candidate.head_sha or subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"]):
+        raise ValueError("Exact clean controller checkout required")
+    _, base = report_options(args.base_report)
+    _, head = report_options(args.head_report)
+    if base["head"] != candidate.base_sha or head["base"] != candidate.base_sha or head["head"] != candidate.head_sha:
+        raise ValueError("Reports must identify the exact update chain")
+    print("FIXTURE ONLY: synthetic data; unique systemd units; no production deployment", flush=True)
+    scenario(args.base_report, args.head_report, candidate)
+    scenario(args.base_report, args.head_report, candidate, failure=True)
+    print("NATIVE LIFECYCLE ACCEPTANCE: PASS (isolated backend services; no production deployment)", flush=True)
+
+
+if __name__ == "__main__":
+    main()
