@@ -1,3 +1,4 @@
+import {mergeOperationalNotices} from "./operationalNotices";
 import {playWave,soundVolume} from "./profileSounds";
 import {appearanceVoice} from "./avatarPreferences";
 import {TimelinePanel, type TimelineEvent} from "./TimelinePanel";
@@ -15,6 +16,27 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
  const [timelineError,setTimelineError]=useState("");
  useEffect(()=>{if(!open)return;let alive=true,busy=false;async function refresh(){if(busy||document.hidden)return;busy=true;try{const data=await invoke<{events:typeof timeline}>("backend_home_timeline");if(alive){setTimeline(data.events);setTimelineError("");}}catch{if(alive)setTimelineError("Timeline local indisponível.");}finally{busy=false;}}void refresh();const timer=window.setInterval(refresh,30000);return()=>{alive=false;clearInterval(timer);};},[open]);
  const [prefs,setPrefs]=useState(readNoticePrefs);
+ // Poll the lightweight local snapshot, not the Git/maintenance review.
+ const [operationalError,setOperationalError]=useState(false);
+ useEffect(()=>{
+  let alive=true,busy=false;
+  async function refresh(){
+   if(busy)return;
+   busy=true;
+   try{
+    const snapshot=await invoke<unknown>("backend_operational_alerts");
+    if(!alive)return;
+    const at=Date.now();
+    setList(old=>mergeOperationalNotices(old,snapshot,at));
+    setOperationalError(false);
+   }catch{if(alive)setOperationalError(true);}
+   finally{busy=false;}
+  }
+  void refresh();
+  const timer=window.setInterval(refresh,60000);
+  return()=>{alive=false;window.clearInterval(timer);};
+ },[]);
+
  const [now,setNow]=useState(Date.now);
  const [storageError,setStorageError]=useState(false);
  const [lastSound,setLastSound]=useState("");
@@ -85,6 +107,7 @@ export function NotificationCenter({open,onClose,onUnread,onGuardian,music=false
   {open&&<aside className="notice-center" aria-label="Central de notificações">
    <header><Bell size={18}/><strong>Notificações</strong><button type="button" onClick={onClose} aria-label="Fechar central"><X size={18}/></button></header>
    {storageError&&<p role="alert">Persistência local indisponível.</p>}
+   {operationalError&&<p role="status">Diagnóstico operacional indisponível ou pausado. Avisos anteriores não foram encerrados.</p>}
    <details><summary>Personalização</summary>
     <label>Posição <select value={prefs.position} onChange={e=>update({position:e.target.value as NoticePreferences["position"]})}>{positions.map((p,i)=><option key={p} value={p}>{positionLabels[i]}</option>)}</select></label>
     {([["visual","Visuais"],["sound","Sons"],["voice","Voz"],["native","Linux"],["group","Agrupamento"],["quiet","Não perturbe"]] as const).map(([key,label])=><label key={key}><input type="checkbox" checked={prefs[key]} onChange={e=>update({[key]:e.target.checked})}/>{label}</label>)}

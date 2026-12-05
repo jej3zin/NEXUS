@@ -199,3 +199,19 @@ pub(crate) async fn backend_compute(action: String, peer: Option<String>, id: Op
     }
     response.json().await.map_err(|_| "Invalid compute response".into())
 }
+
+
+
+#[tauri::command]
+pub(crate) async fn backend_operational_alerts() -> Result<serde_json::Value, String> {
+ let mut response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/resources/operational-alerts")
+  .bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(5))
+  .send().await.map_err(|_| "Operational alerts unavailable")?;
+ if !response.status().is_success() { return Err("Operational alerts unavailable".into()); }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Operational alerts interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 16384 { return Err("Operational alerts too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid operational alerts".into())
+}

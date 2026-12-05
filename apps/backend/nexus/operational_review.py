@@ -40,3 +40,31 @@ def review(report, *, candidate_reader=update_plan):
     candidate = candidate_reader()
     result["local_ci"] = candidate
     return result
+
+
+
+def alert_snapshot(report):
+    """Lightweight owner alerts only; never inspect candidate code or Git refs."""
+    state = report["state"]
+    latest = report.get("latest")
+    if state not in ("observing", "needs_review") or not isinstance(latest, dict):
+        return {"state": state, "active": [], "cleared": []}
+    active = sorted(signal for signal in set(report.get("signals", []))
+                    if signal in REVIEWS and REVIEWS[signal][1] == "owner_review")
+    cleared = []
+    # Absence of a signal is not proof of recovery. Require a fresh known
+    # healthy metric and enough observations to establish the current window.
+    if report.get("samples", 0) >= 3:
+        mib = 1024 * 1024
+        checks = {
+            "database_needs_review": latest.get("database") == "ok",
+            "database_unavailable": latest.get("database") == "ok",
+            "effective_ram_low": type(latest.get("effective_ram_available")) is int
+                and latest["effective_ram_available"] >= 512 * mib,
+            "disk_low": type(latest.get("disk_free")) is int
+                and latest["disk_free"] >= 1024 * mib,
+            "system_tmp_low": type(latest.get("tmp_free")) is int
+                and latest["tmp_free"] >= 256 * mib,
+        }
+        cleared = sorted(signal for signal, healthy in checks.items() if healthy and signal not in active)
+    return {"state": state, "active": active, "cleared": cleared}
