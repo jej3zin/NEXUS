@@ -11,6 +11,7 @@ from nexus.skills import SkillStore
 
 
 def test_agent_discovers_and_invokes_approved_skill(tmp_path, monkeypatch):
+    monkeypatch.setattr(planning, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     path = tmp_path / "nexus.db"
     path.touch()
     memory = MemoryStore(path)
