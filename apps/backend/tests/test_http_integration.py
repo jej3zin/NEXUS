@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import socket
 import subprocess
 import sys
@@ -10,7 +11,7 @@ def test_live_http(tmp_path):
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     env = dict(os.environ, XDG_DATA_HOME=str(tmp_path))
-    process = subprocess.Popen([sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", str(port)], env=env)
+    process = subprocess.Popen([sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", str(port)], env=env, cwd=Path(__file__).resolve().parents[1])
     try:
         with httpx.Client(trust_env=False, timeout=1) as client:
             url = f"http://127.0.0.1:{port}/health"
