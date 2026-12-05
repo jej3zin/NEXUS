@@ -130,3 +130,21 @@ def test_bootstrap_refuses_existing_selection(managed, tmp_path):
     with pytest.raises(FileExistsError, match="already initialized"):
         bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
     assert selected(root) == C.base_sha
+
+
+def test_runtime_leases_are_not_copied(managed):
+    root, source, _ = managed
+    foundation = source / "nexus/foundation"
+    for name in (".backend.lock", ".operational-history.lock"):
+        (foundation / name).touch(mode=0o600)
+    result = prepare_state(root, C, config_paths=(CONFIG,))
+    for name in (".backend.lock", ".operational-history.lock"):
+        assert (foundation / name).is_file()
+        assert not (result["state"] / "nexus/foundation" / name).exists()
+
+
+def test_unsafe_runtime_lease_still_rejected(managed):
+    root, source, _ = managed
+    (source / "nexus/foundation/.backend.lock").symlink_to("/dev/null")
+    with pytest.raises(PermissionError):
+        prepare_state(root, C, config_paths=(CONFIG,))
