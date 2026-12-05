@@ -1,5 +1,6 @@
 """Exercise the packaged Foundation desktop through its native WebDriver."""
 
+import argparse
 import json
 import os
 from contextlib import ExitStack, contextmanager
@@ -11,7 +12,9 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 from selenium import webdriver
 from selenium.common.exceptions import (
@@ -97,7 +100,12 @@ def synthetic_catalog(data):
 def main():
     desktop = Path(__file__).resolve().parent
     backend = desktop.parent / "backend"
-    application = Path(sys.argv[1]).resolve(strict=True)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("application", type=Path)
+    parser.add_argument("--expect-resource-denial", action="store_true",
+                        help="Verify fail-closed admission in the isolated CI sandbox")
+    args = parser.parse_args()
+    application = args.application.resolve(strict=True)
     with socket.socket() as proxy_socket, socket.socket() as native_socket:
         proxy_socket.bind(("127.0.0.1", 0))
         native_socket.bind(("127.0.0.1", 0))
@@ -574,10 +582,35 @@ def main():
         click((By.XPATH, report + "//button[.='Pausar monitoramento']"))
         print("Native Tauri maintenance report and monitoring controls passed")
         benchmark = "//section[h2='Benchmark de computação']"
-        click((By.XPATH, benchmark + "//button[.='Executar benchmark']"))
-        wait.until(conditions.text_to_be_present_in_element(
-            (By.XPATH, benchmark + "//*[@role='status']"), "Concluído em local: 16 MiB"))
-        print("Native Tauri local compute benchmark passed")
+        status_locator = (By.XPATH, benchmark + "//*[@role='status']")
+        if args.expect_resource_denial:
+            # The isolated CI intentionally hides host cgroups. Never synthesize
+            # a successful benchmark or disable admission for a real worker.
+            with local.open(Request("http://127.0.0.1:8765/api/v1/resources/status",
+                                    headers=authorization), timeout=5) as response:
+                telemetry = json.load(response)
+            assert telemetry["cgroup_memory"]["status"] == "unavailable", telemetry["cgroup_memory"]
+            assert telemetry["effective_ram"] is None
+            try:
+                seed("compute/jobs", {"id": str(uuid4()), "peer": "local", "confirmed": True})
+            except HTTPError as error:
+                with error:
+                    assert error.code == 503, error.code
+                    assert json.load(error) == {"detail": "Insufficient or unknown local resources"}
+            else:
+                raise AssertionError("Compute admitted without effective memory telemetry")
+            click((By.XPATH, benchmark + "//button[.='Executar benchmark']"))
+            wait.until(conditions.text_to_be_present_in_element(
+                status_locator, "Benchmark sem conclusão confirmada. Compute request failed (HTTP 503)"))
+            wait.until(conditions.element_to_be_clickable(
+                (By.XPATH, benchmark + "//button[.='Tentar novamente com o mesmo identificador']")))
+            assert not (Path(data) / "nexus/foundation/compute-receipts.sqlite3").exists()
+            print("Native Tauri isolated compute admission denial passed; real benchmark not run")
+        else:
+            click((By.XPATH, benchmark + "//button[.='Executar benchmark']"))
+            wait.until(conditions.text_to_be_present_in_element(
+                status_locator, "Concluído em local: 16 MiB"))
+            print("Native Tauri local compute benchmark passed")
 
         navigate("Guardian")
         security = "//section[h3='Auditoria recente']"
