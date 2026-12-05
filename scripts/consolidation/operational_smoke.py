@@ -123,12 +123,22 @@ def verify_history(rows):
             "No persisted desktop evidence")
 
 
+def unprivileged_user(uid, mapping):
+    if uid != 0:
+        return True
+    # unshare -Urn maps a single normal host UID to namespace UID 0.
+    rows = [line.split() for line in mapping.splitlines() if line.strip()]
+    return (len(rows) == 1 and len(rows[0]) == 3 and rows[0][0] == "0"
+            and rows[0][1].isdigit() and int(rows[0][1]) > 0 and rows[0][2] == "1")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--expected-commit", required=True)
     parser.add_argument("--confirm", action="store_true")
     args = parser.parse_args()
-    require(args.confirm and os.getuid() != 0, "Explicit normal-user test confirmation required")
+    require(args.confirm and unprivileged_user(os.getuid(), Path("/proc/self/uid_map").read_text()),
+            "Explicit normal-user test confirmation required")
     require(re.fullmatch(r"[0-9a-f]{40}", args.expected_commit), "Exact commit required")
     verify_head(args.expected_commit)
     verify_network()
@@ -145,9 +155,16 @@ def main():
         with client(8765) as unauthenticated:
             for route in ROUTES:
                 require(unauthenticated.get(BASE + route).status_code == 401, "Authentication missing")
-        wait_observation(c, launcher, 2)
+        first = wait_observation(c, launcher, 1)
+        wait_observation(c, launcher, first["samples"] + 1)
         history = read_api(c, "operational-history")
         require(history["state"] == "available", "History unavailable")
+        deadline = time.monotonic() + 310
+        while not any(row["metrics"]["desktop_tree_rss_bytes"] is not None for row in history["items"]):
+            require(launcher.poll() is None and time.monotonic() < deadline, "No persisted desktop evidence")
+            time.sleep(2)
+            history = read_api(c, "operational-history")
+            require(history["state"] == "available", "History unavailable")
         verify_history(history["items"])
         for route in ROUTES:
             read_api(c, route)

@@ -1,4 +1,4 @@
-from operational_smoke import ready_sample, verify_history, isolated_environment
+from operational_smoke import ready_sample, verify_history, isolated_environment, unprivileged_user
 import pytest
 
 
@@ -43,3 +43,11 @@ def test_environment_drops_inherited_profile_and_proxy(tmp_path, monkeypatch):
     env = isolated_environment(tmp_path)
     assert env["XDG_DATA_HOME"] == str(tmp_path/"data")
     assert "HTTP_PROXY" not in env and "NEXUS_PROFILE_LAUNCHER" not in env
+
+
+@pytest.mark.parametrize("uid,mapping,allowed", [
+    (1000,"0 0 4294967295",True), (0,"0 1000 1",True),
+    (0,"0 0 4294967295",False), (0,"0 0 1",False),
+    (0,"0 1000 1\n1 1001 1",False)])
+def test_host_root_rejected_but_single_uid_namespace_allowed(uid,mapping,allowed):
+    assert unprivileged_user(uid,mapping) is allowed
