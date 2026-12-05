@@ -18,16 +18,21 @@ from nexus.mcp_adapter import MCPAdapter, PROTOCOL_VERSION
 def test_mcp_python_sdk_over_https(tmp_path, monkeypatch):
     key = tmp_path / "server.key"
     cert = tmp_path / "server.pem"
-    subprocess.run(
+    # The sandbox deliberately has a synthetic /etc, without host OpenSSL config.
+    config = tmp_path / "openssl.cnf"
+    config.write_text("[req]\nprompt = no\ndistinguished_name = dn\n[dn]\nCN = 127.0.0.1\n")
+    generated = subprocess.run(
         [
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+            "-config", str(config),
             "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1",
             "-keyout", str(key), "-out", str(cert),
         ],
         capture_output=True,
-        check=True,
+        check=False,
         timeout=10,
     )
+    assert generated.returncode == 0, generated.stderr.decode(errors="replace")
     server = FastMCP("nexus-test", stateless_http=True, json_response=True)
 
     @server.tool()
