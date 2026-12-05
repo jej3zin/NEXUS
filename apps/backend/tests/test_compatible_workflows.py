@@ -37,6 +37,8 @@ def completion(message, reason="stop"):
 
 
 def test_compatible_chat_with_history(tmp_path, monkeypatch):
+    from nexus import resources
+    monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     mock_budget(monkeypatch)
     adapter = provider(tmp_path)
