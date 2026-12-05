@@ -105,7 +105,11 @@ def test_replaced_shared_database_fails_closed(pair):
     with pytest.raises(PermissionError):
         worker.stop_generation()
     with pytest.raises(PermissionError):
-        worker.observation_publication(worker.epoch).__enter__()
+        with worker.observation_publication(worker.epoch):
+            pytest.fail("Replaced security storage accepted")
+    with pytest.raises(PermissionError):
+        worker.require("memory.read")
+    assert RuntimeGuardian(owner.path, POLICY).audit() == []
 
 
 def test_generation_regression_is_denied(pair):
@@ -138,3 +142,34 @@ def test_shared_consumer_and_single_use_preserved(pair):
                        consumer="research.document")
     with pytest.raises(PermissionError):
         worker.require("local_update.validate", scope="base:head", approval=token)
+
+
+def test_generation_regression_stays_invalidated_after_audit_recovers(pair):
+    owner, worker = pair
+    owner.set_stopped(True)
+    owner.set_stopped(False)
+    old = worker.stop_generation()
+    with sqlite3.connect(owner.path) as db:
+        db.execute("DELETE FROM guardian_audit")
+    assert worker.status()["stopped"]
+    with sqlite3.connect(owner.path) as db:
+        db.execute("INSERT INTO guardian_audit(id,timestamp,action,decision) VALUES(?,?,?,?)",
+                   (old+1, "2026-12-05T00:00:00+00:00", "guardian.resume", "allow"))
+    assert worker.status()["stopped"]
+    with pytest.raises(PermissionError):
+        worker.stop_generation()
+
+
+def test_marker_only_stop_under_write_contention(pair):
+    owner, worker = pair
+    from contextlib import closing
+    grant = worker.approve("local_update.validate", "base:head")
+    with closing(sqlite3.connect(owner.path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        owner.set_stopped(True)
+        assert worker.status()["stopped"]
+        writer.rollback()
+    owner.set_stopped(False)
+    assert not worker.status()["stopped"]
+    with pytest.raises(PermissionError):
+        worker.require("local_update.validate", scope="base:head", approval=grant)

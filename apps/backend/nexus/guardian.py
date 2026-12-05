@@ -56,6 +56,7 @@ class RuntimeGuardian:
         self._generation = None
         self._shared_state = None
         self._shared_identity = None
+        self._shared_invalidated = False
         self._epoch = 0
         if shared_control:
             # Only explicitly provisioned, private security storage is eligible.
@@ -113,8 +114,15 @@ class RuntimeGuardian:
         # running authorization/audit operation to release that lock.
         with self._generation_lock:
             try:
-                generation, stopped = self._shared_snapshot()
+                if self._shared_invalidated:
+                    raise PermissionError("Shared Guardian requires reviewed restart")
+                try:
+                    generation, stopped = self._shared_snapshot()
+                except (FileNotFoundError, PermissionError):
+                    self._shared_invalidated = True
+                    raise
                 if self._generation is not None and generation < self._generation:
+                    self._shared_invalidated = True
                     raise PermissionError("Shared Guardian generation regressed")
             except (OSError, sqlite3.Error, ValueError) as error:
                 if self._shared_state != "unavailable":
@@ -145,6 +153,8 @@ class RuntimeGuardian:
 
     @contextmanager
     def _shared_control(self):
+        if self.shared_control and self._shared_invalidated:
+            raise PermissionError("Shared Guardian requires reviewed restart")
         if not self.shared_control:
             yield
             return
@@ -171,6 +181,8 @@ class RuntimeGuardian:
 
     def require(self, action: str, *, scope: str = "", approval: str | None = None,
                 consumer: str = "controller") -> None:
+        if self.shared_control:
+            self._refresh_shared(strict=True)
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
             stopped = self.status()["stopped"]
             epoch = self.epoch
@@ -275,6 +287,8 @@ class RuntimeGuardian:
         return {"stopped": self._stopped.is_set() or shared_stopped}
 
     def audit(self, limit: int = 100, *, decision: str | None = None, action: str | None = None, before_id: int | None = None):
+        if self.shared_control:
+            self._refresh_shared(strict=True)
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db:
             db.row_factory = sqlite3.Row
             return [dict(row) for row in db.execute(
@@ -286,6 +300,8 @@ class RuntimeGuardian:
 
     def approve(self, action: str, scope: str, *, consumer: str = "controller", ttl: int | None = None) -> str:
         # Trusted controller only; not exposed to models or HTTP clients.
+        if self.shared_control:
+            self._refresh_shared(strict=True)
         with self.lock, closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True)) as db, db:
             if self.status()["stopped"] or self.policy.evaluate(action) != Decision.APPROVAL_REQUIRED:
                 raise PermissionError(action)
