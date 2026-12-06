@@ -11,16 +11,20 @@ from nexus.managed_guardian import managed_identity
 from nexus.schema import check_schema
 
 ACTION = "developer.execute"
+READ_ACTION = "developer.read"
 
 
 @contextmanager
-def managed_operation(root, guardian):
+def managed_operation(root, guardian, *, action=ACTION):
     """Bind one operation to selected data, independent security and availability.
 
-    The caller is a trusted controller, not a model or HTTP request. This
+    Execution callers must be trusted controllers; the read-only API uses
+    only READ_ACTION. This
     lease is an additional restriction, not approval of a sensitive action.
     Long operations must call the yielded check during work and before effects.
     """
+    if action not in {ACTION, READ_ACTION}:
+        raise PermissionError("Unknown Developer admission action")
     root = Path(root)
     if not root.is_absolute():
         raise PermissionError("Canonical Foundation data required")
@@ -42,7 +46,7 @@ def managed_operation(root, guardian):
         check_schema(db_path)
         meta = _canonical(db_path)
         db_identity = (meta.st_dev, meta.st_ino)
-        controls = AgentControls(db_path)
+        controls = AgentControls(db_path, initialize=False)
 
         def ticket():
             if managed_identity(root) != identity:
@@ -56,7 +60,7 @@ def managed_operation(root, guardian):
             if guardian.status()["stopped"]:
                 raise PermissionError("Guardian stopped")
             generation, epoch = guardian.stop_generation(), guardian.epoch
-            guardian.policy.require(ACTION)
+            guardian.policy.require(action)
             with closing(sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True, timeout=0.15)) as db:
                 db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN")
@@ -69,7 +73,7 @@ def managed_operation(root, guardian):
             return generation, epoch, availability
 
         original = ticket()
-        guardian.require(ACTION)
+        guardian.require(action)
 
         def check():
             if not active or ticket() != original:
