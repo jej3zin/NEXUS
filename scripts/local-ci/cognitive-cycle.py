@@ -177,7 +177,7 @@ def verified_changes(proposal, before, receipt, check):
 
 
 async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
-                  directory, *, confirm, infer=None, admit_changes=None):
+                  directory, *, confirm, infer=None, admit_changes=None, experience_ids=None):
     """Import selected blobs, record one observation, then prepare one full-tree child."""
     from nexus import developer_learning as learning, developer_patch as patch
     from nexus.developer_access import managed_operation
@@ -199,7 +199,7 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
             paths=paths,goal=goal,name=name,digest=model_digest,
             confirm=lambda title,evidence:confirm({"operation":"observation","title":title,"evidence":evidence}),
-            infer=infer)
+            infer=infer,experience_ids=experience_ids)
         if learned["proposal"] is None:
             raise ValueError("Model rejected; pending observation retained")
         proposal=learned["proposal"]
@@ -230,6 +230,8 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         result={"base_sha":base,"head_sha":head,"proposal_sha256":proposal["proposal_sha256"],
                 "patch_sha256":proposal["patch_sha256"],"learning_id":learned["learning"]["id"],
                 "source_receipt_sha256":receipt,"integration_allowed":False}
+        if "experience_reuse" in proposal:
+            result["experience_reuse"]=proposal["experience_reuse"]
         with guardian.authorized_publication(epoch,("developer.execute",)):
             check()
             cycle.publish(directory,"candidate.json",result)
