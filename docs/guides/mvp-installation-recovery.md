@@ -42,7 +42,7 @@ Plugin de terceiros e isolamento devem satisfazer os gates da #10; recuperação
 Execute `bash scripts/release/build_linux.sh --help` para consultar os requisitos. O script exige Linux, usuário sem root, Node 22, ferramentas de build e lockfiles versionados sem alterações locais. Por padrão usa caches dos gerenciadores de pacotes; `--allow-network` permite baixar dependências explicitamente. A opção offline configura os gerenciadores, não é uma barreira de rede para scripts de dependências; para isolamento real utilize ambiente de build sem rede. Não instala pacotes do sistema, não inicia processos NEXUS nem publica release. Valida testes backend/frontend, regressões Rust do transporte de chat e build, e recusa alterações nos locks. O validador integral `scripts/validate-foundation.sh --native` cobre todos os targets de teste Rust e smoke nativo; ambos são complementares. O build completo ainda requer validação Linux.
 
 ## Compatibilidade de dados
-O candidato da consolidação usa `SCHEMA_VERSION = 12`. O inicializador aplica as migrations 1 a 11 em uma transação, a partir de versões históricas suportadas pelo código, e verifica as definições dos objetos esperados antes de aceitar o banco atual. A presença das migrations não certifica todos os upgrades históricos: validar cópias isoladas de cada versão suportada antes de homologar G7. Bancos sem versão, de versão desconhecida ou com objetos incompatíveis são recusados. Guarde um snapshot da versão em uso antes de atualizar. Para voltar à versão anterior do aplicativo, restaure o snapshot anterior em um diretório XDG separado. Se o Guardian foi parado depois do snapshot, mantenha a parada ao retomar o ambiente.
+O candidato histórico dos ensaios v33–v46 usava `SCHEMA_VERSION = 12`. A integração Developer posterior ao v48 introduz `SCHEMA_VERSION = 13` e a migration 12→13; o inicializador aplica as migrations 1 a 12 em uma transação, a partir de versões históricas suportadas pelo código, e verifica as definições dos objetos esperados antes de aceitar o banco atual. A presença das migrations não certifica todos os upgrades históricos: validar cópias isoladas de cada versão suportada antes de homologar G7. Bancos sem versão, de versão desconhecida ou com objetos incompatíveis são recusados. Guarde um snapshot da versão em uso antes de atualizar. Para voltar à versão anterior do aplicativo, restaure o snapshot anterior em um diretório XDG separado. Se o Guardian foi parado depois do snapshot, mantenha a parada ao retomar o ambiente.
 
 ## Evidências e pendências da consolidação v1.x (04/12/2026)
 
@@ -162,3 +162,26 @@ são automaticamente atribuídos ao HEAD posterior. Reexecutar os gates
 afetados, testar o ciclo completo com o controlador atualizado, validar
 provisionamento persistente e distribuição, resolver dependências de PRs,
 revisar independentemente e obter aceite humano antes do merge.
+
+
+### Migração Developer — candidato posterior ao v48
+
+Os domínios developer e developer_runs de #60 foram reconciliados sem
+reaproveitar os números históricos 6→7→8 daquela branch experimental.
+A nova migration 12→13 é aditiva e transacional. Registros existentes
+compatíveis permanecem, revisões aprovadas anteriormente voltam a open
+e runs em execução passam a interrupted; isso não restaura autorização.
+Objetos incompatíveis bloqueiam a transação inteira. Bancos experimentais
+de outras branches não são automaticamente homologados pelo número de schema.
+
+A admissão gerenciada do Developer verifica seleção, identidade dos dados,
+Guardian compartilhado, disponibilidade/revisão do agente e lease do
+diretório. Ainda não está conectada ao sandbox, API ou IPC; não há
+nova capacidade de execução disponível ao usuário nesta etapa.
+
+**Importante:** os pacotes v25/v39 são schema 12. Não usar o inicializador
+v13 para gerar o perfil de entrada daqueles pacotes antigos. Revalidar
+migração e rollback com fonte v12 e candidato exportado v13, em fixture
+descartável. Evidência v33–v46 permanece histórica e não certifica a
+nova migração ou o release atual. A validação de 13 schemas, instalação,
+recuperação e integração precisa ser repetida antes de homologar G7.
