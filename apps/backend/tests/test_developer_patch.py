@@ -133,3 +133,81 @@ def test_patch_draft_recovered_with_original(draft):
     assert (imports / "original/source/main.py").read_bytes() == b"old\nkeep\n"
     assert (imports / "edited/source/main.py").read_bytes() == b"new\nkeep\n"
     assert (imports / "edited/change.patch").read_bytes() == DIFF
+
+
+CREATE = (b"diff --git a/src/new.py b/src/new.py\nnew file mode 100644\n"
+          b"--- /dev/null\n+++ b/src/new.py\n@@ -0,0 +1,2 @@\n+first\n+second\n")
+DELETE = (b"diff --git a/other.txt b/other.txt\ndeleted file mode 100644\n"
+          b"--- a/other.txt\n+++ /dev/null\n@@ -1 +0,0 @@\n-untouched\n")
+
+
+def test_create_delete_modify_are_one_independent_draft(draft):
+    root, _, guardian, original, _ = draft
+    result = invoke(draft, CREATE + DELETE + DIFF)
+    target = root / "source-imports/edited"
+    assert result["created"] == ["src/new.py"]
+    assert result["deleted"] == ["other.txt"]
+    assert result["modified"] == ["main.py"]
+    assert result["files"] == 2
+    assert (target / "source/src/new.py").read_bytes() == b"first\nsecond\n"
+    assert not (target / "source/other.txt").exists()
+    assert (target / "source/main.py").read_bytes() == b"new\nkeep\n"
+    assert (original / "source/other.txt").read_bytes() == b"untouched\n"
+    assert not (original / "source/src").exists()
+    assert (original / "source/main.py").read_bytes() == b"old\nkeep\n"
+    assert not guardian.approvals
+    files, dirs = patch.snapshot(target, patch.digest((target / "receipt.json").read_bytes()), lambda: None)
+    assert sorted(files) == ["main.py", "src/new.py"]
+    assert "src" in dirs
+
+
+@pytest.mark.parametrize("data", [
+    CREATE.replace(b"src/new.py", b"main.py"),
+    DELETE.replace(b"other.txt", b"missing.txt"),
+    DELETE.replace(b"-untouched", b"-wrong"),
+    DELETE.replace(b"@@ -1 +0,0 @@\n-untouched", b"@@ -1 +1 @@\n-untouched\n+replacement"),
+    CREATE.replace(b"src/new.py", b"empty"),
+    CREATE.replace(b"src/new.py", b"main.py/child"),
+    CREATE.replace(b"src/new.py", b".git/config"),
+    CREATE.replace(b"100644", b"100755"),
+    CREATE + CREATE,
+    CREATE + CREATE.replace(b"src/new.py", b"src/new.py/child"),
+    CREATE.replace(b"@@ -0,0", b"@@ -1,0"),
+    CREATE.replace(b"+++ b/src/new.py", b"+++ b/different.py"),
+])
+def test_create_delete_rejects_invalid_paths_and_content(draft, data):
+    root, _, _, original, _ = draft
+    with pytest.raises(ValueError):
+        invoke(draft, data, confirm=lambda scope: pytest.fail("invalid patch confirmed"))
+    assert not (root / "source-imports/edited").exists()
+    assert (original / "source/other.txt").read_bytes() == b"untouched\n"
+
+
+def test_create_delete_revocation_preserves_original(draft):
+    root, owner, _, original, _ = draft
+    def revoke(scope):
+        owner.set_stopped(True)
+        owner.set_stopped(False)
+        return True
+    with pytest.raises(PermissionError):
+        invoke(draft, CREATE + DELETE, confirm=revoke)
+    assert not (root / "source-imports/edited").exists()
+    assert (original / "source/other.txt").read_bytes() == b"untouched\n"
+
+
+def test_create_delete_recovered_without_losing_original(draft):
+    from nexus.local_update_policy import Candidate
+    from nexus.local_update_state import inventory, prepare_state
+    root, _, _, _, _ = draft
+    invoke(draft, CREATE + DELETE)
+    state = root.parents[1]
+    manager = root.parents[3]
+    candidate = Candidate(state.name, "b" * 40)
+    (manager / "releases" / candidate.head_sha).mkdir(mode=0o700)
+    files, dirs = inventory(state)
+    target = prepare_state(manager, candidate, config_paths=tuple(sorted(files)))["state"]
+    imports = target / "nexus/foundation/source-imports"
+    assert (imports / "original/source/other.txt").read_bytes() == b"untouched\n"
+    assert not (imports / "edited/source/other.txt").exists()
+    assert (imports / "edited/source/src/new.py").read_bytes() == b"first\nsecond\n"
+    assert inventory(target) == (files, dirs)
