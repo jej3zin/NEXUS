@@ -147,6 +147,7 @@ def test_ollama_runtime_uses_local_bounded_contract(monkeypatch, operation):
             return httpx.Response(200,json={"capabilities":["completion","embedding"]})
         body = json.loads(request.content)
         assert body["model"]=="local" and body["keep_alive"]==0
+        assert "format" not in body
         if operation=="generate":
             assert request.url.path=="/api/chat" and body["stream"] is False
             return httpx.Response(200,json={"model":"local","done":True,"message":{"content":"ok"}})
@@ -342,3 +343,24 @@ def test_bounded_generation_rejects_nonfinal_qwen_output(monkeypatch,reason,mess
     with pytest.raises(runtime.InferenceResponseError) as error:
         asyncio.run(runtime.OllamaProvider().generate("qwen3:4b","2+2",4096,128))
     assert error.value.code==code
+
+
+@pytest.mark.parametrize("case",["unknown","chat","unpinned","fallback","provider"])
+def test_developer_contract_requires_fixed_pinned_local_coding(env,case):
+    g,catalog,root,provider=env
+    kwargs={"task":"coding","pinned":"small@"+"b"*64,"max_attempts":1,
+            "response_contract":"developer-edits-v1"}
+    if case=="unknown":
+        kwargs["response_contract"]="arbitrary"
+    elif case=="chat":
+        kwargs["task"]="chat"
+    elif case=="unpinned":
+        kwargs["pinned"]=None
+    elif case=="fallback":
+        kwargs["max_attempts"]=2
+    else:
+        kwargs["provider"]=provider
+    with pytest.raises(ValueError,match="Unsupported structured"):
+        asyncio.run(runtime.generate_local(g,catalog,root,"prompt",
+                    context=2048,output=128,preference="balanced",**kwargs))
+    assert provider.calls==[]
