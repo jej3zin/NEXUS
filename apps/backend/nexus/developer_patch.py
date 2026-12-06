@@ -130,7 +130,8 @@ def snapshot(draft, expected, check):
     if digest(raw) != expected:
         raise PermissionError("Source receipt digest mismatch")
     doc = json.loads(raw)
-    if (doc.get("version") != 1 or doc.get("state") != "prepared"
+    if (not isinstance(doc, dict) or doc.get("name") != draft.name
+            or doc.get("version") != 1 or doc.get("state") != "prepared"
             or doc.get("executable") is not False or not isinstance(doc.get("manifest"), list)):
         raise ValueError("Invalid prepared source receipt")
     source = draft / "source"
@@ -188,7 +189,7 @@ def stage_patch(root, guardian, source_name, target_name, patch, expected_receip
         guardian.require(ACTION, scope=scope, approval=token)
         check()
         epoch = guardian.epoch
-        result = dict(files, **changes)
+        result = {**files, **changes}
         total = sum(map(len, result.values()))
         if total > MAX_TOTAL:
             raise ValueError("Patched source exceeds capacity")
