@@ -201,3 +201,40 @@ def test_native_journal_over_disposable_pacman_database(worker, tmp_path, monkey
     assert before == {p.relative_to(database): p.read_bytes() for p in database.rglob("*") if p.is_file()}
     assert not (database / "db.lck").exists()
     print("NATIVE DEVELOPER PACKAGE JOURNAL: PASS", flush=True)
+
+
+def test_new_install_intent_does_not_require_prior_signature(worker, monkeypatch):
+    log = "glibc 2.42-1\n"
+    monkeypatch.setattr(recovery, "database_source", lambda: (1, 2, 3, 4))
+    monkeypatch.setattr(journal, "database_source", lambda: (1, 2, 3, 4))
+    def execute(*a, **kw):
+        return {"exit_code": 0, "log": log}
+    monkeypatch.setattr(recovery, "_execute_command", execute)
+    monkeypatch.setattr(journal, "_execute_command", execute)
+    record = prepare(worker, reviewed("install", None, log=log),
+                     prior_filename=None, prior_sha=None)
+    result = journal.prepare_intent(worker[0], worker[2], "sample-intent", "sample",
+                                    record["receipt_sha256"], confirm=lambda s: True)
+    assert result["prior_attestation"] is None
+    assert result["prior_attestation_sha256"] is None
+    assert result["authorization_to_execute"] is False
+
+
+def test_journal_capacity_refuses_new_records(worker, prepared, proof, live, monkeypatch):
+    monkeypatch.setattr(journal, "MAX_RECORDS", 1)
+    intent = begin(worker, prepared, proof)
+    with pytest.raises(ValueError, match="capacity exceeded"):
+        observe(worker, intent)
+    assert not dirs(worker)[1].exists()
+
+
+def test_revocation_blocks_observation(worker, prepared, proof, live, monkeypatch):
+    intent = begin(worker, prepared, proof)
+    def revoke(*a, **kw):
+        worker[1].set_stopped(True)
+        return {"exit_code": 0, "log": LOCAL}
+    monkeypatch.setattr(journal, "_execute_command", revoke)
+    with pytest.raises(PermissionError):
+        observe(worker, intent)
+    assert not dirs(worker)[1].exists()
+    assert journal.verify_intent(dirs(worker)[0], intent["intent_sha256"])["state"] == "prepared"
