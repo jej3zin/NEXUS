@@ -148,3 +148,59 @@ def test_unsafe_runtime_lease_still_rejected(managed):
     (source / "nexus/foundation/.backend.lock").symlink_to("/dev/null")
     with pytest.raises(PermissionError):
         prepare_state(root, C, config_paths=(CONFIG,))
+
+
+def test_prepare_refuses_live_backend_before_backup(managed):
+    from nexus.local_credentials import backend_credential
+    root, source, _ = managed
+    foundation = source / "nexus/foundation"
+    token = foundation / "api-token"
+    token.write_text("a" * 64)
+    with backend_credential(foundation, serving=True):
+        with pytest.raises(RuntimeError, match="active writer"):
+            prepare_state(root, C, config_paths=(CONFIG,))
+        assert not (root / "backups").exists()
+        assert not (root / "state" / C.head_sha).exists()
+        assert selected(root) == C.base_sha
+    result = prepare_state(root, C, config_paths=(CONFIG,))
+    assert (result["state"] / DATABASE).is_file()
+    assert token.read_text() == "a" * 64
+
+
+def test_bootstrap_refuses_live_source(managed, tmp_path):
+    from nexus.local_credentials import backend_credential
+    from nexus.local_update_state import bootstrap_state
+    import shutil
+    root, source, _ = managed
+    (root / "current").unlink()
+    independent = tmp_path / "reviewed-source"
+    shutil.copytree(source, independent)
+    foundation = independent / "nexus/foundation"
+    (foundation / "api-token").write_text("b" * 64)
+    with backend_credential(foundation, serving=True):
+        with pytest.raises(RuntimeError, match="active writer"):
+            bootstrap_state(root, independent, C.head_sha, config_paths=(CONFIG,))
+        assert not (root / "backups").exists()
+        assert not (root / "state" / C.head_sha).exists()
+        assert not (root / "current").exists()
+    assert (bootstrap_state(root, independent, C.head_sha,
+                            config_paths=(CONFIG,))["state"] / DATABASE).is_file()
+
+
+def test_snapshot_holds_exclusive_directory_lease(managed, monkeypatch):
+    import fcntl
+    import nexus.local_update_state as state
+    root, source, _ = managed
+    original = state.create_bundle
+
+    def checked(*args, **kwargs):
+        fd = os.open(source / "nexus/foundation", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        finally:
+            os.close(fd)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(state, "create_bundle", checked)
+    assert (prepare_state(root, C, config_paths=(CONFIG,))["state"] / DATABASE).is_file()
