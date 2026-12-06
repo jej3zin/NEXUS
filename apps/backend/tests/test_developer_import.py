@@ -192,3 +192,36 @@ def test_import_survives_real_managed_backup_and_recovery(importer):
     assert selected(manager) == candidate.base_sha
     assert owner.path.read_bytes() == security_before
     assert (root / "source-imports/fixture/source/src/main.py").read_bytes() == b"fixture"
+
+
+@pytest.mark.parametrize("mask",[0o022,0o000])
+def test_implicit_nested_archive_directories_are_private(importer,mask):
+    root,_,_,path=importer
+    digest=archive(path,[
+        ("apps/backend/nexus/module.py",tarfile.REGTYPE,b"fixture\n"),
+        ("apps/desktop/src",tarfile.DIRTYPE,b""),
+        ("apps/desktop/src/module.ts",tarfile.REGTYPE,b"fixture\n"),
+    ])
+    previous=os.umask(mask)
+    try:
+        result=invoke(importer,digest)
+    finally:
+        os.umask(previous)
+    assert result["files"]==2 and result["executable"] is False
+    source=root/"source-imports/fixture/source"
+    for entry in source.rglob("*"):
+        assert entry.stat().st_mode & 0o777 == (0o700 if entry.is_dir() else 0o600)
+    assert (source/"apps/backend/nexus/module.py").read_bytes()==b"fixture\n"
+
+
+def test_private_parents_rejects_existing_unsafe_directory(tmp_path):
+    from nexus.developer_import import private_parents
+    root=tmp_path/"staging"
+    root.mkdir(mode=0o700)
+    unsafe=root/"unsafe"
+    unsafe.mkdir(mode=0o700)
+    unsafe.chmod(0o755)
+    with pytest.raises(PermissionError):
+        private_parents(root,("unsafe","child"),lambda:None)
+    assert not (unsafe/"child").exists()
+    assert unsafe.stat().st_mode & 0o777 == 0o755
