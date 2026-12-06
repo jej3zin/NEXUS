@@ -1355,3 +1355,33 @@ de schema de domínios diferentes; ver
 Não reusar versões conflitantes ou fechar #60/#47/#48 sem completar os
 respectivos critérios. A política de encerramento incremental continua
 condicionada à implementação integrada, evidências e aceite.
+
+
+### Developer — preparação de fontes (v51)
+
+A [v50](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458067092)
+aprovou 39 testes, inclusive a fixture nativa Bubblewrap/systemd.
+A próxima entrega reutiliza o importador de #60 e acrescenta admissão
+gerenciada, confirmação vinculada ao SHA-256 do TAR e nome do draft,
+aprovação descartável do Guardian, lease de dados, lock exclusivo e
+publicação de diretório privado com recibo e hashes dos arquivos.
+A importação limita TAR não comprimido a 16 MiB, conteúdo a 8 MiB,
+arquivo a 1 MiB, entradas/caminhos a 512; recusa traversal, aliases,
+links, metadados .git e entradas especiais. Os arquivos ficam 0600.
+O draft fica em source-imports/<name>/source, não em workspaces;
+não inicializa Git, não aplica patch, não executa código e não constitui
+aprovação para promoção. A verificação de integridade futura deve
+recalcular os hashes; o recibo não é uma assinatura ou atestado imutável.
+Publicação usa lease curto contra stop do Guardian. Se houver falha
+após rename, preservar o draft não executável e revisar antes de
+repetir; não sobrescrever. O limite assume escritores cooperantes.
+A disponibilidade do agente é reavaliada, não há transação distribuída
+com alterações da preferência em outro processo.
+
+**Bloqueio de integração:** o inventário de atualização gerenciada tem
+limite próprio de 256 arquivos/diretórios e exige revisão explícita de
+cada arquivo não transitório. Drafts podem exceder esse limite; não
+excluí-los ou ignorá-los para permitir instalação. Reconciliar política
+de armazenamento de workspaces/drafts, backup, recuperação e migração
+antes de homologar o fluxo Developer. Ainda não exposto em CLI/API/UI.
+Testes v51 verificam importação sintética e revogação; não fecham #60/#47.
