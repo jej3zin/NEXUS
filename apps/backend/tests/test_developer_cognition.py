@@ -163,3 +163,22 @@ def test_http_boundary_and_no_execution(prepared,monkeypatch):
     assert result.json()["authorization_to_execute"] is False
     monkeypatch.setattr(app.state,"session_mode","private")
     assert client.post(url,json=request,headers=HEADERS).status_code==403
+
+
+def test_proposal_to_new_draft_requires_separate_human_confirmation(prepared):
+    root,owner,_,_,request=prepared
+    result=invoke(prepared)
+    raw=result["patch"].encode("utf-8")
+    controller=open_guardian(owner.path.parent,Policy(
+        allowed=frozenset({"developer.execute"}),approval_required=frozenset({patch.ACTION})))
+    with pytest.raises(PermissionError):
+        patch.stage_patch(root,controller,request["source"],"candidate",raw,
+                          request["receipt"],result["patch_sha256"],confirm=lambda _:False)
+    assert not (root/"source-imports/candidate").exists()
+    receipt=patch.stage_patch(root,controller,request["source"],"candidate",raw,
+                         request["receipt"],result["patch_sha256"],confirm=lambda _:True)
+    assert receipt["state"]=="prepared" and receipt["executable"] is False
+    assert receipt["patch_sha256"]==result["patch_sha256"]
+    assert (root/"source-imports/candidate/source"/PATH).read_bytes()==b"new\n"
+    assert (root/"source-imports/original/source"/PATH).read_bytes()==b"old\n"
+    assert not (root/"workspaces").exists()
