@@ -70,6 +70,8 @@ def test_exact_proposal_no_write_and_no_authority(prepared):
     assert result["source_written"] is False and result["tests_executed"] is False
     assert result["authorization_to_execute"] is False
     assert result["patch_sha256"]==patch.digest(DIFF.encode())
+    assert result["model_output_sha256"]==result["patch_sha256"]
+    assert result["final_lf_appended"] is False
     assert result["source_receipt_sha256"]==request["receipt"]
     assert result["changes"]==[{"path":PATH,"before_sha256":patch.digest(b"old\n"),"after_sha256":patch.digest(b"new\n")}]
     assert result["proposal_sha256"]==patch.digest(cognition.canonical({k:v for k,v in result.items() if k not in {"patch","proposal_sha256"}}))
@@ -232,3 +234,28 @@ def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatc
     result=asyncio.run(cognition.propose(root,guardian,catalog,**request))
     assert result["patch"]==DIFF and result["authorization_to_execute"] is False
     assert calls.count("/api/chat")==1 and calls.count("/api/tags")>=2
+
+
+def test_missing_final_lf_normalized_and_both_digests_bound(prepared):
+    original=DIFF[:-1]
+    result=invoke(prepared,inference(original))
+    assert result["patch"]==DIFF
+    assert result["final_lf_appended"] is True
+    assert result["model_output_sha256"]==patch.digest(original.encode())
+    assert result["patch_sha256"]==patch.digest(DIFF.encode())
+    assert result["proposal_sha256"]==patch.digest(cognition.canonical({
+        k:v for k,v in result.items() if k not in {"patch","proposal_sha256"}}))
+
+
+@pytest.mark.parametrize("invalid",[
+    DIFF.rsplit("+new",1)[0].rstrip("\n"),
+    DIFF[:-1]+"\r",
+    "```diff\n"+DIFF.rstrip("\n")+"\n```",
+    DIFF.replace(PATH,PROTECTED)[:-1],
+    DIFF.replace("-old","-wrong")[:-1],
+    DIFF[:-1]+"\x00",
+    "x"*cognition.MAX_DIFF_BYTES,
+])
+def test_final_lf_does_not_repair_or_admit_invalid_patch(prepared,invalid):
+    with pytest.raises((ValueError,PermissionError)):
+        invoke(prepared,inference(invalid))
