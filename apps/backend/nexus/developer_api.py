@@ -190,3 +190,17 @@ def priority(key: UUID, body: IssuePriority, request: Request):
             raise HTTPException(404, "Unknown Developer record")
         result = set_priority(db, str(key), body.priority, body.expected_revision)
     return response(result)
+
+
+@router.get("/startup")
+def startup_status(request: Request):
+    state = request.app.state
+    try:
+        state.core.guardian.require("guardian.read")
+    except PermissionError:
+        raise HTTPException(403, "Startup status unavailable") from None
+    monitor = getattr(state, "developer_startup", None)
+    if monitor is None:
+        return response({"session":None,"release_sha":None,"state":"disabled",
+                         "result":None,"authorization_to_execute":False})
+    return response(monitor.report())
