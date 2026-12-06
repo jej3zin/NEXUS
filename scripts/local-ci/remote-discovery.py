@@ -7,6 +7,8 @@ import multiprocessing
 import os
 from pathlib import Path
 import resource
+import sqlite3
+import re
 import ssl
 import sys
 import time
@@ -18,6 +20,7 @@ import monitor
 from update_settings import config_dir, discovery_gate
 from nexus.guardian import Policy
 from nexus.guardian_storage import open_guardian
+from nexus.local_update_status import _unique_object, _reject_constant
 
 ACTION = "local_update.discover.remote"
 PUBLISH = "local_update.discover.publish"
@@ -30,7 +33,11 @@ DEADLINE = 25
 
 def request_json(path):
     # No redirects, proxy, arbitrary host, cookies or inherited credentials.
-    connection = http.client.HTTPSConnection(HOST, timeout=5, context=ssl.create_default_context())
+    if path != REF and not re.fullmatch(re.escape(REPO) + r"/compare/[0-9a-f]{40}\.\.\.[0-9a-f]{40}\?per_page=1", path):
+        raise ValueError("Unapproved remote request path")
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_default_certs()
+    connection = http.client.HTTPSConnection(HOST, timeout=5, context=context)
     try:
         connection.request("GET", path, headers={
             "Accept": "application/vnd.github+json",
@@ -44,7 +51,7 @@ def request_json(path):
         raw = response.read(MAX_BODY + 1)
         if len(raw) > MAX_BODY:
             raise ValueError("Remote response exceeds budget")
-        result = json.loads(raw)
+        result = json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
         if not isinstance(result, dict):
             raise ValueError("Invalid remote response")
         return result
@@ -76,6 +83,8 @@ def remote_identity(base, *, read=None):
 
 def worker(connection, base):
     try:
+        for name in ("SSL_CERT_FILE", "SSL_CERT_DIR", "SSLKEYLOGFILE"):
+            os.environ.pop(name, None)
         resource.setrlimit(resource.RLIMIT_AS, (256 * 1024**2, 256 * 1024**2))
         resource.setrlimit(resource.RLIMIT_CPU, (10, 10))
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -132,6 +141,10 @@ def discover(repo, path, config, guardian, *, confirmed=False, transport=None):
         raise PermissionError("Explicit operator confirmation and independent Guardian required")
     path = monitor.state_path(path, remote=True)
     try:
+        denial = discovery_gate(config, manual=True, network=True)
+        if denial is not None:
+            monitor.publish(path, {"state": denial})
+            return 0
         generation = guardian.stop_generation()
         epoch = guardian.epoch
 
@@ -166,7 +179,7 @@ def discover(repo, path, config, guardian, *, confirmed=False, transport=None):
             monitor.record_discovery(path.parent, result)
             monitor.publish(path, result)
         return 0
-    except (OSError, ValueError, RuntimeError, EOFError, TimeoutError):
+    except (OSError, ValueError, RuntimeError, EOFError, sqlite3.Error):
         monitor.publish(path, {"state": "blocked"})
         return 1
 
