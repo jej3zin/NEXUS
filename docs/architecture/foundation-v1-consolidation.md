@@ -2261,3 +2261,42 @@ Focal esperada 34 casos com diagnóstico de armazenamento;
 integrada esperada 380, 22 gates nativos. Não executados no host
 neste registro. #60/#47 abertas; sem instalação sistêmica,
 merge ou deploy.
+
+
+### Developer — controller de diagnóstico e bloqueio sistêmico (v76)
+
+[Checkpoint integrado v75](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460536047):
+380/380, 82,42 s, exit 0, 22 marcadores nativos, SHA
+d228dc153a7183b9573b78b12045c8236b01d812.
+Regressão integrada Developer + local_update_state aprovada.
+
+A v76 extrai a admissão terminal gerenciada existente para
+open_managed_controller, mantendo a tarefa de workspace e
+sua política. Novo módulo developer_apps_controller para
+uso humano a partir de instalação gerenciada revisada.
+Lista fechada: inventory, preview-remove TARGET, storage,
+restore-drill. Política concede developer.execute e apenas
+a ação específica de aprovação para a operação selecionada.
+Terminal interativo normal-user, confirmação literal YES,
+identidade do release e Guardian independente, escopo
+explícito, JSON com escape de saída e diagnóstico de recusa.
+Comandos system-install/system-remove/system-rollback
+incondicionalmente recusados antes de abrir dados, conceder
+aprovação ou consultar evidências. Sem executor de transação,
+sudo, shell, argumentos livres, API ou autorização por modelo.
+Não confundir prévia de remoção com remoção. Resultado com
+autoridade de execução inesperada é recusado.
+
+27 novos testes (26 contratos e 1 gate nativo de dispatch
+gerenciado para diagnóstico e exercício de restauração).
+Focal esperada 61 com armazenamento/restauração; integrada
+407, 23 marcadores nativos. Ainda não executados no host.
+Gate nativo testa dispatch com Guardian real em perfil de
+teste, não instalação empacotada ou terminal TTY real.
+O bloqueio é deste controller, não bloqueio global do Pacman
+ou de operações manuais de administrador. Não implementa
+backup integral do SO, rollback, transações privilegiadas,
+cadeia oficial Arch, nem exposição CLI dos fluxos de
+assinatura/journal. Próximo: integração dos fluxos restantes
+e revisão da política de recuperação antes de ampliar escopo.
+#60/#47 abertas. Sem alteração sistêmica, merge ou deploy.
