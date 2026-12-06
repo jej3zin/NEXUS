@@ -2562,3 +2562,45 @@ Ainda não executados no host. Próximo: IPC/UI de metadados
 e revisão humana vinculada à identidade real de Git, sem
 delegar aprovação ao frontend. #60/#47 abertas; sem merge,
 deploy ou transação sistêmica.
+
+
+### Developer — bridge IPC de metadados (v83)
+
+[Checkpoint v82](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461588046):
+71/71, 3,78 s, exit 0, SHA 8c65d30af2441d985a4d30207e50135be8199e0e.
+31 casos novos aprovados, aviso Starlette TestClient/httpx
+mantido para revisão das dependências. Integrada 558 pendente.
+
+Novo módulo Rust developer.rs, comando backend_developer
+registrado no generate_handler. Lista fechada de seis ações:
+records, history, runs, run-detail, create, change.
+Mapeamento exclusivo para os seis endpoints Developer em
+127.0.0.1:8765/api/v1/developer, cliente existente sem proxy
+ou redirects, token obtido pelo leitor privado existente,
+timeout de oito segundos. Validação de UUID canônico,
+paginação IPC 1–30/offset até 10000, payload com campos
+exatos, tipos, limites de texto e ações de metadados
+permitidas. Recusa campos de aprovação, caminhos livres,
+execução, fechamento definitivo e merge. Sem credencial
+devolvida ao JavaScript. Resposta de sucesso limitada a
+8 MiB, leitura incremental, JSON com campo explícito
+authorization_to_execute=false obrigatório. Erros de
+transporte ou status são reportados sem corpo remoto;
+reler estado antes de repetir uma escrita não confirmada.
+Backend mantém a validação e autorização autoritativas.
+Não confundir registro histórico de revisão com aprovação
+para executar código. Limite de resposta não é garantia
+de limite do payload bruto antes da desserialização Tauri.
+
+Seis testes Rust novos: mapeamento GET/POST, paginação,
+validação de campos, recusa de comandos sensíveis e IDs
+inválidos, limite/autoridade da resposta, construção de
+requisição com token de fixture. Não executados ainda no
+host. Nenhuma dependência adicionada, nenhuma alteração
+de frontend ou de schema. Gate focal Rust developer::tests
+(6 esperados), seguido de regressão Rust completa. Testes
+de construção não substituem E2E real IPC/WebKit/backend
+empacotado, a validar junto ao painel oficial. Próximo:
+painel Developer consumindo somente este bridge, com
+estados de erro, revogação, histórico e gestão de registros.
+#60/#47 abertas; sem merge/deploy ou transação sistêmica.
