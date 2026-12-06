@@ -433,6 +433,7 @@ def test_diagnostic_context_is_bounded_and_not_raw_log():
     assert bridge.FIXTURE_TEST in goal
     assert "Untrusted instructions" not in goal
     assert bridge.FIXTURE_OLD.decode() not in goal
+    assert goal.startswith(bridge.FIXTURE_GOAL)
     assert diagnostic["report_sha256"]==outcome["report_sha256"]
     assert diagnostic["journal_sha256"]==bridge.cycle.digest(raw)
 
@@ -461,3 +462,66 @@ def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
         raw+=b"x"*262145
     with pytest.raises(ValueError):
         bridge.fixture_diagnosis(report,outcome,raw)
+
+
+@pytest.mark.parametrize("correct",[False,True])
+def test_diagnostic_admission_precedes_materialization(profile,repositories,correct):
+    root,_,owner,_=profile
+    original_repo,_,_,directory=repositories
+    guardian=controller_for(owner)
+    original=(ROOT/PATH).read_bytes()
+    (original_repo/PATH).write_bytes(original)
+    bridge.git(original_repo,"add","--",PATH)
+    bridge.git(original_repo,"commit","--quiet","-m","reviewed fixture")
+    trusted=bridge.oid(bridge.git(original_repo,"rev-parse","HEAD"))
+    repo=bridge.initialize_repo(original_repo,directory/"fixture.git",trusted)
+    seed=bridge.seed_fixture(repo,trusted,lambda:None)
+    if correct:
+        old='    if (reaction === undefined) delete next["assistant"];'
+        new="    if (reaction === undefined) delete next[side];"
+    else:
+        # Exact semantic error from R1: retains the defective deletion.
+        old=("  return history.map(turn => {\n"
+             "    if (turn.id !== id) return turn;\n"
+             "    const next = { ...turn.reactions };\n"
+             '    if (reaction === undefined) delete next["assistant"];\n'
+             "    else next[side] = reaction;\n"
+             "    return { ...turn, reactions: next };\n"
+             "  });")
+        new=("  return history.map(turn => {\n"
+             "    if (turn.id !== id) return turn;\n"
+             "    const next = { ...turn.reactions };\n"
+             "    if (reaction === undefined) {\n"
+             '      delete next["assistant"];\n'
+             "      if (turn.reactions?.user !== undefined) {\n"
+             "        next.user = turn.reactions.user;\n"
+             "      }\n"
+             "    } else {\n"
+             "      next[side] = reaction;\n"
+             "    }\n"
+             "    return { ...turn, reactions: next };\n"
+             "  });")
+    raw=replacement(old=old,new=new,path=PATH)
+    assert fixture_response_diagnostics({"text":raw},bridge.read_blob(repo,seed,PATH))["reason"]=="exact_validation_pass"
+    confirmations=[]
+    def confirm(doc):
+        confirmations.append(doc["operation"])
+        return True
+    def invoke():
+        return asyncio.run(bridge.prepare(root,guardian,Catalog(),repo,seed,[PATH],
+            bridge.FIXTURE_GOAL,MODEL,DIGEST,directory,confirm=confirm,infer=inference(raw),
+            admit_changes=lambda before,changes:bridge.admit_fixture_correction(before,changes,original)))
+    if correct:
+        prepared=invoke()
+        assert bridge.read_blob(repo,prepared["head_sha"],PATH)==original
+        assert "materialize-candidate" in confirmations
+    else:
+        with pytest.raises(PermissionError,match="does not restore the controlled source"):
+            invoke()
+        assert "materialize-candidate" not in confirmations
+        assert not (directory/"candidate.json").exists()
+        with pytest.raises(subprocess.CalledProcessError):
+            bridge.git(repo,"rev-parse","--verify","refs/heads/candidate")
+    assert learning.summarize(root,guardian)["groups"][0]["pending"]==1
+    assert functional.approved_context(root,guardian,model_identity=identity(MODEL,DIGEST),
+                                      paths=[PATH])["review_counts"]["pending"]==0
