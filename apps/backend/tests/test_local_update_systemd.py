@@ -71,3 +71,30 @@ def test_wrong_consumer_cannot_launch(tmp_path, monkeypatch):
     monkeypatch.setattr(supervisor.subprocess, "run", lambda *a, **kw: pytest.fail("Launched with wrong consumer"))
     with pytest.raises(PermissionError):
         supervise_unit(guardian, candidate, token, ("/trusted/executor",))
+
+
+@pytest.mark.parametrize("when",["before","during"])
+def test_developer_admission_revocation_kills_validation(tmp_path,monkeypatch,when):
+    policy=Policy(approval_required=frozenset({ACTION}))
+    path=tmp_path/"db"
+    RuntimeGuardian(path,policy)
+    path.chmod(0o600)
+    guardian=RuntimeGuardian(path,policy,shared_control=True)
+    candidate=Candidate("a"*40,"b"*40)
+    token=guardian.approve(ACTION,scope(candidate),consumer=CONSUMER)
+    calls=[]
+    def run(argv,**kwargs):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv,0,stdout="",stderr="")
+    def check():
+        if when=="before" or calls:
+            raise PermissionError("Developer revoked")
+    monkeypatch.setattr(supervisor.subprocess,"run",run)
+    with pytest.raises(PermissionError,match="Developer revoked"):
+        supervise_unit(guardian,candidate,token,("/trusted/executor",),check_admission=check)
+    if when=="before":
+        assert not calls
+    else:
+        assert len(calls)==2
+        assert calls[0][0]=="/usr/bin/systemd-run"
+        assert calls[1][:3]==["/usr/bin/systemctl","--user","stop"]
