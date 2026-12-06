@@ -43,6 +43,16 @@ def git(repo, *args):
         check=True, capture_output=True, timeout=30).stdout
 
 
+def report_for_unit(reports, units):
+    """Ignore unrelated concurrent runs; require our exact managed invocation."""
+    if len(units) != 1 or not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", units[0]):
+        raise ValueError("Expected one managed validation unit")
+    path = reports / ("report-" + units[0].removesuffix(".service") + ".json")
+    if not os.path.lexists(path):
+        raise FileNotFoundError("Expected report for managed validation unit")
+    return path
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", type=Path, required=True)
@@ -81,7 +91,6 @@ def main():
     print("COMMIT:", args.head, flush=True)
     print("BASE:", args.base, flush=True)
     print("MODE: disposable Guardian; no deployment or integration", flush=True)
-    old_reports = set(reports.glob("report-*.json"))
     units = []
     def remember_unit(unit):
         units.append(unit)
@@ -116,11 +125,11 @@ def main():
                 except (OSError, subprocess.SubprocessError):
                     print("Journal unavailable:", unit, flush=True)
             print("GUARDIAN AUDIT:", json.dumps(guardian.audit()), flush=True)
-    new_reports = set(reports.glob("report-*.json")) - old_reports
-    if len(new_reports) != 1:
-        print("Expected one new report; acceptance blocked", flush=True)
+    try:
+        report_path = report_for_unit(reports, units)
+    except (ValueError, FileNotFoundError) as exc:
+        print(str(exc) + "; acceptance blocked", flush=True)
         return 1
-    report_path = new_reports.pop()
     from hashlib import sha256
     from datetime import datetime, timezone
     meta = report_path.lstat()
