@@ -421,3 +421,115 @@ def merge_review(root, guardian, review_name, source_name, target_name, review_b
                 _sync_directory(workspaces)
             check()
             return {**evidence, **receipt, "branch": "main"}
+
+
+def resolved_inputs(imports, names, receipts, resolved, resolved_sha, check):
+    from nexus.developer_conflicts import read_inputs, reconcile, describe, canonical_digest, text_value
+    inputs = read_inputs(imports, names, receipts, check)
+    files, dirs = snapshot(resolved, resolved_sha, check)
+    raw = _read(resolved, "receipt.json", 1024**2)
+    if digest(raw) != resolved_sha:
+        raise PermissionError("Resolution receipt changed")
+    doc = json.loads(raw)
+    result, expected_dirs, conflicts = reconcile(inputs, check)
+    preview = describe(names, receipts, inputs, conflicts)
+    choices = json.loads(_read(resolved, "resolution.json", 8 * 1024**2))
+    if (doc.get("kind") != "three-way-source" or doc.get("parents") != list(names)
+            or doc.get("parent_receipts") != list(receipts)
+            or doc.get("preview_sha256") != preview["identity"]
+            or not isinstance(choices, dict)
+            or set(choices) != {item["path"] for item in conflicts}
+            or doc.get("resolution_sha256") != canonical_digest(choices)):
+        raise PermissionError("Resolution evidence does not match reviewed inputs")
+    for path, value in choices.items():
+        check()
+        if value is not None:
+            if not isinstance(value, str):
+                raise ValueError("Invalid resolution text")
+            data = value.encode("utf-8")
+            text_value(data)
+            result[path] = data
+    if files != result or dirs != expected_dirs:
+        raise PermissionError("Resolved tree differs from recorded choices")
+    return inputs, files, dirs
+
+
+def merge_divergent(root, guardian, review_names, review_branches, base, heads,
+                    source_names, source_receipts, resolved_name, resolved_sha,
+                    target_name, *, confirm):
+    """Create a separate two-parent merge from two direct siblings and a verified resolution."""
+    groups = (review_names, review_branches, heads)
+    if (not all(isinstance(g, (tuple, list)) and len(g) == 2 for g in groups)
+            or not all(isinstance(n, str) and NAME.fullmatch(n)
+                       for n in (*review_names, *review_branches, resolved_name, target_name))
+            or len(set((*review_names, target_name))) != 3
+            or not all(b.startswith("review-") for b in review_branches)
+            or not all(isinstance(s, str) and OID.fullmatch(s) for s in (base, *heads))
+            or len(set((base, *heads))) != 3
+            or not isinstance(resolved_sha, str) or not SHA.fullmatch(resolved_sha)
+            or not isinstance(source_names, (tuple, list)) or len(source_names) != 3
+            or not isinstance(source_receipts, (tuple, list)) or len(source_receipts) != 3
+            or resolved_name in source_names):
+        raise ValueError("Invalid divergent merge identity")
+    review_names, review_branches, heads = map(tuple, groups)
+    source_names, source_receipts = tuple(source_names), tuple(source_receipts)
+    root = Path(root)
+    imports, workspaces = root / "source-imports", root / "workspaces"
+    resolved, target = imports / resolved_name, workspaces / target_name
+    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+        if os.path.lexists(target):
+            raise FileExistsError("Merge destination already exists")
+        inputs, files, dirs = resolved_inputs(imports, source_names, source_receipts,
+                                              resolved, resolved_sha, check)
+        def load_objects():
+            return tuple(loose_objects(workspaces / name, base, check,
+                         review_branch=branch, review_head=child)
+                         for name, branch, child in zip(review_names, review_branches, heads))
+        copies = load_objects()
+        objects = dict(copies[0])
+        for name, value in copies[1].items():
+            if name in objects and objects[name] != value:
+                raise ValueError("Inconsistent shared Git object")
+            objects[name] = value
+        if len(objects) > 256 or sum(map(len, objects.values())) > 16 * 1024**2:
+            raise ValueError("Combined Git object budget exceeded")
+        directory_sha = digest(json.dumps(dirs, separators=(",", ":")).encode())
+        evidence_identity = {"reviews": review_names, "branches": review_branches, "base": base,
+                             "heads": heads, "sources": source_names, "receipts": source_receipts,
+                             "resolved": resolved_name, "resolved_sha256": resolved_sha,
+                             "target": target_name, "directory_sha256": directory_sha}
+        scope = "workspace-merge-divergent:" + digest(json.dumps(
+            evidence_identity, sort_keys=True, separators=(",", ":")).encode())
+        check()
+        if confirm(scope) is not True:
+            raise PermissionError("Explicit divergent merge confirmation required")
+        check()
+        token = guardian.approve(DIVERGENT_ACTION, scope)
+        guardian.require(DIVERGENT_ACTION, scope=scope, approval=token)
+        check()
+        epoch = guardian.epoch
+        manager, state = root.parents[3], root.parents[1]
+        _canonical(manager, True)
+        with tempfile.TemporaryDirectory(prefix=".developer-divergent-", dir=manager) as temp:
+            stage = Path(temp) / "workspace"
+            stage.mkdir(mode=0o700)
+            evidence = build_workspace(stage, files, dirs, resolved_name, resolved_sha,
+                                       directory_sha, check, parent=base, objects=objects,
+                                       review_branch="review-merge",
+                                       divergent=(*heads, tuple(item[0] for item in inputs)))
+            if (resolved_inputs(imports, source_names, source_receipts, resolved, resolved_sha, check)
+                    != (inputs, files, dirs) or load_objects() != copies):
+                raise PermissionError("Divergent merge inputs changed")
+            receipt = {**evidence_identity, **evidence, "version": 1, "kind": "two-parent",
+                       "branch": "main", "approval_scope": scope}
+            _write(stage / ".git", "nexus-merge.json",
+                   (json.dumps(receipt, sort_keys=True) + "\n").encode())
+            inventory(state, prepared=(stage, target.relative_to(state).as_posix()))
+            with guardian.authorized_publication(epoch, ("developer.execute",)):
+                check()
+                if os.path.lexists(target):
+                    raise FileExistsError("Merge destination already exists")
+                os.rename(stage, target)
+                _sync_directory(workspaces)
+            check()
+            return {**receipt, "workspace": target_name}
