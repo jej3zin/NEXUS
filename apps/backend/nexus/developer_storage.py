@@ -7,6 +7,7 @@ import stat
 from nexus.developer_access import managed_operation
 from nexus.developer_app_recovery import encoded
 from nexus.developer_patch import digest
+from nexus.guardian_storage import _canonical
 
 ACTION = "developer.apps.storage.inspect"
 MAX_MOUNTINFO = 2 * 1024**2
@@ -156,6 +157,9 @@ def inspect_storage(root, guardian, *, confirm):
         paths = {path: Path(path) for path in SYSTEM_PATHS}
         manager = root.parents[3]
         journal = manager / "developer-app-journal"
+        _canonical(manager, True)
+        if os.path.lexists(journal):
+            _canonical(journal, True)
         paths.update(journal=journal if os.path.lexists(journal) else manager,
                      guardian=guardian.path.parent, foundation=root)
         storage = {}
@@ -169,6 +173,8 @@ def inspect_storage(root, guardian, *, confirm):
         evidence = {"version": 1, "kind": "package-storage-diagnostic",
                     "mountinfo_sha256": digest(raw), "storage": storage,
                     "tools": tools, "read_only": True, "network": "disabled",
+                    "journal_exists": os.path.lexists(journal),
+                    "coverage_complete": False,
                     **summarize(storage, tools)}
         check()
         return {**evidence, "diagnostic_sha256": digest(encoded(evidence))}
