@@ -1796,3 +1796,45 @@ gate opt-in executa C, zstd e pacman em Bubblewrap/systemd real.
 Ainda não executados neste registro. Instalação/desinstalação,
 interface e homologação integral pendentes. Sem deploy, merge ou
 encerramento de #60/#47.
+
+
+### Developer — registro de instalação privada e retirada (v65)
+
+[Checkpoint v64](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459629705):
+189/189, 52,02 s, exit 0; quatro gates nativos (Arch/Pacman, C,
+Python e read-only). Exportação Arch verificada; instalação sistêmica
+não foi testada nem autorizada.
+
+O lote v65 implementa registro privado de instalação inativa de
+artefato nativo revisado. Verifica o manifesto por digest independente,
+ELF, tamanho e hash do binário. Confirmação humana nova vincula
+build, manifesto, commit, digest do binário e nome do destino.
+Aprovação de uso único do Guardian para instalação. Staging fora do
+estado, cópia 0600, recibo com identidade e activation=not-authorized,
+revalidação e inventário prospectivo; publicação por rename sob
+lease e locks cooperativos, sem sobrescrever instalações.
+
+Desinstalação exige autorização independente e digest externo do
+recibo; recusa arquivos extras, adulteração, links, permissões
+executáveis e destino de retirada existente. Move atomicamente o
+diretório completo para developer-retired, preservando o artefato
+original e os dados retirados. Não há remoção recursiva, eliminação
+irreversível, execução do binário ou intervenção no Pacman host.
+A retirada não libera espaço. Uma reinstalação idêntica pode
+colidir com a retirada anterior; nesse caso recusa nova retirada.
+A recuperação por backup conserva arquivos inativos (0600),
+não concede autorização de execução. Uma interrupção posterior
+ao rename não desfaz publicação já consumada.
+
+Limites: é registro/instalação privada inativa, não instalação
+funcional de aplicativo no sistema, launcher, execução supervisionada,
+restauração direta de retirada ou integração com pacote Arch.
+Instalação/remoção de software externo e gestão de pacotes reais
+exigem controller e política próprios. Diretórios de infraestrutura
+podem permanecer após recusa por capacidade; orçamento global e
+serialização de todos os escritores ainda requerem auditoria.
+Quinze novos casos cobrem confirmação, integridade, retirada,
+colisões, recuperação e gate nativo com compilador real.
+Nenhum teste v65 executado no host neste registro.
+CLI/API/IPC/UI, ativação, homologação e #60/#47 continuam pendentes.
+Sem merge da PR #129, deploy ou encerramento.
