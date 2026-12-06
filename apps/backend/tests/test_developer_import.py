@@ -83,7 +83,7 @@ def test_invalid_archive_never_publishes(importer, entry):
         invoke(importer, digest)
     directory = root / "source-imports"
     assert not (directory / "fixture").exists()
-    assert not list(directory.glob(".import-*"))
+    assert not list(root.parents[3].glob(".developer-import-*"))
 
 
 def test_duplicate_entry_denied(importer):
@@ -143,4 +143,52 @@ def test_revocation_during_extraction_never_publishes(importer, monkeypatch):
     with pytest.raises(PermissionError):
         invoke(importer, digest)
     assert not (root / "source-imports/fixture").exists()
-    assert not list((root / "source-imports").glob(".import-*"))
+    assert not list(root.parents[3].glob(".developer-import-*"))
+
+
+def test_import_rejects_excessive_project_without_publishing(importer):
+    from nexus.local_update_state import inventory
+    root, _, _, path = importer
+    digest = archive(path, [(f"file{i}.py", tarfile.REGTYPE, b"x") for i in range(256)])
+    with pytest.raises(ValueError, match="inventory limit"):
+        invoke(importer, digest)
+    assert not (root / "source-imports/fixture").exists()
+    assert not list(root.parents[3].glob(".developer-import-*"))
+    inventory(root.parents[1])
+
+
+@pytest.mark.parametrize("name", ["guardian.db", "nested/migration.lock", "a.guardian-control",
+                                 "nested/a\\\\b"])
+def test_import_rejects_paths_incompatible_with_backup(importer, name):
+    root, _, _, path = importer
+    digest = archive(path, [(name, tarfile.REGTYPE, b"x")])
+    with pytest.raises((PermissionError, ValueError)):
+        invoke(importer, digest)
+    assert not (root / "source-imports/fixture").exists()
+    assert not list(root.parents[3].glob(".developer-import-*"))
+
+
+def test_import_survives_real_managed_backup_and_recovery(importer):
+    from nexus.local_update_policy import Candidate
+    from nexus.local_update_state import inventory, prepare_state
+    from nexus.local_update_release import selected
+    root, owner, _, path = importer
+    digest = archive(path, [("src/main.py", tarfile.REGTYPE, b"fixture"), 
+                            ("empty", tarfile.DIRTYPE, b"")])
+    receipt = invoke(importer, digest)
+    state = root.parents[1]
+    manager = root.parents[3]
+    candidate = Candidate(state.name, "b" * 40)
+    (manager / "releases" / candidate.head_sha).mkdir(mode=0o700)
+    files, dirs = inventory(state)
+    security_before = owner.path.read_bytes()
+    result = prepare_state(manager, candidate, config_paths=tuple(sorted(files)))
+    target = result["state"]
+    relative = "nexus/foundation/source-imports/fixture"
+    assert inventory(target) == (files, dirs)
+    assert json.loads((target / relative / "receipt.json").read_text()) == receipt
+    assert (target / relative / "source/src/main.py").read_bytes() == b"fixture"
+    assert (target / relative / "source/empty").is_dir()
+    assert selected(manager) == candidate.base_sha
+    assert owner.path.read_bytes() == security_before
+    assert (root / "source-imports/fixture/source/src/main.py").read_bytes() == b"fixture"
