@@ -162,6 +162,34 @@ def validate(repo, base, head, service_unit, report_dir, *, export_release=False
             "integration_allowed": False}
 
 
+def publish_report(report_dir, service_unit, result):
+    """Publish exactly one durable report for this managed invocation."""
+    if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
+        raise ValueError("Invalid report unit")
+    report_dir = private_report_dir(report_dir)
+    target = report_dir / ("report-" + service_unit.removesuffix(".service") + ".json")
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", dir=report_dir, prefix=".report-",
+                                         suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(result, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        # No replacement, even if a report for this invocation already exists.
+        os.link(temporary, target)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+    fd = os.open(report_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return target
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--repo", type=Path, required=True)
@@ -175,13 +203,7 @@ if __name__ == "__main__":
     result["service_unit"] = args.service_unit
     result["checked_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["executor_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
-    private_report_dir(args.report_dir)
-    with tempfile.NamedTemporaryFile(mode="w", dir=args.report_dir, prefix="report-",
-                                     suffix=".json", delete=False) as report:
-        json.dump(result, report, indent=2)
-        report.write("\n")
-        report.flush()
-        os.fsync(report.fileno())
+    report = publish_report(args.report_dir, args.service_unit, result)
     print(json.dumps(result, indent=2))
-    print("Report:", report.name)
+    print("Report:", report)
     raise SystemExit(0 if result["state"] == "checks_completed" else 1)
