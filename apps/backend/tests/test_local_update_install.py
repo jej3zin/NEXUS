@@ -230,3 +230,48 @@ def test_real_shared_guardian_revocation_and_single_use(installation, tmp_path, 
     with pytest.raises(PermissionError):
         installer.install(C, E, token)
     assert runtime.calls == calls
+
+
+def test_marker_publication_single_link_and_no_overwrite(installation):
+    installer, runtime, _ = installation
+    with installer._lock():
+        installer._mark(C, 0)
+        original = installer.pending.read_bytes()
+        assert installer.pending.stat().st_nlink == 1
+        assert installer.pending.stat().st_mode & 0o777 == 0o600
+        assert not list(installer.root.glob(".install-*"))
+        with pytest.raises(FileExistsError):
+            installer._mark(C, 1)
+        assert installer.pending.read_bytes() == original
+    assert runtime.calls == []
+
+
+@pytest.mark.parametrize("suffix", [',"generation":0', ',"unknown":NaN'])
+def test_recovery_rejects_ambiguous_json(installation, suffix):
+    installer, runtime, journal = installation
+    installer.pending.write_text(
+        '{"base":"' + C.base_sha + '","head":"' + C.head_sha
+        + '","generation":0' + suffix + '}'
+    )
+    installer.pending.chmod(0o600)
+    with pytest.raises(ValueError, match="installation transaction"):
+        installer.recover_interrupted()
+    assert installer.pending.exists()
+    assert selected(installer.root) == C.base_sha
+    assert runtime.calls == []
+    assert journal.events == []
+
+
+def test_marker_rename_failure_does_not_publish(installation, monkeypatch):
+    import nexus.local_update_install as module
+    installer, runtime, _ = installation
+
+    def fail(*args):
+        raise OSError("injected rename failure")
+
+    monkeypatch.setattr(module.os, "rename", fail)
+    with installer._lock(), pytest.raises(OSError, match="injected rename failure"):
+        installer._mark(C, 0)
+    assert not installer.pending.exists()
+    assert not list(installer.root.glob(".install-*"))
+    assert runtime.calls == []
