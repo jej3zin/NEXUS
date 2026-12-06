@@ -28,6 +28,21 @@ def read_source_archive(path):
     return data, hashlib.sha256(data).hexdigest()
 
 
+def private_parents(root, parts, check):
+    """Create each implicit directory privately, independent of process umask.
+
+    Path.mkdir(parents=True, mode=0o700) applies the requested mode only
+    to the final component. Never repair or accept unsafe existing paths.
+    """
+    parent = root
+    for part in parts:
+        check()
+        parent = parent / part
+        parent.mkdir(mode=0o700, exist_ok=True)
+        _canonical(parent, True)
+    return parent
+
+
 def unpack_source(data, destination, check):
     """Only write into a new, private, empty staging directory."""
     if not isinstance(data, bytes) or not 0 < len(data) <= MAX_ARCHIVE:
@@ -56,14 +71,14 @@ def unpack_source(data, destination, check):
             seen.add(name)
             target = destination.joinpath(*name.parts)
             if entry.isdir():
-                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                private_parents(destination, name.parts, check)
                 continue
             if not entry.isfile() or entry.issparse() or not 0 <= entry.size <= MAX_FILE:
                 raise ValueError("Unsupported source entry")
             total += entry.size
             if total > MAX_TOTAL:
                 raise ValueError("Import size limit exceeded")
-            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            private_parents(destination, name.parts[:-1], check)
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as output, archive.extractfile(entry) as content:
                 digest = hashlib.sha256()
