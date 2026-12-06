@@ -76,7 +76,7 @@ def test_exact_proposal_no_write_and_no_authority(prepared):
     assert result["changes"]==[{"path":PATH,"before_sha256":patch.digest(b"old\n"),"after_sha256":patch.digest(b"new\n")}]
     assert result["proposal_sha256"]==patch.digest(cognition.canonical({k:v for k,v in result.items() if k not in {"patch","proposal_sha256"}}))
     assert calls[0][0][4]=="coding" and calls[0][0][-1]==1
-    assert calls[0][1]=={"pinned":IDENT}
+    assert calls[0][1]=={"pinned":IDENT,"response_contract":"developer-edits-v1"}
     assert (root/"source-imports/original/source"/PATH).read_bytes()==b"old\n"
     assert not (root/"workspaces").exists()
     assert not guardian.approvals
@@ -225,6 +225,11 @@ def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatc
         body=json.loads(req.content)
         assert body["model"]==MODEL and body["stream"] is False and body["keep_alive"]==0
         assert not body.get("tools") and body["options"]["num_predict"]==512
+        schema=body["format"]
+        assert schema["required"]==["edits"] and schema["additionalProperties"] is False
+        items=schema["properties"]["edits"]["items"]
+        assert items["required"]==["path","old","new"] and items["additionalProperties"] is False
+        assert schema["properties"]["edits"]["maxItems"]==2
         assert PATH in body["messages"][0]["content"] and PROTECTED not in body["messages"][0]["content"]
         return httpx.Response(200,json={"model":MODEL,"done":True,"message":{"content":replacement() if structured else DIFF}})
     def client():
@@ -285,7 +290,7 @@ def test_exact_replacement_compiles_verified_patch(prepared):
 @pytest.mark.parametrize("text",[
     replacement(old="wrong"),replacement(old="old",new="old"),
     replacement(path=PROTECTED),replacement(path=OTHER),
-    replacement(new="new\n"),replacement(new="new\r"),
+    replacement(new="new\n\n"),replacement(new="new\r"),
     replacement(old=""),replacement(new=""),
     '{"edits":[]}', '{"edits":[],"edits":[]}', '{"edits":[],"execute":true}',
     '{"edits":[{"path":null,"old":"old","new":"new"}]}',
@@ -322,3 +327,16 @@ def test_replacement_multiple_lines_and_files():
     raw,changes,_=cognition.exact_proposal(text,files,[PATH,OTHER],lambda:None)
     assert changes=={PATH:b"head\nfixed\ntail\n",OTHER:b"after\n"}
     assert patch.apply_exact(raw,files,lambda:None)==changes
+
+
+def test_single_line_terminators_compile_without_changing_source_semantics(prepared):
+    result=invoke(prepared,inference(replacement(old="old\n",new="new\n")))
+    assert patch.apply_exact(result["patch"].encode(),{PATH:b"old\n"},lambda:None)=={PATH:b"new\n"}
+    with pytest.raises(ValueError):
+        invoke(prepared,inference(replacement(old="old\n",new="old")))
+
+
+def test_incomplete_structured_model_output_still_rejected(prepared):
+    text=cognition.canonical({"edits":[{"path":PATH,"old":"old\n"}]}).decode()
+    with pytest.raises(ValueError,match="fields"):
+        invoke(prepared,inference(text))
