@@ -238,6 +238,13 @@ class DeveloperStore:
 
     def import_external_draft(self, record):
         """Idempotent local import; never overwrite a record or import authority."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            return self.import_external_in(db, record)
+
+    @classmethod
+    def import_external_in(cls, db, record, *, strict_snapshot=False):
+        """Caller owns admission and transaction. Remote data remains a draft."""
         if not isinstance(record, dict) or set(record) != {"source", "kind", "title", "body", "sha256"}:
             raise ValueError("Invalid external draft")
         source, kind, title, body = (record[k] for k in ("source", "kind", "title", "body"))
@@ -253,14 +260,29 @@ class DeveloperStore:
         if digest != record["sha256"]:
             raise ValueError("External draft digest mismatch")
         key = str(uuid5(NAMESPACE_URL, source))
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            existing = db.execute("SELECT state FROM developer_records WHERE id=?", (key,)).fetchone()
-            if existing:
-                return {"id": key, "state": existing["state"], "imported": False}
-            db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)",
-                       (key, kind, title, body, "draft", self.now()))
-            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",
-                       (str(uuid4()), key, json.dumps({"action": "external-import", "source": source,
-                                                     "sha256": digest}), self.now()))
+        existing = db.execute("SELECT state FROM developer_records WHERE id=?", (key,)).fetchone()
+        if existing:
+            if strict_snapshot:
+                events = db.execute("SELECT event FROM developer_events WHERE record_id=? ORDER BY rowid LIMIT 10001", (key,))
+                matches = []
+                for count, (raw,) in enumerate(events, 1):
+                    if count > 10000:
+                        raise ValueError("External record history exceeds capacity")
+                    try:
+                        event = json.loads(raw)
+                    except (ValueError, TypeError):
+                        continue
+                    if isinstance(event, dict) and event.get("action") == "external-import":
+                        matches.append((event.get("source"), event.get("sha256")))
+                if matches != [(source, digest)]:
+                    raise ValueError("External snapshot differs; local record preserved")
+            return {"id": key, "state": existing[0], "imported": False}
+        if strict_snapshot and (db.execute("SELECT COUNT(*) FROM developer_records").fetchone()[0] >= 1000
+                                or db.execute("SELECT COUNT(*) FROM developer_events").fetchone()[0] >= 10000):
+            raise ValueError("Developer record capacity reached")
+        db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)",
+                   (key, kind, title, body, "draft", cls.now()))
+        db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",
+                   (str(uuid4()), key, json.dumps({"action": "external-import", "source": source,
+                                                 "sha256": digest}), cls.now()))
         return {"id": key, "state": "draft", "imported": True}
