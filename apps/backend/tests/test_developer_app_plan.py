@@ -223,3 +223,21 @@ def test_real_pacman_install_preview(worker, tmp_path, monkeypatch):
     assert not (database / "local/newfixture-1-1").exists()
     assert not (database / "db.lck").exists()
     print("NATIVE DEVELOPER PACMAN INSTALL PREVIEW: PASS", flush=True)
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER") != "1",
+                    reason="Explicit native reverse dependency gate required")
+def test_real_pacman_refuses_breaking_dependency(worker, tmp_path, monkeypatch):
+    database = local_db(tmp_path, monkeypatch)
+    dependent = database / "local/dependent-1-1"
+    dependent.mkdir()
+    (dependent / "desc").write_text(
+        "%NAME%\ndependent\n\n%VERSION%\n1-1\n\n%DESC%\nTest fixture\n\n"
+        "%ARCH%\nx86_64\n\n%SIZE%\n1\n\n%REASON%\n0\n\n%DEPENDS%\nfixture\n\n")
+    (dependent / "files").write_text("%FILES%\n\n")
+    with pytest.raises(ValueError, match="Pacman plan refused"):
+        invoke(worker)
+    assert (database / "local/fixture-1-1/desc").is_file()
+    assert (dependent / "desc").is_file()
+    assert not (database / "db.lck").exists()
+    print("NATIVE DEVELOPER PACMAN DEPENDENCY REFUSAL: PASS", flush=True)
