@@ -45,7 +45,7 @@ class DeveloperStore:
 
     def export(self):
         with closing(self.connect()) as db:
-            return json.dumps({"version":1,"records":[dict(r) for r in db.execute("SELECT * FROM developer_records")],"events":[dict(r) for r in db.execute("SELECT * FROM developer_events")],"review_refs":[dict(r) for r in db.execute("SELECT * FROM developer_review_refs")]},ensure_ascii=False)
+            return json.dumps({"version":1,"records":[dict(r) for r in db.execute("SELECT * FROM developer_records")],"events":[dict(r) for r in db.execute("SELECT * FROM developer_events ORDER BY rowid")],"review_refs":[dict(r) for r in db.execute("SELECT * FROM developer_review_refs")]},ensure_ascii=False)
 
     def change(self, key, action, note, confirmed=False):
         with closing(self.connect()) as db, db:
