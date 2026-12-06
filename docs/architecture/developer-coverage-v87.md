@@ -81,3 +81,20 @@ python -m nexus.developer_operator_gui review RECORD WORKSPACE BRANCH BASE HEAD 
 ```
 
 15 casos adicionais: integração gerenciada com decisões simuladas, cancelamento, escolhas inválidas, revogação entre fases, aprovação vinculada ao diff e dois testes Tk reais sob Xvfb (interações roteirizadas de teste, não aprovação humana real). Exigir NEXUS_TEST_NATIVE_GUI=1 e NEXUS_TEST_NATIVE_DEVELOPER=1; sem skips. Validar também build frontend e testes de regressão. Editor não embutido na WebView e homologação visual/interação humana real ainda pendentes. Nenhum merge/deploy.
+
+
+## v92 — Adaptador GitHub opcional
+
+Checkpoint v91: [155 testes aprovados](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7462686155). Implementado `nexus.developer_github` como controlador humano independente, não como ferramenta de agente, rota HTTP ou IPC. Operações inspect/import requerem --online explícito e confirmação humana por endpoint fixo em https://api.github.com. Reutiliza ExternalTransport (GET anônimo, TLS, sem proxy de ambiente, redirecionamento, credenciais, compressão ou retry, timeout total de 10 s, resposta limitada a 64 KiB), com autorização de uso único network.external, verificação da admissão gerenciada durante a requisição e cancelamento da tarefa em revogação. Não pode desfazer dados de uma requisição já enviada. Offline continua padrão; nenhum acesso remoto na inicialização.
+
+Referências estritas owner/repo:issue|review|release:number (release por ID numérico, não tag) e owner/repo:checks:SHA1. Normaliza somente metadados vinculados à identidade da resposta; ignora estado remoto como aprovação local. Checks são observações, não evidência de testes locais, primeira página limitada (complete=false se parcial), não importáveis como autorização. Importação requer segunda confirmação específica do digest, transação SQLite sob Guardian, ID determinístico, limite de registros/eventos e evento de proveniência. Repetição de snapshot idêntico não altera registro; snapshot diferente é conflito explícito, sem sobrescrita ou resolução automática. Refatorado DeveloperStore.import_external_in para compartilhar validação com o importador anterior e permitir transação gerenciada; comportamento legado preservado sem strict_snapshot. Exportação local de metadados ao terminal, sob confirmação e digest, não transmite dados.
+
+Exemplos no ambiente backend gerenciado revisado:
+```sh
+python -m nexus.developer_github inspect OWNER/REPO:issue:12 --online
+python -m nexus.developer_github import OWNER/REPO:review:34 --online
+python -m nexus.developer_github inspect OWNER/REPO:checks:COMMIT_SHA --online
+python -m nexus.developer_github export RECORD_UUID
+```
+
+29 novos casos de teste (incluindo transporte real com HTTP simulado, sem conexão externa), regressão de records/storage/integrações pendente. Não adiciona dependências, schema ou token. Limitações: somente recursos públicos anônimos; sem autenticação de repositórios privados, paginação adicional, escrita/publicação GitHub, sincronização bidirecional, UI própria ou homologação com API remota real. Não afirmar equivalência integral da #60; manter lacunas explícitas. Sem merge/deploy.
