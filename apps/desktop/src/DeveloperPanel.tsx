@@ -83,6 +83,7 @@ export function DeveloperPanel(){
  return <section aria-label="Developer" className="developer-panel">
   <h2>Developer — registros e evidências</h2>
   <p>Metadados locais. Aprovações históricas e integridade de logs não autorizam execução, instalação ou merge.</p>
+  <details><summary>Editor de conflitos e revisão humana (janela independente)</summary><p>No terminal da instalação gerenciada revisada, abra o controlador gráfico. Exige confirmação humana e Tk/display disponíveis; não é iniciado pela WebView.</p><pre>python -m nexus.developer_operator_gui --help</pre><p>Use resolve para comparar três rascunhos ou review para revisar o diff Git exato. Merge continua separado.</p></details>
   <div role="group" aria-label="Área do Developer">
    <button type="button" disabled={writing||tab==="records"} aria-pressed={tab==="records"} onClick={()=>changeTab("records")}>Registros</button>
    <button type="button" disabled={writing||tab==="runs"} aria-pressed={tab==="runs"} onClick={()=>changeTab("runs")}>Execuções registradas</button>
