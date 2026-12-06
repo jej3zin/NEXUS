@@ -2518,3 +2518,47 @@ sem autoridade de execução, integração IPC e interface
 oficial, com revisão vinculada a identidades exatas.
 #60/#47 continuam abertas; recuperação sistêmica permanece
 não homologada; sem merge/deploy.
+
+
+### Developer — gestão restrita de registros (v82)
+
+[Checkpoint v81](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461499355):
+40/40, 2,20 s, exit 0, SHA d9c68f370a48865090c5c8371db3187ea3c49f58.
+StarletteDeprecationWarning TestClient/httpx registrado para
+revisão conjunta das dependências; não trocar dependência
+isoladamente nem suprimir aviso. Integrada v81 pendente.
+
+A v82 adiciona POST /api/v1/developer/records e
+POST /api/v1/developer/records/{id}/change, sob ação específica
+developer.records.write. Reutiliza transições DeveloperStore
+em transações SQLite explícitas, sem mudança de schema.
+Criação de issue/review/release somente em draft; transições
+HTTP limitadas a open/comment/request_changes/reopen.
+Campos extras proibidos, tipos estritos, IDs UUID, limites
+de texto, limites cooperativos de 1000 registros e 10000
+eventos para estas novas rotas, sem exclusão automática.
+Estado esperado comparado dentro de BEGIN IMMEDIATE.
+Registro e evento são publicados na mesma transação.
+Admissão gerenciada e lease curto do Guardian, rechecagem
+antes de commit. BEGIN IMMEDIATE serializa escrita com
+preferências do agente. Falha/revogação anterior ao commit
+reverte a transação; revogação posterior pode ocultar a
+resposta sem desfazer o commit, requer releitura antes de
+repetir. Estado esperado não é revisão monotônica nem impede
+ABA ou comentários duplicados após perda de resposta.
+Limites de campos não constituem limite de bytes do corpo
+HTTP antes do parse. Capacidade é restrição destas rotas,
+não de todos os escritores históricos. Não expõe aprovação,
+encerramento definitivo, binding de refs, merge, execução,
+release efetivo ou emissão de token. Registro de release
+é apenas rascunho. Backend não recebe developer.execute.
+
+31 novos casos previstos, com middleware HTTP, SQLite
+e Guardian em fixture, cobrindo transições, autenticação,
+privilégios, limites, estado obsoleto e rollback de registro
+mais evento. Focal esperada 71 (31 novos + 40 anteriores).
+Integrada esperada 558 e 27 marcadores nativos anteriores.
+Ainda não executados no host. Próximo: IPC/UI de metadados
+e revisão humana vinculada à identidade real de Git, sem
+delegar aprovação ao frontend. #60/#47 abertas; sem merge,
+deploy ou transação sistêmica.
