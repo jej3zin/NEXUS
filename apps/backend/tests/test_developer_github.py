@@ -177,3 +177,40 @@ def test_cli_offline_and_invalid_never_open_managed_profile(monkeypatch):
     assert github.main(["inspect",REF])==1
     assert github.main(["import","https://example.org","--online"])==1
     assert github.main(["export","bad"])==1
+
+
+@pytest.mark.parametrize("case",["success","redirect","oversized","compressed"])
+def test_real_transport_contract_with_mock_http(profile,monkeypatch,case):
+    import httpx
+    from nexus import integration_transport
+    root,_,owner,_=profile
+    guardian=open_guardian(owner.path.parent,Policy(
+        allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({github.NETWORK})))
+    calls=[]
+    class Body(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"x"*65537 if case=="oversized" else json.dumps(PAYLOAD).encode()
+    def handle(request):
+        calls.append(request)
+        assert request.method=="GET" and str(request.url)==URL
+        assert "authorization" not in request.headers
+        assert request.headers["accept-encoding"]=="identity"
+        if case=="redirect":
+            return httpx.Response(302,headers={"location":"https://example.org/"})
+        headers={"content-type":"application/json"}
+        if case=="compressed":
+            headers["content-encoding"]="gzip"
+        return httpx.Response(200,headers=headers,stream=Body())
+    original=httpx.AsyncClient
+    def client(**kwargs):
+        assert kwargs["trust_env"] is False and kwargs["follow_redirects"] is False
+        return original(transport=httpx.MockTransport(handle),**kwargs)
+    monkeypatch.setattr(integration_transport.httpx,"AsyncClient",client)
+    if case=="success":
+        assert github.operate(root,guardian,REF,online=True,confirm=lambda *a:True)["source"]=="github:example/repo:issue:12"
+    else:
+        with pytest.raises((ValueError,httpx.HTTPError)):
+            github.operate(root,guardian,REF,online=True,confirm=lambda *a:True)
+    assert len(calls)==1 and not guardian.approvals
+    assert DeveloperStore(root/"nexus.db").list()==[]
