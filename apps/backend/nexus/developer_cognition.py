@@ -88,8 +88,14 @@ def prompt_for(request, files, context, output):
 def exact_proposal(text, files, paths, check):
     if not isinstance(text, str):
         raise ValueError("Invalid model output")
-    raw = text.encode("utf-8")
-    if not 0 < len(raw) <= MAX_DIFF_BYTES:
+    original = text.encode("utf-8")
+    if not 0 < len(original) <= MAX_DIFF_BYTES:
+        raise ValueError("Invalid proposal size")
+    # A completed model response may omit the final record separator.
+    # Only append one LF; never strip, extract fences or repair hunk data.
+    appended = not original.endswith(b"\n")
+    raw = original + b"\n" if appended else original
+    if len(raw) > MAX_DIFF_BYTES:
         raise ValueError("Invalid proposal size")
     # Reuse the established exact patch parser. No shell or fuzzy application.
     changes = patch.apply_exact(raw, files, check)
@@ -98,7 +104,8 @@ def exact_proposal(text, files, paths, check):
         raise PermissionError("Proposal escapes reviewed modification scope")
     if sum(len(changes.get(p, v)) for p, v in files.items()) > patch.MAX_TOTAL:
         raise ValueError("Proposal exceeds draft capacity")
-    return raw, changes
+    return raw, changes, {"model_output_sha256": patch.digest(original),
+                          "final_lf_appended": appended}
 
 
 async def interruptible(operation, check, timeout):
@@ -154,11 +161,11 @@ async def propose(root, guardian, catalog, *, source, receipt, paths, goal,
         with workspace_lock(imports):
             if patch.snapshot(imports/source, receipt, check) != (files, dirs):
                 raise PermissionError("Source changed during proposal")
-            raw, changes = exact_proposal(result.get("text"), files, request["paths"], check)
+            raw, changes, normalization = exact_proposal(result.get("text"), files, request["paths"], check)
         evidence = {**request, "version": 1, "provider": "ollama",
                     "model_revision": revision[0], "model_profile_sha256": revision[1],
                     "prompt_sha256": patch.digest(prompt.encode("utf-8")),
-                    "patch_sha256": patch.digest(raw),
+                    "patch_sha256": patch.digest(raw), **normalization,
                     "changes": [{"path": p, "before_sha256": patch.digest(files[p]),
                                  "after_sha256": patch.digest(v)}
                                 for p, v in sorted(changes.items())],
