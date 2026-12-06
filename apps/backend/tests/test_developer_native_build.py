@@ -59,6 +59,7 @@ def compiler(monkeypatch):
         check()
         calls.append(command)
         assert "--unshare-all" in command and "--clearenv" in command
+        assert f"--fsize={16 * 1024**2 if artifact else 1024**2}" in command
         source = command[command.index("/workspace") - 1]
         output = command[command.index("/out") - 1]
         args = command[command.index("--") + 1:]
@@ -209,3 +210,25 @@ def test_compiler_failure_escapes_control_characters():
     error = native.compiler_failure("Compiler failed", {"exit_code": 1, "log": "bad\x1b[31m\n"})
     assert "\x1b" not in str(error)
     assert r"\x1b" in str(error)
+
+
+def test_version_probe_and_build_have_distinct_bounded_limits(project, compiler):
+    invoke(project)
+    assert "--fsize=1048576" in compiler[0]
+    assert "--fsize=16777216" in compiler[1]
+    assert "--fsize=16777216" not in compiler[0]
+
+
+@pytest.mark.parametrize("artifact", [False, True])
+def test_adapter_rejects_mismatched_file_limits_before_service(tmp_path, monkeypatch, artifact):
+    from nexus import developer_sandbox as sandbox
+    from nexus.developer_build import compiler_boundary
+    source, output = tmp_path / "source", tmp_path / "output"
+    source.mkdir(mode=0o700)
+    output.mkdir(mode=0o700)
+    command = (*compiler_boundary(source, output, artifact=not artifact),
+               "/usr/bin/cc", "--version")
+    monkeypatch.setattr(sandbox.subprocess, "run",
+                        lambda *args, **kwargs: pytest.fail("service must not start"))
+    with pytest.raises(ValueError, match="file size limits do not match"):
+        sandbox._execute_command(command, tmp_path, lambda: None, 0, artifact=artifact)
