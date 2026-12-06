@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import stat
 import sys
 
 HERE = Path(__file__).resolve().parent
@@ -30,17 +31,34 @@ def controller_guardian(security):
     return open_guardian(security, Policy(approval_required=frozenset({ACTION})))
 
 
+def verify_installed_file(path, reviewed):
+    """Only canonical, owner-controlled, single-link installed definitions."""
+    if path.resolve(strict=True) != path:
+        raise PermissionError("Noncanonical installed helper or unit")
+    expected = reviewed.read_bytes()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        meta = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
+                or meta.st_mode & 0o022 or meta.st_nlink != 1
+                or meta.st_size != len(expected)):
+            raise PermissionError("Unsafe installed helper or unit: " + path.name)
+        raw = stream.read(len(expected) + 1)
+        after = os.fstat(stream.fileno())
+        current = path.lstat()
+        if ((meta.st_dev, meta.st_ino, meta.st_mtime_ns, meta.st_ctime_ns)
+                != (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns)
+                or (after.st_dev, after.st_ino) != (current.st_dev, current.st_ino)
+                or raw != expected):
+            raise PermissionError("Installed definition differs from reviewed source: " + path.name)
+
+
 def check_units():
     """Refuse unexpected unit definitions or stale installed launch helpers."""
     home = Path.home()
     installed = home / ".local/lib/nexus-local-ci"
     for name in ("launch-managed.py", "managed_services.py", "release_integrity.py"):
-        path = installed / name
-        if path.is_symlink() or not path.is_file() or path.read_bytes() != (HERE / name).read_bytes():
-            raise PermissionError("Install reviewed matching helper first: " + name)
-        meta = path.stat()
-        if meta.st_uid != os.getuid() or meta.st_mode & 0o022:
-            raise PermissionError("Unsafe installed helper")
+        verify_installed_file(installed / name, HERE / name)
     for unit in (services.BACKEND, services.DESKTOP):
         result = subprocess.run(["/usr/bin/systemctl", "--user", "show", unit,
             "--property=FragmentPath,DropInPaths,LoadState,NeedDaemonReload"],
@@ -48,11 +66,9 @@ def check_units():
         fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
         fragment = home / ".config/systemd/user" / unit
         if (fields.get("LoadState") != "loaded" or fields.get("FragmentPath") != str(fragment)
-                or fields.get("DropInPaths") or fields.get("NeedDaemonReload") != "no"
-                or fragment.is_symlink() or not fragment.is_file()
-                or fragment.read_bytes() != (HERE / unit).read_bytes()
-                or fragment.stat().st_uid != os.getuid() or fragment.stat().st_mode & 0o022):
+                or fields.get("DropInPaths") or fields.get("NeedDaemonReload") != "no"):
             raise PermissionError("Unexpected managed unit: " + unit)
+        verify_installed_file(fragment, HERE / unit)
     environment = subprocess.run(["/usr/bin/systemctl", "--user", "show-environment"],
                                  capture_output=True, text=True, check=True, timeout=15)
     env = dict(line.split("=", 1) for line in environment.stdout.splitlines() if "=" in line)
