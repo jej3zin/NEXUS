@@ -56,6 +56,9 @@ pub(crate) async fn backend_model_router(action: String, payload: serde_json::Va
  let base = "http://127.0.0.1:8765/api/v1/model-router";
  let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
  let req = match action.as_str() {
+  "adapters" => client.get("http://127.0.0.1:8765/api/v1/adapters"),
+  "adapter-models" if confirmed && matches!(payload["provider"].as_str(), Some("ollama" | "llama-cpp" | "localai")) =>
+    client.post("http://127.0.0.1:8765/api/v1/adapters/models").json(&payload),
   "catalog" => client.get(format!("{base}/catalog")),
   "save" if confirmed => client.post(format!("{base}/profiles")).json(&payload),
   "remove" if confirmed => client.post(format!("{base}/profiles/remove")).json(&payload),
@@ -63,7 +66,7 @@ pub(crate) async fn backend_model_router(action: String, payload: serde_json::Va
   _ => return Err("Invalid model routing action".into())
  };
  let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Model router unavailable")?;
- if !response.status().is_success() { return Err("Model router denied or invalid".into()); }
+ if !response.status().is_success() { return Err(format!("Model router unavailable (HTTP {}).",response.status().as_u16())); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Model catalog response interrupted")? {
   if bytes.len().saturating_add(chunk.len()) > 1048576 { return Err("Model catalog response too large".into()); }

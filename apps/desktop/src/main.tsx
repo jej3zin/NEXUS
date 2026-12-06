@@ -20,6 +20,7 @@ import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTo
 import { inspectAttachment, type Attachment } from "./attachment";
 import type { ChatRoute } from "./ModelRouterPanel";
 
+const ProviderAdaptersPanel = lazy(() => import("./ProviderAdaptersPanel").then(module => ({ default: module.ProviderAdaptersPanel })));
 const TechnologyRegistryPanel = lazy(() => import("./TechnologyRegistryPanel").then(module => ({ default: module.TechnologyRegistryPanel })));
 const GridSimulationPanel = lazy(() => import("./GridSimulationPanel").then(module => ({ default: module.GridSimulationPanel })));
 const DeviceCapabilitiesPanel = lazy(() => import("./DeviceCapabilitiesPanel").then(module => ({ default: module.DeviceCapabilitiesPanel })));
@@ -300,7 +301,7 @@ function App() {
     portal: <><SpectralOverview kind="portal" title="Fronteira Digital">
       <p>Consultas externas disponíveis exigem confirmação pelo Guardian.</p>
       <button type="button" onClick={()=>navigate("guardian")}>Abrir Guardian</button>
-    </SpectralOverview><IntegrationPanel/><TechnologyRegistryPanel/></>,
+    </SpectralOverview><IntegrationPanel/><TechnologyRegistryPanel/><ProviderAdaptersPanel/></>,
     seal: <SpectralOverview kind="seal" title="Selo de Origem">
       <dl className="spectral-metrics">
         <div><dt>Identidade pública</dt><dd>Indisponível nesta instalação.</dd></div>
