@@ -53,6 +53,8 @@ def test_prepared_source_is_not_a_workspace(importer):
     assert receipt == json.loads((target / "receipt.json").read_text())
     assert receipt["archive_sha256"] == digest and receipt["state"] == "prepared"
     assert receipt["executable"] is False and receipt["files"] == 1
+    assert receipt["manifest"] == [{"path": "src/main.py", "bytes": len(b"print(\'fixture\')\n"),
+                                    "sha256": hashlib.sha256(b"print(\'fixture\')\n").hexdigest()}]
     assert (target / "source/src/main.py").read_bytes() == b"print('fixture')\n"
     assert (target / "source/src/main.py").stat().st_mode & 0o777 == 0o600
     assert not (target / "source/.git").exists()
@@ -124,3 +126,21 @@ def test_symlink_archive_refused(importer):
     with pytest.raises(OSError):
         invoke(importer, digest)
     assert not (root / "source-imports").exists()
+
+
+def test_revocation_during_extraction_never_publishes(importer, monkeypatch):
+    from nexus import developer_import
+    root, owner, _, path = importer
+    digest = archive(path, [("source", tarfile.REGTYPE, b"a")])
+    original = developer_import.unpack_source
+
+    def revoke(data, destination, check):
+        result = original(data, destination, check)
+        owner.set_stopped(True)
+        return result
+
+    monkeypatch.setattr(developer_import, "unpack_source", revoke)
+    with pytest.raises(PermissionError):
+        invoke(importer, digest)
+    assert not (root / "source-imports/fixture").exists()
+    assert not list((root / "source-imports").glob(".import-*"))
