@@ -50,6 +50,16 @@ def load(name):
     return module
 
 
+def desktop_probe_argv(sha):
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Exact fixture release required")
+    # Match the already validated Xvfb smoke contract: Xvfb opens a real
+    # guest file, not the inherited systemd journal socket.
+    return ["/bin/sh", "-c", load("validation-plan").XVFB_WRAPPER,
+            "nexus-managed-desktop", "/usr/bin/python3", "-u", "-I", "-B",
+            "/desktop-probe.py", sha]
+
+
 def report_options(report):
     raw = _read_private(report, 128 * 1024)
     doc = json.loads(raw)
@@ -197,6 +207,8 @@ def fixture_services(root, security, scratch, *, driver=None):
         (work / "home/.local/bin").mkdir(mode=0o700, parents=True)
         (work / "data/nexus/foundation").mkdir(mode=0o700, parents=True)
         desktop_receipt = work / "receipt/ready.json"
+        service_log = work / "desktop-service.log"
+        service_log.touch(mode=0o600, exist_ok=False)
         command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=work / "home", config_dir=config) + [
             "--ro-bind", str(release), "/release",
             "--ro-bind", str(sockets), "/socket",
@@ -215,12 +227,14 @@ def fixture_services(root, security, scratch, *, driver=None):
             "--setenv", "WEBKIT_DISABLE_DMABUF_RENDERER", "1",
             "--setenv", "NEXUS_SESSION_MODE", "offline",
             "--chdir", "/release/apps/desktop", "--",
-            "xvfb-run", "-a", "-e", "/dev/stderr",
-            "/usr/bin/python3", "-I", "-B", "/desktop-probe.py", sha,
+            *desktop_probe_argv(sha),
         ]
         try:
             result = subprocess.run(["/usr/bin/systemd-run", "--user", "--collect",
                 "--unit=" + desktop, "--property=Type=exec", "--property=KillMode=control-group",
+                "--property=StandardOutput=append:" + str(service_log),
+                "--property=StandardError=append:" + str(service_log),
+                "--property=LimitFSIZE=16M",
                 "--property=RuntimeMaxSec=180", "--property=TimeoutStopSec=5s",
                 "--property=MemoryMax=4G", "--property=CPUQuota=200%",
                 "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
@@ -242,6 +256,11 @@ def fixture_services(root, security, scratch, *, driver=None):
                 time.sleep(0.25)
             raise TimeoutError("Fixture desktop IPC deadline exceeded")
         except BaseException:
+            # Read only the bounded tail of this private synthetic fixture log.
+            with service_log.open("rb") as stream:
+                stream.seek(max(0, os.fstat(stream.fileno()).st_size - 16384))
+                print("=== Desktop fixture diagnostics ===", flush=True)
+                print(stream.read(16384).decode("utf-8", errors="replace"), flush=True)
             subprocess.run(["/usr/bin/journalctl", "--user-unit", desktop,
                             "--no-pager", "-o", "cat", "-n", "60"],
                            check=False, timeout=15, stdin=subprocess.DEVNULL)
