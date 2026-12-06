@@ -14,6 +14,7 @@ import stat
 import tempfile
 import uuid
 
+from nexus.local_update_config import MAX_FILE, MAX_FILES, MAX_TOTAL, _name
 from nexus.local_update_policy import Candidate
 from nexus.local_update_recovery import create_bundle, recover_bundle
 from nexus.local_update_release import selected
@@ -52,31 +53,73 @@ def state_root(root, sha):
     return private(private(root / "state", True) / sha, True)
 
 
-def inventory(root):
-    """Reject unexpected state before preparing any activation."""
+def inventory(root, *, prepared=None):
+    """Check the complete state and optionally a not-yet-published subtree.
+
+    The caller must serialize writers. The prospective subtree is validated
+    under its final relative name, not copied or silently omitted.
+    """
     root = private(root, True)
+    if root.resolve(strict=True) != root:
+        raise PermissionError("Noncanonical managed state")
     files, directories = set(), set()
+    config = []
+    total = 0
+
+    def add(path, relative, directory):
+        nonlocal total
+        _name(relative)
+        if relative in files or relative in directories:
+            raise ValueError("Duplicate managed state path")
+        if len(files) + len(directories) >= MAX_STATE_FILES:
+            raise ValueError("Managed state exceeds inventory limit")
+        name = path.name
+        if (relative == "security" or relative.startswith("security/")
+                or relative == "nexus/security" or relative.startswith("nexus/security/")
+                or name in {"guardian.db", "migration.lock"}
+                or name.endswith((".guardian-stop", ".guardian-control"))):
+            raise PermissionError("Security state must remain outside release data")
+        private(path, directory)
+        if directory:
+            directories.add(relative)
+        else:
+            files.add(relative)
+            if relative not in TRANSIENT:
+                size = path.lstat().st_size
+                total += size
+                if size > MAX_FILE or total > MAX_TOTAL or len(config) >= MAX_FILES:
+                    raise ValueError("Managed state exceeds backup capacity")
+                config.append({"path": relative, "size": size, "sha256": "0" * 64})
+
     def fail(error):
         raise error
-    for directory, dirs, names in os.walk(root, followlinks=False, onerror=fail):
-        for name in dirs + names:
-            path = Path(directory) / name
-            relative = path.relative_to(root).as_posix()
-            if len(files) + len(directories) >= MAX_STATE_FILES:
-                raise ValueError("Managed state exceeds inventory limit")
-            if (relative == "security" or relative.startswith("security/")
-                    or relative == "nexus/security" or relative.startswith("nexus/security/")
-                    or name in {"guardian.db", "migration.lock"}
-                    or name.endswith((".guardian-stop", ".guardian-control"))):
-                raise PermissionError("Security state must remain outside release data")
-            if name in dirs:
-                private(path, True)
-                directories.add(relative)
-            else:
-                private(path)
-                files.add(relative)
+
+    def walk(source, prefix):
+        for directory, dirs, names in os.walk(source, followlinks=False, onerror=fail):
+            for name in dirs + names:
+                path = Path(directory) / name
+                relative = path.relative_to(source).as_posix()
+                add(path, prefix + relative, name in dirs)
+
+    walk(root, "")
     if DATABASE not in files:
         raise FileNotFoundError("Managed database missing")
+    if prepared is not None:
+        stage, destination = prepared
+        stage = Path(stage)
+        _name(destination)
+        if (not stage.is_absolute() or stage.resolve(strict=True) != stage
+                or stage.is_relative_to(root) or root.is_relative_to(stage)
+                or os.path.lexists(root / destination)
+                or Path(destination).parent.as_posix() not in directories):
+            raise ValueError("Unsafe prospective managed state")
+        add(stage, destination, True)
+        walk(stage, destination + "/")
+    # recover_config reads at most one MiB of manifest. Match its encoding.
+    manifest = json.dumps({"version": 1, "files": config}, sort_keys=True,
+                          separators=(",", ":")).encode()
+    if len(manifest) > 1024**2:
+        raise ValueError("Managed state exceeds backup manifest capacity")
     return files - TRANSIENT, directories
 
 
