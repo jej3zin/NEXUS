@@ -104,6 +104,50 @@ def evidence_for(root, candidate, report, **options):
     return Evidence(candidate, REQUIRED_CHECKS)
 
 
+
+def bootstrap_reviewed(root, security, guardian, journal, candidate, report,
+                       *, source_state, config_paths=(), **review):
+    """Prepare a first managed selection; no service startup or implicit resume."""
+    with services.lifecycle_lock(root):
+        if any(os.path.lexists(root / name) for name in ("current", "pending-install.json")):
+            raise FileExistsError("Managed selection or pending transaction already exists")
+        for unit in (services.BACKEND, services.DESKTOP):
+            services.require_inactive(unit)
+        generation = guardian.stop_generation()
+        epoch = guardian.epoch
+
+        def check():
+            if (guardian.status()["stopped"] or guardian.stop_generation() != generation
+                    or guardian.epoch != epoch or services.security_generation(security) != generation):
+                raise PermissionError("Bootstrap authorization revoked")
+
+        check()
+        release, digest = verify_staged(root, candidate, report, **review)
+        token = guardian.approve(ACTION, scope(candidate))
+        guardian.require(ACTION, scope=scope(candidate), approval=token)
+        check()
+        journal.record(candidate, "approved", "user")
+        try:
+            result = bootstrap_state(root, source_state, candidate.head_sha,
+                                     config_paths=tuple(config_paths))
+            journal.record(candidate, "backup_created", "nexus")
+            check()
+            isolated_probe(root, release, result["state"], candidate.head_sha, check)
+            from release_integrity import verify_release
+            verify_release(release, digest)
+            check()
+            if os.path.lexists(root / "pending-install.json"):
+                raise RuntimeError("Installation recovery required")
+            # No replacement or service startup. On failure preserve any
+            # prepared state/backup for diagnosis instead of silently adopting it.
+            (root / "current").symlink_to("releases/" + candidate.head_sha)
+            _sync(root)
+        except Exception:
+            journal.record(candidate, "blocked", "nexus")
+            raise
+        return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("install", "recover", "inventory", "bootstrap"))
@@ -161,38 +205,11 @@ def main():
         return
     candidate = Candidate(args.base, args.head)
     if args.action == "bootstrap":
-        # An initial managed selection is separate from migration of the live
-        # unmanaged installation. No host service is started here.
-        with services.lifecycle_lock(root):
-            for unit in (services.BACKEND, services.DESKTOP):
-                services.require_inactive(unit)
-            generation = guardian.stop_generation()
-            epoch = guardian.epoch
-            def check():
-                if (guardian.status()["stopped"] or guardian.stop_generation() != generation
-                        or guardian.epoch != epoch or services.security_generation(security) != generation):
-                    raise PermissionError("Bootstrap authorization revoked")
-            release, digest = verify_staged(root, candidate, args.report,
-                report_sha256=args.report_sha256, executor_sha256=args.executor_sha256,
-                seed_sha256=args.seed_sha256, artifact_sha256=args.artifact_sha256,
-                reviewed=args.confirm_code_security_review)
-            token = guardian.approve(ACTION, scope(candidate))
-            guardian.require(ACTION, scope=scope(candidate), approval=token)
-            check()
-            journal.record(candidate, "approved", "user")
-            result = bootstrap_state(root, args.source_state, candidate.head_sha,
-                                     config_paths=tuple(args.config_file))
-            journal.record(candidate, "backup_created", "nexus")
-            check()
-            isolated_probe(root, release, result["state"], candidate.head_sha, check)
-            from release_integrity import verify_release
-            verify_release(release, digest)
-            check()
-            if os.path.lexists(root / "pending-install.json"):
-                raise RuntimeError("Installation recovery required")
-            # symlink fails if current already exists; no replacement permitted.
-            (root / "current").symlink_to("releases/" + candidate.head_sha)
-            _sync(root)
+        bootstrap_reviewed(root, security, guardian, journal, candidate, args.report,
+            source_state=args.source_state, config_paths=args.config_file,
+            report_sha256=args.report_sha256, executor_sha256=args.executor_sha256,
+            seed_sha256=args.seed_sha256, artifact_sha256=args.artifact_sha256,
+            reviewed=args.confirm_code_security_review)
         print("MANAGED BOOTSTRAP: PASS (services remain stopped)")
         return
     evidence = evidence_for(root, candidate, args.report,
