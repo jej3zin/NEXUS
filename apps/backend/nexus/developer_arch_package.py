@@ -1,4 +1,5 @@
 """Restricted Arch package export from an independently reviewed native build."""
+import gzip
 import io
 import json
 import os
@@ -37,7 +38,7 @@ def package_tar(workspace, head, binary):
         raise ValueError("Arch package profile requires x86_64 ELF")
     metadata = (f"pkgname = {name}\npkgbase = {name}\npkgver = {version}\n"
                 "pkgdesc = NEXUS local native build\n"
-                "pkgtype = pkg\nbuilddate = 0\npackager = NEXUS local\n"
+                "xdata = pkgtype=pkg\nbuilddate = 0\npackager = NEXUS local\n"
                 f"size = {len(binary)}\narch = x86_64\ndepend = glibc\n").encode()
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
@@ -54,6 +55,16 @@ def package_tar(workspace, head, binary):
         entry.mode = 0o755
         entry.size = len(binary)
         archive.addfile(entry, io.BytesIO(binary))
+        mtree = ("#mtree\n"
+                 f"./.PKGINFO type=file uid=0 gid=0 mode=644 time=0 size={len(metadata)} sha256digest={digest(metadata)}\n"
+                 "./usr type=dir uid=0 gid=0 mode=755 time=0\n"
+                 "./usr/bin type=dir uid=0 gid=0 mode=755 time=0\n"
+                 f"./usr/bin/{name} type=file uid=0 gid=0 mode=755 time=0 size={len(binary)} sha256digest={digest(binary)}\n").encode()
+        compressed = gzip.compress(mtree, mtime=0)
+        entry = tarfile.TarInfo(".MTREE")
+        entry.mode = 0o644
+        entry.size = len(compressed)
+        archive.addfile(entry, io.BytesIO(compressed))
     raw = buffer.getvalue()
     if len(raw) > MAX_ARTIFACT:
         raise ValueError("Arch archive exceeds capacity")
