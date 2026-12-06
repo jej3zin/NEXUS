@@ -36,7 +36,7 @@ def invoke(draft, *, confirm=lambda scope: True, name="fixture"):
 
 def git(work, *args):
     return subprocess.run(["/usr/bin/git", "-C", str(work), *args],
-                          capture_output=True, check=True,
+                          capture_output=True, check=True, umask=0o077,
                           env={"PATH": "/usr/bin:/bin", "HOME": "/nonexistent",
                                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}).stdout
 
