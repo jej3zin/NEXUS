@@ -66,3 +66,18 @@ python -m nexus.developer_bundle inspect WORKSPACE HEAD --base BASE
 ```
 
 A importação de bundles maiores, SHA-256/v3, tags anotadas, históricos com pré-requisitos, repositórios arbitrários in-place, edição gráfica e criação automática de source draft não fazem parte deste perfil. A preparação de source draft continua pelo fluxo TAR separado. Sem schema novo, acesso remoto, instalação, merge ou publicação gráfica. Adicionados 19 casos de teste, incluindo parser nativo, seleção de branch, limite expandido e recuperação; ainda pendentes de execução no host. 
+
+
+## v91 — Editor de conflitos e revisão gráfica independente
+
+Checkpoint v90: [85 testes aprovados](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7462552179). Novo controlador local `nexus.developer_operator_gui`, iniciado exclusivamente pelo operador em terminal interativo de instalação gerenciada revisada, com Tk e display disponíveis. Interface de janela independente, tema roxo escuro alinhado à identidade NEXUS, não homologação visual DA001. DeveloperPanel documenta a abertura manual; não existe nova rota HTTP, IPC de lançamento ou aprovação delegada à WebView. A dependência Tk é opcional e ausência de Tk/display falha fechada, sem instalação automática.
+
+Editor apresenta base/nossa/outra versão, escolhas explícitas de conteúdo, exclusão e texto personalizado, navegação por conflito e resumo completo antes de publicar novo rascunho inerte. Reutiliza preview/resolução verificados existentes, autorização Guardian, digests dos recibos/preview/escolhas, rechecagem e publicação atômica existente. Admissão externa cobre o intervalo entre prévia, edição e confirmação final; revogação seguida de retomada invalida a sessão. Revisão gráfica reutiliza controlador humano v86, exibe diff integral com escapes de bytes e hashes, exige YES exato, registra canal interactive-native-gui e não autoriza merge/execução. Cancelar ou fechar janela não aprova. Tk/X11 não estabelece autenticação criptográfica do humano nem protege contra processos maliciosos do mesmo UID/display; não alegar tal proteção.
+
+Exemplos de uso:
+```sh
+python -m nexus.developer_operator_gui resolve --sources BASE OURS THEIRS --receipts SHA_BASE SHA_OURS SHA_THEIRS TARGET
+python -m nexus.developer_operator_gui review RECORD WORKSPACE BRANCH BASE HEAD SOURCE RECEIPT
+```
+
+15 casos adicionais: integração gerenciada com decisões simuladas, cancelamento, escolhas inválidas, revogação entre fases, aprovação vinculada ao diff e dois testes Tk reais sob Xvfb (interações roteirizadas de teste, não aprovação humana real). Exigir NEXUS_TEST_NATIVE_GUI=1 e NEXUS_TEST_NATIVE_DEVELOPER=1; sem skips. Validar também build frontend e testes de regressão. Editor não embutido na WebView e homologação visual/interação humana real ainda pendentes. Nenhum merge/deploy.
