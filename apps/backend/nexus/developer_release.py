@@ -176,6 +176,24 @@ def verify_release(directory, expected):
             or payload["SHA256SUMS"]!=checksums({k:v for k,v in payload.items() if k!="SHA256SUMS"})
             or digest(payload["build-manifest.json"])!=doc.get("build_manifest_sha256")):
         raise ValueError("Release artifact integrity mismatch")
+    build_doc=json.loads(payload["build-manifest.json"])
+    if (build_doc.get("workspace"),build_doc.get("commit_sha"),build_doc.get("tree_sha"))!=(
+            doc["workspace"],doc["commit_sha"],doc["tree_sha"]):
+        raise ValueError("Release build identity mismatch")
+    if build_doc.get("artifacts")!=fingerprints({n:payload[n] for n in KINDS[doc["build_kind"]]}):
+        raise ValueError("Release build artifact mismatch")
+    if doc.get("arch_receipt_sha256") is not None:
+        arch_raw=payload["arch-receipt.json"]
+        if digest(arch_raw)!=doc["arch_receipt_sha256"]:
+            raise ValueError("Release Arch receipt mismatch")
+        arch_doc=json.loads(arch_raw)
+        from nexus.developer_arch_package import package_identity
+        filename=package_identity(doc["workspace"],doc["commit_sha"])[2]
+        if (arch_doc.get("workspace"),arch_doc.get("commit_sha"),arch_doc.get("build_manifest_sha256"),
+                arch_doc.get("filename"),arch_doc.get("package"))!=(
+                doc["workspace"],doc["commit_sha"],doc["build_manifest_sha256"],filename,
+                fingerprints({filename:payload[filename]})[filename]):
+            raise ValueError("Release Arch artifact mismatch")
     header,sep,_=payload["history.bundle"].partition(b"\n\n")
     expected_refs={doc["commit_sha"]+" refs/heads/main",doc["commit_sha"]+" refs/tags/"+doc["tag"]}
     lines=header.decode("ascii").splitlines()
