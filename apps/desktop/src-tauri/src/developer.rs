@@ -50,6 +50,13 @@ fn change_payload(body: &Value) -> bool {
         && bounded_text(body, "note", 16000, body["action"].as_str() == Some("comment"))
 }
 
+fn priority_payload(body: &Value) -> bool {
+    exact_fields(body, &["priority", "expected_revision"])
+        && matches!(body["priority"].as_str(), Some("low" | "normal" | "high" | "critical"))
+        && body["expected_revision"].as_str().is_some_and(|s| s.len() == 64 &&
+            s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+}
+
 fn operation(action: &str, id: Option<&str>, limit: Option<u32>,
              offset: Option<u32>, payload: Option<Value>) -> Result<Operation, String> {
     let paged = |path: String| -> Result<Operation, String> {
@@ -74,6 +81,9 @@ fn operation(action: &str, id: Option<&str>, limit: Option<u32>,
         "create" if id.is_none() && limit.is_none() && offset.is_none()
             && payload.as_ref().is_some_and(create_payload) =>
             Ok(Operation { method: Method::POST, url: format!("{BASE}/records"), body: payload }),
+        "priority" if valid_id.is_some() && limit.is_none() && offset.is_none()
+            && payload.as_ref().is_some_and(priority_payload) =>
+            Ok(Operation { method: Method::POST, url: format!("{BASE}/records/{}/priority", valid_id.unwrap()), body: payload }),
         "change" if valid_id.is_some() && limit.is_none() && offset.is_none()
             && payload.as_ref().is_some_and(change_payload) =>
             Ok(Operation { method: Method::POST,
@@ -169,6 +179,20 @@ mod tests {
             assert_eq!(op.url, format!("{BASE}/records/{ID}/change"));
             assert_eq!(op.method, Method::POST);
             assert_eq!(op.body, Some(body));
+        }
+    }
+
+    #[test]
+    fn priority_metadata_has_fixed_route_and_revision() {
+        let body = json!({"priority":"high","expected_revision":"a".repeat(64)});
+        let op = operation("priority", Some(ID), None, None, Some(body.clone())).unwrap();
+        assert_eq!(op.url, format!("{BASE}/records/{ID}/priority"));
+        assert_eq!(op.method, Method::POST);
+        assert_eq!(op.body, Some(body));
+        for body in [json!({"priority":"execute","expected_revision":"a".repeat(64)}),
+                     json!({"priority":"high","expected_revision":"bad"}),
+                     json!({"priority":"high","expected_revision":"a".repeat(64),"confirmed":true})] {
+            assert!(operation("priority", Some(ID), None, None, Some(body)).is_err());
         }
     }
 
