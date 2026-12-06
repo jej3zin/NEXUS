@@ -3,7 +3,8 @@
 The caller holds install.lock and has quiesced all writers. Never copy the
 independent Guardian, credentials from arbitrary locations or unknown files.
 """
-from contextlib import closing
+from contextlib import closing, contextmanager
+import fcntl
 import json
 import os
 from pathlib import Path
@@ -79,14 +80,43 @@ def inventory(root):
     return files - TRANSIENT, directories
 
 
+@contextmanager
+def quiesced_source(source):
+    """Hold the canonical Foundation directory lease across snapshot/publication.
+
+    Older writers that ignore this lease still require explicit quiescence.
+    Never create, rotate or remove the source credential or its lock files.
+    """
+    foundation = source / "nexus/foundation"
+    for path in (source, source / "nexus", foundation):
+        private(path, True)
+        if path.resolve(strict=True) != path:
+            raise PermissionError("Noncanonical Foundation source")
+    expected = foundation.lstat()
+    fd = os.open(foundation, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        actual = os.fstat(fd)
+        if ((actual.st_dev, actual.st_ino) != (expected.st_dev, expected.st_ino)
+                or actual.st_uid != os.getuid() or actual.st_mode & 0o077):
+            raise PermissionError("Foundation source changed")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Foundation source has an active writer or credential lease") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
 def prepare_state(root, candidate: Candidate, *, config_paths: tuple[str, ...]):
     """Snapshot and recover into a NEW state directory. Never overwrite."""
     root = private(Path(root).absolute(), True)
     if root.name != "managed" or root.resolve() != root or selected(root) != candidate.base_sha:
         raise ValueError("Current release changed or unsafe root")
     source = state_root(root, candidate.base_sha)
-    return _prepare_from(root, source, candidate.head_sha, config_paths,
-                         candidate.base_sha, lambda: selected(root) == candidate.base_sha)
+    with quiesced_source(source):
+        return _prepare_from(root, source, candidate.head_sha, config_paths,
+                             candidate.base_sha, lambda: selected(root) == candidate.base_sha)
 
 
 def bootstrap_state(root, source, sha, *, config_paths: tuple[str, ...]):
@@ -103,9 +133,10 @@ def bootstrap_state(root, source, sha, *, config_paths: tuple[str, ...]):
     parent = root / "state"
     parent.mkdir(mode=0o700, exist_ok=True)
     private(parent, True)
-    return _prepare_from(root, source, sha, config_paths, "bootstrap",
-                         lambda: not os.path.lexists(root / "current")
-                         and not os.path.lexists(root / "pending-install.json"))
+    with quiesced_source(source):
+        return _prepare_from(root, source, sha, config_paths, "bootstrap",
+                             lambda: not os.path.lexists(root / "current")
+                             and not os.path.lexists(root / "pending-install.json"))
 
 
 def _prepare_from(root, source, target_sha, config_paths, base_sha, unchanged):
