@@ -193,16 +193,26 @@ def main(argv=None):
         run.add_argument(field)
     run.add_argument("--paths", nargs="+", required=True)
     sub.add_parser("summary", allow_abbrev=False)
+    advisory = sub.add_parser("functional-context", allow_abbrev=False)
+    advisory.add_argument("name")
+    advisory.add_argument("digest")
+    advisory.add_argument("--paths", nargs="+", required=True)
     args = parser.parse_args(argv)
     try:
         root, controller = open_managed_controller({ACTION})
         allowed = {READ_ACTION,"learning.read"}
         if args.operation == "observe":
             allowed.update({"learning.write",*cognition.PERMISSIONS})
+        elif args.operation == "functional-context":
+            allowed.add("memory.read")
         guardian = open_guardian(controller.path.parent,Policy(
             allowed=frozenset(allowed),approval_required=frozenset({ACTION})))
         if args.operation == "summary":
             result = summarize(root,guardian)
+        elif args.operation == "functional-context":
+            from nexus.developer_functional_learning import approved_context
+            result = approved_context(root,guardian,model_identity=identity(args.name,args.digest),
+                                      paths=args.paths)
         else:
             catalog = ModelCatalog(root/"nexus.db")
             result = asyncio.run(observe(root,guardian,catalog,source=args.source,
