@@ -109,3 +109,36 @@ mudar. A geração de chat continua no roteador atual.
 - [ ] Revisão independente, regressão, integração com Mission/Developer e homologação PQD-001; sem fechar requisitos por existência de mock, catálogo ou plano.
 
 **Estado:** especificação documental aprovada; implementação, seleção exata de mecanismos, testes e homologação pendentes. Nenhum aplicativo instalado, atualizado, removido ou executado por este registro.
+
+### Ampliação aprovada — inteligência e gestão de aplicativos
+
+**Decisão do proprietário — 05/12/2026.** Incorporar as oito capacidades abaixo à Central de Aplicativos, aproveitando os contratos e motores existentes. Os nomes representam responsabilidades funcionais, não oito serviços independentes. Prioridades são referências de planejamento aprovadas nesta ampliação; critérios quantitativos, mecanismos e versões de adaptadores específicos serão definidos no P0. Manter a consolidação da V1 como prioridade.
+
+| Capacidade | Prioridade | Responsabilidade e integração |
+| --- | --- | --- |
+| App Intelligence | Alta | Estudar documentação oficial e interfaces de aplicativos desconhecidos; elaborar e testar procedimentos delimitados em ambiente isolado; registrar habilidades versionadas, fontes, licença, versão do aplicativo, pré-condições, resultados e limitações no Learning/Skills/Memory. Não executar instruções de documentação sem autorização. |
+| App Discovery | Alta | Identificar aplicativos adequados ao objetivo, comparar alternativas instaladas e disponíveis no catálogo #36, incluindo opções locais e leves. Pesquisa externa somente quando autorizada. Descoberta não autoriza instalação nem contratação. |
+| Compatibility Engine | Crítica | Verificar distribuição, arquitetura, versões, drivers, Wayland/X11, dependências, CPU/RAM/VRAM/disco, licenças e conflitos antes de instalar ou executar. Reutilizar Resource Manager e Technology Registry; distinguir compatibilidade comprovada, estimada e desconhecida. Bloquear incompatibilidades impeditivas e não presumir suporte por presença de binário. |
+| App Doctor | Alta | Reutilizar Maintenance e autodiagnóstico #129 para investigar falhas, conflitos, logs autorizados e dependências; reproduzir em ambiente descartável quando possível, propor reparo, demonstrar resultado e solicitar autorização específica para alterações. Sem reparo privilegiado automático. |
+| App Sandbox | Crítica | Usar executor isolado e contratos de segurança #20/#40/#63/#129 para experimentar aplicativos e scripts sem expor dados pessoais, credenciais ou sistema ativo. Isolar rede, arquivos, processos, recursos e sessão gráfica conforme risco; quando isolamento adequado não estiver disponível, bloquear teste ou solicitar ambiente descartável apropriado. Sandbox não equivale a autorização para instalar. |
+| App Workflow | Alta | Compor fluxos multiaplicativo pelo Projects/Planner/Mission, com DAG, formatos de intercâmbio, artefatos versionados, checkpoints, critérios de aceite e limites. Coordenar agentes/Dots sem ampliar permissões; verificar cada saída antes de encaminhar à etapa seguinte. Preservar autoria, proveniência, cancelamento, recuperação e evitar efeitos duplicados. |
+| App Profiles | Média | Preservar preferências, versões, configurações e ambientes por perfil/projeto, com isolamento e exportação/restauração autorizada. Não copiar credenciais, sessões autenticadas ou configurações privadas indiscriminadamente; não sobrescrever trabalho do usuário. |
+| App Benchmark | Alta | Reutilizar Benchmark Engine (#38) e Resource Manager para comparar qualidade de artefatos, tempo, estabilidade, custo e consumo no mesmo hardware/cenário. Registrar versões, parâmetros, carga, métricas e limitações; recomendar alternativas sem inventar resultados ou substituir aplicativo automaticamente. |
+
+#### Aprendizado operacional compartilhado
+
+Uma habilidade de aplicativo precisa identificar o aplicativo/versão/interface, tarefa, entradas e saídas, permissões mínimas, procedimento reproduzível, fontes, licença, restrições e evidências de validação. Registrar candidatos separadamente de habilidades homologadas; revisão e aprovação conforme Learning/Skills e PQD-001. Outros agentes e Dots poderão reutilizar habilidades aprovadas dentro de seu próprio escopo, sem herdar credenciais ou autorizações do autor. Alteração de versão, interface ou dependência relevante exige revalidação; invalidar habilidade incompatível, preservar histórico e oferecer fallback seguro. Não confundir aprendizagem procedural com treinamento de pesos ou domínio comprovado de qualquer aplicativo.
+
+Exemplo conceitual: planejar um jogo → pesquisar referências em navegador externo autorizado → criar modelos/cenários no Blender → produzir texturas no Krita → tratar áudio no Audacity → integrar em Godot, Unity ou Unreal conforme compatibilidade e autorização → testar, auditar, corrigir e entregar artefatos. Cada etapa depende de adaptador ou operação homologada, orçamento e verificação real; não pressupor que a cadeia já funcione.
+
+#### Critérios adicionais de aceite
+
+- [ ] Inventário e descoberta com fontes e estados verificáveis; comparação de alternativas e recusa de incompatibilidades, incluindo recursos desconhecidos e pressão de disco/VRAM.
+- [ ] Aprender procedimento de pelo menos um aplicativo autorizado, reproduzir em ambiente isolado, registrar habilidade revisada e reutilizá-la por outro agente com permissões independentes; testar versão incompatível e documentação hostil.
+- [ ] Diagnosticar falha reproduzível, preparar reparo revisável e verificar a correção sem intervenção indevida no host.
+- [ ] Comprovar sandbox e limites efetivos, inclusive falha de isolamento, revogação, indisponibilidade de rede, cancelamento e proteção de dados/credenciais.
+- [ ] Executar fluxo autorizado entre pelo menos dois aplicativos homologados com artefatos verificáveis, checkpoint e recuperação sem duplicação; preservar perfis e dados do usuário.
+- [ ] Comparar alternativas em benchmark reproduzível no Linux alvo, com resultados mensuráveis e sem comprometer o uso interativo.
+- [ ] Integrar controles e estados reais à Central de Aplicativos DA-001; revisar regressões, dependências e segurança conforme PQD-001. Não declarar suporte a aplicativos que ainda não tenham sido testados.
+
+**Estado:** ampliação documental aprovada; implementação e homologação pendentes. Nenhuma operação, instalação, desinstalação, teste funcional ou mudança de permissões foi realizada por este registro. Reconciliar com #36/#38/#40/#63/#129 e o planejamento V2 (#126), sem duplicar motores nem antecipar desenvolvimento antes da estabilização da base V1.
