@@ -149,11 +149,29 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
     receipt = patch.digest((root / "source-imports/original/receipt.json").read_bytes())
     base = workspace.promote_draft(root, controller, "original", "base", receipt, confirm=confirm)
     print("BASE ORACLE:", score(BEFORE), "/", len(CASES), flush=True)
+    async def observe_real_inference(*args, **kwargs):
+        # This is the production router, not a mock or a replacement answer.
+        result = await cognition.generate_local(*args, **kwargs)
+        text = result.get("text")
+        if isinstance(text, str):
+            raw = text.encode("utf-8")
+            print("LIVE MODEL RESPONSE", cognition.canonical({
+                "bytes": len(raw), "sha256": patch.digest(raw),
+                "ends_lf": raw.endswith(b"\n"),
+                "starts_diff": raw.startswith(b"diff --git "),
+                "contains_cr": b"\r" in raw,
+                "contains_fence": b"```" in raw,
+                "has_control": any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in text),
+                "elapsed_ms": result.get("elapsed_ms"),
+            }).decode(), flush=True)
+        return result
     proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
         source="original", receipt=receipt, paths=[PATH], goal=GOAL,
-        name=name, digest=digest, confirmed=True))
+        name=name, digest=digest, confirmed=True, infer=observe_real_inference))
     assert proposal["model_identity"] == ident and proposal["provider"] == "ollama"
     raw = verify_candidate(proposal, receipt)
+    original = raw[:-1] if proposal["final_lf_appended"] else raw
+    assert patch.digest(original) == proposal["model_output_sha256"]
     print("LIVE PROPOSAL SHA256:", proposal["proposal_sha256"], flush=True)
     # JSON escaping prevents terminal escape sequences from model text.
     print(cognition.canonical({"patch": proposal["patch"],
@@ -179,6 +197,8 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
     print("LIVE COGNITIVE FIXTURE PASS", cognition.canonical({
         "model_identity": ident, "proposal_sha256": proposal["proposal_sha256"],
         "patch_sha256": proposal["patch_sha256"], "base_sha": base["commit_sha"],
+        "model_output_sha256": proposal["model_output_sha256"],
+        "final_lf_appended": proposal["final_lf_appended"],
         "head_sha": head, "baseline_passed": score(BEFORE),
         "candidate_passed": score(candidate), "cases": len(CASES),
         "generated_code_executed": False, "integration_allowed": False,
