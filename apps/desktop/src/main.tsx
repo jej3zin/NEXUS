@@ -32,6 +32,7 @@ const LinuxDiagnosticsPanel = lazy(() => import("./LinuxDiagnosticsPanel").then(
 const MemoryPanel = lazy(() => import("./MemoryPanel").then(module => ({ default: module.MemoryPanel })));
 const GuardianPanel = lazy(() => import("./GuardianPanel").then(module => ({ default: module.GuardianPanel })));
 const AgentPanel = lazy(() => import("./AgentPanel").then(module => ({ default: module.AgentPanel })));
+const DeveloperPanel = lazy(() => import("./DeveloperPanel").then(module => ({ default: module.DeveloperPanel })));
 const LearningPanel = lazy(() => import("./LearningPanel").then(module => ({ default: module.LearningPanel })));
 const ResourcesPanel = lazy(() => import("./ResourcesPanel").then(module => ({ default: module.ResourcesPanel })));
 const IntegrationPanel = lazy(() => import("./IntegrationPanel").then(module => ({ default: module.IntegrationPanel })));
@@ -276,7 +277,7 @@ function App() {
   const agentSelectionSeq=useRef(0);
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/><AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
+    tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/>{page === "tasks" && <DeveloperPanel/>}<AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
     workspace: <WorkspacePanel visible={page === "workspace"}/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
