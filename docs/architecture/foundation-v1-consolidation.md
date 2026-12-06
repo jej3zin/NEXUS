@@ -1272,3 +1272,48 @@ O fluxo gerenciado está descrito em
 [instalação e recuperação](../guides/mvp-installation-recovery.md).
 Nenhuma evidência deste checkpoint substitui revisão independente ou
 homologação no SHA final.
+
+
+## Checkpoint de integração Developer — após v48
+
+Base de análise: #129 `789d8c522f9f61f616a0c41d2d307a1a44722250`;
+origem Developer #60 `c2a65333745b00ecdcf0024214d8b547f004a2f0`.
+A [validação v48](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7457650461)
+aprovou 63 testes direcionados, incluindo 17 novos testes de descoberta
+remota manual com transporte simulado. A consulta HTTPS real e implantação
+persistente permanecem abertas; não habilitar acesso online por esta evidência.
+
+### Bloqueios verificados antes de importar #60
+
+| Contrato | #129 | #60 | Reconciliação necessária |
+|---|---|---|---|
+| schema.py | SCHEMA_VERSION=12; migrations 6 e 7 criam workspace e workspace_vault | SCHEMA_VERSION=8; migrations 6 e 7 criam developer e developer_runs | Preservar histórico 1–12, introduzir domínios Developer em migração posterior revisada; validar bancos históricos e colisões de versões experimentais; não alterar número ou marcar migração à mão. |
+| main.py | managed_identity e open_guardian com segurança independente | RuntimeGuardian no banco de aplicação e inclusão de developer_router | Preservar a composição atual e acrescentar somente rotas/permissões revisadas. |
+| developer_controller.py | arquivo ausente | RuntimeGuardian(db, Policy(...)) próprio | Não reconstruir autoridade no banco de aplicação em modo gerenciado; usar identidade e Guardian independente já provisionados. |
+| developer_sandbox.py:guardian_ticket | AgentControls.ticket no banco de aplicação; geração persistente no Guardian compartilhado | consulta guardian_state, guardian_audit, agent_availability e agent_availability_epoch no mesmo guardian.path | Separar explicitamente DB de aplicação e DB de segurança; manter ticket de revogação, disponibilidade e geração. Não copiar tabelas de disponibilidade para security/guardian.db. |
+| developer_api.py / developer_native_build.py | arquivos ausentes | rotas Developer e empacotamento nativo | Importar seletivamente depois de reconciliar schema, autorização, limites, identidade, registros e testes; não confundir build de projeto externo com release do NEXUS. |
+
+O conflito do ticket é funcional, além de segurança: o Guardian dedicado
+valida que sua base contém exclusivamente guardian_state e guardian_audit.
+A consulta de disponibilidade de #60 não funciona sobre esse banco.
+O controlador legado não deve ser promovido sem essa adaptação.
+
+### Ordem técnica do próximo lote
+
+1. Inventariar domínios Developer e dependências de #60, incluindo os
+   contratos com #86. Preservar nomes/objetos SQLite compatíveis,
+   numeração histórica, constraints e recuperação.
+2. Reutilizar AgentControls.ticket para disponibilidade e a geração
+   persistente/epoch do Guardian compartilhado para autorização;
+   validar identidade do perfil selecionado e revalidar em operações
+   longas, após confirmação e antes de publicar efeitos.
+3. Importar componentes de armazenamento, importação/patch, Git e sandbox
+   em lotes pequenos; testar negativos, revogação cross-process,
+   alteração de disponibilidade, estado histórico e invariantes.
+4. Reconciliar API, IPC, UI, permissões e design oficial. Integrar
+   autovalidação com o executor Local CI canônico; não expor shell
+   genérico, aprovação de si próprio ou instalação pelas rotas de leitura.
+
+Esta análise é parcial, não constitui implementação do Developer nem
+aprovação de #60. Os dois bloqueios acima impedem merge direto; não
+rebaixar schema ou Guardian para aproveitar código. Manter PR #129 draft.
