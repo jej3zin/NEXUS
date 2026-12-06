@@ -243,9 +243,11 @@ class StartupValidation:
                         yield
                 persist(self.root,row,publication)
                 admission()
-                with self.lock:
-                    self.state=state
-                    self.row=row
+            # The managed-operation context rechecks admission on exit.
+            # Expose completed evidence only after that check succeeds.
+            with self.lock:
+                self.state=state
+                self.row=row
         except PermissionError:
             with self.lock:
                 self.state="cancelled"
