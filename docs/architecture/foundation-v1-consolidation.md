@@ -1415,3 +1415,34 @@ estado; revisar antes de limpar, nunca tratá-lo como código aprovado.
 A estratégia de armazenamento durável e recuperação de workspaces
 Git, aplicação de patches e projetos maiores permanece aberta.
 Não encerrar #60/#47 nem publicar release baseado apenas neste gate.
+
+
+### Developer — patches textuais em drafts independentes (v53)
+
+[Checkpoint v52](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458181518):
+47/47, 2,94 s, exit 0. Recuperação real de draft sintético comprovada.
+O próximo lote reconcilia o contrato de patch textual de #60 com a
+admissão e armazenamento gerenciados. Em vez de alterar o índice Git,
+prepara uma nova cópia não executável: valida o recibo original por
+SHA-256, confere todos os arquivos do manifesto, exige patch com
+contexto e offsets exatos, valida o hash do patch e consome autorização
+específica do Guardian após confirmação humana. A cópia preserva os
+arquivos não alterados e diretórios vazios observados; o hash da lista
+de diretórios integra o escopo de confirmação. O recibo registra
+parent, hash do recibo anterior, patch e novos hashes de arquivos.
+A árvore original é revalidada antes da publicação. O patch também
+é preservado como evidência e o inventário prospectivo exige capacidade
+de backup para ambas as versões. Não há execução ou escrita Git.
+
+Escopo inicial deliberadamente restrito a alterações de arquivos
+existentes com texto UTF-8 terminado em LF, caminhos ASCII seguros,
+até 64 arquivos e patch de 256 KiB. Não há criação/remoção de arquivo,
+rename, binários, modo executável, correção fuzzy, resolução de conflito,
+promoção para workspace ou aprovação de release. O índice Git não é
+consultado; cabeçalho de índice opcional é metadado, não prova de blob.
+O hash do recibo deve vir de revisão independente. Não é atestado
+imutável, não protege contra host malicioso do mesmo UID e não desfaz
+uma publicação já consumada antes de revogação. A restauração mantém
+os drafts como dados, não como aprovações. Testar alteração, rejeições,
+revogação e recuperação antes de ampliar escopo.
+Sem integração CLI/API/IPC/UI nesta etapa. #60/#47 permanecem abertas.
