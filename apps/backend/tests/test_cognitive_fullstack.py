@@ -9,6 +9,8 @@ import sys
 import pytest
 
 from nexus import developer_cognition as cognition, developer_learning as learning
+from nexus import developer_functional_learning as functional
+from nexus.learning import LearningStore
 from nexus.developer_import import IMPORT_ACTION
 from nexus.guardian import Policy
 from nexus.guardian_storage import open_guardian
@@ -81,9 +83,9 @@ def test_candidate_rejects_unapproved_changes(repositories,mode):
 def controller_for(owner):
     return open_guardian(owner.path.parent,Policy(
         allowed=frozenset({"developer.execute","developer.read","learning.read",
-                           "learning.write","models.configure",*cognition.PERMISSIONS}),
+                           "learning.write","learning.read","memory.read","models.configure",*cognition.PERMISSIONS}),
         approval_required=frozenset({IMPORT_ACTION,learning.ACTION,
-            "developer.cognitive.candidate",VALIDATE_ACTION})))
+            "developer.cognitive.candidate",VALIDATE_ACTION,functional.ACTION})))
 
 
 def test_cognitive_bridge_imports_exact_blob_and_records_candidate(profile,repositories):
@@ -260,6 +262,38 @@ def test_live_cognitive_fullstack(profile):
     assert result["learning_proposal"]["memory_written"] is False
     assert result["integration_allowed"] is False
     assert learning.summarize(root,guardian)["groups"][0]["pending"]==1
+    if os.environ.get("NEXUS_TEST_LIVE_FUNCTIONAL_LEARNING")=="1":
+        from contextlib import closing
+        import sqlite3
+        recorded=bridge.record_functional(root,guardian,repo,directory,reports,trusted,
+            manifest,prepared,result,confirm=lambda title,evidence:bridge.confirm(
+                {"operation":"functional-observation","title":title,"evidence":evidence}))
+        key=recorded["id"]
+        store=LearningStore(root/"nexus.db")
+        item=store.get(key)
+        assert item["state"]=="pending"
+        with closing(sqlite3.connect(root/"nexus.db")) as db:
+            assert db.execute("SELECT count(*) FROM memories WHERE id=?",(key,)).fetchone()[0]==0
+        advisory=functional.approved_context(root,guardian,model_identity=ident,paths=[PATH])
+        assert advisory["review_counts"]=={"pending":1,"approved":0,"rejected":0}
+        assert advisory["approved_advisory"]==[]
+        print("LIVE FUNCTIONAL LEARNING PENDING",cognition.canonical(recorded).decode(),flush=True)
+        assert bridge.confirm({"operation":"review-functional-memory-in-disposable-profile",
+                               "id":key,"evidence":item["content"],"integration_allowed":False})
+        reviewer=open_guardian(owner.path.parent,Policy(allowed=frozenset({"learning.review","memory.write"})))
+        reviewer.require("learning.review")
+        reviewer.require("memory.write")
+        assert store.review(key,"approved","Operator reviewed exact functional evidence")["state"]=="approved"
+        advisory=functional.approved_context(root,guardian,model_identity=ident,paths=[PATH])
+        assert advisory["review_counts"]=={"pending":0,"approved":1,"rejected":0}
+        assert advisory["approved_advisory"][0]["id"]==key
+        assert advisory["approved_advisory"][0]["evidence"]["causality_proven"] is False
+        assert advisory["authorization_to_execute"] is False
+        print("LIVE FUNCTIONAL LEARNING REVIEW PASS",cognition.canonical({
+            "id":key,"evidence_sha256":recorded["evidence_sha256"],
+            "pending_before_review":True,"approved_advisory":True,
+            "causality_proven":False,"disposable_profile":True,
+            "integration_allowed":False}).decode(),flush=True)
     print("LIVE COGNITIVE FULLSTACK PASS",bridge.cycle.canonical(result).decode(),flush=True)
 
 
