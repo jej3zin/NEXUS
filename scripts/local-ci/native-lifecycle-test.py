@@ -27,15 +27,15 @@ HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parents[1] / "apps/backend")]
 import managed_services as services
 import managed_runtime as runtime_module
-from stage_release import stage_release, _read_private, _sync
+from stage_release import stage_release, _read_private
 from nexus.guardian import Policy
 from nexus.guardian_storage import provision_guardian
 from nexus.local_update_guardian import scope
 from nexus.local_update_install import Installer, ACTION
 from nexus.local_update_journal import UpdateJournal
-from nexus.local_update_policy import Candidate, Evidence, REQUIRED_CHECKS
+from nexus.local_update_policy import Candidate
 from nexus.local_update_release import selected, switch_release
-from nexus.local_update_state import DATABASE, bootstrap_state, state_root
+from nexus.local_update_state import DATABASE, state_root
 from nexus.schema import initialize_schema
 from nexus.memory import MemoryStore
 
@@ -280,6 +280,64 @@ def fixture_services(root, security, scratch, *, driver=None):
              services.require_inactive, services.http.client.HTTPConnection) = saved
 
 
+def reviewed_options(report):
+    _, options = report_options(report)
+    identity = Candidate(options.pop("base"), options.pop("head"))
+    return identity, dict(options, reviewed=True)
+
+
+def clean_bootstrap(report, *, driver=None):
+    """Fresh synthetic profile with real report, staging, Guardian and startup."""
+    controller = load("managed-install")
+    candidate, review = reviewed_options(report)
+    artifact, stage_options = report_options(report)
+    with tempfile.TemporaryDirectory(prefix=".nxl-", dir=Path.home()) as temporary:
+        fixture = Path(temporary)
+        root, security, source, scratch = (fixture / x for x in ("managed", "security", "source", "scratch"))
+        for path in (root, security, source, scratch):
+            path.mkdir(mode=0o700)
+        foundation = source / "nexus/foundation"
+        foundation.mkdir(mode=0o700, parents=True)
+        initialize_schema(source / DATABASE)
+        stage_release(root, artifact, report, confirmed=True, **stage_options)
+        owner = provision_guardian(security, source / DATABASE, Policy(
+            allowed=frozenset({"guardian.stop", "guardian.resume"})), confirmed_quiesced=True)
+        assert owner.status()["stopped"]
+        guardian = controller.controller_guardian(security)
+        journal = UpdateJournal(fixture / "events.db")
+        with fixture_services(root, security, scratch, driver=driver):
+            try:
+                controller.bootstrap_reviewed(root, security, guardian, journal, candidate, report,
+                                              source_state=source, **review)
+            except PermissionError:
+                assert guardian.status()["stopped"]
+                assert not os.path.lexists(root / "current")
+                assert not (root / "state").exists()
+            else:
+                raise AssertionError("Stopped Guardian authorized initial selection")
+            owner.set_stopped(False)
+            result = controller.bootstrap_reviewed(root, security, guardian, journal, candidate, report,
+                                                   source_state=source, **review)
+            assert selected(root) == candidate.head_sha
+            state = result["state"]
+            assert not (state / "nexus/foundation/api-token").exists()
+            for unit in (services.BACKEND, services.DESKTOP):
+                services.require_inactive(unit)
+            assert MemoryStore(state / DATABASE).export() == []
+            # Explicit operator startup, not a side effect of bootstrap.
+            services.start(root, security, desktop=driver is not None)
+            assert services.healthy(state / "nexus/foundation", candidate.head_sha)
+            assert (state / "nexus/foundation/api-token").is_file()
+            assert not (source / "nexus/foundation/api-token").exists()
+            if driver is not None:
+                assert services.systemctl("is-active", services.DESKTOP).returncode == 0
+            assert journal.recent()[0]["event"] == "backup_created"
+            services.stop()
+            for unit in (services.BACKEND, services.DESKTOP):
+                services.require_inactive(unit)
+            print("NATIVE CLEAN BOOTSTRAP + EXPLICIT START: PASS", flush=True)
+
+
 def scenario(base_report, head_report, candidate, *, failure=False, driver=None):
     with tempfile.TemporaryDirectory(prefix=".nxl-", dir=Path.home()) as temporary:
         fixture = Path(temporary)
@@ -295,13 +353,11 @@ def scenario(base_report, head_report, candidate, *, failure=False, driver=None)
         MemoryStore(source / DATABASE).add(MEMORY)
         (source / NOTE).write_text("synthetic private note")
         (source / NOTE).chmod(0o600)
-        bootstrap_state(root, source, candidate.base_sha, config_paths=(NOTE,))
-        (root / "current").symlink_to("releases/" + candidate.base_sha)
-        _sync(root)
-        guardian = provision_guardian(security, source / DATABASE, Policy(
-            allowed=frozenset({"guardian.stop", "guardian.resume"}),
-            approval_required=frozenset({ACTION})), confirmed_quiesced=True)
-        guardian.set_stopped(False)
+        controller = load("managed-install")
+        owner = provision_guardian(security, source / DATABASE, Policy(
+            allowed=frozenset({"guardian.stop", "guardian.resume"})), confirmed_quiesced=True)
+        owner.set_stopped(False)
+        guardian = controller.controller_guardian(security)
         journal = UpdateJournal(fixture / "events.db")
 
         class FaultRuntime(runtime_module.ManagedRuntime):
@@ -316,14 +372,24 @@ def scenario(base_report, head_report, candidate, *, failure=False, driver=None)
                         db.execute("DROP TRIGGER memory_protected_update")
 
         with fixture_services(root, security, scratch, driver=driver):
+            initial, review = reviewed_options(base_report)
+            assert initial.head_sha == candidate.base_sha
+            controller.bootstrap_reviewed(root, security, guardian, journal, initial, base_report,
+                                          source_state=source, config_paths=(NOTE,), **review)
+            assert selected(root) == candidate.base_sha
+            for unit in (services.BACKEND, services.DESKTOP):
+                services.require_inactive(unit)
+            print("NATIVE REVIEWED IMPORT: PASS", flush=True)
             runtime = FaultRuntime(root, security, guardian=guardian, config_paths=(NOTE,), desktop=driver is not None)
             # Prove the previous version can really serve authenticated requests.
             runtime.start(candidate.base_sha)
             runtime.publish(candidate.base_sha)
             installer = Installer(root, guardian, runtime, journal)
+            update, review = reviewed_options(head_report)
+            assert update == candidate
+            evidence = controller.evidence_for(root, candidate, head_report, **review)
             try:
-                installer.install(candidate, Evidence(candidate, REQUIRED_CHECKS),
-                                  guardian.approve(ACTION, scope(candidate)))
+                installer.install(candidate, evidence, guardian.approve(ACTION, scope(candidate)))
             except RuntimeError as exc:
                 if not failure or "Isolated restored-state health check failed" not in str(exc):
                     raise
@@ -349,7 +415,7 @@ def scenario(base_report, head_report, candidate, *, failure=False, driver=None)
                 with installer._lock():
                     installer._mark(candidate, guardian.stop_generation())
                     switch_release(root, candidate.base_sha, candidate.head_sha)
-                guardian.set_stopped(True)
+                owner.set_stopped(True)
                 assert installer.recover_interrupted()
                 assert selected(root) == candidate.base_sha
                 assert not installer.pending.exists() and guardian.status()["stopped"]
@@ -369,6 +435,7 @@ def main():
     parser.add_argument("--confirm-fixture-test", action="store_true")
     parser.add_argument("--controller-commit", help="Exact reviewed test-controller commit, if distinct from packaged head")
     parser.add_argument("--desktop", action="store_true", help="Exercise real packaged desktop IPC in isolated fixture")
+    parser.add_argument("--clean-bootstrap-only", action="store_true", help="Run only the fresh-profile bootstrap and explicit startup")
     args = parser.parse_args()
     if os.getuid() == 0 or not args.confirm_fixture_test:
         parser.error("Explicit normal-user fixture test required")
@@ -402,10 +469,18 @@ def main():
             with driver.open("rb") as copied, source.open("rb") as original:
                 if hashlib.file_digest(copied, "sha256").digest() != hashlib.file_digest(original, "sha256").digest():
                     raise PermissionError("Driver copy mismatch")
+            if args.clean_bootstrap_only:
+                clean_bootstrap(args.head_report, driver=driver)
+                return
+            clean_bootstrap(args.base_report, driver=driver)
             scenario(args.base_report, args.head_report, candidate, driver=driver)
             scenario(args.base_report, args.head_report, candidate, failure=True, driver=driver)
         print("MANAGED DESKTOP LIFECYCLE: PASS (isolated fixture; no production deployment)", flush=True)
     else:
+        if args.clean_bootstrap_only:
+            clean_bootstrap(args.head_report)
+            return
+        clean_bootstrap(args.base_report)
         scenario(args.base_report, args.head_report, candidate)
         scenario(args.base_report, args.head_report, candidate, failure=True)
         print("NATIVE LIFECYCLE ACCEPTANCE: PASS (isolated backend services; no production deployment)", flush=True)
