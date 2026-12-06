@@ -265,6 +265,121 @@ def validate_fixture(root,guardian,repo,directory,reports,trusted_sha,manifest,
             confirm=confirm,execute=execute,check=check)
 
 
+FIXTURE_TEST = "adds, replaces and removes only the reaction for the selected message"
+FIXTURE_TEST_FILE = "apps/desktop/src/chatReactions.test.ts"
+
+
+def journal_tail(unit):
+    """Read only the exact supervised unit; never execute output as instructions."""
+    if not isinstance(unit,str) or not cycle.UNIT.fullmatch(unit):
+        raise ValueError("Invalid diagnostic unit")
+    result=subprocess.run(["/usr/bin/journalctl","--user-unit",unit,"--no-pager",
+                           "--output=cat","--lines=250"],env={"PATH":"/usr/bin:/bin",
+                           "LC_ALL":"C"},stdin=subprocess.DEVNULL,capture_output=True,
+                           check=True,timeout=30)
+    if not 0<len(result.stdout)<=262144:
+        raise ValueError("Diagnostic journal exceeds bounded scope")
+    return result.stdout
+
+
+def fixture_diagnosis(report,outcome,raw):
+    """Extract only fixed identifiers from a bounded, untrusted diagnostic."""
+    if (outcome.get("state")!="check_failed" or outcome.get("failed_check")!="frontend"
+            or outcome.get("exit_code")!=1 or report.get("state")!="blocked"
+            or report.get("head_sha")!=outcome.get("head_sha")
+            or report.get("service_unit")!=outcome.get("service_unit")
+            or not report.get("results")
+            or report["results"][-1]!={"name":"frontend","argv":["npm","test"],"exit_code":1}
+            or not isinstance(raw,bytes) or not 0<len(raw)<=262144):
+        raise ValueError("Not an admitted frontend test failure")
+    clean=re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]","",raw.decode("utf-8","strict"))
+    failure=re.compile(r"\s*FAIL\s+(?:apps/desktop/)?src/chatReactions\.test\.ts\s*>\s*"
+                       +re.escape(FIXTURE_TEST)+r"\s*")
+    # Require the actual Vitest failure, not merely a matching filename in a
+    # stack trace or model text. Refuse other or multiple reported failures.
+    lines=clean.splitlines()
+    matches=[line for line in lines if re.match(r"\s*FAIL\s+",line)]
+    if len(matches)!=1 or not failure.fullmatch(matches[0]):
+        raise ValueError("Expected unique chat reaction test failure absent")
+    if not any(re.fullmatch(r"\s*Tests\s+1 failed\s*\|\s*90 passed\s*\(91\)\s*",line)
+               for line in lines):
+        raise ValueError("Unexpected frontend failure summary")
+    return {"version":1,"kind":"frontend-test-failure","head_sha":outcome["head_sha"],
+            "report_sha256":outcome["report_sha256"],"service_unit":outcome["service_unit"],
+            "journal_sha256":cycle.digest(raw),"test_file":FIXTURE_TEST_FILE,
+            "test_name":FIXTURE_TEST,"failed_check":"frontend","exit_code":1,
+            "integration_allowed":False}
+
+
+def diagnosis_goal(diagnosis):
+    if (diagnosis.get("test_file")!=FIXTURE_TEST_FILE or diagnosis.get("test_name")!=FIXTURE_TEST
+            or diagnosis.get("kind")!="frontend-test-failure"):
+        raise ValueError("Unknown diagnostic scope")
+    return ("Frontend npm test failed: "+FIXTURE_TEST+
+            ". Fix setReaction so that removing a reaction preserves the other side. "
+            "Use the smallest exact line replacement, preserve indentation, "
+            "punctuation, and all unrelated source lines.")
+
+
+def validate_diagnostic_fixture(root,guardian,catalog,repo,directory,reports,trusted_sha,
+                                manifest,seed,name,model_digest,*,confirm,infer=None,
+                                on_unit=None):
+    """Baseline first, one diagnosed repair, one separately approved validation."""
+    from nexus.developer_access import managed_operation
+    cycle.validate_chain(repo,trusted_sha,[seed])
+    if (git(repo,"rev-list","--parents","-n","1",seed).split()!=[seed.encode(),trusted_sha.encode()]
+            or git(repo,"diff-tree","--no-commit-id","--name-only","-r","-z",
+                   trusted_sha,seed)!=FIXTURE_PATH.encode()+b"\0"):
+        raise PermissionError("Unexpected controlled baseline")
+    prepared=None
+    with managed_operation(root,guardian) as check:
+        def execute(head):
+            return cycle.execute_validation(repo,trusted_sha,head,reports,guardian,check,
+                trusted_sha=trusted_sha,manifest=manifest,on_unit=on_unit)
+        def repair(outcome):
+            nonlocal prepared
+            check()
+            if cycle.protected_manifest(trusted_sha)!=manifest:
+                raise PermissionError("Trusted controller changed")
+            unit=outcome["service_unit"]
+            if not cycle.UNIT.fullmatch(unit):
+                raise ValueError("Invalid diagnostic unit")
+            report_path=reports/("report-"+unit.removesuffix(".service")+".json")
+            report,sha=cycle.read_report(report_path)
+            if sha!=outcome["report_sha256"] or outcome["head_sha"]!=seed:
+                raise PermissionError("Baseline report changed")
+            diagnosis=fixture_diagnosis(report,outcome,journal_tail(unit))
+            goal=diagnosis_goal(diagnosis)
+            check()
+            cycle.publish(directory,"diagnosis.json",diagnosis)
+            if confirm({"operation":"diagnosis-guided-inference","diagnosis":diagnosis,
+                        "goal":goal,"integration_allowed":False}) is not True:
+                raise PermissionError("Explicit diagnostic inference confirmation required")
+            check()
+            if cycle.read_report(report_path)!=(report,sha):
+                raise PermissionError("Baseline report changed after confirmation")
+            prepared=asyncio.run(prepare(root,guardian,catalog,repo,seed,[FIXTURE_PATH],
+                goal,name,model_digest,directory,confirm=confirm,infer=infer))
+            head=prepared["head_sha"]
+            cycle.validate_chain(repo,trusted_sha,[seed,head])
+            if (git(repo,"rev-list","--parents","-n","1",head).split()!=[head.encode(),seed.encode()]
+                    or oid(git(repo,"rev-parse",head+"^{tree}"))!=oid(git(repo,"rev-parse",trusted_sha+"^{tree}"))):
+                raise PermissionError("Diagnostic correction must restore exact trusted tree")
+            check()
+            print("LIVE DIAGNOSTIC REPAIR PREPARED",cycle.canonical({
+                "diagnosis_sha256":cycle.digest(cycle.canonical(diagnosis)),
+                "failed_report_sha256":sha,"head_sha":head,
+                "proposal_sha256":prepared["proposal_sha256"],"integration_allowed":False
+            }).decode("ascii"),flush=True)
+            return head
+        result=cycle.run_cycle(directory,trusted_sha,[seed],trusted_sha=trusted_sha,
+            manifest_sha=cycle.digest(cycle.canonical(manifest)),confirm=confirm,
+            execute=execute,check=check,repair=repair)
+    if prepared is None or result["state"]!="candidate_validated":
+        raise ValueError("Diagnostic repair not validated")
+    return prepared,result
+
+
 def record_functional(root,guardian,repo,directory,reports,trusted_sha,manifest,
                       prepared,result,*,confirm):
     """Recheck same-run immutable evidence and publish a pending functional lesson."""
