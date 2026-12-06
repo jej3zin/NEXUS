@@ -187,6 +187,7 @@ def approved_context(root,guardian,*,model_identity,paths):
 
 
 MAX_REUSE = 2
+REACTION_ADVISORY = "Prior reaction-removal fix passed full-stack validation; preserve the unselected side."
 
 
 def reuse_ids(ids):
@@ -230,7 +231,7 @@ def select_reuse(root,guardian,*,ids,model_identity,model_profile_sha256,paths):
                 lesson=("A prior correction in these files passed the selected full-stack gate. "
                         "Check the current defect independently; do not reuse old edits blindly.")
                 if paths==["apps/desktop/src/chatReactions.ts"]:
-                    lesson="Prior reaction-removal fix passed full-stack validation; preserve the unselected side."
+                    lesson=REACTION_ADVISORY
                 entries.append({"id":key,"evidence_sha256":digest(cognition.canonical(evidence)),
                                 "advisory":lesson})
         check()
