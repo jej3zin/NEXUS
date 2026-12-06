@@ -1,0 +1,185 @@
+"""Opt-in real Ollama acceptance on an artificial, disposable source fixture.
+
+The independent oracle interprets only a fixed, tiny arithmetic grammar.
+It never imports, evaluates, or executes model-generated Python.
+"""
+import ast
+import asyncio
+import os
+import re
+import sys
+import tarfile
+from pathlib import Path
+
+import pytest
+
+from nexus import developer_cognition as cognition, developer_patch as patch
+from nexus import developer_workspace as workspace
+from nexus.developer_import import IMPORT_ACTION, stage_import
+from nexus.guardian import Policy
+from nexus.guardian_storage import open_guardian
+from nexus.model_providers import OllamaCatalog
+from nexus.model_router import ModelCatalog, identity
+from test_developer_access import profile
+from test_developer_import import archive
+from test_developer_workspace import git
+
+PATH = "apps/backend/nexus/agenda_events.py"
+# Synthetic code, not the real agenda module.
+BEFORE = b"def combine(a, b):\n    return a - b\n"
+AFTER = b"def combine(a, b):\n    return a + b\n"
+CASES = ((2, 3), (-2, 5), (0, -4), (9, 0), (-5, -7))
+GOAL = ("Fix the arithmetic bug in combine(a, b): it must return the sum "
+        "of its two arguments. Preserve the function signature and change "
+        "only the incorrect operator. Return an exact unified diff.")
+
+
+def score(source):
+    """Trusted independent evaluator of this exact fixture grammar."""
+    if source not in (BEFORE, AFTER):
+        raise ValueError("Candidate differs from the reviewed fixture grammar")
+    tree = ast.parse(source)
+    expression = tree.body[0].body[0].value
+    if not isinstance(expression, ast.BinOp):
+        raise ValueError("Expected fixed arithmetic expression")
+    if isinstance(expression.op, ast.Add):
+        operation = lambda a, b: a + b
+    elif isinstance(expression.op, ast.Sub):
+        operation = lambda a, b: a - b
+    else:
+        raise ValueError("Unexpected arithmetic operator")
+    return sum(operation(a, b) == a + b for a, b in CASES)
+
+
+def verify_candidate(proposal, receipt):
+    raw = proposal["patch"].encode("utf-8")
+    if (proposal["state"] != "proposal"
+            or proposal["source_receipt_sha256"] != receipt
+            or proposal["authorization_to_execute"] is not False
+            or proposal["source_written"] is not False
+            or proposal["tests_executed"] is not False
+            or patch.digest(raw) != proposal["patch_sha256"]):
+        raise ValueError("Invalid inert proposal evidence")
+    evidence = {k: v for k, v in proposal.items() if k not in {"patch", "proposal_sha256"}}
+    if patch.digest(cognition.canonical(evidence)) != proposal["proposal_sha256"]:
+        raise ValueError("Proposal evidence digest mismatch")
+    changes = patch.apply_exact(raw, {PATH: BEFORE}, lambda: None)
+    if changes != {PATH: AFTER}:
+        raise ValueError("Model did not produce the exact expected correction")
+    if proposal["changes"] != [{"path": PATH, "before_sha256": patch.digest(BEFORE),
+                                "after_sha256": patch.digest(AFTER)}]:
+        raise ValueError("Unexpected change evidence")
+    if score(BEFORE) >= len(CASES) or score(AFTER) != len(CASES):
+        raise ValueError("Independent oracle failed")
+    return raw
+
+
+def test_independent_oracle_detects_bug_and_rejects_arbitrary_code():
+    assert score(BEFORE) == 1
+    assert score(AFTER) == len(CASES)
+    for source in (b"import os\n", AFTER + b"print(1)\n",
+                   AFTER.replace(b"a + b", b"a * b")):
+        with pytest.raises(ValueError):
+            score(source)
+
+
+def test_oracle_rejects_tampered_proposal():
+    raw = (f"diff --git a/{PATH} b/{PATH}\n--- a/{PATH}\n+++ b/{PATH}\n"
+           "@@ -1,2 +1,2 @@\n def combine(a, b):\n-    return a - b\n"
+           "+    return a + b\n").encode()
+    receipt = "a" * 64
+    evidence = {"state": "proposal", "source_receipt_sha256": receipt,
+                "authorization_to_execute": False, "source_written": False,
+                "tests_executed": False, "patch_sha256": patch.digest(raw),
+                "changes": [{"path": PATH, "before_sha256": patch.digest(BEFORE),
+                             "after_sha256": patch.digest(AFTER)}]}
+    proposal = {**evidence, "patch": raw.decode(),
+                "proposal_sha256": patch.digest(cognition.canonical(evidence))}
+    assert verify_candidate(proposal, receipt) == raw
+    for change in ({"patch": raw.decode() + "\n"}, {"tests_executed": True},
+                   {"proposal_sha256": "b" * 64}, {"source_receipt_sha256": "c" * 64}):
+        with pytest.raises(ValueError):
+            verify_candidate({**proposal, **change}, receipt)
+
+
+def confirm(scope):
+    print("Escopo descartavel:", scope, flush=True)
+    return input("Digite YES para autorizar esta etapa: ") == "YES"
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_LIVE_COGNITION") != "1",
+                    reason="Opt-in real local Ollama acceptance only")
+def test_live_ollama_cognitive_candidate(profile, tmp_path):
+    if os.getuid() == 0 or not sys.stdin.isatty():
+        pytest.fail("Normal-user interactive terminal required; use pytest -s")
+    name = os.environ.get("NEXUS_LIVE_MODEL", "")
+    digest = os.environ.get("NEXUS_LIVE_DIGEST", "")
+    ident = identity(name, digest)
+    if not re.fullmatch(r"[0-9a-f]{64}", digest) or name.casefold().endswith((":cloud", "-cloud")):
+        pytest.fail("Explicit reviewed local model name and full digest required")
+    root, _, owner, _ = profile
+    catalog = ModelCatalog(root / "nexus.db")
+    cognitive = open_guardian(owner.path.parent, Policy(
+        allowed=frozenset({"developer.read", "models.configure", *cognition.PERMISSIONS})))
+    controller = open_guardian(owner.path.parent, Policy(
+        allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({IMPORT_ACTION, patch.ACTION,
+                                     workspace.ACTION, workspace.REVIEW_ACTION})))
+    installed = asyncio.run(OllamaCatalog().installed())
+    rows = [row for row in installed if identity(row["name"], row["digest"]) == ident]
+    assert len(rows) == 1, "Exact local model not installed; no download attempted"
+    size = rows[0]["size_bytes"]
+    # Conservative host RAM estimate for the disposable reviewed profile.
+    ram_mib = max(512, (size + 1048575) // 1048576 + 1024)
+    print("LIVE COGNITION MODEL:", ident, flush=True)
+    print("Estimated RAM admission MiB:", ram_mib, flush=True)
+    print("Only synthetic arithmetic source will be sent to loopback Ollama.", flush=True)
+    if not confirm("local-inference-and-fixture:" + ident):
+        pytest.fail("Operator declined")
+    catalog.save(cognitive, {
+        "name": name, "digest": digest, "tasks": ["coding"],
+        "context_tokens": 4096, "quantization": rows[0]["quantization_reported"],
+        "device": "cpu", "ram_mib": ram_mib, "vram_mib": 0,
+        "quality": 3, "latency": 3,
+    }, installed, 0, True)
+    source = tmp_path / "live-source.tar"
+    source_sha = archive(source, [(PATH, tarfile.REGTYPE, BEFORE)])
+    # Only fixed synthetic setup data; no model-created inputs yet.
+    stage_import(root, controller, "original", source, source_sha, confirm=confirm)
+    receipt = patch.digest((root / "source-imports/original/receipt.json").read_bytes())
+    base = workspace.promote_draft(root, controller, "original", "base", receipt, confirm=confirm)
+    print("BASE ORACLE:", score(BEFORE), "/", len(CASES), flush=True)
+    proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
+        source="original", receipt=receipt, paths=[PATH], goal=GOAL,
+        name=name, digest=digest, confirmed=True))
+    assert proposal["model_identity"] == ident and proposal["provider"] == "ollama"
+    raw = verify_candidate(proposal, receipt)
+    print("LIVE PROPOSAL SHA256:", proposal["proposal_sha256"], flush=True)
+    # JSON escaping prevents terminal escape sequences from model text.
+    print(cognition.canonical({"patch": proposal["patch"],
+                               "sha256": proposal["patch_sha256"]}).decode(), flush=True)
+    patch.stage_patch(root, controller, "original", "candidate", raw,
+                      receipt, proposal["patch_sha256"], confirm=confirm)
+    target_receipt = patch.digest((root / "source-imports/candidate/receipt.json").read_bytes())
+    review = workspace.prepare_review(root, controller, "base", "candidate",
+        "review", "review-live", base["commit_sha"], target_receipt, confirm=confirm)
+    work = root / "workspaces/review"
+    head = review["commit_sha"]
+    assert git(work, "rev-list", "--parents", "-n", "1", head).split() == [
+        head.encode(), base["commit_sha"].encode()]
+    assert git(work, "show", base["commit_sha"] + ":" + PATH) == BEFORE
+    candidate = git(work, "show", head + ":" + PATH)
+    assert candidate == AFTER
+    assert git(work, "remote") == b""
+    assert (root / "source-imports/original/source" / PATH).read_bytes() == BEFORE
+    assert git(root / "workspaces/base", "rev-parse", "HEAD").decode().strip() == base["commit_sha"]
+    assert not controller.approvals
+    assert score(candidate) == len(CASES)
+    print("CANDIDATE ORACLE:", score(candidate), "/", len(CASES), flush=True)
+    print("LIVE COGNITIVE FIXTURE PASS", cognition.canonical({
+        "model_identity": ident, "proposal_sha256": proposal["proposal_sha256"],
+        "patch_sha256": proposal["patch_sha256"], "base_sha": base["commit_sha"],
+        "head_sha": head, "baseline_passed": score(BEFORE),
+        "candidate_passed": score(candidate), "cases": len(CASES),
+        "generated_code_executed": False, "integration_allowed": False,
+    }).decode(), flush=True)
