@@ -70,6 +70,8 @@ fn operation(action: &str, id: Option<&str>, limit: Option<u32>,
     };
     let valid_id = id.filter(|value| valid_id(value));
     match action {
+        "startup" if id.is_none() && limit.is_none() && offset.is_none() && payload.is_none() =>
+            Ok(Operation { method: Method::GET, url: format!("{BASE}/startup"), body: None }),
         "records" | "runs" if id.is_none() && payload.is_none() =>
             paged(format!("/{action}")),
         "history" if valid_id.is_some() && payload.is_none() =>
@@ -145,6 +147,16 @@ mod tests {
     use serde_json::json;
 
     const ID: &str = "12345678-1234-1234-1234-123456789abc";
+
+    #[test]
+    fn startup_status_is_read_only_and_has_no_arguments() {
+        let op = operation("startup", None, None, None, None).unwrap();
+        assert_eq!(op.method, Method::GET);
+        assert_eq!(op.url, format!("{BASE}/startup"));
+        assert!(operation("startup", Some(ID), None, None, None).is_err());
+        assert!(operation("startup", None, Some(1), None, None).is_err());
+        assert!(operation("startup", None, None, None, Some(json!({}))).is_err());
+    }
 
     #[test]
     fn fixed_get_routes_and_pagination() {
