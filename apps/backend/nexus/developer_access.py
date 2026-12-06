@@ -31,6 +31,7 @@ def managed_operation(root, guardian):
     db_path = root / "nexus.db"
     expected = _canonical(root, True)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    active = True
     try:
         current = os.fstat(fd)
         if (current.st_dev, current.st_ino) != (expected.st_dev, expected.st_ino):
@@ -71,11 +72,12 @@ def managed_operation(root, guardian):
         guardian.require(ACTION)
 
         def check():
-            if ticket() != original:
+            if not active or ticket() != original:
                 raise PermissionError("Developer operation revoked")
 
         check()
         yield check
         check()
     finally:
+        active = False
         os.close(fd)
