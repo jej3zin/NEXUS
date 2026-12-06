@@ -119,3 +119,31 @@ pub(crate) async fn backend_agenda_reminders(
     }
     response.json().await.map_err(|_| "Resposta inválida.".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_strategic_alignment(
+    action: String, project: Option<String>, before: Option<u32>, payload: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let base = "http://127.0.0.1:8765/api/v1/strategy";
+    let client = intelligence_client()?;
+    let request = match (action.as_str(), payload) {
+        ("context", None) => {
+            let id = project.ok_or("Projeto ausente.")?;
+            if id.len() != 36 || !id.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-') {
+                return Err("Identificador de projeto inválido.".into());
+            }
+            let request = client.get(format!("{base}/{id}"));
+            if let Some(offset) = before { request.query(&[("before", offset)]) } else { request }
+        }
+        ("preview" | "reviews", Some(body)) if body.to_string().len() <= 24 * 1024 => {
+            client.post(format!("{base}/{action}")).json(&body)
+        }
+        _ => return Err("Operação de revisão inválida.".into()),
+    };
+    let response = request.bearer_auth(local_token()?).timeout(Duration::from_secs(10))
+        .send().await.map_err(|_| "Bússola indisponível.")?;
+    if !response.status().is_success() {
+        return Err(format!("Revisão recusada (HTTP {}).", response.status().as_u16()));
+    }
+    response.json().await.map_err(|_| "Resposta da Bússola inválida.".into())
+}

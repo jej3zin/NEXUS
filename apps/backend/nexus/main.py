@@ -56,6 +56,7 @@ async def lifespan(app: FastAPI):
 
 @asynccontextmanager
 async def foundation_services(app, root):
+    app.state.strategy_session = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     initialize_schema(app.state.db)
     app.state.memory = MemoryStore(app.state.db)
@@ -149,6 +150,9 @@ app.include_router(model_router)
 
 app.include_router(home_timeline_router)
 app.include_router(local_update_router)
+
+from nexus.strategic_alignment import router as strategy_router
+app.include_router(strategy_router)
 
 from nexus.workspace_api import router as workspace_router
 app.include_router(workspace_router)

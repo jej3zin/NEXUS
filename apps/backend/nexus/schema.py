@@ -55,8 +55,12 @@ def _migrate_technology_reviews(db: sqlite3.Connection) -> None:
     create_domain(db, "technology_reviews")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_technology_reviews}
-SCHEMA_VERSION = 11
+def _migrate_strategic_reviews(db: sqlite3.Connection) -> None:
+    create_domain(db, "strategic_reviews")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_technology_reviews, 11: _migrate_strategic_reviews}
+SCHEMA_VERSION = 12
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
