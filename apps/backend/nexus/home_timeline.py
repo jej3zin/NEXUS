@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import sqlite3
 from fastapi import APIRouter, HTTPException, Query, Request
 from nexus.intelligence import authorize
+from nexus.developer_startup import recent as recent_startup
 
 router = APIRouter(prefix="/api/v1/home")
 
@@ -59,6 +60,16 @@ def timeline(request: Request, limit: int = Query(200, ge=1, le=500)):
     try:
         generation = guardian.stop_generation() if guardian.shared_control else None
         events = recent_events(request.app.state.db, limit, guardian_path=guardian.path)
+        if getattr(request.app.state, "release_sha", None) is not None and getattr(request.app.state, "session_mode", None) != "private":
+            try:
+                startup = recent_startup(request.app.state.db.parent)
+            except (OSError, ValueError, TypeError, KeyError):
+                startup = []  # Do not hide the rest of the security timeline.
+            events.extend({"id":"developer-startup:"+row["session"], "timestamp":row["timestamp"],
+                           "category":"developer-startup", "action":row["state"], "source":row["release_sha"]}
+                          for row in startup)
+            events.sort(key=lambda row:row["timestamp"],reverse=True)
+            events = events[:limit]
         with guardian.lock:
             if guardian.shared_control and guardian.stop_generation() != generation:
                 raise HTTPException(409, "Security timeline changed during inspection")
