@@ -14,7 +14,6 @@ from nexus.developer_access import managed_operation
 from nexus.developer_human_review import canonical, identity
 from nexus.developer_patch import digest
 from nexus.developer_task_controller import open_managed_controller
-from nexus.developer_workspace import OID
 from nexus.integration_transport import ExternalTransport
 
 ORIGIN = "https://api.github.com"
@@ -24,7 +23,7 @@ EXPORT = "developer.github.export"
 NAME = r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}"
 KINDS = {"issue":"issues","review":"pulls","release":"releases"}
 RECORD = re.compile(r"("+NAME+r")/("+NAME+r"):(issue|review|release):([1-9][0-9]{0,14})")
-CHECKS = re.compile(r"("+NAME+r")/("+NAME+r"):checks:([0-9a-f]{40})")
+CHECKS = re.compile(r"("+NAME+r")/("+NAME+r"):(checks):([0-9a-f]{40})")
 
 
 def reference(value):
