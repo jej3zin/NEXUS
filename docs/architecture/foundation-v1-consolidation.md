@@ -1983,3 +1983,50 @@ O teste de recusa não substitui esse gate. Prévia de remoção com
 dependência reversa também aguarda execução, pois v68 parou antes.
 Nenhuma instalação real, transação privilegiada, deploy, merge
 ou encerramento de #60/#47.
+
+
+### Developer — prévia assinada com confiança explícita (v70)
+
+[Checkpoint v69](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459990802):
+26/26, 1,79 s, exit 0, SHA c6d99a406132608b4246a4ad13c9ce4f6e2cfa4e.
+Três gates nativos aprovados: remoção print-only, recusa de pacote
+não assinado e recusa por dependência reversa. Regressão integrada
+no SHA v69 não executada.
+
+A v70 acrescenta plan_signed_install, mantendo a recusa de pacote
+não assinado do fluxo anterior. Controller humano confiável fornece
+bytes da assinatura destacada, chave pública, respectivos SHA-256 e
+fingerprint primário de 40 hex maiúsculos, verificado por fonte
+independente pelo proprietário. Confirmação e autorização descartável
+vinculam todos esses dados, pacote, destino de consulta print-only.
+Chaveiro GnuPG descartável privado em staging fora do estado, sem
+montar chaveiro, agente ou configuração do usuário. Prévia de
+importação, recusa de campos de chave secreta e de chaves primárias
+extras/inesperadas; importa apenas chave aprovada, atribui ownertrust
+local ao fingerprint e exige uma assinatura binária válida, hash
+SHA-256/384/512/224, fingerprint primário correspondente e status
+TRUST_ULTIMATE, recusando status de expiração/revogação/erro.
+Pacman recebe pacote e assinatura em montagem somente leitura,
+chaveiro descartável gravável e configuração fixa SigLevel Required
+TrustedOnly e LocalFileSigLevel Required TrustedOnly. Sem alteração
+da configuração do host, sem SigLevel Never, download, instalação,
+hooks ou privilégio elevado. Captura inventário e prévia, revalida
+bytes e estado observável do banco, retorna evidências com hash do
+plano e autorização de execução explicitamente falsa. Deadline
+agregado de 60 s, limites existentes, limpeza de staging.
+
+Confiança explícita na chave aprovada não equivale a cadeia oficial
+Arch/EndeavourOS ou validação de revogações publicadas recentemente;
+offline não garante atualidade. O fingerprint deve ser confirmado
+por canal confiável; não aceitar confiança sugerida por modelo,
+pacote ou assinatura. Não há importação automática de chave de
+repositório, assinatura de pacote real do cache validada no host,
+persistência de plano, transação, rollback ou execução autorizada.
+24 casos novos: 21 contratos/parser, 3 gates nativos com chave de
+teste descartável (válido, fingerprint diferente, pacote alterado),
+banco ALPM sintético e Pacman real em Bubblewrap/systemd.
+GPG independente em Linux confirmou a sequência importação,
+ownertrust e VALIDSIG/TRUST_ULTIMATE em fixture; não substitui
+gate integrado Pacman. Suíte focal esperada: 50; integrada: 285.
+Ainda não executadas no host neste registro. #60/#47 abertas;
+sem alteração sistêmica, merge ou deploy.
