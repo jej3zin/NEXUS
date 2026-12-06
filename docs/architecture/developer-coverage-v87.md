@@ -51,3 +51,18 @@ python -m nexus.developer_release verify WORKSPACE v1.2.3 RECEIPT_SHA256
 ```
 
 A tag existe no bundle distribuível, não no checkout original. O diretório publicado é o recibo autoritativo; o registro SQLite permanece aberto, evitando uma transação ilusória entre banco e filesystem. A interface mantém criação de rascunho e notas, não lista os exports nem oferece publicação gráfica. Importação segura de bundles externos e inspeção de repositórios existentes pertencem à v90. Limites atuais de backup/objetos permanecem; não é empacotador generalista de aplicações full-stack. 18 novos casos focais, incluindo recuperação e build/Arch real sob sandbox quando flag nativa habilitada; ainda não executados no host. Sem merge/deploy.
+
+
+## v90 — Importação offline de histórico Git e inspeção
+
+Checkpoint v89: [98 testes aprovados](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7462404633). Novo controlador `nexus.developer_bundle`: recebe um arquivo local explícito, SHA-256 esperado, branch selecionada, SHA-1 exato do HEAD e nome de um novo workspace. Somente bundle Git v2 SHA-1 autossuficiente; até 16 MiB de entrada, 32 refs anunciadas, 256 objetos, 1 MiB por objeto e 16 MiB agregados expandidos. Rejeita pré-requisitos externos, digest/checksum incorretos, refs inválidas e objetos de tipo não suportado. Parser inicial unbundle em serviço Bubblewrap/systemd isolado sem rede, com limites de memória, CPU, tempo e arquivo; verificações posteriores cat-file/fsck/rev-list em processo Git local de configuração fixa e limites prlimit, não execução de código importado. Não constitui isolamento absoluto contra vulnerabilidades do próprio Git.
+
+Confere identidade de todos os objetos lidos e preserva apenas o histórico alcançável da branch escolhida. Materialização por escrita controlada dos blobs e índice read-tree; sem git checkout, filtros, hooks, configuração, remotes, symlinks, modos executáveis ou submódulos. A árvore selecionada deve conter arquivos regulares e caminhos compatíveis com o perfil atual. A branch importada passa a main; tags e outras refs são documentadas como anunciadas, não restauradas. Commits anteriores preservam bytes/identidade, mas suas árvores não são materializadas. Confirmação humana exata de escopo, rechecagem do bundle, Guardian, registro histórico .git/nexus-import.json, inventário de backup e publicação de novo workspace sem sobrescrita. Inspeção restrita a HEAD/main e ancestrais: commit/tree, parents, assunto, arquivos do commit e diff opcional com SHA-256 dos bytes originais. Não representa diagnóstico de arquivos não commitados nem autoriza execução.
+
+Comandos no ambiente backend gerenciado revisado:
+```sh
+python -m nexus.developer_bundle import /caminho/history.bundle SHA256 BRANCH HEAD WORKSPACE
+python -m nexus.developer_bundle inspect WORKSPACE HEAD --base BASE
+```
+
+A importação de bundles maiores, SHA-256/v3, tags anotadas, históricos com pré-requisitos, repositórios arbitrários in-place, edição gráfica e criação automática de source draft não fazem parte deste perfil. A preparação de source draft continua pelo fluxo TAR separado. Sem schema novo, acesso remoto, instalação, merge ou publicação gráfica. Adicionados 19 casos de teste, incluindo parser nativo, seleção de branch, limite expandido e recuperação; ainda pendentes de execução no host. 
