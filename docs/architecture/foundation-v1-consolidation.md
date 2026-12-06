@@ -2438,3 +2438,38 @@ Sem exposição HTTP/IPC/UI ou integração de todos os fluxos
 de fonte/Git neste controller. Transações sistêmicas continuam
 bloqueadas e recuperação integral do SO pendente.
 #60/#47 abertas, sem merge/deploy.
+
+
+### Developer — controller de fontes e Git local (v80)
+
+[Checkpoint v79](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461085289):
+24/24, 1,19 s, exit 0, gate nativo de ciclo de vida privado,
+SHA 030178b8f9faf688bb03aa22abbb651015e131c4.
+Regressão integrada v79 pendente.
+
+developer_source_controller expõe oito comandos fixos:
+import-source, patch-source, preview-conflicts, resolve-conflicts,
+create-workspace, prepare-review, merge-review, merge-divergent.
+Reutiliza os módulos validados, seleção gerenciada e política
+específica por invocação. Prévia de conflitos recebe ação
+developer.source.conflicts.preview própria, confirmação vinculada
+ao digest das três identidades e verificação de revogação.
+Arquivos de entrada absolutos, privados, canônicos e limitados;
+arquivo de resolução exige SHA-256 e rejeita chaves JSON
+duplicadas. Recibos de rascunhos retornam digest da serialização
+exata usada pelo produtor. Nomes e hashes validados, ramos
+review-*, sem shell, argumentos Git livres, push, clone remoto,
+execução de fontes ou modificação do checkout original.
+Saída JSON escapada; falha reportada como operação não
+confirmada, não como garantia de ausência de efeitos publicados.
+
+27 novos casos (26 contratos e um gate nativo de importação,
+patches, revisão, merge direto, prévia/resolução e merge de dois
+pais com Git real). Admissão terminal e consentimento simulados
+no gate, Guardian real e fixtures privadas. Focal esperada 27;
+integrada Developer + local_update_state esperada 499, com 27
+marcadores nativos. Testes v80 ainda não executados no host.
+Próximo: regressão integrada e auditoria de cobertura de #60,
+incluindo registros DeveloperStore, integração API/IPC/UI,
+capacidade e limites. Transações sistêmicas e recuperação
+integral do SO continuam não homologadas. Sem merge/deploy.
