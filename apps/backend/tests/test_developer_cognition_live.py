@@ -119,8 +119,17 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         pytest.fail("Explicit reviewed local model name and full digest required")
     root, _, owner, _ = profile
     catalog = ModelCatalog(root / "nexus.db")
+    with_learning = os.environ.get("NEXUS_TEST_LIVE_LEARNING") == "1"
+    from nexus import developer_learning as learning
+    from nexus.learning import LearningStore
+    from contextlib import closing
+    import sqlite3
+    permissions = {"developer.read", "models.configure", *cognition.PERMISSIONS}
+    if with_learning:
+        permissions.update({"learning.read", "learning.write"})
     cognitive = open_guardian(owner.path.parent, Policy(
-        allowed=frozenset({"developer.read", "models.configure", *cognition.PERMISSIONS})))
+        allowed=frozenset(permissions),
+        approval_required=frozenset({learning.ACTION}) if with_learning else frozenset()))
     controller = open_guardian(owner.path.parent, Policy(
         allowed=frozenset({"developer.execute"}),
         approval_required=frozenset({IMPORT_ACTION, patch.ACTION,
@@ -172,9 +181,27 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
             if len(raw) <= 2048:
                 print("LIVE SYNTHETIC RESPONSE", cognition.canonical({"text": text}).decode(), flush=True)
         return result
-    proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
-        source="original", receipt=receipt, paths=[PATH], goal=GOAL,
-        name=name, digest=digest, confirmed=True, infer=observe_real_inference))
+    if with_learning:
+        def learning_confirm(title, evidence):
+            print(title, cognition.canonical(evidence).decode("ascii"), flush=True)
+            return input("Digite YES para confirmar: ") == "YES"
+        learned = asyncio.run(learning.observe(root, cognitive, catalog,
+            source="original", receipt=receipt, paths=[PATH], goal=GOAL,
+            name=name, digest=digest, confirm=learning_confirm, infer=observe_real_inference))
+        proposal = learned["proposal"]
+        key = learned["learning"]["id"]
+        item = LearningStore(root/"nexus.db").get(key)
+        assert item["state"] == "pending"
+        with closing(sqlite3.connect(root/"nexus.db")) as db:
+            assert db.execute("SELECT count(*) FROM memories WHERE id=?", (key,)).fetchone()[0] == 0
+        summary = learning.summarize(root,cognitive)
+        assert summary["distinct_evidence"] == 1
+        print("LIVE LEARNING PENDING", cognition.canonical(learned["learning"]).decode(), flush=True)
+        assert proposal is not None, "Model output rejected; only pending rejection observation retained"
+    else:
+        proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
+            source="original", receipt=receipt, paths=[PATH], goal=GOAL,
+            name=name, digest=digest, confirmed=True, infer=observe_real_inference))
     assert proposal["model_identity"] == ident and proposal["provider"] == "ollama"
     raw = verify_candidate(proposal, receipt)
     assert observed["sha256"] == proposal["model_output_sha256"]
@@ -205,6 +232,33 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
     assert git(root / "workspaces/base", "rev-parse", "HEAD").decode().strip() == base["commit_sha"]
     assert not controller.approvals
     assert score(candidate) == len(CASES)
+    if with_learning:
+        assert learned["observation"]["outcome"] == "patch_verified"
+        assert learned["observation"]["functional_validation"] is False
+        # Explicit human review of the bounded observation, not automatic
+        # learning of arbitrary generated code or promotion of the candidate.
+        if not learning_confirm("Aprovar observação de patch verificado na memória descartável",
+                                learned["observation"]):
+            pytest.fail("Operator declined memory review")
+        controller.require("developer.execute")
+        cognitive.require("learning.read")
+        # A disposable reviewer with the same permissions as the existing
+        # Learning API; never grant memory.write to the inference controller.
+        reviewer = open_guardian(owner.path.parent,Policy(
+            allowed=frozenset({"learning.review","memory.write"})))
+        reviewer.require("learning.review")
+        reviewer.require("memory.write")
+        store=LearningStore(root/"nexus.db")
+        assert store.review(key,"approved","Operator reviewed exact patch observation")["state"]=="approved"
+        with closing(sqlite3.connect(root/"nexus.db")) as db:
+            memory=db.execute("SELECT content,source FROM memories WHERE id=?", (key,)).fetchone()
+            assert memory == (item["content"],"learning:"+key)
+        assert learning.summarize(root,cognitive)["groups"][0]["approved"] == 1
+        print("LIVE LEARNING REVIEW PASS", cognition.canonical({
+            "learning_id":key,"evidence_sha256":learned["learning"]["evidence_sha256"],
+            "pending_before_review":True,"memory_after_review":True,
+            "functional_validation_in_memory":False,
+            "disposable_profile":True,"authorization_to_execute":False}).decode(), flush=True)
     print("CANDIDATE ORACLE:", score(candidate), "/", len(CASES), flush=True)
     print("LIVE COGNITIVE FIXTURE PASS", cognition.canonical({
         "model_identity": ident, "proposal_sha256": proposal["proposal_sha256"],
