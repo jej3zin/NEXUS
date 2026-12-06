@@ -63,3 +63,31 @@ def test_review_required_before_reading_report(tmp_path):
         controller.verify_staged(tmp_path, C, tmp_path / "missing.json",
             report_sha256="", executor_sha256="", seed_sha256="", artifact_sha256="",
             reviewed=False)
+
+
+@pytest.mark.parametrize("kind", ["modified", "symlink", "hardlink", "public_write", "directory_link"])
+def test_installed_definition_rejects_unsafe_identity(tmp_path, kind):
+    import os
+    reviewed = tmp_path / "reviewed"
+    reviewed.write_bytes(b"trusted unit definition")
+    directory = tmp_path / "installed"
+    directory.mkdir()
+    installed = directory / "helper"
+    installed.write_bytes(reviewed.read_bytes())
+    installed.chmod(0o600)
+    controller.verify_installed_file(installed, reviewed)
+    if kind == "modified":
+        installed.write_bytes(b"altered unit definition")
+    elif kind == "symlink":
+        installed.unlink()
+        installed.symlink_to(reviewed)
+    elif kind == "hardlink":
+        os.link(installed, directory / "other")
+    elif kind == "public_write":
+        installed.chmod(0o666)
+    else:
+        alias = tmp_path / "alias"
+        alias.symlink_to(directory, target_is_directory=True)
+        installed = alias / "helper"
+    with pytest.raises(PermissionError):
+        controller.verify_installed_file(installed, reviewed)
