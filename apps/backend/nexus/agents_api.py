@@ -167,9 +167,10 @@ def evidence(agent: str, request: Request):
     authorize(request,"agents.read")
     try:
         with request.app.state.core.guardian.lock:
-            from nexus.specialist_evaluation import history
+            from nexus.specialist_evaluation import DIMENSIONS, history
             result=request.app.state.agents.execution_evidence(agent)
             result["comparisons"]=history(request.app.state.agents,agent)
+            result["competencies"] = list(dict.fromkeys(DIMENSIONS.get(agent, ())))
             return result
     except ValueError:
         raise HTTPException(404,"Unknown specialist")

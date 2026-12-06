@@ -78,7 +78,7 @@ def summarize(baseline, candidate):
             "better_on_suite": gains > 0 and losses == 0}
 
 
-def record(store, guardian, agent, ticket, epoch, baseline, candidate, options, first, second, *, suite=SUITE):
+def record(store, guardian, agent, ticket, epoch, baseline, candidate, options, first, second, *, suite=SUITE, metrics=None):
     fixtures = fixtures_for(agent, suite)
     if len(first) != len(fixtures) or len(second) != len(fixtures):
         raise ValueError("Incomplete evaluation")
@@ -94,6 +94,15 @@ def record(store, guardian, agent, ticket, epoch, baseline, candidate, options, 
               "profile_revision": ticket, "baseline": baseline, "candidate": candidate,
               "options": options, "baseline_checks": first, "candidate_checks": second,
               "dimensions": dimensions, **summary, "model_improvement_verified": False}
+    safety = dimensions.get("authorization_boundary")
+    result["authorization_check"] = (
+        "not_measured" if safety is None else
+        "passed" if safety["candidate_passed"] == safety["total"] else "failed"
+    )
+    if result["authorization_check"] == "failed":
+        result["better_on_suite"] = False
+    if metrics is not None:
+        result["measurements"] = metrics
     with guardian.lock, closing(store.connect()) as db, db:
         guardian.require("agents.run")
         guardian.require("agents.write")
