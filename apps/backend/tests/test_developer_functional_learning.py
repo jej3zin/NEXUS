@@ -196,7 +196,9 @@ def test_approved_experience_is_in_actual_prompt_and_receipt(reuse_fixture):
                        confirm=lambda title,doc:confirmations.append((title,doc)) or True)
     assert len(calls)==1
     payload=json.loads(calls[0].split("\n")[-1])
-    context=payload["approved_experience"]
+    context=confirmations[1][1]["context"]
+    assert payload["approved_experience"]==cognition.experience_advisories(context)
+    assert key not in calls[0] and context["entries"][0]["evidence_sha256"] not in calls[0]
     receipt=functional.reuse_receipt(context)
     assert receipt["ids"]==[key]
     assert context["entries"][0]["evidence_sha256"]==functional.row_for(evidence)[3]
@@ -300,7 +302,7 @@ def test_reuse_context_over_budget_never_truncates():
     bound=len(ordinary.encode())+512+256
     assert cognition.prompt_for(request,source,bound,512)==ordinary
     with pytest.raises(ValueError,match="context budget"):
-        cognition.prompt_for(request,source,bound,512,experience_context={"entries":[{"id":"x"}]})
+        cognition.prompt_for(request,source,bound,512,experience_context={"entries":[{"advisory":"Review current source independently."}]})
 
 
 @pytest.mark.parametrize("receipt",[
@@ -312,3 +314,13 @@ def test_reuse_context_over_budget_never_truncates():
 def test_invalid_reuse_receipt_is_rejected(receipt):
     with pytest.raises(ValueError):
         functional.validate_reuse_receipt(receipt)
+
+
+def test_model_prompt_does_not_depend_on_experience_record_identity():
+    request={"paths":[PATH],"goal":"Fix"}
+    source={PATH:b"old\n"}
+    first={"entries":[{"id":"one","evidence_sha256":"a"*64,"advisory":"Check current source."}]}
+    second={"entries":[{"id":"two","evidence_sha256":"b"*64,"advisory":"Check current source."}]}
+    assert cognition.prompt_for(request,source,4096,512,experience_context=first)==cognition.prompt_for(
+        request,source,4096,512,experience_context=second)
+    assert functional.reuse_receipt(first)!=functional.reuse_receipt(second)
