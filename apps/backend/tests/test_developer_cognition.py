@@ -145,24 +145,35 @@ def test_context_limit_never_truncates():
 
 
 def test_http_boundary_and_no_execution(prepared,monkeypatch):
+    from contextlib import closing
+    from starlette.datastructures import State
+
     root,_,guardian,catalog,request=prepared
-    monkeypatch.setattr(app.state,"db",root/"nexus.db",raising=False)
-    monkeypatch.setattr(app.state,"core",SimpleNamespace(guardian=guardian),raising=False)
-    monkeypatch.setattr(app.state,"model_catalog",catalog,raising=False)
-    monkeypatch.setattr(app.state,"session_mode","offline",raising=False)
-    monkeypatch.setattr(app.state,"token",TOKEN,raising=False)
-    monkeypatch.setattr(cognition,"generate_local",inference())
-    client=TestClient(app,base_url="http://localhost")
-    url="/api/v1/developer/proposals"
-    assert client.post(url,json=request).status_code==401
-    assert client.post(url,json={**request,"confirmed":False},headers=HEADERS).status_code==403
-    assert client.post(url,json={**request,"execute":True},headers=HEADERS).status_code==422
-    result=client.post(url,json=request,headers=HEADERS)
-    assert result.status_code==200,result.text
-    assert result.headers["cache-control"]=="no-store"
-    assert result.json()["authorization_to_execute"] is False
-    monkeypatch.setattr(app.state,"session_mode","private")
-    assert client.post(url,json=request,headers=HEADERS).status_code==403
+    original_state=app.state
+    isolated_state=State({
+        "db":root/"nexus.db",
+        "core":SimpleNamespace(guardian=guardian),
+        "model_catalog":catalog,
+        "session_mode":"offline",
+        "token":TOKEN,
+    })
+    # Replace the entire State object once; never stack attribute undo
+    # operations on Starlette's dynamic attribute mapping.
+    with monkeypatch.context() as scoped:
+        scoped.setattr(app,"state",isolated_state)
+        scoped.setattr(cognition,"generate_local",inference())
+        with closing(TestClient(app,base_url="http://localhost")) as client:
+            url="/api/v1/developer/proposals"
+            assert client.post(url,json=request).status_code==401
+            assert client.post(url,json={**request,"confirmed":False},headers=HEADERS).status_code==403
+            assert client.post(url,json={**request,"execute":True},headers=HEADERS).status_code==422
+            result=client.post(url,json=request,headers=HEADERS)
+            assert result.status_code==200,result.text
+            assert result.headers["cache-control"]=="no-store"
+            assert result.json()["authorization_to_execute"] is False
+            isolated_state.session_mode="private"
+            assert client.post(url,json=request,headers=HEADERS).status_code==403
+    assert app.state is original_state
 
 
 def test_proposal_to_new_draft_requires_separate_human_confirmation(prepared):
