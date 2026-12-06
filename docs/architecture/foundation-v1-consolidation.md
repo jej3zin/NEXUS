@@ -2473,3 +2473,48 @@ Próximo: regressão integrada e auditoria de cobertura de #60,
 incluindo registros DeveloperStore, integração API/IPC/UI,
 capacidade e limites. Transações sistêmicas e recuperação
 integral do SO continuam não homologadas. Sem merge/deploy.
+
+
+### Developer — API autenticada de leitura (v81)
+
+[Checkpoint integrado v80](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461426845):
+499/499, 88,56 s, exit 0, 27 marcadores nativos, SHA
+bcbfad3c93386f44bd39266e975a1ba7f8802978. +119 casos
+desde v75. Escopo Developer + local_update_state aprovado;
+não representa homologação integral da Foundation.
+
+A v81 registra quatro rotas GET em /api/v1/developer:
+records, records/{id}/history, runs e runs/{id}. Utiliza
+a autenticação Bearer e os limites HTTP locais existentes,
+com ação developer.read distinta de developer.execute.
+Admissão exige identidade gerenciada, Guardian independente,
+agente/área habilitados, revisão de disponibilidade válida,
+ausência de recuperação pendente e lease compartilhado do
+diretório; revalida antes de devolver dados. A política do
+backend não recebe developer.execute ou aprovações de
+operações Developer. Consultas SQLite mode=ro/query_only,
+transação de leitura, sem inicialização de domínio no
+caminho de consulta. O Guardian mantém auditoria em seu
+banco independente. Paginação limitada (1–100, offset
+0–10000), IDs UUID, saída JSON e Cache-Control no-store.
+Lista de runs não inclui logs; detalhe verifica SHA-256
+e limite de 1 MiB para logs existentes. Integridade do
+log não certifica autoria, cobertura ou sucesso dos testes.
+Registros e histórico exibem estado persistido; aprovação
+histórica não representa autorização de execução. Não
+expõe POST de execução, aprovação, edição ou resolução.
+Sem alterações no esquema, API de exportação integral,
+criação/alteração de registros ou UI/IPC neste checkpoint.
+
+28 novos casos de contrato HTTP com middleware real,
+SQLite e Guardian provisionado em fixture, sem servidor
+de rede ou frontend real. Inclui autenticação, origem/host,
+paginação, logs, recusa de acesso legado, parada/revogação,
+agente desativado e ausência de rotas mutantes. Focal
+esperada 40 casos (28 API + 12 admissão); integrada esperada
+527 casos e 27 marcadores nativos anteriores. Ainda não
+executados no host. Próximo: API de gestão de registros
+sem autoridade de execução, integração IPC e interface
+oficial, com revisão vinculada a identidades exatas.
+#60/#47 continuam abertas; recuperação sistêmica permanece
+não homologada; sem merge/deploy.
