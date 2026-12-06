@@ -227,3 +227,20 @@ def test_review_recovery_preserves_both_branches(review):
     assert git(restored, "rev-parse", "review-code").strip().decode() == result["commit_sha"]
     assert git(restored, "show", "HEAD:main.py") == b"print('reviewed')\n"
     assert inventory(target) == (files, dirs)
+
+
+@pytest.mark.parametrize("corruption", ["invalid", "wrong_identity", "oversized"])
+def test_review_rejects_invalid_loose_object_before_confirmation(review, corruption):
+    import zlib
+    root, _, _, base, _ = review
+    path = root / "workspaces/fixture/.git/objects" / base[:2] / base[2:]
+    path.chmod(0o600)
+    if corruption == "invalid":
+        path.write_bytes(b"not zlib")
+    elif corruption == "wrong_identity":
+        path.write_bytes(zlib.compress(b"blob 1\0x"))
+    else:
+        path.write_bytes(zlib.compress(b"x" * (2 * 1024**2 + 1)))
+    with pytest.raises(ValueError):
+        prepare(review, confirm=lambda scope: pytest.fail("invalid object"))
+    assert not (root / "workspaces/candidate").exists()
