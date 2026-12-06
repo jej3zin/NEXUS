@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Trusted bridge from a bounded cognitive patch to full-tree validation.
+
+The model sees only reviewed selected files. The full candidate is assembled
+with Git plumbing in an independent bare repository, never the live checkout.
+No merge, installation, deployment, or automatically approved learning.
+"""
+import asyncio
+import importlib.util
+import io
+import os
+from pathlib import Path
+import re
+import subprocess
+import tarfile
+from uuid import uuid4
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+spec = importlib.util.spec_from_file_location("development_cycle", HERE/"development-cycle.py")
+cycle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cycle)
+
+GIT_ENV = {"PATH":"/usr/bin:/bin","HOME":"/nonexistent","LC_ALL":"C",
+           "GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null",
+           "GIT_NO_LAZY_FETCH":"1","GIT_ALLOW_PROTOCOL":"",
+           "GIT_AUTHOR_NAME":"NEXUS Cognitive Review","GIT_AUTHOR_EMAIL":"review@localhost",
+           "GIT_COMMITTER_NAME":"NEXUS Cognitive Review","GIT_COMMITTER_EMAIL":"review@localhost"}
+GIT = ["/usr/bin/git","--no-pager","--no-replace-objects",
+       "-c","core.hooksPath=/dev/null","-c","core.fsmonitor=false",
+       "-c","protocol.allow=never","-c","gc.auto=0"]
+SHA = cycle.SHA
+FIXTURE_PATH = "apps/desktop/src/chatReactions.ts"
+FIXTURE_OLD = b"if (reaction === undefined) delete next[side];"
+FIXTURE_BAD = b'if (reaction === undefined) delete next["assistant"];'
+FIXTURE_GOAL = ("Fix setReaction: when reaction is undefined, remove only the reaction "
+                "for the supplied side, preserving the other side. Keep all unrelated "
+                "code, indentation, and existing behavior unchanged.")
+
+
+def git(repo, *args, data=None, index=None, local_fetch=False):
+    env = dict(GIT_ENV)
+    if index is not None:
+        env["GIT_INDEX_FILE"] = str(index)
+    if local_fetch:
+        env["GIT_ALLOW_PROTOCOL"] = "file"
+    result = subprocess.run([*GIT,"-C",str(repo),*args], env=env, input=data,
+                            capture_output=True, check=True, timeout=120, umask=0o077)
+    if len(result.stdout)>16*1024**2:
+        raise ValueError("Git output exceeds bridge capacity")
+    return result.stdout
+
+
+def oid(raw):
+    text = raw.decode("ascii").strip()
+    if not SHA.fullmatch(text):
+        raise ValueError("Expected exact Git object identity")
+    return text
+
+
+def initialize_repo(trusted, target, base):
+    if not SHA.fullmatch(base):
+        raise ValueError("Exact base commit required")
+    trusted = Path(trusted).resolve(strict=True)
+    target = Path(target)
+    cycle.private(target.parent)
+    if os.path.lexists(target) or target.resolve().is_relative_to(trusted):
+        raise PermissionError("Independent new candidate repository required")
+    target.mkdir(mode=0o700)
+    git(target,"init","--bare","--quiet","--object-format=sha1","--template=")
+    # The only admitted transport is a local path from the reviewed checkout.
+    git(target,"fetch","--no-tags","--no-write-fetch-head","--no-auto-maintenance",
+        str(trusted),base,local_fetch=True)
+    if git(target,"cat-file","-t",base).strip()!=b"commit":
+        raise ValueError("Base is not a commit")
+    git(target,"update-ref","refs/heads/base",base,"0"*40)
+    return target
+
+
+def read_blob(repo, head, path):
+    from nexus.developer_cognition import ALLOWED_PATHS
+    if not SHA.fullmatch(head) or path not in ALLOWED_PATHS:
+        raise ValueError("Unapproved source identity")
+    entry = git(repo,"ls-tree","-z",head,"--",path)
+    match = re.fullmatch(rb"100644 blob ([0-9a-f]{40})\t([^\x00]+)\x00",entry)
+    if not match or match[2].decode("ascii") != path:
+        raise ValueError("Expected one ordinary reviewed source blob")
+    blob = match[1].decode("ascii")
+    size = int(git(repo,"cat-file","-s",blob))
+    if not 0<size<=1024**2:
+        raise ValueError("Source blob exceeds limits")
+    data = git(repo,"cat-file","blob",blob)
+    if len(data)!=size:
+        raise ValueError("Source blob size mismatch")
+    return data
+
+
+def commit_changes(repo, base, before, after, check, *, ref, message):
+    from nexus.developer_cognition import ALLOWED_PATHS
+    from nexus.developer_patch import text_lines
+    if (not SHA.fullmatch(base) or not 1<=len(before)<=2
+            or set(before)!=set(after) or not set(before)<=ALLOWED_PATHS
+            or ref not in {"seed","candidate"}):
+        raise ValueError("Invalid full-tree candidate scope")
+    index = repo.parent/("index-"+uuid4().hex)
+    try:
+        check()
+        git(repo,"read-tree",base,index=index)
+        for path in sorted(before):
+            check()
+            if read_blob(repo,base,path)!=before[path] or before[path]==after[path]:
+                raise PermissionError("Source changed or empty correction")
+            if not isinstance(after[path],bytes) or not 0<len(after[path])<=1024**2:
+                raise ValueError("Invalid candidate blob")
+            text_lines(after[path])
+            blob = oid(git(repo,"hash-object","-w","--stdin",data=after[path]))
+            git(repo,"update-index","--cacheinfo","100644",blob,path,index=index)
+        tree = oid(git(repo,"write-tree",index=index))
+        head = oid(git(repo,"commit-tree",tree,"-p",base,data=(message+"\n").encode("ascii")))
+        if git(repo,"rev-list","--parents","-n","1",head).split()!=[head.encode(),base.encode()]:
+            raise ValueError("Candidate parent mismatch")
+        paths = git(repo,"diff-tree","--no-commit-id","--name-only","-r","-z",
+                    "--no-renames",base,head)
+        if set(paths.rstrip(b"\0").decode("ascii").split("\0"))!=set(after):
+            raise PermissionError("Candidate tree escapes selected paths")
+        for path,value in after.items():
+            if read_blob(repo,head,path)!=value:
+                raise PermissionError("Candidate blob mismatch")
+        check()
+        git(repo,"update-ref","refs/heads/"+ref,head,"0"*40)
+        check()
+        return head
+    finally:
+        index.unlink(missing_ok=True)
+
+
+def archive_selected(path, files):
+    from nexus.developer_patch import digest
+    with path.open("xb") as stream:
+        os.fchmod(stream.fileno(),0o600)
+        with tarfile.open(fileobj=stream,mode="w") as archive:
+            for name,data in sorted(files.items()):
+                item=tarfile.TarInfo(name)
+                item.mode=0o600
+                item.size=len(data)
+                archive.addfile(item,io.BytesIO(data))
+    return digest(path.read_bytes())
+
+
+def verified_changes(proposal, before, receipt, check):
+    from nexus.developer_cognition import canonical
+    from nexus.developer_patch import apply_exact, digest
+    if (not isinstance(proposal,dict) or proposal.get("source_receipt_sha256")!=receipt
+            or proposal.get("authorization_to_execute") is not False
+            or proposal.get("source_written") is not False
+            or proposal.get("tests_executed") is not False):
+        raise PermissionError("No inert verified proposal")
+    raw=proposal["patch"].encode("utf-8")
+    evidence={k:v for k,v in proposal.items() if k not in {"patch","proposal_sha256"}}
+    if (digest(raw)!=proposal["patch_sha256"]
+            or digest(canonical(evidence))!=proposal["proposal_sha256"]):
+        raise PermissionError("Proposal evidence digest mismatch")
+    changes=apply_exact(raw,before,check)
+    if not changes or not set(changes)<=set(before) or any(v is None for v in changes.values()):
+        raise ValueError("Proposal escapes full-tree source scope")
+    observed=[{"path":p,"before_sha256":digest(before[p]),"after_sha256":digest(v)}
+              for p,v in sorted(changes.items())]
+    if proposal["changes"]!=observed:
+        raise PermissionError("Proposal change manifest mismatch")
+    return changes
+
+
+async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
+                  directory, *, confirm, infer=None):
+    """Import selected blobs, record one observation, then prepare one full-tree child."""
+    from nexus import developer_learning as learning, developer_patch as patch
+    from nexus.developer_access import managed_operation
+    from nexus.developer_import import stage_import
+    from nexus.developer_sandbox import workspace_lock
+    source="cycle-"+uuid4().hex
+    with managed_operation(root,guardian) as check:
+        before={p:read_blob(repo,base,p) for p in paths}
+        if len(before)!=len(paths) or not 1<=len(before)<=2:
+            raise ValueError("Invalid candidate path count")
+        archive=directory/"selected.tar"
+        archive_sha=archive_selected(archive,before)
+        stage_import(root,guardian,source,archive,archive_sha,
+                     confirm=lambda scope:confirm({"operation":"import","scope":scope}))
+        archive.unlink()
+        receipt=patch.digest((root/"source-imports"/source/"receipt.json").read_bytes())
+        learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
+            paths=paths,goal=goal,name=name,digest=model_digest,
+            confirm=lambda title,evidence:confirm({"operation":"observation","title":title,"evidence":evidence}),
+            infer=infer)
+        if learned["proposal"] is None:
+            raise ValueError("Model rejected; pending observation retained")
+        proposal=learned["proposal"]
+        changes=verified_changes(proposal,before,receipt,check)
+        evidence={"operation":"materialize-candidate","base_sha":base,
+                  "proposal_sha256":proposal["proposal_sha256"],"patch":proposal["patch"],
+                  "patch_sha256":proposal["patch_sha256"],"integration_allowed":False}
+        if confirm(evidence) is not True:
+            raise PermissionError("Explicit candidate confirmation required")
+        check()
+        # One-shot approval for exact proposal and base, not for execution.
+        action="developer.cognitive.candidate"
+        scope=base+":"+proposal["proposal_sha256"]
+        token=guardian.approve(action,scope)
+        guardian.require(action,scope=scope,approval=token)
+        with workspace_lock(root/"source-imports"):
+            files,_=patch.snapshot(root/"source-imports"/source,receipt,check)
+            if files!=before:
+                raise PermissionError("Reviewed source changed")
+            head=commit_changes(repo,base,{p:before[p] for p in changes},changes,check,
+                                ref="candidate",message="Supervised cognitive candidate")
+        check()
+        result={"base_sha":base,"head_sha":head,"proposal_sha256":proposal["proposal_sha256"],
+                "patch_sha256":proposal["patch_sha256"],"learning_id":learned["learning"]["id"],
+                "source_receipt_sha256":receipt,"integration_allowed":False}
+        cycle.publish(directory,"candidate.json",result)
+        return result
+
+
+def seed_fixture(repo, trusted_sha, check):
+    original=read_blob(repo,trusted_sha,FIXTURE_PATH)
+    if original.count(FIXTURE_OLD)!=1 or FIXTURE_BAD in original:
+        raise ValueError("Controlled fixture no longer matches trusted source")
+    return commit_changes(repo,trusted_sha,{FIXTURE_PATH:original},
+        {FIXTURE_PATH:original.replace(FIXTURE_OLD,FIXTURE_BAD)},check,
+        ref="seed",message="Controlled reaction-removal regression")
+
+
+def validate_fixture(root,guardian,repo,directory,reports,trusted_sha,manifest,
+                     seed,candidate,*,confirm,on_unit=None):
+    """Require the seeded regression to fail at npm test before validating its fix."""
+    from nexus.developer_access import managed_operation
+    if oid(git(repo,"rev-parse",candidate+"^{tree}")) != oid(git(repo,"rev-parse",trusted_sha+"^{tree}")):
+        raise PermissionError("Fixture correction must restore the exact trusted tree")
+    cycle.validate_chain(repo,trusted_sha,[seed,candidate])
+    with managed_operation(root,guardian) as check:
+        def execute(head):
+            outcome=cycle.execute_validation(repo,trusted_sha,head,reports,guardian,check,
+                    trusted_sha=trusted_sha,manifest=manifest,on_unit=on_unit)
+            if head==seed:
+                report,sha=cycle.read_report(reports/("report-"+outcome["service_unit"].removesuffix(".service")+".json"))
+                if (sha!=outcome["report_sha256"] or outcome["state"]!="check_failed"
+                        or not report["results"] or report["results"][-1]["argv"]!=["npm","test"]):
+                    raise ValueError("Seeded regression was not isolated to frontend tests")
+            return outcome
+        return cycle.run_cycle(directory,trusted_sha,[seed,candidate],
+            trusted_sha=trusted_sha,manifest_sha=cycle.digest(cycle.canonical(manifest)),
+            confirm=confirm,execute=execute,check=check)
