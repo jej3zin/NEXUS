@@ -1,7 +1,7 @@
 """Exact textual patches on independent non-executable Developer drafts.
 
-This deliberately supports only modifications of existing UTF-8 files with
-newline-terminated lines. No fuzzy matching, binary patches or Git execution.
+Supports exact modifications, creation and deletion of newline-terminated
+UTF-8 files. No fuzzy matching, binary patches or Git execution.
 """
 import hashlib
 import json
@@ -68,15 +68,23 @@ def apply_exact(data, originals, check):
         if not header or header[1] != header[2]:
             raise ValueError("Rename or unsupported diff header")
         path = safe_path(header[1])
-        if path in changed or path not in originals:
-            raise ValueError("Patch must modify existing file once")
+        if path in changed:
+            raise ValueError("Duplicate patch path")
         position = 1
+        mode = "modify"
+        if position < len(section) and section[position] in {"new file mode 100644", "deleted file mode 100644"}:
+            mode = "create" if section[position].startswith("new") else "delete"
+            position += 1
+        if (mode == "create") == (path in originals):
+            raise ValueError("Patch operation does not match source existence")
         if position < len(section) and INDEX.fullmatch(section[position]):
             position += 1
-        if section[position:position+2] != ["--- a/" + path, "+++ b/" + path]:
+        old_path = "/dev/null" if mode == "create" else "a/" + path
+        new_path = "/dev/null" if mode == "delete" else "b/" + path
+        if section[position:position+2] != ["--- " + old_path, "+++ " + new_path]:
             raise ValueError("Unsupported patch metadata")
         position += 2
-        original = text_lines(originals[path])
+        original = text_lines(originals.get(path, b""))
         output = []
         cursor = 0
         hunks = 0
@@ -116,9 +124,20 @@ def apply_exact(data, originals, check):
             hunks += 1
         output.extend(original[cursor:])
         result = ("\n".join(output) + "\n" if output else "").encode()
-        if not hunks or result == originals[path] or len(result) > MAX_FILE:
-            raise ValueError("Empty, unchanged or oversized patch result")
-        changed[path] = result
+        if not hunks or len(result) > MAX_FILE:
+            raise ValueError("Empty or oversized patch result")
+        if mode == "delete":
+            if result or not original:
+                raise ValueError("Deletion must remove the entire nonempty file")
+            changed[path] = None
+        elif mode == "create":
+            if not result:
+                raise ValueError("Creation requires nonempty text")
+            changed[path] = result
+        else:
+            if result == originals[path]:
+                raise ValueError("Unchanged patch result")
+            changed[path] = result
     return changed
 
 
@@ -179,6 +198,30 @@ def stage_patch(root, guardian, source_name, target_name, patch, expected_receip
             raise FileExistsError("Source draft already exists")
         files, dirs = snapshot(original, expected_receipt, check)
         changes = apply_exact(patch, files, check)
+        result = dict(files)
+        created, deleted, modified = [], [], []
+        for path, value in sorted(changes.items()):
+            if value is None:
+                deleted.append(path)
+                del result[path]
+            else:
+                (modified if path in files else created).append(path)
+                result[path] = value
+        # No directory/file conversion or implicit deletion of a directory.
+        # Check the complete resulting tree before asking for approval.
+        directories = set(dirs)
+        for path in result:
+            parts = Path(path).parts
+            if path in directories or any("/".join(parts[:i]) in result
+                                          for i in range(1, len(parts))):
+                raise ValueError("Patch file/directory collision")
+        for path in created:
+            parts = Path(path).parts
+            if any("/".join(parts[:i]) in files for i in range(1, len(parts))):
+                raise ValueError("Patch cannot convert a source file to a directory")
+        total = sum(map(len, result.values()))
+        if total > MAX_TOTAL:
+            raise ValueError("Patched source exceeds capacity")
         directory_digest = digest(json.dumps(dirs, separators=(",", ":")).encode())
         scope = f"source-patch:{source_name}:{target_name}:{expected_receipt}:{expected_patch}:{directory_digest}"
         check()
@@ -189,10 +232,6 @@ def stage_patch(root, guardian, source_name, target_name, patch, expected_receip
         guardian.require(ACTION, scope=scope, approval=token)
         check()
         epoch = guardian.epoch
-        result = {**files, **changes}
-        total = sum(map(len, result.values()))
-        if total > MAX_TOTAL:
-            raise ValueError("Patched source exceeds capacity")
         manager = root.parents[3]
         state = root.parents[1]
         _canonical(manager, True)
@@ -210,6 +249,7 @@ def stage_patch(root, guardian, source_name, target_name, patch, expected_receip
             receipt = {"version": 1, "name": target_name, "state": "prepared", "executable": False,
                        "parent": source_name, "parent_receipt_sha256": expected_receipt,
                        "patch_sha256": expected_patch, "changed": sorted(changes),
+                       "created": created, "deleted": deleted, "modified": modified,
                        "files": len(result), "bytes": total,
                        "manifest": [{"path": path, "bytes": len(value), "sha256": digest(value)}
                                     for path, value in sorted(result.items())]}
