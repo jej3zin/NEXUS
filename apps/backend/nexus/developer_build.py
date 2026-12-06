@@ -14,7 +14,7 @@ import zlib
 from nexus.developer_access import managed_operation
 from nexus.developer_import import _sync_directory
 from nexus.developer_patch import NAME, SHA, digest, safe_path, snapshot
-from nexus.developer_sandbox import _execute_command, workspace_lock
+from nexus.developer_sandbox import _execute_command, file_size_limit, workspace_lock
 from nexus.developer_workspace import OID, loose_objects
 from nexus.guardian_storage import _canonical
 from nexus.local_update_config import _read, _write
@@ -133,7 +133,7 @@ def source_archive(files, dirs):
     return raw
 
 
-def compiler_boundary(source, output):
+def compiler_boundary(source, output, *, artifact=True):
     _canonical(source, True)
     _canonical(output, True)
     if source == output or source.is_relative_to(output) or output.is_relative_to(source):
@@ -146,7 +146,7 @@ def compiler_boundary(source, output):
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
             "--ro-bind", str(source), "/workspace", "--bind", str(output), "/out",
             "--chdir", "/workspace", "/usr/bin/prlimit", "--as=1073741824",
-            "--cpu=30", "--fsize=16777216", "--nofile=128", "--core=0",
+            "--cpu=30", f"--fsize={file_size_limit(artifact=artifact)}", "--nofile=128", "--core=0",
             "--nproc=64", "--")
 
 
