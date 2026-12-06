@@ -265,3 +265,50 @@ def test_rejected_model_output_retains_context_provenance(reuse_fixture):
     assert result["observation"]["experience_reuse"]["ids"]==[reuse_fixture[-1]]
     assert result["learning"]["state"]=="pending"
     assert result["observation"]["functional_validation"] is False
+
+
+def test_reuse_requires_memory_read_permission(prepared,reuse_fixture):
+    root,owner,_,catalog,request=prepared
+    guardian=open_guardian(owner.path.parent,Policy(allowed=frozenset({
+        "developer.read","learning.read","learning.write",*cognition.PERMISSIONS}),
+        approval_required=frozenset({learning.ACTION})))
+    async def denied(*args,**kwargs):
+        pytest.fail("Unauthorized memory access reached model")
+    fixture=(root,guardian,catalog,request,reuse_fixture[-2],reuse_fixture[-1])
+    with pytest.raises(PermissionError):
+        reuse_invoke(fixture,infer=denied)
+
+
+def test_default_inference_does_not_include_approved_experience(reuse_fixture):
+    import asyncio
+    import json
+    from test_developer_cognition import inference
+    root,guardian,catalog,request,_,_=reuse_fixture
+    calls=[]
+    async def infer(*args,**kwargs):
+        calls.append(args[3])
+        return await inference()()
+    result=asyncio.run(cognition.propose(root,guardian,catalog,**request,infer=infer))
+    assert "approved_experience" not in json.loads(calls[0].split("\n")[-1])
+    assert "experience_reuse" not in result
+
+
+def test_reuse_context_over_budget_never_truncates():
+    request={"paths":[PATH],"goal":"Fix"}
+    source={PATH:b"x"*64+b"\n"}
+    ordinary=cognition.prompt_for(request,source,4096,512)
+    bound=len(ordinary.encode())+512+256
+    assert cognition.prompt_for(request,source,bound,512)==ordinary
+    with pytest.raises(ValueError,match="context budget"):
+        cognition.prompt_for(request,source,bound,512,experience_context={"entries":[{"id":"x"}]})
+
+
+@pytest.mark.parametrize("receipt",[
+    {"ids":[],"context_sha256":"a"*64},
+    {"ids":["not-a-uuid"],"context_sha256":"a"*64},
+    {"ids":["00000000-0000-0000-0000-000000000000"],"context_sha256":"bad"},
+    {"ids":["00000000-0000-0000-0000-000000000000"],"context_sha256":"a"*64,"extra":True},
+])
+def test_invalid_reuse_receipt_is_rejected(receipt):
+    with pytest.raises(ValueError):
+        functional.validate_reuse_receipt(receipt)
