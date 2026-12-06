@@ -592,3 +592,59 @@ def test_diagnostic_admission_precedes_materialization(profile,repositories,corr
     assert learning.summarize(root,guardian)["groups"][0]["pending"]==1
     assert functional.approved_context(root,guardian,model_identity=identity(MODEL,DIGEST),
                                       paths=[PATH])["review_counts"]["pending"]==0
+
+
+def test_reuse_partial_line_response_rejected_without_normalization():
+    before=(
+        "    const next = { ...turn.reactions };\n"
+        '    if (reaction === undefined) delete next["user"];\n'
+        "    else next[side] = reaction;\n"
+        "    return { ...turn, reactions: next };\n"
+        "  });\n"
+    ).encode("ascii")
+    # The exact response shape observed in v100-C: a partial next line
+    # and unnecessary reformatted code, even though it identifies side.
+    raw=replacement(
+        old=(
+            "    const next = { ...turn.reactions };\n"
+            '    if (reaction === undefined) delete next["user"];\n'
+            "    else next[side] = reaction;\n"
+            "    return { ...turn, reactions: next };\n"
+            "  "
+        ),
+        new=(
+            "    const next = { ...turn.reactions };\n"
+            "    if (reaction === undefined) {\n"
+            "      delete next[side];\n"
+            "      // Preserve the other side\n"
+            "    } else next[side] = reaction;\n"
+            "    return { ...turn, reactions: next };\n"
+            "  "
+        ),path=PATH)
+    response={"text":raw}
+    assert fixture_response_diagnostics(response,before)["reason"]=="old_block_mismatch_or_ambiguity"
+    with pytest.raises(ValueError,match="missing or ambiguous"):
+        cognition.exact_proposal(raw,{PATH:before},[PATH],lambda:None)
+    assert response["text"]==raw
+    valid=replacement(old='    if (reaction === undefined) delete next["user"];',
+                      new="    if (reaction === undefined) delete next[side];",path=PATH)
+    _,changes,_=cognition.exact_proposal(valid,{PATH:before},[PATH],lambda:None)
+    assert changes=={PATH:before.replace(b'delete next["user"];',b"delete next[side];")}
+
+
+def test_reuse_prompt_requires_exact_single_line_when_goal_requests_it():
+    request={"paths":[PATH],"goal":bridge.FIXTURE_GOAL}
+    before=b'    if (reaction === undefined) delete next["user"];\n'
+    context={"version":1,"entries":[{"id":"00000000-0000-0000-0000-000000000001",
+              "evidence_sha256":"a"*64,"advisory":"Prior reaction-removal fix passed full-stack validation; preserve the unselected side."}],
+              "authorization_to_execute":False}
+    plain=cognition.prompt_for(request,{PATH:before},4096,512)
+    reused=cognition.prompt_for(request,{PATH:before},4096,512,experience_context=context)
+    assert "not another task" in reused and "no trailing newline or partial next line" in reused
+    assert "Never add comments, braces, or unchanged surrounding lines" in reused
+    assert "not another task" not in plain
+    import json
+    payload=json.loads(reused.split("\n")[-1])
+    assert payload["approved_experience"]==context
+    assert payload["goal"]==request["goal"]
+    assert payload["files"][PATH]==before.decode("ascii")
