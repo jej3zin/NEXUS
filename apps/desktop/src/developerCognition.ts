@@ -20,9 +20,11 @@ export function parseProposal(value:unknown,input:ProposalInput){
  r.provider!=="ollama"||r.source!==input.source||r.source_receipt_sha256!==input.receipt||
  r.model_identity!==input.name+"@"+input.digest||r.goal!==input.goal||
  !Array.isArray(r.paths)||JSON.stringify(r.paths)!==JSON.stringify([...input.paths].sort())||
+ !sha(r.model_output_sha256)||typeof r.final_lf_appended!=="boolean"||
+ (r.final_lf_appended===(r.model_output_sha256===r.patch_sha256))||
  !sha(r.patch_sha256)||!sha(r.proposal_sha256)||!sha(r.prompt_sha256)||!sha(r.model_profile_sha256)||
  typeof r.model_revision!=="number"||!Number.isSafeInteger(r.model_revision)||r.model_revision<1||
- typeof r.patch!=="string"||new TextEncoder().encode(r.patch).length>16384||!r.patch.startsWith("diff --git ")||
+ typeof r.patch!=="string"||new TextEncoder().encode(r.patch).length>16384||!r.patch.startsWith("diff --git ")||!r.patch.endsWith("\n")||
  !Array.isArray(r.changes)||r.changes.length<1||r.changes.length>input.paths.length)throw Error("Invalid proposal evidence");
  const paths=new Set<string>();
  for(const entry of r.changes){
@@ -30,5 +32,5 @@ export function parseProposal(value:unknown,input:ProposalInput){
    paths.has(entry.path)||!sha(entry.before_sha256)||!sha(entry.after_sha256)||entry.before_sha256===entry.after_sha256)throw Error("Invalid change evidence");
   paths.add(entry.path);
  }
- return {patch:r.patch,patch_sha256:r.patch_sha256,proposal_sha256:r.proposal_sha256,model_identity:r.model_identity as string,paths:[...paths]};
+ return {model_output_sha256:r.model_output_sha256,final_lf_appended:r.final_lf_appended,patch:r.patch,patch_sha256:r.patch_sha256,proposal_sha256:r.proposal_sha256,model_identity:r.model_identity as string,paths:[...paths]};
 }
