@@ -202,6 +202,10 @@ def test_rejected_model_observation_never_materializes_candidate(profile,reposit
 def test_live_cognitive_fullstack(profile):
     if os.getuid()==0 or not sys.stdin.isatty():
         pytest.fail("Normal-user interactive terminal required; use pytest -s")
+    reuse_enabled=os.environ.get("NEXUS_TEST_LIVE_EXPERIENCE_REUSE")=="1"
+    if reuse_enabled and (os.environ.get("NEXUS_TEST_LIVE_FUNCTIONAL_LEARNING")!="1"
+                          or os.environ.get("NEXUS_TEST_LIVE_DIAGNOSTIC")!="1"):
+        pytest.fail("Experience reuse requires diagnostic and functional acceptance")
     trusted=os.environ["NEXUS_TRUSTED_SHA"]
     name=os.environ["NEXUS_LIVE_MODEL"]
     digest=os.environ["NEXUS_LIVE_DIGEST"]
@@ -307,6 +311,57 @@ def test_live_cognitive_fullstack(profile):
             "pending_before_review":True,"approved_advisory":True,
             "causality_proven":False,"disposable_profile":True,
             "integration_allowed":False}).decode(),flush=True)
+        if reuse_enabled:
+            import json
+            # A distinct controlled defect in the same source scope. The
+            # previously approved repair concerned assistant, this one user.
+            reviewed=bridge.read_blob(repo,trusted,PATH)
+            variant=b'if (reaction === undefined) delete next["user"];'
+            assert reviewed.count(bridge.FIXTURE_OLD)==1 and variant not in reviewed
+            defective=reviewed.replace(bridge.FIXTURE_OLD,variant)
+            reuse_dir=directory/"experience-reuse"
+            assert bridge.confirm({"operation":"prepare-distinct-controlled-reuse-task",
+                                   "id":key,"path":PATH,"integration_allowed":False})
+            with managed_operation(root,guardian) as check:
+                reuse_dir.mkdir(mode=0o700)
+                reuse_repo=bridge.initialize_repo(ROOT,reuse_dir/"candidate.git",trusted)
+                reuse_seed=bridge.commit_changes(reuse_repo,trusted,{PATH:reviewed},
+                    {PATH:defective},check,ref="seed",message="Controlled opposite-side defect")
+            captured=[]
+            async def infer_with_experience(*args,**kwargs):
+                prompt=args[3]
+                context=json.loads(prompt.split("\n")[-1])["approved_experience"]
+                assert context["entries"][0]["id"]==key and len(context["entries"])==1
+                captured.append({"receipt":functional.reuse_receipt(context),
+                                 "prompt_sha256":cognition.patch.digest(prompt.encode("utf-8"))})
+                response=await cognition.generate_local(*args,**kwargs)
+                print("LIVE EXPERIENCE MODEL RESPONSE",cognition.canonical(
+                    fixture_response_diagnostics(response,defective)).decode("ascii"),flush=True)
+                return response
+            def admit_variant(before,changes):
+                if before!={PATH:defective} or changes!={PATH:reviewed}:
+                    raise PermissionError("Experience correction does not restore the controlled source")
+            reused=asyncio.run(bridge.prepare(root,guardian,catalog,reuse_repo,reuse_seed,[PATH],
+                bridge.FIXTURE_GOAL,name,digest,reuse_dir,confirm=confirm_fixture,
+                infer=infer_with_experience,experience_ids=[key],admit_changes=admit_variant))
+            assert len(captured)==1
+            assert reused["experience_reuse"]==captured[0]["receipt"]
+            assert bridge.read_blob(reuse_repo,reused["head_sha"],PATH)==reviewed
+            assert bridge.oid(bridge.git(reuse_repo,"rev-parse",reused["head_sha"]+"^{tree}"))==bridge.oid(
+                bridge.git(reuse_repo,"rev-parse",trusted+"^{tree}"))
+            new_item=store.get(reused["learning_id"])
+            new_obs=learning.verify_stored_observation(new_item["id"],new_item["kind"],
+                new_item["content"],new_item["source"],new_item["confidence"])
+            assert new_item["state"]=="pending" and new_obs["functional_validation"] is False
+            assert new_obs["experience_reuse"]==captured[0]["receipt"]
+            assert new_obs["prompt_sha256"]==captured[0]["prompt_sha256"]
+            assert reused["integration_allowed"] is False
+            print("LIVE EXPERIENCE REUSE PASS",cognition.canonical({
+                "experience_id":key,"experience_reuse":reused["experience_reuse"],
+                "prompt_sha256":new_obs["prompt_sha256"],"observation_id":new_item["id"],
+                "head_sha":reused["head_sha"],"exact_tree_restored":True,
+                "functional_validation":False,"integration_allowed":False
+            }).decode("ascii"),flush=True)
     print("LIVE COGNITIVE FULLSTACK PASS",bridge.cycle.canonical(result).decode(),flush=True)
 
 
