@@ -18,7 +18,6 @@ from time import monotonic
 from nexus.developer_access import READ_ACTION, managed_operation
 from nexus.local_credentials import private_lock
 from nexus.maintenance_check import database_report
-from nexus.managed_guardian import managed_identity
 from nexus.startup_integrity import verify_release
 
 NAME="developer-startup.json"
@@ -146,6 +145,8 @@ def probe(root,sha,checks,check):
         with directory(manager/"approvals") as fd:
             expected=read_file(fd,sha+".sha256",66).decode("ascii").strip()
         verify_release(release,expected,check)
+    except TimeoutError:
+        raise
     except (ValueError,FileNotFoundError):
         checks["release_tree"]="failed"
     except PermissionError:
