@@ -186,3 +186,56 @@ def test_attempt_cannot_override_authorized_identity(tmp_path,extra):
     assert (tmp_path/"attempt-1-interrupted.json").exists()
     assert not (tmp_path/"attempt-1-result.json").exists()
     assert not (tmp_path/"result.json").exists()
+
+
+def test_repair_runs_after_failed_evidence_and_before_second_approval(tmp_path):
+    tmp_path.chmod(0o700)
+    events=[]
+    def execute(head):
+        events.append(("execute",head))
+        return outcome(head,"check_failed" if head==FIRST else "validated")
+    def repair(failed):
+        assert failed["head_sha"]==FIRST
+        assert json.loads((tmp_path/"attempt-1-result.json").read_text())==failed
+        assert not (tmp_path/"attempt-2-started.json").exists()
+        events.append(("repair",FIRST))
+        return SECOND
+    def confirm(request):
+        events.append(("confirm",request["head_sha"]))
+        return True
+    result=cycle.run_cycle(tmp_path,BASE,[FIRST],trusted_sha=TRUSTED,manifest_sha=HASH,
+        execute=execute,confirm=confirm,check=lambda:None,repair=repair)
+    assert events==[("confirm",FIRST),("execute",FIRST),("repair",FIRST),
+                    ("confirm",SECOND),("execute",SECOND)]
+    assert result["state"]=="candidate_validated"
+    assert result["candidates"]==[FIRST,SECOND]
+    assert json.loads((tmp_path/"cycle.json").read_text())["candidates"]==[FIRST]
+    assert json.loads((tmp_path/"repair-result.json").read_text())["failed_report_sha256"]==HASH
+
+
+@pytest.mark.parametrize("state",["validated","environment_or_export_blocked"])
+def test_diagnostic_repair_never_runs_without_failed_check(tmp_path,state):
+    tmp_path.chmod(0o700)
+    result=cycle.run_cycle(tmp_path,BASE,[FIRST],trusted_sha=TRUSTED,manifest_sha=HASH,
+        execute=lambda head:outcome(head,state),confirm=lambda _:True,check=lambda:None,
+        repair=lambda _:pytest.fail("No repair permitted"))
+    assert len(result["attempts"])==1
+    assert not (tmp_path/"repair-result.json").exists()
+
+
+@pytest.mark.parametrize("head",[BASE,FIRST,"invalid"])
+def test_invalid_diagnostic_repair_never_runs_second_attempt(tmp_path,head):
+    tmp_path.chmod(0o700)
+    with pytest.raises(ValueError,match="Invalid diagnostic repair commit"):
+        cycle.run_cycle(tmp_path,BASE,[FIRST],trusted_sha=TRUSTED,manifest_sha=HASH,
+            execute=lambda candidate:outcome(candidate,"check_failed"),
+            confirm=lambda _:True,check=lambda:None,repair=lambda _:head)
+    assert not (tmp_path/"attempt-2-started.json").exists()
+
+
+def test_diagnostic_repair_requires_single_initial_head(tmp_path):
+    tmp_path.chmod(0o700)
+    with pytest.raises(ValueError,match="exactly one initial candidate"):
+        cycle.run_cycle(tmp_path,BASE,[FIRST,SECOND],trusted_sha=TRUSTED,manifest_sha=HASH,
+            execute=lambda _:pytest.fail("Unexpected execution"),
+            confirm=lambda _:True,check=lambda:None,repair=lambda _:SECOND)
