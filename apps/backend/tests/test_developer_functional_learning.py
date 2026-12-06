@@ -162,3 +162,106 @@ def test_rejected_functional_experience_not_reused(evidence_fixture):
     repeated=record(evidence_fixture)
     assert repeated["state"]=="rejected" and repeated["created"] is False
     assert context(evidence_fixture)["approved_advisory"]==[]
+
+
+@pytest.fixture
+def reuse_fixture(prepared,evidence_fixture):
+    root,_,guardian,evidence=evidence_fixture
+    key=record(evidence_fixture)["id"]
+    LearningStore(root/"nexus.db").review(key,"approved","Review fixture")
+    return root,guardian,prepared[3],prepared[4],evidence,key
+
+
+def reuse_invoke(fixture,*,infer=None,confirm=lambda *_:True,ids=None,**overrides):
+    import asyncio
+    from test_developer_cognition import inference
+    root,guardian,catalog,request,_,key=fixture
+    args={**request,**overrides}
+    args.pop("confirmed")
+    return asyncio.run(learning.observe(root,guardian,catalog,**args,
+        confirm=confirm,infer=infer or inference(),
+        experience_ids=[key] if ids is None else ids))
+
+
+def test_approved_experience_is_in_actual_prompt_and_receipt(reuse_fixture):
+    import json
+    from test_developer_cognition import inference
+    root,guardian,_,_,evidence,key=reuse_fixture
+    calls=[]
+    confirmations=[]
+    async def infer(*args,**kwargs):
+        calls.append(args[3])
+        return await inference()()
+    result=reuse_invoke(reuse_fixture,infer=infer,
+                       confirm=lambda title,doc:confirmations.append((title,doc)) or True)
+    assert len(calls)==1
+    payload=json.loads(calls[0].split("\n")[-1])
+    context=payload["approved_experience"]
+    receipt=functional.reuse_receipt(context)
+    assert receipt["ids"]==[key]
+    assert context["entries"][0]["evidence_sha256"]==functional.row_for(evidence)[3]
+    assert "Check the current defect independently" in context["entries"][0]["advisory"]
+    assert result["proposal"]["experience_reuse"]==receipt
+    assert result["observation"]["experience_reuse"]==receipt
+    assert result["observation"]["prompt_sha256"]==cognition.patch.digest(calls[0].encode())
+    assert confirmations[1][1]["context"]==context
+    assert result["authorization_to_execute"] is False
+    assert memory_count(root)==1
+    item=LearningStore(root/"nexus.db").get(result["learning"]["id"])
+    assert item["state"]=="pending"
+    assert learning.verify_stored_observation(item["id"],item["kind"],item["content"],
+        item["source"],item["confidence"])["experience_reuse"]==receipt
+    assert not guardian.approvals
+
+
+@pytest.mark.parametrize("mode",["declined","pending","rejected","wrong-id","duplicate","wrong-path","wrong-profile"])
+def test_unapproved_or_mismatched_reuse_never_calls_model(reuse_fixture,evidence_fixture,mode):
+    import asyncio
+    from test_developer_cognition import OTHER
+    root,guardian,catalog,request,evidence,key=reuse_fixture
+    ids=[key]
+    overrides={}
+    if mode in {"pending","rejected"}:
+        other=record(evidence_fixture,changes={"artifact_sha256":"4"*64})["id"]
+        if mode=="rejected":
+            LearningStore(root/"nexus.db").review(other,"rejected","Not useful")
+        ids=[other]
+    elif mode=="wrong-id":
+        ids=["00000000-0000-0000-0000-000000000000"]
+    elif mode=="duplicate":
+        ids=[key,key]
+    elif mode=="wrong-path":
+        overrides["paths"]=[OTHER]
+    elif mode=="wrong-profile":
+        from test_developer_cognition import Catalog,IDENT
+        class ChangedCatalog(Catalog):
+            def list(self,g):
+                return [{"identity":IDENT,"revision":1,"profile":{"tasks":["coding"],"quality":1}}]
+        reuse_fixture=(root,guardian,ChangedCatalog(),request,evidence,key)
+    async def denied(*args,**kwargs):
+        pytest.fail("Unapproved experience reached model")
+    with pytest.raises((ValueError,PermissionError)):
+        reuse_invoke(reuse_fixture,ids=ids,infer=denied,
+            confirm=lambda title,doc:not(mode=="declined" and "contexto" in title),**overrides)
+
+
+def test_experience_revalidated_after_inference(reuse_fixture):
+    from test_developer_cognition import inference
+    root,_,_,_,_,key=reuse_fixture
+    async def changed(*args,**kwargs):
+        # Review state corruption is a synthetic integrity test, not a public operation.
+        with closing(sqlite3.connect(root/"nexus.db")) as db,db:
+            db.execute("UPDATE learning_proposals SET state='rejected' WHERE id=?",(key,))
+        return await inference()()
+    with pytest.raises(PermissionError,match="not approved"):
+        reuse_invoke(reuse_fixture,infer=changed)
+
+
+def test_rejected_model_output_retains_context_provenance(reuse_fixture):
+    from test_developer_cognition import inference
+    result=reuse_invoke(reuse_fixture,infer=inference("NO_PATCH"))
+    assert result["proposal"] is None
+    assert result["observation"]["outcome"]=="exact_validation_rejected"
+    assert result["observation"]["experience_reuse"]["ids"]==[reuse_fixture[-1]]
+    assert result["learning"]["state"]=="pending"
+    assert result["observation"]["functional_validation"] is False
