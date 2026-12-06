@@ -109,3 +109,15 @@ A arquitetura e o conceito NEXUS Mission, as dez capacidades proativas, a compos
 - [ ] Validar controles também na API/backend, interface DA-001 e PQD-001, incluindo independência de revisão e ausência de autoaprovação.
 
 **Estado:** escopo conceitual aprovado; implementação e homologação pendentes. Integrar ao roadmap M0–M6 existente, depois da estabilização/homologação da base v1.20, sem antecipar motores ou alterar prioridades da V1. Esta decisão não autoriza criação de agentes reais, permissões adicionais, acesso externo, implantação ou merge.
+
+## 10. Avaliação de competências e expansão controlada
+
+**Decisão do proprietário — 05/12/2026.** NEXUS deverá aplicar provas periódicas a agentes principais e Dots por habilidade, em escala de 0 a 10. Nota >= 7,5 aprova a habilidade, desde que os gates independentes de segurança sejam atendidos. Reprovação gera diagnóstico, melhoria supervisionada e reavaliação. Selecionar os melhores especialistas aprovados para ampliar a capacidade mediante criação controlada de unidades lógicas derivadas de templates validados. A especificação de provas, rubricas, histórico e aceite pertence ao [Benchmark Engine v1.26 (#38)](https://github.com/jej3zin/NEXUS/pull/38); Mission reutiliza seus resultados verificáveis, não cria um avaliador paralelo.
+
+- Agendar avaliação inicial, periódica e após mudanças relevantes pelo Scheduler existente; cadência semanal é proposta inicial configurável, sujeita a custo, autorização e validação. Exibir competência, nota, evidência, validade e evolução no Mapa de Competências/Constelação.
+- Aprovação torna elegível a expansão, não cria unidade automaticamente por toda prova. Exigir demanda real, capacidade livre, política previamente autorizada, gates de segurança, limites por agente e globais e evidência comparável. Selecionar especialização adequada, não ranking global.
+- Duplicar somente template/configuração de habilidade aprovada, atribuindo identidade, missão, escopo e orçamento próprios; verificar novo agente/Dot antes de uso. Sem copiar credenciais, grants, dados privados ou tarefas ativas; sem herdar nota automaticamente. Compartilhar modelos quando viável.
+- Proibir criação recursiva, autorreplicação, duplicação de instalação, multiplicação de privilégios e crescimento ilimitado. A criação de novos agentes principais depende do controlador NEXUS e autorização do proprietário; agentes principais criam Dots somente dentro dos limites da seção 9. Permitir pausa, aposentadoria, redistribuição e auditoria pelo proprietário, respeitando revogação e desligamento.
+- Aplicar PQD-001 aos testes, revisão e integração; falha de segurança bloqueia expansão mesmo com nota 10. Não usar nota para conceder acesso, executar ação sensível ou promover geração NX. Implementação após estabilização/homologação da base v1.20, conforme dependências do Benchmark Engine e Mission.
+
+**Estado:** requisito conceitual registrado; implementação e homologação pendentes. Não constitui autorização para criar agentes reais ou realizar avaliações/duplicações agora.
