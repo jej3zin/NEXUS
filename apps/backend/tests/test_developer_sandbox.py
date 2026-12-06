@@ -143,3 +143,38 @@ def test_lock_prevents_second_operation(workspace):
 def test_invalid_task_never_confirms(workspace):
     with pytest.raises(ValueError):
         invoke(workspace, task="shell", confirm=lambda scope: pytest.fail("unknown task"))
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER") != "1",
+                    reason="Explicit isolated native sandbox test required")
+def test_native_offline_read_only_workspace(workspace):
+    root, work, owner, guardian = workspace
+    # This synthetic repository contains no owner data or credentials.
+    def git(*args):
+        return subprocess.run(["/usr/bin/git", "-C", str(work),
+            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", *args],
+            check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "--template=")
+    (work / ".git").chmod(0o700)
+    test_source = (
+        "import pathlib, unittest\n"
+        "class SandboxTests(unittest.TestCase):\n"
+        "    def test_boundaries(self):\n"
+        "        with self.assertRaises(OSError):\n"
+        "            pathlib.Path('/workspace/forbidden').write_text('no')\n"
+        "        self.assertFalse(pathlib.Path(" + repr(str(root / "nexus.db")) + ").exists())\n"
+        "        self.assertFalse(pathlib.Path(" + repr(str(owner.path)) + ").exists())\n"
+        "        routes = pathlib.Path('/proc/net/route').read_text().splitlines()[1:]\n"
+        "        self.assertFalse(any(row.split()[1] == '00000000' for row in routes if row.split()))\n"
+    )
+    (work / "test_fixture.py").write_text(test_source)
+    git("add", "test_fixture.py")
+    git("commit", "-m", "Synthetic fixture")
+    commit = git("rev-parse", "HEAD")
+    result = invoke(workspace, expected=commit)
+    assert result["state"] == "passed", result
+    assert sandbox.positive_unittest_count(result["log"])
+    assert not (work / "forbidden").exists()
+    assert git("status", "--porcelain", "--untracked-files=all") == ""
+    assert git("rev-parse", "HEAD") == commit
+    print("NATIVE DEVELOPER OFFLINE READ-ONLY: PASS", flush=True)
