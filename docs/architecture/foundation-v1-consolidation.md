@@ -2215,3 +2215,49 @@ do armazenamento). Suíte focal 19; integrada esperada 365,
 A próxima escolha de mecanismo deve considerar a topologia
 real e testar restauração descartável antes de qualquer
 habilitação privilegiada. #60/#47 abertas; sem merge/deploy.
+
+
+### Developer — exercício de restauração de dados em árvore privada (v75)
+
+[Checkpoint v74](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460367334):
+19/19, 0,36 s, exit 0, gate nativo de armazenamento aprovado.
+SHA 430f86e1a579d4c72212dc54822a354092610ed3.
+findmnt do proprietário: /, HOME e /boot na montagem ext4,
+major:minor 259:2. Não comprova topologia completa ou cobertura
+de snapshot. Regressão integrada v74 ainda pendente.
+
+Decisão conservadora: não converter filesystem, reparticionar,
+nem criar snapshots privilegiados no host. A v75 implementa
+restore_drill, exercício de recuperação data-only na montagem
+observada do manager, em diretório descartável privado. Confirmação
+humana e aprovação descartável developer.apps.restore.drill.
+Cria fixture fixa de três arquivos regulares 0600 com diretórios
+0700, representando configuração, dados de pacote e metadados
+sintéticos ALPM. Usa snapshot_config e recover_config reais com
+manifesto SHA-256 independente. Simula alteração, exclusão e
+criação de arquivo; recupera em árvore nova, compara arquivos,
+diretórios e hashes integralmente e confirma preservação da
+árvore danificada. Recusa links, modos inesperados, excesso
+de entradas/dados, adulteração, revogação e alteração do mountinfo.
+Limpa staging ao finalizar normalmente ou por exceção.
+Resultado com digest registra filesystem observado, hashes
+antes/durante/depois, fixture_restore_verified=true e
+system_snapshot_verified=false, system_restore_verified=false,
+authorization_to_execute=false. Nenhum recibo persistente criado.
+
+É exercício real das primitivas de cópia/recuperação em uma fixture,
+não restauração do sistema operacional, snapshot ext4, simulação
+com Pacman mutável, restauração de arquivos de sistema, proprietários,
+ACLs, xattrs, symlinks, hardlinks, dispositivos, boot/EFI ou dados
+de aplicações. Não protege de falha física do disco, crash durante
+transação ou rollback completo do host. Não concede autoridade
+para transação. Para operação privilegiada é necessária recuperação
+do sistema independente, com cobertura e teste de restauração
+comprovados, incluindo journal e Guardian. Sem sudo ou alteração
+de partições.
+
+15 novos testes, incluindo 1 gate nativo com filesystem efetivo.
+Focal esperada 34 casos com diagnóstico de armazenamento;
+integrada esperada 380, 22 gates nativos. Não executados no host
+neste registro. #60/#47 abertas; sem instalação sistêmica,
+merge ou deploy.
