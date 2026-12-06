@@ -1,0 +1,253 @@
+"""One bounded, read-only diagnostic per managed backend session.
+
+Historical reports never authorize execution, installation or promotion.
+The trusted launcher remains the pre-execution release integrity boundary.
+"""
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+import stat
+from threading import Event, Lock, Thread
+from time import monotonic
+
+from nexus.developer_access import READ_ACTION, managed_operation
+from nexus.local_credentials import private_lock
+from nexus.maintenance_check import database_report
+from nexus.managed_guardian import managed_identity
+from nexus.startup_integrity import verify_release
+
+NAME="developer-startup.json"
+LOCK=".developer-startup.lock"
+MAX_ROWS=64
+MAX_BYTES=65536
+BUDGET=15
+STATES={"passed","failed","incomplete"}
+CHECKS={"release_tree","backend","desktop","database"}
+
+
+def now():
+    return datetime.now(timezone.utc)
+
+
+@contextmanager
+def directory(root):
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        meta=os.fstat(fd)
+        if meta.st_uid!=os.getuid() or meta.st_mode & 0o077:
+            raise PermissionError("Unsafe startup history directory")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def read_file(fd,name,maximum):
+    handle=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
+    with os.fdopen(handle,"rb") as stream:
+        meta=os.fstat(stream.fileno())
+        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.getuid()
+                or meta.st_mode & 0o077 or meta.st_nlink!=1 or meta.st_size>maximum):
+            raise PermissionError("Unsafe startup evidence")
+        data=stream.read(maximum+1)
+        after=os.fstat(stream.fileno())
+        if (len(data)!=meta.st_size or (meta.st_mtime_ns,meta.st_ctime_ns)!=(after.st_mtime_ns,after.st_ctime_ns)):
+            raise ValueError("Startup evidence changed")
+        return data
+
+
+def validate(row):
+    if (not isinstance(row,dict) or set(row)!={"session","release_sha","timestamp","state","checks"}
+            or not isinstance(row["session"],str) or not re.fullmatch("[0-9a-f]{32}",row["session"])
+            or not isinstance(row["release_sha"],str) or not re.fullmatch("[0-9a-f]{40}",row["release_sha"])
+            or row["state"] not in STATES or not isinstance(row["checks"],dict)
+            or set(row["checks"])!=CHECKS or any(v not in {"passed","failed","incomplete"} for v in row["checks"].values())):
+        raise ValueError("Invalid startup evidence")
+    date=datetime.fromisoformat(row["timestamp"])
+    if date.tzinfo is None:
+        raise ValueError("Invalid startup timestamp")
+    expected="failed" if "failed" in row["checks"].values() else (
+        "passed" if all(v=="passed" for v in row["checks"].values()) else "incomplete")
+    if expected!=row["state"]:
+        raise ValueError("Inconsistent startup evidence")
+    return date
+
+
+def read_rows(fd):
+    try:
+        rows=json.loads(read_file(fd,NAME,MAX_BYTES))
+    except FileNotFoundError:
+        return []
+    if not isinstance(rows,list) or len(rows)>MAX_ROWS:
+        raise ValueError("Invalid startup history")
+    seen=set()
+    for row in rows:
+        validate(row)
+        if row["session"] in seen:
+            raise ValueError("Duplicate startup session")
+        seen.add(row["session"])
+    return rows
+
+
+def recent(root, timestamp=None):
+    timestamp=timestamp or now()
+    with directory(root) as fd:
+        return sorted([r for r in read_rows(fd) if timestamp-timedelta(days=7)<=validate(r)<=timestamp],
+                      key=lambda r:r["timestamp"],reverse=True)
+
+
+def persist(root,row,publication):
+    date=validate(row)
+    with directory(root) as fd,private_lock(fd,LOCK):
+        rows=read_rows(fd)
+        if any(r["session"]==row["session"] for r in rows):
+            raise ValueError("Startup session already recorded")
+        if any(validate(r)>date for r in rows):
+            raise ValueError("Startup history clock regressed")
+        rows=[r for r in rows if validate(r)>=date-timedelta(days=7)]
+        raw=(json.dumps((rows+[row])[-MAX_ROWS:],sort_keys=True)+"\n").encode()
+        if len(raw)>MAX_BYTES:
+            raise ValueError("Startup history exceeds capacity")
+        temporary=".developer-startup-"+secrets.token_hex(12)
+        try:
+            handle=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=fd)
+            with os.fdopen(handle,"wb") as stream:
+                stream.write(raw)
+                stream.flush()
+                os.fsync(stream.fileno())
+            with publication():
+                os.replace(temporary,NAME,src_dir_fd=fd,dst_dir_fd=fd)
+                os.fsync(fd)
+        finally:
+            try:
+                os.unlink(temporary,dir_fd=fd)
+            except FileNotFoundError:
+                pass
+
+
+def component(release,relative,executable=False):
+    path=release/relative
+    info=path.lstat()
+    if (path.resolve(strict=True)!=path or not stat.S_ISREG(info.st_mode)
+            or info.st_uid!=os.getuid() or info.st_mode & 0o022 or info.st_nlink!=1
+            or (executable and not info.st_mode & 0o100)):
+        raise ValueError("Invalid installed component")
+
+
+def probe(root,sha,checks,check):
+    manager=root.parents[3]
+    release=manager/"releases"/sha
+    check()
+    try:
+        with directory(manager/"approvals") as fd:
+            expected=read_file(fd,sha+".sha256",66).decode("ascii").strip()
+        verify_release(release,expected,check)
+    except (ValueError,FileNotFoundError):
+        checks["release_tree"]="failed"
+    except PermissionError:
+        # May represent cancellation or integrity failure. Recheck admission
+        # before classifying a digest or filesystem permission error.
+        check()
+        checks["release_tree"]="failed"
+    except OSError:
+        checks["release_tree"]="incomplete"
+    else:
+        checks["release_tree"]="passed"
+    for key,path,executable in (("backend","apps/backend/nexus/main.py",False),
+                                 ("desktop","apps/desktop/src-tauri/target/release/nexus-desktop",True)):
+        check()
+        try:
+            component(release,path,executable)
+        except (ValueError,FileNotFoundError):
+            checks[key]="failed"
+        except OSError:
+            checks[key]="incomplete"
+        else:
+            checks[key]="passed"
+    check()
+    report=database_report(root/"nexus.db")
+    check()
+    states={report["status"],report["schema"]}
+    checks["database"]="passed" if states=={"ok"} else ("failed" if "needs_review" in states else "incomplete")
+
+
+class StartupValidation:
+    def __init__(self,root,guardian,release_sha,*,enabled):
+        self.root=Path(root)
+        self.guardian=guardian
+        self.release_sha=release_sha
+        self.enabled=enabled and release_sha is not None
+        self.session=secrets.token_hex(16)
+        self.closed=Event()
+        self.lock=Lock()
+        self.state="pending" if self.enabled else "disabled"
+        self.row=None
+        self.thread=Thread(target=self.run,name="nexus-startup-validation",daemon=True)
+
+    def start(self):
+        if self.enabled:
+            self.thread.start()
+
+    def close(self):
+        self.closed.set()
+        if self.thread.ident is not None:
+            self.thread.join(timeout=2)
+
+    def report(self):
+        with self.lock:
+            return {"session":self.session,"release_sha":self.release_sha,
+                    "state":self.state,"result":None if self.row is None else
+                    {**self.row,"checks":dict(self.row["checks"])},
+                    "authorization_to_execute":False}
+
+    def run(self):
+        checks={k:"incomplete" for k in CHECKS}
+        deadline=monotonic()+BUDGET
+        last=0.0
+        try:
+            with managed_operation(self.root,self.guardian,action=READ_ACTION) as admission:
+                epoch=self.guardian.epoch
+                with self.lock:
+                    self.state="running"
+                def check():
+                    nonlocal last
+                    if self.closed.is_set():
+                        raise PermissionError("Startup cancelled")
+                    current=monotonic()
+                    if current>=deadline:
+                        raise TimeoutError("Startup budget exhausted")
+                    if current-last>=0.25:
+                        admission()
+                        last=current
+                try:
+                    probe(self.root,self.release_sha,checks,check)
+                except TimeoutError:
+                    pass
+                admission()
+                if self.closed.is_set():
+                    raise PermissionError("Startup cancelled")
+                state="failed" if "failed" in checks.values() else ("passed" if all(v=="passed" for v in checks.values()) else "incomplete")
+                row={"session":self.session,"release_sha":self.release_sha,
+                     "timestamp":now().isoformat(),"state":state,"checks":checks}
+                @contextmanager
+                def publication():
+                    with self.guardian.authorized_publication(epoch,(READ_ACTION,)):
+                        admission()
+                        if self.closed.is_set():
+                            raise PermissionError("Startup cancelled")
+                        yield
+                persist(self.root,row,publication)
+                admission()
+                with self.lock:
+                    self.state=state
+                    self.row=row
+        except PermissionError:
+            with self.lock:
+                self.state="cancelled"
+        except (OSError,ValueError,sqlite3.Error,RuntimeError,KeyError,TypeError):
+            with self.lock:
+                self.state="incomplete"
