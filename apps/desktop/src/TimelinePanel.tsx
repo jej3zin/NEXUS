@@ -19,6 +19,7 @@ const categories: Record<string, string> = {
   skill: "Habilidades",
   research: "Pesquisa",
   guardian: "Segurança e autorizações",
+  "developer-startup": "Autovalidação do Developer",
 };
 
 const milestones = [
@@ -49,7 +50,7 @@ export function TimelinePanel({events, updates, updateAvailable, error}: {
   const selectedDay = dayKeys.has(day) ? day : "";
   const search = query.trim().toLocaleLowerCase();
   const records = [
-    ...events.map(event => ({...event, actor: "", revision: ""})),
+    ...events.map(event => event.category==="developer-startup" ? ({...event, actor:"NEXUS", revision:event.source, source:"Diagnóstico local de inicialização", action:({passed:"Integridade verificada",failed:"Falha de integridade",incomplete:"Verificação incompleta"} as Record<string,string>)[event.action]??event.action}) : ({...event, actor: "", revision: ""})),
     ...updates.map(event => ({
       id: `update:${event.id}`,
       timestamp: event.timestamp,
