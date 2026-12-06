@@ -140,3 +140,28 @@ def test_invalid_cli_never_opens_state(monkeypatch):
     monkeypatch.setattr(release,"open_managed_controller",lambda *a:pytest.fail("opened state"))
     assert release.main(["verify","fixture","../tag","a"*64])==1
     assert release.main(["export","bad","fixture","a"*40,"v1.2.3","python","artifact","b"*64])==1
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER")!="1",
+                    reason="Explicit native build/Arch release gate")
+def test_native_arch_release_with_real_sandbox(profile,tmp_path):
+    from test_developer_arch_package import make_build, invoke as package
+    built=make_build(profile,tmp_path)
+    arch=package(built)
+    root,owner,_,head,manifest=built
+    guardian=open_guardian(owner.path.parent,Policy(
+        allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({release.ACTION})))
+    store=DeveloperStore(root/"nexus.db")
+    key=store.create("release","Native release","Offline C package")
+    store.change(key,"open","")
+    result=release.export_release(root,guardian,key,"fixture",head,"v1.0.0",
+                                  "native","native",manifest,arch="arch",
+                                  arch_sha=arch["receipt_sha256"],confirm=lambda *a:True)
+    dest=root/"developer-releases/fixture--v1.0.0"
+    verified=release.verify_release(dest,result["receipt_sha256"])
+    assert verified["arch_receipt_sha256"]==arch["receipt_sha256"]
+    assert (dest/arch["filename"]).read_bytes()==(root/"developer-exports/arch"/arch["filename"]).read_bytes()
+    assert not (dest/"program").stat().st_mode & 0o111
+    assert verified["installed"] is False
+    print("NATIVE DEVELOPER RELEASE: PASS",flush=True)
