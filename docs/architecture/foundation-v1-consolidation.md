@@ -1317,3 +1317,41 @@ O controlador legado não deve ser promovido sem essa adaptação.
 Esta análise é parcial, não constitui implementação do Developer nem
 aprovação de #60. Os dois bloqueios acima impedem merge direto; não
 rebaixar schema ou Guardian para aproveitar código. Manter PR #129 draft.
+
+
+### Developer — execução fixa supervisionada (v50)
+
+Após [v49](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7457840854),
+o candidato integra tarefas fixas git-branches/git-log/git-diff/git-status e
+python-tests. O controlador humano `nexus.developer_task_controller` usa
+somente a seleção gerenciada, exige terminal interativo e confirmação da
+tarefa/workspace/SHA, consome aprovação específica do Guardian independente
+e mantém o lease de dados e o lock exclusivo de workspaces. Não é ferramenta
+de agente, rota HTTP nem integração IPC. Não instalar ou executar sobre
+dados reais antes da homologação.
+
+Bubblewrap monta apenas a árvore admitida em leitura e /usr, usa namespaces
+isolados, ambiente limpo e prlimit; serviços transitórios de usuário
+têm limites agregados de CPU/memória/processos, deadline, log limitado e
+encerramento do cgroup. Alternates, Git worktrees ligados e mounts internos
+não são admitidos. Não há shell arbitrário, rede, montagem de dados de
+aplicação/Guardian, instalação ou escrita no workspace nesta etapa.
+As verificações pressupõem diretórios privados e escritores cooperantes;
+não garantem isolamento contra um processo host hostil do mesmo UID.
+O código de teste e seu stdout são não confiáveis: contagem positiva
+e observação do HEAD limpo antes/depois não são atestado de integridade
+imutável ou de qualidade. O registro Developer não autoriza release.
+O executor de validação Local CI continua sendo a autoridade separada
+para evidências de candidato.
+
+Validação v50: testes do fluxo com adapter simulado e, mediante
+`NEXUS_TEST_NATIVE_DEVELOPER=1`, um teste real em repositório sintético
+com systemd/Bubblewrap. Nenhum serviço persistente instalado. Esta etapa
+não integra importação/patch, escrita Git, builds, API, IPC ou UI da #60.
+
+**Fila de reconciliação:** #119 e #120 usam os mesmos números históricos
+de schema de domínios diferentes; ver
+[triagem de encerramento](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7457907989).
+Não reusar versões conflitantes ou fechar #60/#47/#48 sem completar os
+respectivos critérios. A política de encerramento incremental continua
+condicionada à implementação integrada, evidências e aceite.
