@@ -1878,3 +1878,38 @@ aplicativos. Não há ativação persistente, execução interativa,
 launcher, acesso de rede, instalação sistêmica de terceiros,
 restauração direta de retirada, CLI/API/IPC/UI ou integração final.
 #60/#47 permanecem abertas; sem merge/deploy.
+
+
+### Developer — inventário de pacotes externos (v67)
+
+[Checkpoint v66](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459818388):
+219/219, 68,36 s, oito gates nativos, incluindo execução com saída
+0/7 e revogação real. Log isolado sem HEAD/EXIT_CODE; associação
+ao SHA 123e0302bb01f82641bd41e5fdb8b4664fc65a46 contextual.
+
+A v67 acrescenta inventário explícito do banco local Pacman.
+Admissão gerenciada, confirmação humana e autorização descartável
+developer.apps.inventory; comando fixo /usr/bin/pacman -Q com
+configuração /dev/null, dbpath /database e log em /tmp efêmero.
+Bubblewrap monta /usr e /var/lib/pacman/local somente leitura,
+sem rede de host, diretório pessoal ou configuração do Pacman host.
+Não monta bancos de sincronização nem executa hooks/transações.
+Valida diretórios canônicos, root-owned, sem escrita por terceiros,
+recusa db.lck e compara identidade/metadados da pasta local antes
+e depois da consulta. Não equivale a snapshot transacional: alteração
+de arquivos internos sem mudança observável dos metadados ou corrida
+externa pode escapar dessa verificação. Host e banco root-owned
+pressupostos confiáveis. Prazo 30 s, limites compartilhados, até
+1 MiB de saída e 10000 registros, parsing estrito, ordenação e hash.
+Não publica inventário em disco ou fora do host. Registro de aprovação
+pelo Guardian; o resultado retorna somente ao controller.
+
+Dezesseis novos casos (15 contratos simulados/parser, 1 gate nativo
+Pacman); o teste nativo verifica presença de pacman sem imprimir
+nomes/versões do usuário. Esperados 235 testes na suíte selecionada;
+ainda não executados neste registro. Inventário de pacotes inclui
+bibliotecas, não apenas aplicativos gráficos; não cobre Flatpak,
+AppImage, Steam ou software instalado manualmente. Gestão real de
+instalação e remoção de terceiros, dependências, privilégios,
+aprovação de plano de transação, rollback e CLI/API/IPC/UI ainda
+pendentes. #60/#47 abertas; sem merge/deploy.
