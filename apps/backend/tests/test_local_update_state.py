@@ -204,3 +204,47 @@ def test_snapshot_holds_exclusive_directory_lease(managed, monkeypatch):
 
     monkeypatch.setattr(state, "create_bundle", checked)
     assert (prepare_state(root, C, config_paths=(CONFIG,))["state"] / DATABASE).is_file()
+
+
+def test_state_budget_rejects_oversized_file_before_backup(managed):
+    from nexus.local_update_config import MAX_FILE
+    root, source, _ = managed
+    with (source / CONFIG).open("wb") as stream:
+        stream.truncate(MAX_FILE + 1)
+    with pytest.raises(ValueError, match="backup capacity"):
+        prepare_state(root, C, config_paths=(CONFIG,))
+    assert not (root / "backups").exists()
+    assert not (root / "state" / C.head_sha).exists()
+
+
+def test_state_budget_rejects_aggregate_capacity_before_backup(managed):
+    from nexus.local_update_config import MAX_FILE
+    root, source, _ = managed
+    paths = [CONFIG]
+    for index in range(5):
+        relative = f"nexus/foundation/large-{index}"
+        with (source / relative).open("xb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.truncate(MAX_FILE)
+        paths.append(relative)
+    with pytest.raises(ValueError, match="backup capacity"):
+        prepare_state(root, C, config_paths=tuple(paths))
+    assert not (root / "backups").exists()
+    assert not (root / "state" / C.head_sha).exists()
+
+
+def test_prospective_inventory_does_not_mutate_state(managed, tmp_path):
+    from nexus.local_update_state import inventory
+    root, source, _ = managed
+    stage = tmp_path / "draft"
+    stage.mkdir(mode=0o700)
+    (stage / "file").touch(mode=0o600)
+    before = inventory(source)
+    relative = "nexus/foundation/new"
+    files, directories = inventory(source, prepared=(stage, relative))
+    assert files == before[0] | {relative + "/file"}
+    assert directories == before[1] | {relative}
+    assert inventory(source) == before
+    assert not (source / relative).exists()
+    with pytest.raises(ValueError, match="Unsafe prospective"):
+        inventory(source, prepared=(stage, "nexus/foundation/empty"))
