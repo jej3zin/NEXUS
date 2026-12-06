@@ -18,7 +18,8 @@ def _migrate_guardian_state(db: sqlite3.Connection) -> None:
 
 def _migrate_persistent_domains(db: sqlite3.Connection) -> None:
     for domain in SCHEMA_OBJECTS:
-        create_domain(db, domain)
+        if domain not in {"developer", "developer_runs"}:
+            create_domain(db, domain)
 
 
 def _migrate_agent_profiles(db: sqlite3.Connection) -> None:
@@ -57,8 +58,23 @@ def _migrate_routed_memory(db: sqlite3.Connection) -> None:
     create_domain(db, "routed_memory")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory}
-SCHEMA_VERSION = 12
+def _migrate_developer_domains(db: sqlite3.Connection) -> None:
+    # Preserve the historical Foundation migrations. Experimental Developer
+    # records may exist, but prior approvals are not portable authority.
+    create_domain(db, "developer")
+    create_domain(db, "developer_runs")
+    for domain in ("developer", "developer_runs"):
+        for statement in SCHEMA_OBJECTS[domain]:
+            name = re.match(r"CREATE TABLE IF NOT EXISTS (\w+)", statement).group(1)
+            row = db.execute("SELECT type,sql FROM sqlite_schema WHERE name=?", (name,)).fetchone()
+            if row is None or row[0] != "table" or _normalized(row[1]) != _normalized(statement):
+                raise ValueError(f"Incompatible Foundation schema object: {name}")
+    db.execute("UPDATE developer_records SET state='open' WHERE state='approved'")
+    db.execute("UPDATE developer_runs SET state='interrupted', duration_ms=NULL, exit_code=NULL, log=NULL, log_sha256=NULL WHERE state='running'")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains}
+SCHEMA_VERSION = 13
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
