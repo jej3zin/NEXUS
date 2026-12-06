@@ -143,3 +143,20 @@ def test_invalid_mode_blocks(checkout):
     (checkout[1] / "mode").write_text("invalid")
     code, report = run(checkout)
     assert code == 1 and report["state"] == "blocked"
+
+
+def test_offline_unit_contract():
+    from configparser import ConfigParser
+    service = ConfigParser(interpolation=None, strict=True)
+    timer = ConfigParser(interpolation=None, strict=True)
+    here = Path(monitor.__file__).parent
+    service.read(here / "nexus-local-ci.service")
+    timer.read(here / "nexus-local-ci.timer")
+    assert service["Service"]["RestrictAddressFamilies"] == "AF_UNIX"
+    assert service["Service"]["NoNewPrivileges"] == "yes"
+    assert service["Service"]["Type"] == "oneshot"
+    assert service["Service"]["TimeoutStartSec"] == "180"
+    assert "--allow-network" not in service["Service"]["ExecStart"]
+    assert "monitor.py" in service["Service"]["ExecStart"]
+    assert timer["Timer"]["Unit"] == "nexus-local-ci.service"
+    assert timer["Timer"]["OnUnitInactiveSec"] == "5min"
