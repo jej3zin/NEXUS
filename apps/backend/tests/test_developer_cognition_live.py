@@ -167,6 +167,10 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
                 "has_control": any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in text),
                 "elapsed_ms": result.get("elapsed_ms"),
             }).decode(), flush=True)
+            # This fixture contains only public synthetic arithmetic; expose
+            # bounded escaped text for diagnosis, never in production logs.
+            if len(raw) <= 2048:
+                print("LIVE SYNTHETIC RESPONSE", cognition.canonical({"text": text}).decode(), flush=True)
         return result
     proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
         source="original", receipt=receipt, paths=[PATH], goal=GOAL,
