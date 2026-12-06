@@ -127,16 +127,38 @@ def test_tampered_link_prevents_memory_approval(evidence_fixture):
     assert store.get(key)["state"]=="pending" and memory_count(root)==0
 
 
-def test_rejected_and_forgotten_experience_not_reused(evidence_fixture):
-    root,_,_,_=evidence_fixture
+def test_approved_functional_memory_remains_protected(evidence_fixture):
+    from nexus.advanced_memory import AdvancedMemory
+    root,owner,_,evidence=evidence_fixture
     key=record(evidence_fixture)["id"]
     store=LearningStore(root/"nexus.db")
     store.review(key,"approved","Reviewed")
-    with closing(sqlite3.connect(root/"nexus.db")) as db,db:
-        db.execute("DELETE FROM memories WHERE id=?",(key,))
-    assert context(evidence_fixture)["approved_advisory"]==[]
+    guardian=open_guardian(owner.path.parent,Policy(allowed=frozenset({
+        "memory.read","memory.write","memory.delete"})))
+    memory=AdvancedMemory(root/"nexus.db")
+    before=memory.get(guardian,key)
+    with pytest.raises(PermissionError,match="Protected memory"):
+        memory.classify(guardian,key,"archived",False,None,before["revision"],True)
+    with pytest.raises(PermissionError,match="Protected memory"):
+        memory.delete(guardian,key,before["digest"],before["revision"],True)
+    # The database boundary also rejects direct deletion.
+    with pytest.raises(sqlite3.IntegrityError,match="protected memory"):
+        with closing(sqlite3.connect(root/"nexus.db")) as db,db:
+            db.execute("DELETE FROM memories WHERE id=?",(key,))
+    assert memory.get(guardian,key)==before
+    assert context(evidence_fixture)["approved_advisory"]==[{"id":key,"evidence":evidence}]
     assert context(evidence_fixture)["review_counts"]["approved"]==1
-    other=record(evidence_fixture,changes={"artifact_sha256":"4"*64})["id"]
-    store.review(other,"rejected","Not useful")
+    assert memory_count(root)==1
+
+
+def test_rejected_functional_experience_not_reused(evidence_fixture):
+    root,_,_,_=evidence_fixture
+    key=record(evidence_fixture)["id"]
+    store=LearningStore(root/"nexus.db")
+    store.review(key,"rejected","Not useful")
     assert context(evidence_fixture)["approved_advisory"]==[]
-    assert context(evidence_fixture)["review_counts"]["rejected"]==1
+    assert context(evidence_fixture)["review_counts"]=={"pending":0,"approved":0,"rejected":1}
+    assert memory_count(root)==0
+    repeated=record(evidence_fixture)
+    assert repeated["state"]=="rejected" and repeated["created"] is False
+    assert context(evidence_fixture)["approved_advisory"]==[]
