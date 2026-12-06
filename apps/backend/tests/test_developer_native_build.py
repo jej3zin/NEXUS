@@ -1,5 +1,9 @@
 """Native C build acceptance; real compiler on synthetic code, never run the binary."""
 import os
+import hashlib
+import json
+import stat
+from types import SimpleNamespace
 from pathlib import Path
 import shutil
 import subprocess
@@ -36,8 +40,49 @@ def make_project(profile, tmp_path, sources=None):
     return root, owner, guardian, head, receipt
 
 
+def adapt_guest_compiler_fixture(monkeypatch):
+    """Adapt only synthetic workflow tests, never real native acceptance.
+
+    The trusted outer executor has independently verified the host driver.
+    A rootless user namespace can render its owner as the overflow UID.
+    Keep production admission fail-closed and simulate only that metadata
+    difference in tests that already replace the command executor.
+    """
+    proof = os.environ.get("NEXUS_TEST_COMPILER_HOST_PROOF")
+    if proof is None or os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER") == "1":
+        return
+    evidence = json.loads(proof)
+    assert set(evidence) == {"path","uid","mode","sha256","overflow_uid"}
+    assert evidence["uid"] == 0
+    executable = Path("/usr/bin/cc").resolve(strict=True)
+    info = executable.stat()
+    assert str(executable) == evidence["path"]
+    assert info.st_mode == evidence["mode"]
+    assert 0 < info.st_size <= 128 * 1024**2
+    assert os.statvfs(executable).f_flag & os.ST_RDONLY
+    with executable.open("rb") as stream:
+        assert hashlib.file_digest(stream,"sha256").hexdigest() == evidence["sha256"]
+    if info.st_uid == 0:
+        assert native.validate_compiler_target(executable,info) == str(executable)
+        return
+    # No guessing from an unknown non-root owner: require exactly the
+    # kernel overflow value and a namespace that does not map parent UID 0.
+    mapping = [tuple(map(int,line.split())) for line in
+               Path("/proc/self/uid_map").read_text().splitlines()]
+    assert mapping and all(len(row)==3 and row[2]>0 for row in mapping)
+    assert not any(outside <= 0 < outside+count for _,outside,count in mapping)
+    assert os.getuid()!=0 and info.st_uid == evidence["overflow_uid"]
+    assert info.st_uid != os.getuid()
+    with pytest.raises(ValueError,match="Unsupported native compiler target"):
+        native.validate_compiler_target(executable,info)
+    validated = native.validate_compiler_target(executable,
+                      SimpleNamespace(st_mode=info.st_mode,st_uid=0))
+    monkeypatch.setattr(native,"compiler_executable",lambda:validated)
+
+
 @pytest.fixture
-def project(profile, tmp_path):
+def project(profile, tmp_path, monkeypatch):
+    adapt_guest_compiler_fixture(monkeypatch)
     return make_project(profile, tmp_path)
 
 
@@ -54,6 +99,7 @@ def compiler(monkeypatch):
     """Real host compiler on harmless test inputs; not evidence of isolation."""
     if not shutil.which("cc"):
         pytest.skip("C compiler unavailable")
+    adapt_guest_compiler_fixture(monkeypatch)
     calls = []
     def execute(command, output_parent, check, deadline, *, artifact=False):
         check()
@@ -232,3 +278,22 @@ def test_adapter_rejects_mismatched_file_limits_before_service(tmp_path, monkeyp
                         lambda *args, **kwargs: pytest.fail("service must not start"))
     with pytest.raises(ValueError, match="file size limits do not match"):
         sandbox._execute_command(command, tmp_path, lambda: None, 0, artifact=artifact)
+
+
+@pytest.mark.parametrize("path,uid,mode",[
+    ("/usr/bin/gcc",65534,stat.S_IFREG|0o755),
+    ("/usr/bin/gcc",1000,stat.S_IFREG|0o755),
+    ("/usr/bin/gcc",0,stat.S_IFREG|0o775),
+    ("/usr/bin/gcc",0,stat.S_IFREG|0o644),
+    ("/usr/bin/gcc",0,stat.S_IFDIR|0o755),
+    ("/tmp/gcc",0,stat.S_IFREG|0o755),
+    ("/usr/bin/ccache",0,stat.S_IFREG|0o755),
+])
+def test_compiler_identity_never_accepts_untrusted_metadata(path,uid,mode):
+    with pytest.raises(ValueError,match="Unsupported native compiler target"):
+        native.validate_compiler_target(Path(path),SimpleNamespace(st_mode=mode,st_uid=uid))
+
+
+def test_compiler_identity_accepts_only_reviewed_driver_metadata():
+    assert native.validate_compiler_target(Path("/usr/bin/gcc"),
+        SimpleNamespace(st_mode=stat.S_IFREG|0o755,st_uid=0))=="/usr/bin/gcc"
