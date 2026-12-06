@@ -1446,3 +1446,26 @@ uma publicação já consumada antes de revogação. A restauração mantém
 os drafts como dados, não como aprovações. Testar alteração, rejeições,
 revogação e recuperação antes de ampliar escopo.
 Sem integração CLI/API/IPC/UI nesta etapa. #60/#47 permanecem abertas.
+
+
+### Developer — criação e exclusão textual em drafts (v54)
+
+[Checkpoint v53](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458317410):
+68/68, 4,33 s, exit 0. O lote v54 amplia a edição exata de arquivos
+textuais existentes para criação e exclusão controladas, usando cabeçalhos
+Git new/deleted file mode 100644 e /dev/null. A criação exige caminho
+ausente e conteúdo textual não vazio; a exclusão exige remover todo
+o conteúdo textual não vazio correspondente. Modificações, criações
+e exclusões podem integrar um único patch revisado. Não converter
+arquivos em diretórios nem diretórios em arquivos, nem apagar
+diretórios implicitamente. O recibo distingue created/deleted/modified.
+A árvore original e seu recibo permanecem intactos. O novo draft
+continua não executável e sujeito à capacidade de backup e autorização
+específica vinculada aos hashes. Sem suporte a binários, renames,
+arquivos novos/vazios sem hunks, modos executáveis, Git de escrita ou
+promoção para workspace. A aprovação é de preparação de uma cópia,
+não de exclusão definitiva, instalação ou release.
+
+Validar casos mistos, colisões, exclusão parcial/errada, revogação,
+backup/recuperação e regressões v53. Nenhum teste v54 foi executado
+neste registro. #60/#47 seguem abertas.
