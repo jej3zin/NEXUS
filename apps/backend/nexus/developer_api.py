@@ -1,6 +1,7 @@
 """Authenticated managed Developer metadata API, never an execution or approval channel."""
 from contextlib import closing, contextmanager
 import hashlib
+import httpx
 import logging
 import sqlite3
 from uuid import UUID
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 
 from nexus.developer_access import READ_ACTION, RECORD_ACTION, managed_operation
 from nexus.developer import DeveloperStore
+from nexus.developer_cognition import propose
 from nexus.developer_issues import issue_metadata, set_priority
 
 router = APIRouter(prefix="/api/v1/developer")
@@ -232,3 +234,31 @@ def startup_status(request: Request):
         return response({"session":None,"release_sha":None,"state":"disabled",
                          "result":None,"authorization_to_execute":False})
     return response(monitor.report())
+
+
+class CognitiveProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    source: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    receipt: str = Field(pattern=r"^[0-9a-f]{64}$")
+    paths: list[str] = Field(min_length=1, max_length=2)
+    goal: str = Field(min_length=1, max_length=1000)
+    name: str = Field(min_length=1, max_length=200)
+    digest: str = Field(min_length=64, max_length=71)
+    confirmed: bool
+
+
+@router.post("/proposals")
+async def cognitive_proposal(body: CognitiveProposal, request: Request):
+    state = request.app.state
+    if body.confirmed is not True or getattr(state, "session_mode", None) == "private":
+        raise HTTPException(403, "Explicit managed local proposal confirmation required")
+    try:
+        result = await propose(state.db.parent, state.core.guardian, state.model_catalog,
+                               **body.model_dump())
+        return response(result)
+    except PermissionError:
+        raise HTTPException(403, "Developer proposal denied or revoked") from None
+    except (ValueError, TypeError, KeyError):
+        raise HTTPException(422, "Invalid proposal scope or model output") from None
+    except (OSError, sqlite3.Error, RuntimeError, httpx.HTTPError):
+        raise HTTPException(503, "Local Developer proposal unavailable") from None
