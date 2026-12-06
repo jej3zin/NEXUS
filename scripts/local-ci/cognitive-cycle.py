@@ -177,9 +177,13 @@ def verified_changes(proposal, before, receipt, check):
 
 
 async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
-                  directory, *, confirm, infer=None, admit_changes=None, experience_ids=None):
-    """Import selected blobs, record one observation, then prepare one full-tree child."""
-    from nexus import developer_learning as learning, developer_patch as patch
+                  directory, *, confirm, infer=None, admit_changes=None, experience_ids=None,
+                  retry_rejected=False):
+    """Import selected blobs; optionally retry one exact-edit rejection, never execution."""
+    from nexus import developer_learning as learning, developer_patch as patch, developer_cognition as cognition
+    from nexus.learning import LearningStore
+    if type(retry_rejected) is not bool or (retry_rejected and not experience_ids):
+        raise ValueError("Retry requires explicitly selected approved experiences")
     from nexus.developer_access import managed_operation
     from nexus.developer_import import stage_import
     from nexus.developer_sandbox import workspace_lock
@@ -200,6 +204,53 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
             paths=paths,goal=goal,name=name,digest=model_digest,
             confirm=lambda title,evidence:confirm({"operation":"observation","title":title,"evidence":evidence}),
             infer=infer,experience_ids=experience_ids)
+        retry_link=None
+        if learned["proposal"] is None and retry_rejected:
+            rejected=learned["observation"]
+            reason=rejected.get("rejection_reason")
+            if reason in cognition.RETRY_FEEDBACK:
+                first=learned["learning"]
+                retry_goal=cognition.retry_goal(goal,reason)
+                def check_first():
+                    check()
+                    item=LearningStore(root/"nexus.db").get(first["id"])
+                    if (item["state"]!="pending" or
+                        learning.verify_stored_observation(item["id"],item["kind"],
+                            item["content"],item["source"],item["confidence"])!=rejected
+                        or learning.observation_row(rejected)[3]!=first["evidence_sha256"]):
+                        raise PermissionError("Rejected observation changed")
+                    if cognition.model_revision(catalog,guardian,rejected["model_identity"])!=(
+                            rejected["model_revision"],rejected["model_profile_sha256"]):
+                        raise PermissionError("Reviewed model changed before retry")
+                check_first()
+                retry_link={"observation_id":first["id"],"evidence_sha256":first["evidence_sha256"],
+                            "reason":reason,"goal_sha256":patch.digest(retry_goal.encode("utf-8")),
+                            "source_receipt_sha256":receipt,"experience_reuse":rejected["experience_reuse"],
+                            "integration_allowed":False}
+                if confirm({"operation":"retry-rejected-exact-edit","evidence":retry_link,
+                            "goal":retry_goal,"remaining_attempts":1}) is not True:
+                    raise PermissionError("Exact-edit retry declined")
+                check_first()
+                cycle.publish(directory,"retry-started.json",retry_link)
+                def confirm_retry(title,evidence):
+                    check_first()
+                    if title=="Autorizar contexto de experiência aprovado":
+                        if evidence.get("reuse")!=retry_link["experience_reuse"]:
+                            raise PermissionError("Approved experience changed before retry")
+                    return confirm({"operation":"observation","title":title,"evidence":evidence})
+                learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
+                    paths=paths,goal=retry_goal,name=name,digest=model_digest,
+                    confirm=confirm_retry,infer=infer,experience_ids=experience_ids)
+                check_first()
+                second=learned["observation"]
+                if any(second.get(k)!=rejected[k] for k in (
+                        "model_identity","model_revision","model_profile_sha256",
+                        "source_receipt_sha256","experience_reuse")):
+                    raise PermissionError("Retry scope differs")
+                retry_link={**retry_link,"second_observation_id":learned["learning"]["id"],
+                    "second_evidence_sha256":learned["learning"]["evidence_sha256"],
+                    "second_outcome":second["outcome"]}
+                cycle.publish(directory,"retry-result.json",retry_link)
         if learned["proposal"] is None:
             raise ValueError("Model rejected; pending observation retained")
         proposal=learned["proposal"]
@@ -232,6 +283,8 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                 "source_receipt_sha256":receipt,"integration_allowed":False}
         if "experience_reuse" in proposal:
             result["experience_reuse"]=proposal["experience_reuse"]
+        if retry_link is not None:
+            result["retry"]=retry_link
         with guardian.authorized_publication(epoch,("developer.execute",)):
             check()
             cycle.publish(directory,"candidate.json",result)
