@@ -1,0 +1,165 @@
+"""Cognitive proposals are inert and tied to exact source/model identity."""
+import asyncio
+import tarfile
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+from nexus import developer_cognition as cognition, developer_api, developer_patch as patch
+from nexus.developer_import import IMPORT_ACTION, stage_import
+from nexus.guardian import Policy
+from nexus.guardian_storage import open_guardian
+from nexus.main import app
+from test_developer_access import profile
+from test_developer_import import archive
+
+PATH="apps/backend/nexus/agenda_events.py"
+OTHER="apps/desktop/src/audioSpectrum.ts"
+PROTECTED="apps/backend/nexus/guardian.py"
+MODEL="qwen3:4b"
+DIGEST="a"*64
+IDENT=MODEL+"@"+DIGEST
+TOKEN="b"*64
+HEADERS={"Authorization":"Bearer "+TOKEN}
+DIFF=f"diff --git a/{PATH} b/{PATH}\n--- a/{PATH}\n+++ b/{PATH}\n@@ -1 +1 @@\n-old\n+new\n"
+
+
+class Catalog:
+    revision=1
+    def list(self,guardian):
+        guardian.require("models.read")
+        return [{"identity":IDENT,"revision":self.revision,"profile":{"tasks":["coding"]}}]
+
+
+@pytest.fixture
+def prepared(profile,tmp_path):
+    root,_,owner,_=profile
+    importer=open_guardian(owner.path.parent,Policy(
+        allowed=frozenset({"developer.execute"}),approval_required=frozenset({IMPORT_ACTION})))
+    source=tmp_path/"cognition.tar"
+    sha=archive(source,[(p,tarfile.REGTYPE,b"old\n") for p in (PATH,OTHER,PROTECTED)])
+    stage_import(root,importer,"original",source,sha,confirm=lambda _:True)
+    receipt=patch.digest((root/"source-imports/original/receipt.json").read_bytes())
+    guardian=open_guardian(owner.path.parent,Policy(
+        allowed=frozenset({"developer.read",*cognition.PERMISSIONS})))
+    return root,owner,guardian,Catalog(),dict(source="original",receipt=receipt,
+        paths=[PATH],goal="Correct the reviewed fixture",name=MODEL,digest=DIGEST,confirmed=True)
+
+
+def inference(text=DIFF,**extra):
+    async def infer(*args,**kwargs):
+        return {"text":text,"identity":IDENT,"provider":"ollama",**extra}
+    return infer
+
+
+def invoke(prepared,infer=None,**changes):
+    root,_,guardian,catalog,request=prepared
+    return asyncio.run(cognition.propose(root,guardian,catalog,
+        **{**request,**changes},infer=infer or inference()))
+
+
+def test_exact_proposal_no_write_and_no_authority(prepared):
+    root,_,guardian,_,request=prepared
+    calls=[]
+    async def infer(*args,**kwargs):
+        calls.append((args,kwargs))
+        return await inference()()
+    result=invoke(prepared,infer)
+    assert result["state"]=="proposal" and result["patch"]==DIFF
+    assert result["source_written"] is False and result["tests_executed"] is False
+    assert result["authorization_to_execute"] is False
+    assert result["patch_sha256"]==patch.digest(DIFF.encode())
+    assert result["source_receipt_sha256"]==request["receipt"]
+    assert result["changes"]==[{"path":PATH,"before_sha256":patch.digest(b"old\n"),"after_sha256":patch.digest(b"new\n")}]
+    assert result["proposal_sha256"]==patch.digest(cognition.canonical({k:v for k,v in result.items() if k not in {"patch","proposal_sha256"}}))
+    assert calls[0][0][4]=="coding" and calls[0][0][-1]==1
+    assert calls[0][1]=={"pinned":IDENT}
+    assert (root/"source-imports/original/source"/PATH).read_bytes()==b"old\n"
+    assert not (root/"workspaces").exists()
+    assert not guardian.approvals
+
+
+@pytest.mark.parametrize("change",[
+    {"confirmed":False},{"paths":[PROTECTED]},{"paths":["../other.py"]},
+    {"paths":[PATH,PATH]},{"name":"qwen:cloud"},{"receipt":"0"*64},
+    {"goal":" "},{"paths":[]},
+])
+def test_invalid_or_unreviewed_scope_never_calls_model(prepared,change):
+    async def denied(*args,**kwargs):
+        pytest.fail("Model called before admission")
+    with pytest.raises((ValueError,PermissionError)):
+        invoke(prepared,denied,**change)
+
+
+@pytest.mark.parametrize("output",[
+    "NO_PATCH",DIFF.replace("-old","-wrong"),DIFF.replace(PATH,OTHER),
+    DIFF.replace(PATH,PROTECTED),DIFF+"extra\n",
+    f"diff --git a/{PATH} b/{PATH}\ndeleted file mode 100644\n--- a/{PATH}\n+++ /dev/null\n@@ -1 +0,0 @@\n-old\n",
+])
+def test_model_cannot_escape_scope_or_fabricate_patch(prepared,output):
+    with pytest.raises((ValueError,PermissionError)):
+        invoke(prepared,inference(output))
+
+
+@pytest.mark.parametrize("extra",[{"identity":"different"},{"provider":"remote"}])
+def test_model_identity_mismatch(prepared,extra):
+    with pytest.raises(ValueError):
+        invoke(prepared,inference(**extra))
+
+
+def test_model_profile_revision_changed(prepared):
+    async def changed(*args,**kwargs):
+        prepared[3].revision+=1
+        return await inference()()
+    with pytest.raises(PermissionError,match="profile changed"):
+        invoke(prepared,changed)
+
+
+def test_source_changed_during_generation(prepared):
+    async def changed(*args,**kwargs):
+        (prepared[0]/"source-imports/original/source"/PATH).write_bytes(b"changed\n")
+        return await inference()()
+    with pytest.raises(PermissionError):
+        invoke(prepared,changed)
+
+
+def test_guardian_revocation_cancels_pending_generation(prepared):
+    cancelled=[]
+    async def revoked(*args,**kwargs):
+        try:
+            prepared[1].set_stopped(True)
+            prepared[1].set_stopped(False)
+            await asyncio.sleep(10)
+        finally:
+            cancelled.append(True)
+    with pytest.raises(PermissionError):
+        invoke(prepared,revoked)
+    assert cancelled==[True]
+
+
+def test_context_limit_never_truncates():
+    request={"paths":[PATH],"goal":"Fix"}
+    with pytest.raises(ValueError,match="context"):
+        cognition.prompt_for(request,{PATH:b"x"*5000+b"\n"},4096,512)
+
+
+def test_http_boundary_and_no_execution(prepared,monkeypatch):
+    root,_,guardian,catalog,request=prepared
+    monkeypatch.setattr(app.state,"db",root/"nexus.db",raising=False)
+    monkeypatch.setattr(app.state,"core",SimpleNamespace(guardian=guardian),raising=False)
+    monkeypatch.setattr(app.state,"model_catalog",catalog,raising=False)
+    monkeypatch.setattr(app.state,"session_mode","offline",raising=False)
+    monkeypatch.setattr(app.state,"token",TOKEN,raising=False)
+    monkeypatch.setattr(cognition,"generate_local",inference())
+    client=TestClient(app,base_url="http://localhost")
+    url="/api/v1/developer/proposals"
+    assert client.post(url,json=request).status_code==401
+    assert client.post(url,json={**request,"confirmed":False},headers=HEADERS).status_code==403
+    assert client.post(url,json={**request,"execute":True},headers=HEADERS).status_code==422
+    result=client.post(url,json=request,headers=HEADERS)
+    assert result.status_code==200,result.text
+    assert result.headers["cache-control"]=="no-store"
+    assert result.json()["authorization_to_execute"] is False
+    monkeypatch.setattr(app.state,"session_mode","private")
+    assert client.post(url,json=request,headers=HEADERS).status_code==403
