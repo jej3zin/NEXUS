@@ -2351,3 +2351,50 @@ permanecem incondicionais. Pendentes: recuperação integral
 do SO, autorização e controlador privilegiado independentes,
 exposição controlada das demais capacidades Developer e
 integração API/IPC/UI. #60/#47 abertas; sem merge/deploy.
+
+
+### Developer — exportação privada de evidências JSON (v78)
+
+[Checkpoint v77](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460980704):
+81/81, 3,02 s, exit 0, quatro gates nativos, SHA
+9d5e78e92445f7f892d59c0a9ab980bfc12e81cc.
+20 novos casos aprovados. Regressão integrada v77 pendente.
+
+A v78 acrescenta --export NAME aos nove comandos permitidos
+do controller de aplicativos, não aos três bloqueados.
+Destino fixo managed/developer-app-exports/NAME.json,
+nome validado, diretório privado 0700, arquivo 0600, sem
+sobrescrita ou caminhos arbitrários. Preflight antes do
+dispatch; autorização adicional developer.apps.evidence.export
+vinculada ao nome e SHA-256 dos bytes JSON canônicos,
+confirmação humana independente e lease do Guardian.
+Staging privado, fsync, publicação atômica no-replace
+por hardlink seguido de unlink do staging, revalidação do
+arquivo final e digest. Limites 64 exportações e 1 MiB por
+arquivo; nenhuma rede, sudo ou transação. Arquivo contém
+somente o JSON do resultado, sem prompts, e pode servir de
+entrada ao prepare-recovery quando for um plano válido.
+stdout continua exibindo o resultado; stderr informa path,
+SHA-256 e tamanho do arquivo exportado. O hash de arquivo
+é distinto do hash canônico interno do plano.
+
+Falha ou revogação na exportação após sucesso da operação
+principal informa operation-completed-export-unconfirmed,
+exit 1, sem afirmar reversão do efeito anterior ou inexistência
+do arquivo. O usuário pode verificar o resultado e a existência
+do destino; crash entre link/unlink pode deixar nlink>1,
+recusado por verificadores privados. Exportação não autentica
+origem de dados, não concede confiança e não é backup
+independente do disco ou autorização de execução.
+Localização fora do estado versionado não garante sobrevivência
+a rollback integral do SO. Sem limpeza automática dos arquivos.
+
+21 novos casos (20 contratos e 1 gate nativo de prévia
+Pacman exportada e validada como entrada de recuperação).
+Focal v78 com os quatro módulos da v77: 102 esperados;
+integrada Developer + local_update_state: 448 esperados,
+25 marcadores nativos. Ainda não executados no host.
+A política continua bloqueando instalação, remoção e rollback
+sistêmicos. Recuperação integral do SO, integração de outras
+capacidades Developer e API/IPC/UI permanecem pendentes.
+#60/#47 abertas; sem merge, deploy ou alterações sistêmicas.
