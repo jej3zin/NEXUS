@@ -35,6 +35,10 @@ def validate_observation(observation):
         raise ValueError("Invalid Developer observation")
     outcome = observation.get("outcome")
     extra = {"proposal_sha256", "patch_sha256", "output_format"} if outcome == "patch_verified" else set()
+    if "experience_reuse" in observation:
+        from nexus.developer_functional_learning import validate_reuse_receipt
+        validate_reuse_receipt(observation["experience_reuse"])
+        extra.add("experience_reuse")
     if (not isinstance(outcome, str) or outcome not in {"patch_verified", "exact_validation_rejected"}
             or set(observation) != COMMON | extra
             or type(observation["version"]) is not int or observation["version"] != 1
@@ -51,7 +55,7 @@ def validate_observation(observation):
     if not isinstance(release, str) or len(release) != 40 or any(c not in "0123456789abcdef" for c in release):
         raise ValueError("Invalid observation release")
     for key in set(observation) - {"version", "release_sha", "task", "model_identity",
-                                   "model_revision", "outcome", "functional_validation", "output_format"}:
+                                   "model_revision", "outcome", "functional_validation", "output_format", "experience_reuse"}:
         if not isinstance(observation[key], str) or not SHA.fullmatch(observation[key]):
             raise ValueError("Invalid observation digest")
     if outcome == "patch_verified" and (not isinstance(observation["output_format"], str) or observation["output_format"] not in {
@@ -119,7 +123,7 @@ def _publish(root, guardian, observation, check, confirm):
 
 
 async def observe(root, guardian, catalog, *, source, receipt, paths, goal,
-                  name, digest, confirm, infer=None):
+                  name, digest, confirm, infer=None, experience_ids=None):
     """Run the production proposal pipeline once and offer a learning observation."""
     request = cognition.scope(source, receipt, paths, goal, name, digest)
     root = Path(root)
@@ -132,7 +136,9 @@ async def observe(root, guardian, catalog, *, source, receipt, paths, goal,
         try:
             proposal = await cognition.propose(root, guardian, catalog, source=source,
                 receipt=receipt, paths=paths, goal=goal, name=name, digest=digest,
-                confirmed=True, infer=infer, observe_rejection=True)
+                confirmed=True, infer=infer, observe_rejection=True,
+                experience_ids=experience_ids,
+                confirm_experience=lambda evidence:confirm("Autorizar contexto de experiência aprovado",evidence))
         except cognition.ProposalRejected as rejection:
             proposal = None
             result = rejection.observation
@@ -141,6 +147,8 @@ async def observe(root, guardian, catalog, *, source, receipt, paths, goal,
                 "model_profile_sha256", "source_receipt_sha256", "prompt_sha256",
                 "model_output_sha256", "proposal_sha256", "patch_sha256", "output_format")}
             result.update(outcome="patch_verified", functional_validation=False)
+            if "experience_reuse" in proposal:
+                result["experience_reuse"]=proposal["experience_reuse"]
         check()
         observation = {"version": 1, "release_sha": release, "task": "coding", **result}
         learning = _publish(root, guardian, observation, check, confirm)
@@ -192,6 +200,7 @@ def main(argv=None):
     for field in ("source", "receipt", "name", "digest", "goal"):
         run.add_argument(field)
     run.add_argument("--paths", nargs="+", required=True)
+    run.add_argument("--experience-id", action="append", dest="experience_ids")
     sub.add_parser("summary", allow_abbrev=False)
     advisory = sub.add_parser("functional-context", allow_abbrev=False)
     advisory.add_argument("name")
@@ -203,6 +212,8 @@ def main(argv=None):
         allowed = {READ_ACTION,"learning.read"}
         if args.operation == "observe":
             allowed.update({"learning.write",*cognition.PERMISSIONS})
+            if args.experience_ids is not None:
+                allowed.add("memory.read")
         elif args.operation == "functional-context":
             allowed.add("memory.read")
         guardian = open_guardian(controller.path.parent,Policy(
@@ -217,7 +228,7 @@ def main(argv=None):
             catalog = ModelCatalog(root/"nexus.db")
             result = asyncio.run(observe(root,guardian,catalog,source=args.source,
                 receipt=args.receipt,paths=args.paths,goal=args.goal,name=args.name,
-                digest=args.digest,confirm=confirm))
+                digest=args.digest,confirm=confirm,experience_ids=args.experience_ids))
         print(cognition.canonical(result).decode("ascii"))
         return 0
     except (ValueError,OSError,RuntimeError,EOFError,sqlite3.Error) as error:
