@@ -201,11 +201,11 @@ def test_real_pacman_removal_preview(worker, tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER") != "1",
                     reason="Explicit real print-only Pacman gate required")
-def test_real_pacman_install_preview(worker, tmp_path, monkeypatch):
+def test_real_pacman_refuses_unsigned_install_preview(worker, tmp_path, monkeypatch):
     import io
     import tarfile
     database = local_db(tmp_path, monkeypatch)
-    # Synthetic package metadata, no executable and no installation scripts.
+    # Deliberately unsigned fixture: the actual planner must refuse it.
     metadata = (b"pkgname = newfixture\npkgbase = newfixture\npkgver = 1-1\n"
                 b"pkgdesc = Synthetic fixture\narch = x86_64\nsize = 1\n"
                 b"builddate = 0\npackager = test\nxdata = pkgtype=pkg\ndepend = glibc\n")
@@ -217,12 +217,18 @@ def test_real_pacman_install_preview(worker, tmp_path, monkeypatch):
     raw = gzip.compress(buffer.getvalue(), mtime=0)
     filename = "newfixture-1-1-x86_64.pkg.tar.gz"
     monkeypatch.setattr(plan, "cache_input", lambda name, sha: raw)
-    result = invoke(worker, "install", filename, digest(raw))
-    assert result["packages"] == [{"name": "newfixture", "version": "1-1",
-                                   "installed_version": None}]
+    before = {p.relative_to(database): p.read_bytes()
+              for p in database.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="package missing required signature"):
+        invoke(worker, "install", filename, digest(raw))
+    after = {p.relative_to(database): p.read_bytes()
+             for p in database.rglob("*") if p.is_file()}
+    assert after == before
     assert not (database / "local/newfixture-1-1").exists()
     assert not (database / "db.lck").exists()
-    print("NATIVE DEVELOPER PACMAN INSTALL PREVIEW: PASS", flush=True)
+    assert not worker[2].approvals
+    assert not list(worker[0].parents[3].glob(".developer-app-plan-*"))
+    print("NATIVE DEVELOPER PACMAN UNSIGNED PACKAGE REFUSAL: PASS", flush=True)
 
 
 @pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER") != "1",
@@ -241,3 +247,17 @@ def test_real_pacman_refuses_breaking_dependency(worker, tmp_path, monkeypatch):
     assert (dependent / "desc").is_file()
     assert not (database / "db.lck").exists()
     print("NATIVE DEVELOPER PACMAN DEPENDENCY REFUSAL: PASS", flush=True)
+
+
+def test_unsigned_package_refusal_does_not_return_a_plan(worker, query, monkeypatch):
+    real = plan._execute_command
+    def reject(command, *args, **kwargs):
+        result = real(command, *args, **kwargs)
+        if "-U" in command:
+            return {"exit_code": 1, "log": "error: package missing required signature\n"}
+        return result
+    monkeypatch.setattr(plan, "_execute_command", reject)
+    with pytest.raises(ValueError, match="package missing required signature"):
+        invoke(worker, "install", FILE, SHA)
+    assert not worker[2].approvals
+    assert not list(worker[0].parents[3].glob(".developer-app-plan-*"))
