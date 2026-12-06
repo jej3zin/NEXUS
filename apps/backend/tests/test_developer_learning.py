@@ -12,6 +12,7 @@ from nexus.guardian_storage import open_guardian
 from nexus.learning import LearningStore
 from nexus.agent_controls import AgentControls
 from test_developer_cognition import prepared, inference, replacement, PATH
+from test_developer_access import profile
 
 
 @pytest.fixture
@@ -142,6 +143,10 @@ def test_tampered_observation_fails_closed(observed):
         db.execute("UPDATE learning_proposals SET content=? WHERE id=?",("{}",key))
     with pytest.raises(ValueError):
         learning.summarize(root,guardian)
+    store=LearningStore(root/"nexus.db")
+    with pytest.raises(ValueError):
+        store.review(key,"approved","Tampered evidence")
+    assert store.get(key)["state"]=="pending" and memory_count(root)==0
     with pytest.raises(PermissionError):
         invoke(observed)
 
