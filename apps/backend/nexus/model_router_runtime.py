@@ -73,7 +73,10 @@ class OllamaProvider(OllamaCatalog):
                                 "required": ["path", "old", "new"],
                                 "properties": {key: {"type": "string"}
                                                for key in ("path", "old", "new")}}}}}
-        return await self._generate(name, prompt, context, output, schema=schema)
+        result = await self._generate(name, prompt, context, output, schema=schema)
+        if not result["text"].lstrip().startswith("{"):
+            raise ValueError("Expected structured Developer model output")
+        return result
 
     async def _generate(self, name, prompt, context, output, *, schema=None):
         started=monotonic()
