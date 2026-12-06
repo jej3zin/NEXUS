@@ -2117,3 +2117,57 @@ assinatura inválida). Regressão focal de 92 casos incluindo os
 módulos de recuperação, assinatura e planejamento; integrada
 esperada 327, 19 gates nativos. Não executados no host neste
 registro. #60/#47 abertas, sem merge/deploy.
+
+
+### Developer — journal independente de intenção e observação (v73)
+
+[Checkpoint v72](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460250386):
+92/92, 10,54 s, exit 0, dez gates nativos, SHA
+5f63ea5d9fb515b953ef97f08dc082fca83cf8dd. Regressão integrada
+no SHA v72 ainda pendente.
+
+A v73 implementa prepare_intent/observe_intent e verificadores
+de recibo. O journal fica em managed/developer-app-journal,
+fora do estado versionado Foundation, mas não necessariamente
+fora de um snapshot do sistema operacional. Intenção exige
+recibo de recuperação com digest independente, atestado da
+assinatura anterior quando há pacote anterior, e inventário
+atual idêntico ao do plano. Instalação nova não tem pacote
+anterior. Autorização descartável específica e confirmação
+humana, staging privado, fsync, publicação por rename e lease
+do Guardian, sem sobrescrita. A intenção preserva plano e
+inventário, release SHA e referências por digest aos recibos;
+não copia os artefatos do pacote nem concede confiança nova.
+
+Observação exige autorização independente e consulta real
+read-only ao inventário Pacman. Registra em diretório separado
+o hash da intenção, inventário observado e comparação:
+unchanged, expected-versions ou unexpected-versions.
+Uma observação por intenção, sem alteração do registro original.
+Limite total de 64 registros (intenções + observações).
+Não é uma máquina de estados de execução, não demonstra que
+uma transação aconteceu, e não afirma saúde do filesystem.
+Campos transaction_started, authorization_to_execute,
+system_snapshot_verified e transaction_verified permanecem
+falsos conforme o tipo de registro. Sem comandos privilegiados.
+
+A recuperação do estado versionado não inclui o journal.
+Isso não garante sobrevivência a rollback do host, perda de
+disco ou manipulação pelo mesmo UID. Não há timestamp ou
+cadeia de autenticação externa, snapshot de filesystem,
+persistência independente de todos os artefatos, revalidação
+criptográfica atual do pacote anterior, reconciliação de
+transações reais ou execução autorizada. São gates separados.
+Capacidade e serialização cooperativa; arquivos remanescentes
+de crash podem exigir revisão. Não reutilizar journal como
+aprovação de instalação ou remoção.
+
+19 novos casos: 18 contratos e um gate nativo de recuperação
+assinada, intenção e observação com Pacman real em banco
+descartável, sem transação. Focal esperada 111 casos incluindo
+os quatro módulos anteriores; integrada esperada 346 casos,
+20 gates nativos. Testes v73 ainda não executados no host.
+Próximos: preflight de capacidade de snapshot e restauração
+em ambiente descartável, prova de recuperação e política
+privilegiada antes de qualquer alteração no host. #60/#47
+abertas. Sem merge, deploy ou alteração sistêmica.
