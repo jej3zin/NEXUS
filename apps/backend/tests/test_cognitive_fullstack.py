@@ -469,7 +469,19 @@ def test_diagnostic_admission_precedes_materialization(profile,repositories,corr
     root,_,owner,_=profile
     original_repo,_,_,directory=repositories
     guardian=controller_for(owner)
-    original=(ROOT/PATH).read_bytes()
+    # This reference belongs to the regression test, not the candidate
+    # checkout: the full-stack baseline deliberately contains the defect.
+    original=(
+        "export function setReaction(history, id, side, reaction) {\n"
+        "  return history.map(turn => {\n"
+        "    if (turn.id !== id) return turn;\n"
+        "    const next = { ...turn.reactions };\n"
+        "    if (reaction === undefined) delete next[side];\n"
+        "    else next[side] = reaction;\n"
+        "    return { ...turn, reactions: next };\n"
+        "  });\n"
+        "}\n"
+    ).encode("ascii")
     (original_repo/PATH).write_bytes(original)
     bridge.git(original_repo,"add","--",PATH)
     bridge.git(original_repo,"commit","--quiet","-m","reviewed fixture")
