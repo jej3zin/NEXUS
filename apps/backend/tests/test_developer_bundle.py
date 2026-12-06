@@ -215,3 +215,26 @@ def test_native_bundle_import(controller,input_bundle):
     assert "print('after')" in inspected["diff"]
     assert not guardian.approvals
     print("NATIVE DEVELOPER BUNDLE IMPORT: PASS",flush=True)
+
+
+def test_expanded_budget_refuses_publication(controller,input_bundle,parser,monkeypatch):
+    monkeypatch.setattr(bundle,"MAX_EXPANDED",1)
+    with pytest.raises(ValueError,match="Expanded Git object budget"):
+        invoke(controller,input_bundle,confirm=lambda *a:pytest.fail("oversized objects"))
+    assert not (controller[0]/"workspaces/imported").exists()
+
+
+def test_select_branch_discards_unrelated_history(controller,input_bundle,parser):
+    origin,path,base,head,_=input_bundle
+    git(origin,"branch","selected",base)
+    other=path.parent/"multi.bundle"
+    git(origin,"bundle","create","--version=2",str(other),"refs/heads/main","refs/heads/selected","refs/tags/v1.0.0")
+    result=invoke(controller,input_bundle,path=other,expected=digest(other.read_bytes()),branch="selected",head=base)
+    root,_,guardian=controller
+    dest=root/"workspaces/imported"
+    assert result["original_branch"]=="selected" and result["branch"]=="main"
+    assert git(dest,"rev-parse","HEAD").strip().decode()==base
+    assert (dest/"main.py").read_bytes()==b"print('before')\n"
+    assert not (dest/"data.bin").exists()
+    assert not (dest/".git/objects"/head[:2]/head[2:]).exists()
+    assert len(bundle.inspect_workspace(root,guardian,"imported",base,confirm=lambda *a:True)["history"])==1
