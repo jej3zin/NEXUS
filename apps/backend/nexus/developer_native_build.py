@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
+import stat
 import struct
 import tarfile
 import tempfile
@@ -25,6 +27,31 @@ MAX_C_FILES = 32
 MAX_C_BYTES = 1024**2
 CC = ("/usr/bin/cc", "-std=c17", "-O2", "-Wall", "-Wextra", "-I", "/workspace",
       "-o", "/out/program")
+
+
+def compiler_executable():
+    """Resolve the trusted host compiler before entering the /usr-only sandbox.
+
+    A distribution may route cc through an alternatives symlink under /etc.
+    Do not mount /etc, inherit PATH, or accept an arbitrary compiler command.
+    Reject compiler caches/wrappers whose canonical name is not a supported driver.
+    """
+    try:
+        executable = Path("/usr/bin/cc").resolve(strict=True)
+        info = executable.stat()
+    except OSError as exc:
+        raise ValueError("Native compiler unavailable at /usr/bin/cc") from exc
+    if (executable.parent != Path("/usr/bin")
+            or not re.fullmatch(r"(?:[A-Za-z0-9_.+-]+-)?(?:gcc|clang|cc)(?:-[0-9][0-9.]*)?", executable.name)
+            or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & 0o022 or not info.st_mode & 0o111):
+        raise ValueError(f"Unsupported native compiler target: {str(executable)!r}")
+    return str(executable)
+
+
+def compiler_failure(label, result):
+    # Keep diagnostics bounded and escape terminal control characters.
+    return ValueError(f"{label} (exit={result['exit_code']}, output={result['log'][:1024]!r})")
 
 
 def compiler_argv(files):
@@ -104,8 +131,10 @@ def build_native(root, guardian, workspace_name, head, source_name, receipt_sha,
         objects = loose_objects(work, head, check)
         tree = exact_commit_files(objects, head, files, check)
         argv, inputs = compiler_argv(files)
+        executable = compiler_executable()
+        argv = (executable, *argv[1:])
         dir_sha = digest(json.dumps(dirs, separators=(",", ":")).encode())
-        scope = f"native-build:{workspace_name}:{head}:{tree}:{source_name}:{receipt_sha}:{dir_sha}:{build_name}"
+        scope = f"native-build:{workspace_name}:{head}:{tree}:{source_name}:{receipt_sha}:{dir_sha}:{build_name}:{executable}"
         check()
         if confirm(scope) is not True:
             raise PermissionError("Explicit native build confirmation required")
@@ -131,15 +160,15 @@ def build_native(root, guardian, workspace_name, head, source_name, receipt_sha,
                     _write(source, path, files[path])
                 boundary = compiler_boundary(source, output)
                 deadline = time.monotonic() + 60
-                version = _execute_command((*boundary, "/usr/bin/cc", "--version"),
+                version = _execute_command((*boundary, executable, "--version"),
                                            Path(temp), check, deadline)
                 if version["exit_code"] or not version["log"].strip() or len(version["log"].encode()) > 4096:
-                    raise ValueError("Native compiler identity unavailable")
+                    raise compiler_failure("Native compiler identity unavailable", version)
                 if any(output.iterdir()):
                     raise ValueError("Unexpected compiler version output")
                 result = _execute_command((*boundary, *argv), Path(temp), check, deadline, artifact=True)
                 if result["exit_code"] != 0:
-                    raise ValueError("Native compilation failed")
+                    raise compiler_failure("Native compilation failed", result)
                 if {p.name for p in output.iterdir()} != {"program"}:
                     raise ValueError("Unexpected native compiler output")
                 program_path = output / "program"
@@ -171,7 +200,8 @@ def build_native(root, guardian, workspace_name, head, source_name, receipt_sha,
                 _write(output, "manifest.json", encoded)
                 manifest_sha = digest(encoded)
                 verify_native(output, manifest_sha)
-                if snapshot(draft, receipt_sha, check) != (files, dirs) or loose_objects(work, head, check) != objects:
+                if (compiler_executable() != executable or snapshot(draft, receipt_sha, check) != (files, dirs)
+                        or loose_objects(work, head, check) != objects):
                     raise PermissionError("Native build inputs changed")
                 inventory(state, prepared=(output, target.relative_to(state).as_posix()))
                 with guardian.authorized_publication(epoch, ("developer.execute",)):
