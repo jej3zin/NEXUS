@@ -732,3 +732,73 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
         elif mode in {"provider-error","scope-error","disabled"}:
             assert "retry-rejected-exact-edit" not in approvals
     assert not guardian.approvals
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_LIVE_REUSE_PROBE")!="1",
+                    reason="Explicit local model precision probe only")
+def test_live_reuse_prompt_probe(profile):
+    """Model precision preflight, synthetic advisory; no memory or candidate."""
+    from nexus.developer_access import managed_operation, READ_ACTION
+    from nexus.agent_controls import AgentControls
+    if os.getuid()==0 or not sys.stdin.isatty():
+        pytest.fail("Normal-user interactive terminal required; use pytest -s")
+    trusted=os.environ["NEXUS_TRUSTED_SHA"]
+    assert bridge.oid(bridge.git(ROOT,"rev-parse","HEAD"))==trusted
+    bridge.cycle.protected_manifest(trusted)
+    root,_,owner,_=profile
+    guardian=controller_for(owner)
+    name,digest=os.environ["NEXUS_LIVE_MODEL"],os.environ["NEXUS_LIVE_DIGEST"]
+    ident=identity(name,digest)
+    catalog=ModelCatalog(root/"nexus.db")
+    installed=asyncio.run(OllamaCatalog().installed())
+    rows=[row for row in installed if identity(row["name"],row["digest"])==ident]
+    assert len(rows)==1
+    assert bridge.confirm({"operation":"review-model-for-synthetic-advisory-probe",
+                           "model_identity":ident,"trusted_sha":trusted,
+                           "functional_validation":False,"integration_allowed":False})
+    catalog.save(guardian,{"name":name,"digest":digest,"tasks":["coding"],
+        "context_tokens":4096,"quantization":rows[0]["quantization_reported"],
+        "device":"cpu","ram_mib":max(512,(rows[0]["size_bytes"]+1048575)//1048576+1024),
+        "vram_mib":0,"quality":3,"latency":3},installed,0,True)
+    reviewed=bridge.read_blob(ROOT,trusted,PATH)
+    variant=b'if (reaction === undefined) delete next["user"];'
+    assert reviewed.count(bridge.FIXTURE_OLD)==1 and variant not in reviewed
+    defective=reviewed.replace(bridge.FIXTURE_OLD,variant)
+    files={PATH:defective}
+    # Reproduce only the advisory projection, not a fabricated approved memory.
+    context={"entries":[{"advisory":functional.REACTION_ADVISORY}]}
+    goal=bridge.FIXTURE_GOAL
+    with managed_operation(root,guardian,action=READ_ACTION) as check:
+        controls=AgentControls(root/"nexus.db",initialize=False).profile("developer")["profile"]
+        rev=cognition.model_revision(catalog,guardian,ident)
+        for attempt in (1,2):
+            prompt=cognition.prompt_for({"paths":[PATH],"goal":goal},files,
+                       controls["context_tokens"],controls["output_tokens"],experience_context=context)
+            assert bridge.confirm({"operation":"synthetic-advisory-precision-probe",
+                "attempt":attempt,"goal":goal,"prompt_sha256":cognition.patch.digest(prompt.encode("utf-8")),
+                "advisory":functional.REACTION_ADVISORY,"integration_allowed":False})
+            check()
+            assert cognition.model_revision(catalog,guardian,ident)==rev
+            response=asyncio.run(cognition.interruptible(cognition.generate_local(
+                guardian,catalog,root,prompt,"coding",controls["context_tokens"],controls["output_tokens"],
+                "balanced",1,pinned=ident,response_contract="developer-edits-v1"),
+                check,controls["timeout_seconds"]))
+            check()
+            assert response["identity"]==ident and response["provider"]=="ollama"
+            assert cognition.model_revision(catalog,guardian,ident)==rev
+            print("LIVE REUSE PROBE RESPONSE",cognition.canonical(
+                fixture_response_diagnostics(response,defective)).decode("ascii"),flush=True)
+            try:
+                _,changes,_=cognition.exact_proposal(response["text"],files,[PATH],check)
+            except ValueError as error:
+                reason=cognition.RETRY_REASONS.get(str(error))
+                if attempt!=1 or reason is None:
+                    raise
+                goal=cognition.retry_goal(goal,reason)
+                continue
+            assert changes=={PATH:reviewed},"Probe correction did not restore reviewed bytes"
+            print("LIVE REUSE PRECISION PROBE PASS",cognition.canonical({
+                "attempts":attempt,"synthetic_advisory":True,
+                "functional_validation":False,"integration_allowed":False}).decode("ascii"),flush=True)
+            return
+    pytest.fail("Precision probe exhausted")
