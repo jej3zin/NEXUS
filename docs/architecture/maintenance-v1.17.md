@@ -122,6 +122,39 @@ GET /api/v1/resources/operational-corrections prepara, sob as permissões de dia
 
 ### Validação nativa do autodiagnóstico e dependência do executor
 
-O executor canônico de #63, inspecionado no SHA 6a804656efa68792d9cfea0aba29dfcb702d65e2, possui validate-candidate.py (unit gerenciada, plano fixo, Bubblewrap, preflight, archive Git delimitado, caches offline e resultados por check), acceptance-test.py com Guardian descartável e exportação opcional. O código não está presente no candidato #129, e aprovação de candidato base/head não equivale a autorização de correção de incidente. Não importar executor nem chamar systemd a partir de rotas de leitura; reconciliar Guardian independente, origem/ancestralidade do candidato, identidade dos controladores confiáveis, plano, quotas, revogação e relatório verificado antes de ligar a execução. A aceitação do executor precisa ser feita com dependências e artefatos reais; não considerar a ponte consultiva integração executável.
+O executor canônico de #63, inspecionado no SHA 6a804656efa68792d9cfea0aba29dfcb702d65e2, possui validate-candidate.py (unit gerenciada, plano fixo, Bubblewrap, preflight, archive Git delimitado, caches offline e resultados por check), acceptance-test.py com Guardian descartável e exportação opcional. O executor, supervisor, staging, exportação e instalador gerenciado foram reconciliados seletivamente em #129; os ensaios locais têm evidências por SHA. A aprovação de candidato base/head não equivale a autorização de correção de incidente. Não importar executor nem chamar systemd a partir de rotas de leitura; reconciliar Guardian independente, origem/ancestralidade do candidato, identidade dos controladores confiáveis, plano, quotas, revogação e relatório verificado antes de ligar a execução. A aceitação v25 usou dependências e artefatos reais, e v39 concluiu os checks mas teve bloqueio no controlador por relatórios concorrentes, corrigido e testado em v40. A aceitação final no SHA consolidado permanece pendente. Não considerar a ponte consultiva integração executável.
 
-Antes disso, scripts/consolidation/operational_smoke.py valida o monitor real em perfil descartável com HOME/XDG próprios, namespace somente loopback e Xvfb. Exige SHA exato e build desktop prévio; registra hash do binário (não atesta sua origem). Espera duas amostras periódicas completas com backend e desktop observados, histórico persistente, autenticação e revogação de sete rotas de diagnóstico, retomada sem reutilização de amostras revogadas, histórico preservado após reinício, shutdown de grupos e integrity_check final SQLite. Não usa inferência ou dados de produção nem inicia Local CI instalado. Não é prova de isolamento completo de sistema de arquivos/IPC, entrega nativa de alertas ou execução de correções. O diretório de teste fica preservado; não enviar credenciais/arquivos do perfil. Executar com confirmação explícita após build offline do candidato e com o ambiente local de validação preparado. Sete casos unitários do harness cobrem critérios de aceite; smoke real permanece pendente.
+Antes disso, scripts/consolidation/operational_smoke.py valida o monitor real em perfil descartável com HOME/XDG próprios, namespace somente loopback e Xvfb. Exige SHA exato e build desktop prévio; registra hash do binário (não atesta sua origem). Espera duas amostras periódicas completas com backend e desktop observados, histórico persistente, autenticação e revogação de sete rotas de diagnóstico, retomada sem reutilização de amostras revogadas, histórico preservado após reinício, shutdown de grupos e integrity_check final SQLite. Não usa inferência ou dados de produção nem inicia Local CI instalado. Não é prova de isolamento completo de sistema de arquivos/IPC, entrega nativa de alertas ou execução de correções. O diretório de teste fica preservado; não enviar credenciais/arquivos do perfil. Executar com confirmação explícita após build offline do candidato e com o ambiente local de validação preparado. Sete casos unitários do harness cobrem critérios de aceite. O smoke real v26 reportou OPERATIONAL_SMOKE_PASS no SHA 2c6a12ed1738c81a3462b046153128b1edae1ffa; revalidar no candidato final.
+
+
+### Reconciliação do Local CI — checkpoint de 06/12/2026
+
+A comparação de #129 `c3f87a4c8f6dad3209939a4d310704bc2fe14af9`
+com #63 `6a804656efa68792d9cfea0aba29dfcb702d65e2` mostra branches
+divergentes. O inventário das listas de arquivos modificados contém 59
+caminhos em comum (175 em #129, 77 em #63); isto não mede equivalência
+semântica nem autoriza merge em bloco.
+
+- Executor, sandbox, exportação, aprovação local, estado independente,
+  backup, journal, instalador e controlador de serviços existem em #129.
+  A API de status/timeline permanece de leitura, e não oferece instalação
+  automática. A [documentação do fluxo gerenciado](../guides/mvp-installation-recovery.md)
+  descreve as evidências v33–v46 e o contrato atual.
+- O monitor `scripts/local-ci/monitor.py` e as quatro definições
+  service/timer de descoberta local/remota continuam em #63 e estão
+  ausentes do candidato inspecionado. Não instalar um segundo monitor:
+  reconciliar com o serviço existente do proprietário, política de rede,
+  estado/journal e geração do Guardian antes da adoção.
+- A existência de `local_update_controller.py` em #63 não prova
+  integração do Developer com o executor. Revisar autoridade, identidade
+  do candidato, evidência e revogação; não expor sua função diretamente
+  pelas rotas de diagnóstico nem duplicar controladores.
+- As unidades persistentes do backend/desktop, provisionamento,
+  autovalidação acionada pelo Developer, execução concorrente com uso
+  normal, notificação e homologação final ainda precisam de evidência
+  específica. Não confundir ensaio transitório isolado com essas entregas.
+
+Não fechar #63 nem remover componentes ou dados legados somente pela
+sobreposição de arquivos. Preservar o Guardian compartilhado e os
+contratos mais restritivos do candidato. A sequência de implementação,
+validação, auditoria, correção, homologação e merge continua obrigatória.
