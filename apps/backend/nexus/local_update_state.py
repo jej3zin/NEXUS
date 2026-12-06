@@ -25,6 +25,7 @@ TRANSIENT = frozenset({
     "nexus/foundation/api-token",
     "nexus/foundation/.backend.lock",
     "nexus/foundation/.operational-history.lock",
+    "nexus/foundation/.developer-startup.lock",
 })
 MAX_STATE_FILES = 256
 
