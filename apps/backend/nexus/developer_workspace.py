@@ -7,6 +7,7 @@ import re
 import subprocess
 import tempfile
 import time
+import zlib
 
 from nexus.developer_access import managed_operation
 from nexus.developer_import import _sync_directory
@@ -211,7 +212,7 @@ def loose_objects(workspace, expected_head, check):
             raise ValueError("Unsupported external or packed Git metadata")
     root = gitdir / "objects"
     _canonical(root, True)
-    objects, total = {}, 0
+    objects, total, expanded = {}, 0, 0
     for folder in sorted(root.iterdir()):
         check()
         _canonical(folder, True)
@@ -231,6 +232,21 @@ def loose_objects(workspace, expected_head, check):
             total += len(data)
             if total > 16 * 1024**2:
                 raise ValueError("Git object budget exceeded")
+            try:
+                decoder = zlib.decompressobj()
+                raw = decoder.decompress(data, 2 * 1024**2 + 1)
+            except zlib.error as exc:
+                raise ValueError("Corrupt Git object") from exc
+            if (len(raw) > 2 * 1024**2 or not decoder.eof
+                    or decoder.unconsumed_tail or decoder.unused_data):
+                raise ValueError("Invalid or oversized expanded Git object")
+            expanded += len(raw)
+            header, sep, body = raw.partition(b"\0")
+            if (expanded > 16 * 1024**2 or not sep
+                    or not re.fullmatch(rb"(blob|tree|commit) (0|[1-9][0-9]{0,7})", header)
+                    or int(header.split(b" ")[1]) != len(body)
+                    or hashlib.sha1(raw, usedforsecurity=False).hexdigest() != folder.name + path.name):
+                raise ValueError("Invalid Git object identity or expanded budget")
             objects[relative] = data
     if expected_head[:2] + "/" + expected_head[2:] not in objects:
         raise ValueError("Missing reviewed parent object")
