@@ -1,0 +1,14 @@
+[Unit]
+Description=NEXUS local update discovery (offline)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -E -s -B %h/.local/lib/nexus-local-ci/monitor.py --repo %h/NEXUS --state %h/.local/state/nexus-local-ci/status.json
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=256M
+CPUQuota=25%
+TasksMax=32
+TimeoutStartSec=180
