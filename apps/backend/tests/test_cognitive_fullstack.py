@@ -19,6 +19,10 @@ from nexus.model_router import ModelCatalog, identity
 from nexus.model_providers import OllamaCatalog
 from test_developer_access import profile
 from test_developer_cognition import Catalog, MODEL, DIGEST, inference, replacement
+from test_developer_cognition import prepared as source_prepared
+from test_developer_functional_learning import evidence_fixture, reuse_fixture
+# Imported fixtures retain their dependency name: prepared.
+prepared=source_prepared
 
 ROOT=Path(__file__).resolve().parents[3]
 spec=importlib.util.spec_from_file_location("cognitive_cycle",ROOT/"scripts/local-ci/cognitive-cycle.py")
@@ -657,3 +661,74 @@ def test_reuse_prompt_requires_exact_single_line_when_goal_requests_it():
     assert payload["approved_experience"]==cognition.experience_advisories(context)
     assert payload["goal"]==request["goal"]
     assert payload["files"][PATH]==before.decode("ascii")
+
+
+@pytest.mark.parametrize("mode",["recover-noop","recover-mismatch","two-rejections","declined",
+                                 "provider-error","scope-error","profile-change","disabled"])
+def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixture,mode):
+    import json
+    root,_,owner,_=profile
+    original_repo,_,_,directory=repositories
+    _,_,catalog,request,_,key=reuse_fixture
+    guardian=controller_for(owner)
+    path=request["paths"][0]
+    (original_repo/path).parent.mkdir(parents=True,exist_ok=True)
+    (original_repo/path).write_bytes(b"old\n")
+    bridge.git(original_repo,"add","--",path)
+    bridge.git(original_repo,"commit","--quiet","-m","retry fixture")
+    base=bridge.oid(bridge.git(original_repo,"rev-parse","HEAD"))
+    repo=bridge.initialize_repo(original_repo,directory/"retry.git",base)
+    calls=[]
+    approvals=[]
+    def confirm(doc):
+        approvals.append(doc["operation"])
+        if doc["operation"]=="retry-rejected-exact-edit":
+            assert doc["remaining_attempts"]==1
+            if mode=="profile-change":
+                catalog.revision+=1
+            return mode!="declined"
+        return True
+    async def infer(*args,**kwargs):
+        payload=json.loads(args[3].split("\n")[-1])
+        calls.append(payload)
+        if mode=="provider-error":
+            raise RuntimeError("provider unavailable")
+        if mode=="scope-error":
+            return await inference(replacement(old="old",new="new",path="apps/backend/nexus/guardian.py"))()
+        if len(calls)==1 or mode=="two-rejections":
+            return await inference(replacement(old="wrong" if mode=="recover-mismatch" else "old",
+                                               new="new" if mode=="recover-mismatch" else "old",path=path))()
+        return await inference(replacement(old="old",new="new",path=path))()
+    def invoke():
+        return asyncio.run(bridge.prepare(root,guardian,catalog,repo,base,[path],
+            "Correct the reviewed fixture",MODEL,DIGEST,directory,confirm=confirm,infer=infer,
+            experience_ids=[key],retry_rejected=mode!="disabled"))
+    if mode in {"recover-noop","recover-mismatch"}:
+        result=invoke()
+        assert len(calls)==2 and approvals.count("retry-rejected-exact-edit")==1
+        assert calls[0]["files"]==calls[1]["files"]
+        assert calls[0]["approved_experience"]==calls[1]["approved_experience"]
+        reason="invalid_line_replacement" if mode=="recover-noop" else "old_block_mismatch_or_ambiguity"
+        assert calls[1]["goal"]==cognition.retry_goal(calls[0]["goal"],reason)
+        assert result["retry"]["reason"]==reason and result["retry"]["second_outcome"]=="patch_verified"
+        assert result["retry"]["second_observation_id"]==result["learning_id"]
+        assert bridge.cycle.read_report(directory/"retry-result.json")[0]==result["retry"]
+        store=LearningStore(root/"nexus.db")
+        first=store.get(result["retry"]["observation_id"])
+        second=store.get(result["learning_id"])
+        assert first["state"]==second["state"]=="pending"
+        assert first["id"]!=second["id"]
+        assert bridge.read_blob(repo,result["head_sha"],path)==b"new\n"
+    else:
+        with pytest.raises((PermissionError,ValueError,RuntimeError)):
+            invoke()
+        assert len(calls)==(2 if mode=="two-rejections" else 1)
+        assert "materialize-candidate" not in approvals
+        assert not (directory/"candidate.json").exists()
+        with pytest.raises(subprocess.CalledProcessError):
+            bridge.git(repo,"rev-parse","--verify","refs/heads/candidate")
+        if mode=="two-rejections":
+            assert bridge.cycle.read_report(directory/"retry-result.json")[0]["second_outcome"]=="exact_validation_rejected"
+        elif mode in {"provider-error","scope-error","disabled"}:
+            assert "retry-rejected-exact-edit" not in approvals
+    assert not guardian.approvals
