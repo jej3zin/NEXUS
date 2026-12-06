@@ -5,13 +5,16 @@ The model sees only reviewed selected files. The full candidate is assembled
 with Git plumbing in an independent bare repository, never the live checkout.
 No merge, installation, deployment, or automatically approved learning.
 """
+import argparse
 import asyncio
+from contextlib import nullcontext
 import importlib.util
 import io
 import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tarfile
 from uuid import uuid4
 
@@ -95,7 +98,7 @@ def read_blob(repo, head, path):
     return data
 
 
-def commit_changes(repo, base, before, after, check, *, ref, message):
+def commit_changes(repo, base, before, after, check, *, ref, message, publication=nullcontext):
     from nexus.developer_cognition import ALLOWED_PATHS
     from nexus.developer_patch import text_lines
     if (not SHA.fullmatch(base) or not 1<=len(before)<=2
@@ -127,7 +130,9 @@ def commit_changes(repo, base, before, after, check, *, ref, message):
             if read_blob(repo,head,path)!=value:
                 raise PermissionError("Candidate blob mismatch")
         check()
-        git(repo,"update-ref","refs/heads/"+ref,head,"0"*40)
+        with publication():
+            check()
+            git(repo,"update-ref","refs/heads/"+ref,head,"0"*40)
         check()
         return head
     finally:
@@ -207,12 +212,14 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         scope=base+":"+proposal["proposal_sha256"]
         token=guardian.approve(action,scope)
         guardian.require(action,scope=scope,approval=token)
+        epoch=guardian.epoch
         with workspace_lock(root/"source-imports"):
             files,_=patch.snapshot(root/"source-imports"/source,receipt,check)
             if files!=before:
                 raise PermissionError("Reviewed source changed")
             head=commit_changes(repo,base,{p:before[p] for p in changes},changes,check,
-                                ref="candidate",message="Supervised cognitive candidate")
+                                ref="candidate",message="Supervised cognitive candidate",
+                                publication=lambda:guardian.authorized_publication(epoch,("developer.execute",)))
         check()
         result={"base_sha":base,"head_sha":head,"proposal_sha256":proposal["proposal_sha256"],
                 "patch_sha256":proposal["patch_sha256"],"learning_id":learned["learning"]["id"],
@@ -250,3 +257,88 @@ def validate_fixture(root,guardian,repo,directory,reports,trusted_sha,manifest,
         return cycle.run_cycle(directory,trusted_sha,[seed,candidate],
             trusted_sha=trusted_sha,manifest_sha=cycle.digest(cycle.canonical(manifest)),
             confirm=confirm,execute=execute,check=check)
+
+
+def run_directory(state):
+    state=cycle.private(Path(state).absolute())
+    cycle.private(state/"offline-bundle")
+    reports=state/"development-reports"
+    reports.mkdir(mode=0o700,exist_ok=True)
+    cycle.private(reports)
+    parent=state/"development-cycles"
+    parent.mkdir(mode=0o700,exist_ok=True)
+    cycle.private(parent)
+    directory=parent/("cycle-"+uuid4().hex)
+    directory.mkdir(mode=0o700)
+    return directory,reports
+
+
+def confirm(document):
+    print(cycle.canonical(document).decode("ascii"),flush=True)
+    return input("Digite YES para autorizar esta etapa: ")=="YES"
+
+
+def main(argv=None):
+    parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
+    parser.add_argument("--trusted-sha",required=True)
+    parser.add_argument("--state",type=Path,required=True)
+    parser.add_argument("--model",required=True)
+    parser.add_argument("--digest",required=True)
+    parser.add_argument("--goal",required=True)
+    parser.add_argument("--paths",nargs="+",required=True)
+    args=parser.parse_args(argv)
+    try:
+        if os.getuid()==0 or not sys.stdin.isatty() or not sys.stdout.isatty() or not sys.flags.isolated:
+            raise PermissionError("Normal-user isolated interactive Python required (-I -B)")
+        os.umask(0o077)
+        manifest=cycle.protected_manifest(args.trusted_sha)
+        if oid(git(ROOT,"rev-parse","HEAD"))!=args.trusted_sha:
+            raise PermissionError("Trusted checkout must be at exact base")
+        sys.path.insert(0,str(ROOT/"apps/backend"))
+        from nexus import developer_learning, developer_cognition
+        from nexus.developer_import import IMPORT_ACTION
+        from nexus.developer_access import managed_operation
+        from nexus.developer_task_controller import open_managed_controller
+        from nexus.guardian import Policy
+        from nexus.guardian_storage import open_guardian
+        from nexus.local_update_guardian import ACTION
+        from nexus.model_router import ModelCatalog
+        developer_cognition.scope("candidate","0"*64,args.paths,args.goal,args.model,args.digest)
+        actions={IMPORT_ACTION,developer_learning.ACTION,"developer.cognitive.candidate",ACTION}
+        root,controller=open_managed_controller(actions)
+        guardian=open_guardian(controller.path.parent,Policy(
+            allowed=frozenset({"developer.execute","developer.read","learning.read","learning.write",
+                               *developer_cognition.PERMISSIONS}),
+            approval_required=frozenset(actions)))
+        directory,reports=run_directory(args.state)
+        print("Cycle:",directory,flush=True)
+        cycle.publish(directory,"controller-manifest.json",manifest)
+        if not confirm({"operation":"copy-trusted-local-git","base_sha":args.trusted_sha,
+                        "paths":args.paths,"integration_allowed":False}):
+            raise PermissionError("Operator declined local Git copy")
+        with managed_operation(root,guardian) as check:
+            check()
+            repo=initialize_repo(ROOT,directory/"candidate.git",args.trusted_sha)
+            check()
+            catalog=ModelCatalog(root/"nexus.db")
+            candidate=asyncio.run(prepare(root,guardian,catalog,repo,args.trusted_sha,
+                       args.paths,args.goal,args.model,args.digest,directory,confirm=confirm))
+            if cycle.protected_manifest(args.trusted_sha)!=manifest:
+                raise PermissionError("Trusted controller changed")
+            def execute(head):
+                return cycle.execute_validation(repo,args.trusted_sha,head,reports,guardian,check,
+                    trusted_sha=args.trusted_sha,manifest=manifest,
+                    on_unit=lambda unit:print("UNIT:",unit,flush=True))
+            result=cycle.run_cycle(directory,args.trusted_sha,[candidate["head_sha"]],
+                trusted_sha=args.trusted_sha,manifest_sha=cycle.digest(cycle.canonical(manifest)),
+                confirm=confirm,execute=execute,check=check)
+        print(cycle.canonical(result).decode("ascii"))
+        return 0 if result["state"]=="candidate_validated" else 1
+    except Exception as error:
+        print(cycle.canonical({"state":"blocked","error_type":type(error).__name__,
+                               "error":str(error)[:512],"integration_allowed":False}).decode("ascii"),file=sys.stderr)
+        return 1
+
+
+if __name__=="__main__":
+    raise SystemExit(main())
