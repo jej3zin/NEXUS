@@ -17,6 +17,7 @@ from nexus.developer_apps import database_source, inventory_command
 from nexus.developer_import import _sync_directory
 from nexus.developer_patch import NAME, SHA, digest
 from nexus.developer_sandbox import _execute_command, workspace_lock, MAX_OUTPUT
+from nexus.developer_workspace import OID
 from nexus.guardian_storage import _canonical
 from nexus.local_update_config import _read, _write
 
@@ -62,6 +63,11 @@ def verify_intent(directory, expected):
             or doc.get("system_snapshot_verified") is not False):
         raise ValueError("Invalid package intent")
     identity(doc["name"], doc["recovery_receipt_sha256"])
+    identity(doc["recovery"], doc["recovery_receipt_sha256"])
+    if not isinstance(doc.get("release_sha"), str) or not OID.fullmatch(doc["release_sha"]):
+        raise ValueError("Invalid journal release identity")
+    if (doc.get("prior_attestation") is None) != (doc.get("prior_attestation_sha256") is None):
+        raise ValueError("Incomplete prior signature evidence identity")
     if doc.get("prior_attestation_sha256") is not None:
         identity(doc["prior_attestation"], doc["prior_attestation_sha256"])
     row = validate_plan(doc["plan"], doc["plan_sha256"])
