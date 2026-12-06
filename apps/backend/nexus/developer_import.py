@@ -1,0 +1,82 @@
+"""Bounded local source import, without trusting repository metadata."""
+import hashlib
+import io
+import os
+import stat
+import tarfile
+from pathlib import PurePosixPath
+from nexus.guardian_storage import _canonical
+
+MAX_ARCHIVE = 16 * 1024 * 1024
+MAX_FILE = 1024 * 1024
+MAX_ENTRIES = 512
+MAX_TOTAL = 8 * 1024 * 1024
+
+
+def read_source_archive(path):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= MAX_ARCHIVE:
+            raise ValueError("Invalid source archive")
+        data = handle.read(MAX_ARCHIVE + 1)
+        after = os.fstat(handle.fileno())
+        if (len(data) != info.st_size or
+                (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns) !=
+                (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+            raise ValueError("Source archive changed or exceeded limit")
+    return data, hashlib.sha256(data).hexdigest()
+
+
+def unpack_source(data, destination, check):
+    """Only write into a new, private, empty staging directory."""
+    if not isinstance(data, bytes) or not 0 < len(data) <= MAX_ARCHIVE:
+        raise ValueError("Invalid archive size")
+    info = _canonical(destination, True)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or info.st_mode & 0o077 or any(destination.iterdir())):
+        raise ValueError("Unsafe import staging directory")
+    seen = set()
+    paths = set()
+    total = files = 0
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+        for entry in archive:
+            check()
+            name = PurePosixPath(entry.name)
+            if (entry.name != name.as_posix() and entry.name != name.as_posix() + "/" or name.is_absolute() or not name.parts or len(name.parts) > 16
+                    or len(entry.name.encode("utf-8")) > 1024
+                    or any(part == ".." or part.casefold() == ".git"
+                           or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
+                           for part in name.parts)):
+                raise ValueError("Unsafe source path")
+            paths.update((name, *name.parents))
+            if name in seen or len(seen) >= MAX_ENTRIES or len(paths) > MAX_ENTRIES + 1:
+                raise ValueError("Duplicate or excessive archive entries")
+            seen.add(name)
+            target = destination.joinpath(*name.parts)
+            if entry.isdir():
+                target.mkdir(mode=0o700, parents=True, exist_ok=True)
+                continue
+            if not entry.isfile() or entry.issparse() or not 0 <= entry.size <= MAX_FILE:
+                raise ValueError("Unsupported source entry")
+            total += entry.size
+            if total > MAX_TOTAL:
+                raise ValueError("Import size limit exceeded")
+            target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, "wb") as output, archive.extractfile(entry) as content:
+                remaining = entry.size
+                while remaining:
+                    check()
+                    chunk = content.read(min(65536, remaining))
+                    if not chunk:
+                        raise ValueError("Incomplete source entry")
+                    output.write(chunk)
+                    remaining -= len(chunk)
+                output.flush()
+                os.fsync(output.fileno())
+            files += 1
+    check()
+    if not files:
+        raise ValueError("Source archive contains no files")
+    return {"files": files, "bytes": total}
