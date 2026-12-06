@@ -34,17 +34,20 @@ def read_database(request):
     phase = "admission"
     try:
         with managed_operation(state.db.parent, state.core.guardian, action=READ_ACTION) as check:
+            check()
             phase = "read-snapshot"
             with closing(sqlite3.connect(state.db.as_uri() + "?mode=ro",
                                          uri=True, timeout=DATA_BUSY_TIMEOUT)) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN")
-                check()
                 phase = "read-query"
                 yield db
-                phase = "final-admission"
-                check()
+            # Release the read transaction before the final security checks.
+            # All response data has been materialized; no result is returned
+            # if availability or the Guardian generation has changed.
+            phase = "final-admission"
+            check()
     except PermissionError:
         raise HTTPException(403, "Developer access denied or revoked") from None
     except (OSError, sqlite3.Error, ValueError) as error:
