@@ -327,12 +327,15 @@ def test_live_cognitive_fullstack(profile):
                 reuse_repo=bridge.initialize_repo(ROOT,reuse_dir/"candidate.git",trusted)
                 reuse_seed=bridge.commit_changes(reuse_repo,trusted,{PATH:reviewed},
                     {PATH:defective},check,ref="seed",message="Controlled opposite-side defect")
+            expected_context=functional.select_reuse(root,guardian,ids=[key],model_identity=ident,
+                model_profile_sha256=cognition.model_revision(catalog,guardian,ident)[1],paths=[PATH])
             captured=[]
             async def infer_with_experience(*args,**kwargs):
                 prompt=args[3]
-                context=json.loads(prompt.split("\n")[-1])["approved_experience"]
-                assert context["entries"][0]["id"]==key and len(context["entries"])==1
-                captured.append({"receipt":functional.reuse_receipt(context),
+                lessons=json.loads(prompt.split("\n")[-1])["approved_experience"]
+                assert lessons==cognition.experience_advisories(expected_context)
+                assert key not in prompt
+                captured.append({"receipt":functional.reuse_receipt(expected_context),
                                  "prompt_sha256":cognition.patch.digest(prompt.encode("utf-8"))})
                 response=await cognition.generate_local(*args,**kwargs)
                 print("LIVE EXPERIENCE MODEL RESPONSE",cognition.canonical(
@@ -343,9 +346,15 @@ def test_live_cognitive_fullstack(profile):
                     raise PermissionError("Experience correction does not restore the controlled source")
             reused=asyncio.run(bridge.prepare(root,guardian,catalog,reuse_repo,reuse_seed,[PATH],
                 bridge.FIXTURE_GOAL,name,digest,reuse_dir,confirm=confirm_fixture,
-                infer=infer_with_experience,experience_ids=[key],admit_changes=admit_variant))
-            assert len(captured)==1
-            assert reused["experience_reuse"]==captured[0]["receipt"]
+                infer=infer_with_experience,experience_ids=[key],admit_changes=admit_variant,
+                retry_rejected=True))
+            assert 1<=len(captured)<=2
+            assert ("retry" in reused)==(len(captured)==2)
+            if "retry" in reused:
+                assert reused["retry"]["second_outcome"]=="patch_verified"
+                assert reused["retry"]["second_observation_id"]==reused["learning_id"]
+                print("LIVE EXPERIENCE RETRY PASS",cognition.canonical(reused["retry"]).decode("ascii"),flush=True)
+            assert reused["experience_reuse"]==captured[-1]["receipt"]
             assert bridge.read_blob(reuse_repo,reused["head_sha"],PATH)==reviewed
             assert bridge.oid(bridge.git(reuse_repo,"rev-parse",reused["head_sha"]+"^{tree}"))==bridge.oid(
                 bridge.git(reuse_repo,"rev-parse",trusted+"^{tree}"))
@@ -353,8 +362,8 @@ def test_live_cognitive_fullstack(profile):
             new_obs=learning.verify_stored_observation(new_item["id"],new_item["kind"],
                 new_item["content"],new_item["source"],new_item["confidence"])
             assert new_item["state"]=="pending" and new_obs["functional_validation"] is False
-            assert new_obs["experience_reuse"]==captured[0]["receipt"]
-            assert new_obs["prompt_sha256"]==captured[0]["prompt_sha256"]
+            assert new_obs["experience_reuse"]==captured[-1]["receipt"]
+            assert new_obs["prompt_sha256"]==captured[-1]["prompt_sha256"]
             assert reused["integration_allowed"] is False
             print("LIVE EXPERIENCE REUSE PASS",cognition.canonical({
                 "experience_id":key,"experience_reuse":reused["experience_reuse"],
@@ -645,6 +654,6 @@ def test_reuse_prompt_requires_exact_single_line_when_goal_requests_it():
     assert "not another task" not in plain
     import json
     payload=json.loads(reused.split("\n")[-1])
-    assert payload["approved_experience"]==context
+    assert payload["approved_experience"]==cognition.experience_advisories(context)
     assert payload["goal"]==request["goal"]
     assert payload["files"][PATH]==before.decode("ascii")
