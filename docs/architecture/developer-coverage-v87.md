@@ -158,3 +158,10 @@ Não eliminar duplicação do algoritmo de digest entre instalador e runtime por
 ### Gate v95
 
 Executar suíte inteira de apps/backend/tests e scripts/local-ci sob Xvfb, com flags NEXUS_TEST_NATIVE_DEVELOPER=1 e NEXUS_TEST_NATIVE_GUI=1; depois Vitest, TypeScript/Vite, Rust all-targets, build Tauri offline e smoke Developer com --developer-sha apontando HEAD exato. Registrar falhas, skips e avisos, não promover por exit zero isolado. O smoke usa fixture de digest e não constitui aceitação de release empacotada completa. Porta 8765 deve estar livre; nunca parar serviços do proprietário automaticamente. Sem instalação de dependências, sem merge/deploy. Gate V1 (incluindo resistência 72h, caos, migração/rollback, auditoria integral, revisão independente e aprovação do proprietário) continua aberto.
+
+
+### v95-R2 — Regressão integrada e concorrência da API
+
+Log local 2affe558d937ed38dbb60091994901e875bbc3ae: 1848/1848 backend + Local CI em 168,16 s, 85/85 Vitest, 14/14 Rust (1947 testes, zero skips), TypeScript/Vite PASS, Tauri release offline PASS em 25,63 s. Startup IPC e Timeline nativos PASS. E2E interrompido em POST /developer/records e GET subsequente HTTP 503, EXIT_CODE 1. Dois avisos Python (Starlette/httpx, referência de tipo lifespan do SDK MCP/Pydantic) e aviso Mesa DRI3 do Xvfb. A causa exata do 503 não consta no log; não declarar causa-raiz confirmada.
+
+Mitigação de hipótese de contenção SQLite: tempo de espera de transações de metadados HTTP de 150 para 750 ms, sem replay de escrita, sem alterar política Guardian nem timeouts de admissão/revogação, libera snapshot de leitura antes da rechecagem final. Logs de erro agora incluem operação, fase, tipo de exceção e código SQLite/errno; sem SQL, texto do erro, credenciais ou conteúdo de registros. Três regressões: leitor concorrente temporário, bloqueio persistente sem registro parcial ou retry, diagnóstico sanitizado. Revalidar API focal e smoke Developer; se passar, repetir regressão integrada para novo SHA antes de declarar gate aprovado. Se 503 persistir, usar código/fase registrados para localizar causa. Não instalar nem parar serviços automaticamente.
