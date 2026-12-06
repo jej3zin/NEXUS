@@ -20,6 +20,19 @@ from nexus.local_update_release import release_path, selected, switch_release
 ACTION = 'local_update.install'
 
 
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('Duplicate installation transaction field')
+        result[key] = value
+    return result
+
+
+def _reject_constant(value):
+    raise ValueError('Invalid installation transaction constant')
+
+
 class Runtime(Protocol):
     def prepare(self, candidate: Candidate) -> None: ...
     def stop(self, sha: str) -> None: ...
@@ -63,6 +76,13 @@ class Installer:
             os.close(fd)
 
     def _mark(self, candidate, generation):
+        # All cooperating callers own install.lock. Rename publishes a single
+        # directory entry, so abrupt interruption cannot strand a second link
+        # to a valid pending marker. Never replace an existing transaction.
+        if os.path.lexists(self.pending):
+            raise FileExistsError('Unresolved installation transaction')
+        if type(generation) is not int or generation < 0:
+            raise ValueError('Invalid installation generation')
         fd, name = tempfile.mkstemp(dir=self.root, prefix='.install-')
         temporary = Path(name)
         try:
@@ -70,7 +90,9 @@ class Installer:
                 json.dump({'base': candidate.base_sha, 'head': candidate.head_sha, 'generation': generation}, stream)
                 stream.flush()
                 os.fsync(stream.fileno())
-            os.link(temporary, self.pending)
+            if os.path.lexists(self.pending):
+                raise FileExistsError('Unresolved installation transaction')
+            os.rename(temporary, self.pending)
             self._sync()
         finally:
             temporary.unlink(missing_ok=True)
@@ -182,7 +204,7 @@ class Installer:
                 raw = stream.read(4097)
             if len(raw) > 4096:
                 raise ValueError('Oversized installation transaction')
-            doc = json.loads(raw)
+            doc = json.loads(raw, object_pairs_hook=_unique_fields, parse_constant=_reject_constant)
             if (not isinstance(doc, dict) or set(doc) != {'base', 'head', 'generation'}
                     or type(doc['generation']) is not int or doc['generation'] < 0):
                 raise ValueError('Invalid installation transaction')
