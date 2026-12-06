@@ -24,7 +24,10 @@ npm run tauri -- build --no-bundle
 
 Não substitua `--locked` ou `npm ci` por resolução livre para contornar uma falha de release. Validar também o build nativo, as dependências de sistema e o lock do Cargo após a compilação. Os três lockfiles estão versionados e a versão candidata está sincronizada em 1.0.0 nos quatro manifests. O preflight deve falhar se esses arquivos estiverem ausentes ou inconsistentes. Isso não equivale a uma release publicada.
 
-## Operação local
+## Operação local a partir do código (não gerenciada)
+
+Não misture esta modalidade com a instalação gerenciada descrita abaixo. Ambas usam a porta 8765; encerre explicitamente uma antes de iniciar a outra. Não mate processos alheios para liberar portas.
+
 Terminal 1, em apps/backend: `uv run uvicorn nexus.main:app --host 127.0.0.1 --port 8765`. Terminal 2, em apps/desktop: iniciar o binário compilado em src-tauri/target/release/nexus-desktop. Inicie Ollama localmente para chat; não exponha portas à rede. O token local é criado pelo backend: nunca copie para logs ou repositório.
 
 ## Backup, atualização e rollback
@@ -43,4 +46,119 @@ O candidato da consolidação usa `SCHEMA_VERSION = 12`. O inicializador aplica 
 
 ## Evidências e pendências da consolidação v1.x (04/12/2026)
 
-No SHA `b8af0107935b01026371ac7ab33ff7523d403af2`, preflight estrutural EXIT0 e 11/11 testes de preflight/orquestração; suíte integral 816/816, 23 cenários smoke reportados e EXIT0. O ambiente local usou Node 26.13.1/npm 12.2.3. Essa evidência não altera o requisito Node 22 do script de release e da CI: testar a versão de referência isoladamente, sem substituir o Node do sistema. Bundle desativado na configuração atual; build sem bundle não certifica instalação de pacote. `src-tauri/build.rs` gera um PNG substituto se `icons/icon.png` não existir; não tratá-lo como logo DA001 aprovada. Inspecionar `src-tauri/gen/` e o PNG não rastreados antes de decidir seu destino; não usar limpeza indiscriminada. Validar logo oficial e distribuição em etapa própria. Backup/restore, instalação limpa, upgrades históricos, rollback e lifecycle em perfil isolado ainda são gates abertos. Não modificar bancos reais para homologação.
+No SHA `b8af0107935b01026371ac7ab33ff7523d403af2`, preflight estrutural EXIT0 e 11/11 testes de preflight/orquestração; suíte integral 816/816, 23 cenários smoke reportados e EXIT0. O ambiente local usou Node 26.13.1/npm 12.2.3. Essa evidência não altera o requisito Node 22 do script de release e da CI: testar a versão de referência isoladamente, sem substituir o Node do sistema. Bundle desativado na configuração atual; build sem bundle não certifica instalação de pacote. `src-tauri/build.rs` gera um PNG substituto se `icons/icon.png` não existir; não tratá-lo como logo DA001 aprovada. Inspecionar `src-tauri/gen/` e o PNG não rastreados antes de decidir seu destino; não usar limpeza indiscriminada. Validar logo oficial e distribuição em etapa própria. Este registro é histórico; consulte as evidências posteriores e os limites do fluxo gerenciado abaixo. Não modificar bancos reais para homologação.
+
+
+## Fluxo gerenciado — candidato #129 (06/12/2026)
+
+**Estado:** implementação em revisão, não instrução de implantação aprovada. Os
+ensaios v41/v43/v46 usam pacotes reais, dados sintéticos, serviços transitórios
+e isolamento de rede; não instalam unidades persistentes nem certificam a
+distribuição Linux. Não execute a migração em produção antes do aceite G1–G8.
+
+### Contratos e caminhos
+
+O controlador de instalação é executado por usuário normal a partir de um
+checkout independente revisado, com Python do backend e dependências fixadas.
+O candidato não escolhe o controlador. O Local CI atual não autoriza
+instalação autônoma; modos manual e supervisionado requerem revisão e aprovação
+explícitas, com Guardian independente.
+
+```text
+~/.local/share/nexus/
+  security/guardian.db
+  security/migration.lock
+  managed/
+    install.lock
+    current -> releases/<sha>
+    pending-install.json          # somente durante transação pendente
+    releases/<sha>/
+      approved-release
+      release-format
+      runtime/python/bin/python3.12
+      apps/backend/nexus/
+      apps/desktop/src-tauri/target/release/nexus-desktop
+    approvals/<sha>.sha256
+    approvals/<sha>.json
+    state/<sha>/nexus/foundation/nexus.db
+    backups/
+~/.local/state/nexus-local-ci/events.db
+```
+
+Diretórios de dados e arquivos sensíveis privados (0700/0600);
+binários executáveis 0700. O digest de aprovação fica fora da árvore do
+release. O formato portátil é `nexus-local-release-v1`, não um pacote
+AppImage/deb/pacman assinado. O controlador fixou o caminho padrão de
+`XDG_DATA_HOME` para as unidades; não adote configurações alternativas
+sem revisão. Os auxiliares persistentes esperados são
+`launch-managed.py`, `managed_services.py`, `release_integrity.py` em
+`~/.local/lib/nexus-local-ci`; unidades
+`nexus-managed-backend.service` e `nexus-managed-desktop.service` em
+`~/.config/systemd/user`. A conferência exige bytes iguais aos revisados,
+propriedade/permissões corretas, sem links, drop-ins ou recarga pendente.
+Provisionamento persistente ainda depende de homologação específica.
+Não habilitar timers de instalação nem criar outro serviço de descoberta.
+
+### Sequência de preparação e ativação
+
+1. Validar a origem/ancestralidade e o commit exato. Preparar seed offline
+   independente e revisada com `offline-bundle.py`. Executar
+   `acceptance-test.py --repo ... --base ... --head ... --state ... --confirm-test --export-release`
+   em checkout isolado; exigir código zero, plano completo, relatório e
+   artefato identificados. O relatório não autoriza instalação.
+2. Revisar código, segurança e proveniência; conferir SHA do relatório, do
+   executor, da seed e do artefato por canal independente. Preparar somente
+   via `stage_release.py` com esses quatro hashes, base/head e confirmação
+   de artefato revisado. O staging não altera `current`, não inicia serviços
+   e recusa substituição de release/aprovação existentes.
+3. Preparar origem privada independente (vazia inicializada pelo schema ou
+   cópia quiescente revisada). Provisionar o Guardian independente por
+   `nexus.guardian_storage.provision_guardian` em procedimento revisado;
+   migração conserva auditoria, inicia parado e exige retomada explícita.
+   Não copiar banco de segurança do backup de aplicação, nem reativá-lo
+   automaticamente. Ainda não existe instalador de distribuição que faça
+   todo esse provisionamento.
+4. `managed-install.py bootstrap` exige origem quiescente, revisão explícita,
+   relatório/hashes exatos e lista de arquivos não transitórios revisados.
+   Faz snapshot, prepara estado independente, testa a saúde restaurada e
+   seleciona o release; serviços permanecem parados. A inicialização
+   posterior é uma ação separada pelo controlador `managed_services.py start`.
+   Nunca alternar manualmente o link `current`.
+5. Em atualização, usar `managed-install.py inventory` para revisar a lista
+   completa de arquivos persistentes; `install` exige base selecionada,
+   candidato diferente, revisão e os hashes correspondentes. O lease
+   exclusivo do Foundation bloqueia snapshot enquanto há backend atual
+   ativo; escritores antigos que não honram o lease devem ser encerrados
+   explicitamente. Configurações não inventariadas bloqueiam a preparação.
+   Token e locks transitórios não são transferidos.
+6. Em falha pré-commit, restaurar a seleção anterior mantendo os dados
+   originais; a retomada é condicionada ao Guardian. Em falha pós-commit,
+   o candidato pode ter recebido escritas: parar serviços, preservar estado
+   novo e registrar bloqueio, nunca reverter silenciosamente. Se houver
+   marcador pendente, `managed-install.py recover --confirm-recovery` é
+   a operação explícita de recuperação, não apagar o marcador à mão.
+   Se não houver marcador, mas a publicação falhou, revisar o journal,
+   seleção, integridade, Guardian e dados antes de autorizar novo startup.
+   Não excluir backups, releases, diretórios preparados ou legado para
+   contornar um bloqueio.
+
+As opções concretas de cada CLI estão em `--help`; os comandos acima
+descrevem os contratos e não são uma autorização para executá-los em
+produção. A instalação gerenciada usa autenticação local e verifica
+identidade do release. A aprovação do teste não atesta a assinatura
+do artefato nem garante isolamento de todo código em operação normal.
+
+### Evidência rastreável e bloqueios
+
+| Evidência | Escopo observado |
+|---|---|
+| [v33–v41](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7451364252) | 12 schemas, backup/recuperação, exportação, atualização e rollback backend isolado |
+| [v42–v43](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7451725554) | Correção Xvfb, IPC de ambos os releases, atualização e rollback desktop/backend |
+| [v44–v46](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7451910455) | 74, 66 e 26 testes direcionados; lease; marcador; bootstrap real de perfil vazio e startup explícito |
+
+O pacote do v46 é `1fad98a3d457d1e0b19f115522fdf0526df92901`; o
+controlador é `c3f87a4c8f6dad3209939a4d310704bc2fe14af9`. Resultados não
+são automaticamente atribuídos ao HEAD posterior. Reexecutar os gates
+afetados, testar o ciclo completo com o controlador atualizado, validar
+provisionamento persistente e distribuição, resolver dependências de PRs,
+revisar independentemente e obter aceite humano antes do merge.
