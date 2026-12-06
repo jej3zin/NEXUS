@@ -182,3 +182,42 @@ def test_proposal_to_new_draft_requires_separate_human_confirmation(prepared):
     assert (root/"source-imports/candidate/source"/PATH).read_bytes()==b"new\n"
     assert (root/"source-imports/original/source"/PATH).read_bytes()==b"old\n"
     assert not (root/"workspaces").exists()
+
+
+def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatch):
+    import json
+    import httpx
+    from nexus import model_router_runtime as runtime, model_providers
+    root,_,guardian,catalog,request=prepared
+    def reviewed(g):
+        g.require("models.read")
+        return [{"identity":IDENT,"revision":1,"profile":{
+            "name":MODEL,"digest":DIGEST,"tasks":["coding"],"context_tokens":4096,
+            "quantization":"Q4","device":"cpu","ram_mib":512,"vram_mib":0,
+            "quality":3,"latency":3}}]
+    monkeypatch.setattr(catalog,"list",reviewed)
+    monkeypatch.setattr(runtime,"snapshot",lambda _:{"ram":{"available":4096*1024**2}})
+    monkeypatch.setattr(runtime,"gpu_snapshot",lambda:[])
+    monkeypatch.setattr(runtime,"generation",asyncio.Semaphore(1))
+    calls=[]
+    def handler(req):
+        assert req.url.host=="127.0.0.1" and req.url.port==11434
+        calls.append(req.url.path)
+        if req.url.path=="/api/tags":
+            return httpx.Response(200,json={"models":[{"name":MODEL,"digest":DIGEST,"size":1024}]})
+        if req.url.path=="/api/show":
+            return httpx.Response(200,json={"capabilities":["completion"]})
+        assert req.url.path=="/api/chat"
+        body=json.loads(req.content)
+        assert body["model"]==MODEL and body["stream"] is False and body["keep_alive"]==0
+        assert not body.get("tools") and body["options"]["num_predict"]==512
+        assert PATH in body["messages"][0]["content"] and PROTECTED not in body["messages"][0]["content"]
+        return httpx.Response(200,json={"model":MODEL,"done":True,"message":{"content":DIFF}})
+    def client():
+        return httpx.AsyncClient(base_url="http://127.0.0.1:11434",
+                                 transport=httpx.MockTransport(handler),trust_env=False,follow_redirects=False)
+    monkeypatch.setattr(runtime,"client",client)
+    monkeypatch.setattr(model_providers,"client",client)
+    result=asyncio.run(cognition.propose(root,guardian,catalog,**request))
+    assert result["patch"]==DIFF and result["authorization_to_execute"] is False
+    assert calls.count("/api/chat")==1 and calls.count("/api/tags")>=2
