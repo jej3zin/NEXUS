@@ -62,6 +62,23 @@ def model_revision(catalog, guardian, ident):
     return rows[0]["revision"], patch.digest(canonical(rows[0]["profile"]))
 
 
+def experience_advisories(context):
+    # Provenance stays in the confirmed context/receipt, not in the token
+    # stream. Identical advisory text must not depend on random UUIDs.
+    if (not isinstance(context,dict) or not isinstance(context.get("entries"),list)
+            or not 1<=len(context["entries"])<=2):
+        raise ValueError("Invalid experience context")
+    lessons=[]
+    for entry in context["entries"]:
+        lesson=entry.get("advisory") if isinstance(entry,dict) else None
+        if (not isinstance(lesson,str) or not lesson or len(lesson)>256
+                or any(ord(c)<32 for c in lesson)):
+            raise ValueError("Invalid experience advisory")
+        if lesson not in lessons:
+            lessons.append(lesson)
+    return lessons
+
+
 def prompt_for(request, files, context, output, *, experience_context=None):
     selected = {}
     for path in request["paths"]:
@@ -71,7 +88,7 @@ def prompt_for(request, files, context, output, *, experience_context=None):
         selected[path] = files[path].decode("utf-8")
     data = {"goal": request["goal"], "files": selected}
     if experience_context is not None:
-        data["approved_experience"] = experience_context
+        data["approved_experience"] = experience_advisories(experience_context)
     prompt = (
         "Fix the bug described in goal. Return JSON with edits. "
         "Each edit MUST contain path, old and new. "
