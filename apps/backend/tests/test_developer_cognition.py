@@ -197,7 +197,8 @@ def test_proposal_to_new_draft_requires_separate_human_confirmation(prepared):
     assert not (root/"workspaces").exists()
 
 
-def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatch):
+@pytest.mark.parametrize("structured",[False,True])
+def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatch,structured):
     import json
     import httpx
     from nexus import model_router_runtime as runtime, model_providers
@@ -225,14 +226,16 @@ def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatc
         assert body["model"]==MODEL and body["stream"] is False and body["keep_alive"]==0
         assert not body.get("tools") and body["options"]["num_predict"]==512
         assert PATH in body["messages"][0]["content"] and PROTECTED not in body["messages"][0]["content"]
-        return httpx.Response(200,json={"model":MODEL,"done":True,"message":{"content":DIFF}})
+        return httpx.Response(200,json={"model":MODEL,"done":True,"message":{"content":replacement() if structured else DIFF}})
     def client():
         return httpx.AsyncClient(base_url="http://127.0.0.1:11434",
                                  transport=httpx.MockTransport(handler),trust_env=False,follow_redirects=False)
     monkeypatch.setattr(runtime,"client",client)
     monkeypatch.setattr(model_providers,"client",client)
     result=asyncio.run(cognition.propose(root,guardian,catalog,**request))
-    assert result["patch"]==DIFF and result["authorization_to_execute"] is False
+    assert patch.apply_exact(result["patch"].encode(),{PATH:b"old\n"},lambda:None)=={PATH:b"new\n"}
+    assert result["output_format"]==("exact-replacement-v1" if structured else "git-diff-v1")
+    assert result["authorization_to_execute"] is False
     assert calls.count("/api/chat")==1 and calls.count("/api/tags")>=2
 
 
