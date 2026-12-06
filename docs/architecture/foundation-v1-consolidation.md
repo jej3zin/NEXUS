@@ -1952,3 +1952,34 @@ Próximos gates: verificação de assinatura e plano transacional
 com política privilegiada separada, rollback/recuperação e aprovação
 humana específica antes de qualquer alteração real; CLI/API/IPC/UI.
 #60/#47 abertas. Sem merge/deploy.
+
+
+### Developer — recusa de pacote sem assinatura (v69)
+
+[Checkpoint v68](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459959470):
+23 passed, 1 failed, 1,78 s, exit 1, 236 casos não executados
+pela interrupção -x. SHA 57aa73657189301cd5ea22dc2affa5f17e41aca2.
+Prévia nativa de remoção passou. A fixture sintética de instalação
+não assinada foi corretamente recusada pelo Pacman:
+package missing required signature.
+
+A v69 corrige a expectativa incorreta do teste, exigindo recusa
+nativa do pacote não assinado, preservação byte a byte dos arquivos
+do banco sintético, ausência de instalação/db.lck, consumo da
+aprovação e limpeza do staging. Acrescenta um contrato de recusa
+por assinatura via adapter. Nenhuma alteração na política de
+assinatura, código de produção ou configuração do Pacman.
+A suíte focal passa a ter 26 casos; suíte integrada 261 esperados.
+Ainda não executados neste registro.
+
+A prévia positiva de instalação permanece NÃO HOMOLOGADA.
+O sandbox atual não fornece assinatura destacada nem keyring de
+confiança aprovado ao Pacman; não basta que o arquivo tenha
+SHA-256 correto. A próxima implementação precisa integrar
+validação de assinatura e confiança em ambiente isolado, com
+teste positivo assinado e testes negativos de chave não confiável,
+assinatura ausente/adulterada, sem enfraquecer a política do host.
+O teste de recusa não substitui esse gate. Prévia de remoção com
+dependência reversa também aguarda execução, pois v68 parou antes.
+Nenhuma instalação real, transação privilegiada, deploy, merge
+ou encerramento de #60/#47.
