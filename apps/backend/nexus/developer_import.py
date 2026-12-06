@@ -80,3 +80,75 @@ def unpack_source(data, destination, check):
     if not files:
         raise ValueError("Source archive contains no files")
     return {"files": files, "bytes": total}
+
+
+IMPORT_ACTION = "developer.source.import"
+
+
+def _sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
+    """Trusted controller only. Prepare a source draft, never a Git checkout."""
+    import json
+    from pathlib import Path
+    import re
+    import tempfile
+    from nexus.developer_access import managed_operation
+    from nexus.developer_sandbox import workspace_lock
+
+    if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+            or not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
+        raise ValueError("Invalid import identity")
+    root = Path(root)
+    with managed_operation(root, guardian) as check:
+        data, digest = read_source_archive(archive)
+        if digest != expected_sha256:
+            raise PermissionError("Source archive digest mismatch")
+        scope = f"source-import:{name}:{digest}"
+        check()
+        if confirm(scope) is not True:
+            raise PermissionError("Explicit import confirmation required")
+        check()
+        token = guardian.approve(IMPORT_ACTION, scope)
+        guardian.require(IMPORT_ACTION, scope=scope, approval=token)
+        check()
+        imports = root / "source-imports"
+        imports.mkdir(mode=0o700, exist_ok=True)
+        _canonical(imports, True)
+        _sync_directory(root)
+        target = imports / name
+        with workspace_lock(imports):
+            if os.path.lexists(target):
+                raise FileExistsError("Source draft already exists")
+            with tempfile.TemporaryDirectory(prefix=".import-", dir=imports) as temporary:
+                wrapper = Path(temporary) / "draft"
+                wrapper.mkdir(mode=0o700)
+                source = wrapper / "source"
+                source.mkdir(mode=0o700)
+                result = unpack_source(data, source, check)
+                receipt = dict(result, version=1, archive_sha256=digest, name=name,
+                               state="prepared", executable=False)
+                fd = os.open(wrapper / "receipt.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                    json.dump(receipt, stream, sort_keys=True)
+                    stream.write("\n")
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                for directory, _, _ in os.walk(wrapper, topdown=False):
+                    check()
+                    _sync_directory(Path(directory))
+                check()
+                if os.path.lexists(target):
+                    raise FileExistsError("Source draft already exists")
+                # Cooperating writers are serialized. A prepared draft is
+                # non-executable evidence, not an approval for later actions.
+                os.rename(wrapper, target)
+                _sync_directory(imports)
+                check()
+                return receipt
