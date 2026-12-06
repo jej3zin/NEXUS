@@ -2300,3 +2300,54 @@ cadeia oficial Arch, nem exposição CLI dos fluxos de
 assinatura/journal. Próximo: integração dos fluxos restantes
 e revisão da política de recuperação antes de ampliar escopo.
 #60/#47 abertas. Sem alteração sistêmica, merge ou deploy.
+
+
+### Developer — controller de evidências de pacotes (v77)
+
+[Checkpoint v76](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460784986):
+61/61, 1,21 s, exit 0, três gates nativos, SHA
+575b7c85bbd0e557326dab0d68ae6496bab06d94.
+27 novos casos aprovados; regressão integrada v76 pendente.
+
+A v77 amplia developer_apps_controller com cinco comandos
+fixos: preview-signed TARGET PACKAGE_SHA (assinatura, chave
+pública e fingerprint explicitamente aprovados);
+prepare-recovery NAME PLAN_FILE PLAN_SHA (identidade opcional
+completa do pacote anterior, exigida pelo núcleo quando
+aplicável); attest-prior RECOVERY RECOVERY_SHA NAME (assinatura
+e chave); prepare-intent NAME RECOVERY RECOVERY_SHA (atestado
+e digest completos quando aplicável); observe-intent NAME
+INTENT_SHA. Cada comando seleciona somente a sua ação
+específica sob open_managed_controller. Confirmação humana
+literal YES e invariantes dos módulos existentes permanecem.
+Assinatura, chave e plano são inputs explícitos do operador
+em arquivos locais absolutos, canônicos, privados, regulares,
+sem symlinks/hardlinks e de capacidade limitada. Assinatura
+e chave têm digest independente obrigatório; JSON do plano
+é validado contra digest canônico do plano, não hash do
+arquivo JSON formatado. Leitura local explícita antecede
+a confirmação do escopo criptográfico; nenhuma ação sensível
+é aprovada pela mera leitura. Sem transferência de dados,
+sudo, shell, execução de argv arbitrário ou API.
+
+Para handoff humano, salvar apenas a linha JSON do resultado
+em diretório 0700 e arquivo 0600; a saída de terminal inclui
+os prompts. Não há exportação automática para arquivo nem
+execução por pipeline sem TTY. Os testes de CLI simulam
+a admissão terminal/consentimento, mas o gate nativo usa
+Guardian, Pacman e GnuPG reais e um banco ALPM e chave
+descartáveis, passando da prévia de remoção até observação
+do inventário. Não altera a base do host. A prévia assinada
+é coberta por contratos de dispatch e gates nativos anteriores,
+não pelo novo handoff nativo. Nenhuma confiança oficial da
+distribuição inferida.
+
+20 novos casos (19 contratos e 1 gate nativo de handoff).
+Focal controller + evidências + storage + restore-drill:
+81 esperados; integrada 427, 24 marcadores nativos.
+Ainda não executados no host neste registro.
+Bloqueios system-install/system-remove/system-rollback
+permanecem incondicionais. Pendentes: recuperação integral
+do SO, autorização e controlador privilegiado independentes,
+exposição controlada das demais capacidades Developer e
+integração API/IPC/UI. #60/#47 abertas; sem merge/deploy.
