@@ -1538,3 +1538,36 @@ de ancestralidade, revisão rejeitada, revogação, adulteração de
 objetos e recuperação das duas branches. Ainda não há merge,
 resolução de conflitos ou integração UI/API. Nenhum teste v56
 executado neste registro. #60/#47 continuam abertas.
+
+
+### Developer — merge fast-forward supervisionado (v57)
+
+[Checkpoint v56](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458470750):
+101/101, 10,65 s, exit 0. Branches e ancestralidade em Git real aprovadas.
+
+O lote v57 prepara um terceiro workspace independente. Recebe SHA base,
+SHA head, branch de revisão e SHA-256 do recibo do draft. Revalida os
+refs e os objetos soltos, exige confirmação humana nova e aprovação
+de uso único do Guardian vinculada ao escopo. Em staging privado,
+reconstrói a árvore dos bytes revisados e confere que o head é um
+commit com exatamente um parent igual ao base, com árvore alterada
+idêntica à do draft. Não aceita merge divergente, commits com múltiplos
+parents ou árvore diferente. Publica main por CAS dentro da cópia,
+mantém a branch de revisão apontando para o mesmo head; não recria
+o commit. O original e o workspace de revisão não são modificados.
+Um recibo histórico em .git/nexus-merge.json registra base/head/tree,
+identidade do draft e diretórios. Não é assinatura, aprovação
+persistente, prova de testes ou autorização de release.
+
+Revalida entradas e orçamento de backup antes da publicação; o lease
+do Guardian serializa a publicação contra stop. Confirmação antiga
+ou registro Developer aprovado não substitui confirmação nova.
+A revogação não desfaz publicação já consumada. A operação só aceita
+workspaces pequenos, objetos soltos e um filho direto; não altera
+repositórios externos, não resolve conflitos, não faz push/fetch,
+não altera o release ativo, não encerra PRs/issues. O diff visual,
+a integração dos registros de revisão com a interface, o tratamento
+de conflitos e a homologação de build permanecem pendentes.
+Testes v57 incluem Git real, refs obsoletos, recusa/revogação,
+árvore incorreta, commit não descendente e recuperação das três
+cópias. Ainda não executados neste registro. #60/#47 seguem abertas.
