@@ -24,14 +24,10 @@ def confirm(scope):
     return input("Digite YES para autorizar esta operação: ") == "YES"
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("workspace")
-    parser.add_argument("task", choices=sorted(TASKS))
-    parser.add_argument("head", help="Expected exact workspace commit SHA")
-    args = parser.parse_args()
+def open_managed_controller(actions):
+    """Select the normal-user managed release; caller supplies fixed policy actions."""
     if os.getuid() == 0 or not sys.stdin.isatty() or not sys.stdout.isatty():
-        parser.error("Normal-user interactive terminal required")
+        raise PermissionError("Normal-user interactive terminal required")
     if os.environ.get("NEXUS_SESSION_MODE") == "private":
         raise PermissionError("Private session cannot adopt managed Developer")
     os.umask(0o077)
@@ -59,7 +55,19 @@ def main():
         raise PermissionError("Managed identity unavailable")
     guardian = open_guardian(security, Policy(
         allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({ACTION})))
+        approval_required=frozenset(actions)))
+    return root, guardian
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("workspace")
+    parser.add_argument("task", choices=sorted(TASKS))
+    parser.add_argument("head", help="Expected exact workspace commit SHA")
+    args = parser.parse_args()
+    if os.getuid() == 0 or not sys.stdin.isatty() or not sys.stdout.isatty():
+        parser.error("Normal-user interactive terminal required")
+    root, guardian = open_managed_controller({ACTION})
     result = run_task(root, guardian, args.workspace, args.task, args.head, confirm=confirm)
     # JSON escapes untrusted terminal output; never print raw control sequences.
     print(json.dumps(result, ensure_ascii=True))
