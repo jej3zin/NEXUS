@@ -331,6 +331,10 @@ def validate_diagnostic_fixture(root,guardian,catalog,repo,directory,reports,tru
             or git(repo,"diff-tree","--no-commit-id","--name-only","-r","-z",
                    trusted_sha,seed)!=FIXTURE_PATH.encode()+b"\0"):
         raise PermissionError("Unexpected controlled baseline")
+    original=read_blob(repo,trusted_sha,FIXTURE_PATH)
+    if (original.count(FIXTURE_OLD)!=1 or FIXTURE_BAD in original
+            or read_blob(repo,seed,FIXTURE_PATH)!=original.replace(FIXTURE_OLD,FIXTURE_BAD)):
+        raise PermissionError("Baseline differs from controlled defect")
     prepared=None
     with managed_operation(root,guardian) as check:
         def execute(head):
