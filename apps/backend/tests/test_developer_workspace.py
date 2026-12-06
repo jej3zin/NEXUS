@@ -7,7 +7,7 @@ import pytest
 
 from nexus import developer_workspace as workspace
 from nexus.developer_import import IMPORT_ACTION, stage_import
-from nexus.developer_patch import digest
+from nexus.developer_patch import ACTION as PATCH_ACTION, digest, stage_patch
 from nexus.guardian import Policy
 from nexus.guardian_storage import open_guardian
 from test_developer_access import profile
@@ -19,7 +19,7 @@ def draft(profile, tmp_path):
     root, _, owner, _ = profile
     guardian = open_guardian(owner.path.parent, Policy(
         allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({IMPORT_ACTION, workspace.ACTION})))
+        approval_required=frozenset({IMPORT_ACTION, PATCH_ACTION, workspace.ACTION, workspace.REVIEW_ACTION})))
     source = tmp_path / "source.tar"
     sha = archive(source, [("main.py", tarfile.REGTYPE, b"print('fixture')\n"),
                            ("data.bin", tarfile.REGTYPE, b"\x00\xff"),
@@ -140,3 +140,90 @@ def test_workspace_capacity_rejection_preserves_draft(draft, monkeypatch):
     assert not (root / "workspaces/fixture").exists()
     assert (original / "source/main.py").read_bytes() == b"print('fixture')\n"
     assert not list(root.parents[3].glob(".developer-workspace-*"))
+
+
+@pytest.fixture
+def review(draft):
+    root, owner, guardian, original, receipt = draft
+    base = invoke(draft)["commit_sha"]
+    diff = (b"diff --git a/main.py b/main.py\n--- a/main.py\n+++ b/main.py\n"
+            b"@@ -1 +1 @@\n-print('fixture')\n+print('reviewed')\n")
+    stage_patch(root, guardian, "original", "edited", diff, receipt, digest(diff),
+                confirm=lambda scope: True)
+    reviewed = digest((root / "source-imports/edited/receipt.json").read_bytes())
+    return root, owner, guardian, base, reviewed
+
+
+def prepare(review, *, confirm=lambda scope: True, base=None, branch="review-code"):
+    root, _, guardian, head, receipt = review
+    return workspace.prepare_review(root, guardian, "fixture", "edited", "candidate",
+                                    branch, base or head, receipt, confirm=confirm)
+
+
+def test_review_branch_has_exact_parent_and_leaves_origin_intact(review):
+    root, _, guardian, base, receipt = review
+    scopes = []
+    evidence = prepare(review, confirm=lambda scope: scopes.append(scope) or True)
+    origin = root / "workspaces/fixture"
+    target = root / "workspaces/candidate"
+    assert scopes[0].startswith(f"workspace-review:fixture:candidate:review-code:{base}:edited:{receipt}:")
+    assert evidence["base_sha"] == base
+    assert git(target, "symbolic-ref", "HEAD").strip() == b"refs/heads/review-code"
+    assert git(target, "rev-parse", "refs/heads/main").strip().decode() == base
+    assert git(target, "rev-parse", "HEAD^").strip().decode() == base
+    assert git(target, "rev-parse", "HEAD").strip().decode() == evidence["commit_sha"]
+    assert git(target, "show", "HEAD:main.py") == b"print('reviewed')\n"
+    assert git(target, "show", "main:main.py") == b"print('fixture')\n"
+    assert git(origin, "rev-parse", "HEAD").strip().decode() == base
+    assert git(origin, "branch", "--list").strip() == b"* main"
+    assert git(target, "status", "--porcelain") == b""
+    assert not guardian.approvals
+
+
+def test_review_refuses_stale_parent(review):
+    with pytest.raises(PermissionError, match="identity changed"):
+        prepare(review, base="c"*40, confirm=lambda scope: pytest.fail("stale parent"))
+
+
+def test_review_refuses_invalid_branch(review):
+    with pytest.raises(ValueError, match="identity"):
+        prepare(review, branch="main", confirm=lambda scope: pytest.fail("invalid branch"))
+
+
+def test_review_revocation_keeps_origin(review):
+    root, owner, _, base, _ = review
+    def revoke(scope):
+        owner.set_stopped(True)
+        owner.set_stopped(False)
+        return True
+    with pytest.raises(PermissionError):
+        prepare(review, confirm=revoke)
+    assert not (root / "workspaces/candidate").exists()
+    assert git(root / "workspaces/fixture", "rev-parse", "HEAD").strip().decode() == base
+
+
+def test_review_rejects_alternate_object_store(review):
+    root, _, _, _, _ = review
+    path = root / "workspaces/fixture/.git/objects/info/alternates"
+    path.write_text("/outside\n")
+    path.chmod(0o600)
+    with pytest.raises(ValueError, match="metadata"):
+        prepare(review, confirm=lambda scope: pytest.fail("external object store"))
+
+
+def test_review_recovery_preserves_both_branches(review):
+    from nexus.local_update_policy import Candidate
+    from nexus.local_update_state import inventory, prepare_state
+    root, _, _, base, _ = review
+    result = prepare(review)
+    state = root.parents[1]
+    manager = root.parents[3]
+    candidate = Candidate(state.name, "b" * 40)
+    (manager / "releases" / candidate.head_sha).mkdir(mode=0o700)
+    files, dirs = inventory(state)
+    target = prepare_state(manager, candidate, config_paths=tuple(sorted(files)))["state"]
+    restored = target / "nexus/foundation/workspaces/candidate"
+    assert git(restored, "rev-parse", "main").strip().decode() == base
+    assert git(restored, "rev-parse", "review-code").strip().decode() == result["commit_sha"]
+    assert git(restored, "show", "HEAD:main.py") == b"print('reviewed')\n"
+    assert inventory(target) == (files, dirs)
