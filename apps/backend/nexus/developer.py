@@ -26,12 +26,17 @@ class DeveloperStore:
         return datetime.now(timezone.utc).isoformat()
 
     def create(self, kind, title, body):
+        with closing(self.connect()) as db, db:
+            return self.create_in(db, kind, title, body)
+
+    @classmethod
+    def create_in(cls, db, kind, title, body):
+        """Caller owns the SQLite transaction and admission."""
         if kind not in {"issue", "review", "release"} or not title.strip() or len(title)>200 or len(body)>16000:
             raise ValueError("Invalid developer record")
         key = str(uuid4())
-        with closing(self.connect()) as db, db:
-            db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)", (key,kind,title,body,"draft",self.now()))
-            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",(str(uuid4()),key,"created",self.now()))
+        db.execute("INSERT INTO developer_records VALUES (?,?,?,?,?,?)", (key,kind,title,body,"draft",cls.now()))
+        db.execute("INSERT INTO developer_events VALUES (?,?,?,?)",(str(uuid4()),key,"created",cls.now()))
         return key
 
     def list(self):
@@ -43,33 +48,40 @@ class DeveloperStore:
             return json.dumps({"version":1,"records":[dict(r) for r in db.execute("SELECT * FROM developer_records")],"events":[dict(r) for r in db.execute("SELECT * FROM developer_events")],"review_refs":[dict(r) for r in db.execute("SELECT * FROM developer_review_refs")]},ensure_ascii=False)
 
     def change(self, key, action, note, confirmed=False):
-        if not isinstance(note, str) or len(note)>16000:
-            raise ValueError("Invalid note")
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT * FROM developer_records WHERE id=?", (key,)).fetchone()
-            if row is None:
-                raise ValueError("Unknown record")
-            state = row["state"]
-            if action == "comment" and note.strip():
-                target = state
-            elif action == "open" and state == "draft":
-                target = "open"
-            elif action == "request_changes" and row["kind"] == "review" and state == "open":
-                target = "changes_requested"
-            elif action == "reopen" and state == "changes_requested":
-                target = "open"
-            elif action == "approve" and row["kind"] == "review" and state == "open" and confirmed is True:
-                if db.execute("SELECT 1 FROM developer_review_refs WHERE record_id=?", (key,)).fetchone() is None:
-                    raise ValueError("Review must be bound to commits")
-                target = "approved"
-            elif action == "close" and row["kind"] == "issue" and state == "open" and confirmed is True:
-                target = "closed"
-            else:
-                raise ValueError("Invalid transition or missing confirmation")
-            db.execute("UPDATE developer_records SET state=? WHERE id=?", (target,key))
-            db.execute("INSERT INTO developer_events VALUES (?,?,?,?)", (str(uuid4()),key,json.dumps({"action":action,"before":state,"after":target,"note":note},ensure_ascii=False),self.now()))
-            return {"id":key,"state":target}
+            return self.change_in(db, key, action, note, confirmed=confirmed)
+
+    @classmethod
+    def change_in(cls, db, key, action, note, *, confirmed=False, expected_state=None):
+        """Caller owns the transaction; expected state is checked inside it."""
+        if not isinstance(note, str) or len(note)>16000:
+            raise ValueError("Invalid note")
+        row = db.execute("SELECT * FROM developer_records WHERE id=?", (key,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown record")
+        state = row["state"]
+        if expected_state is not None and state != expected_state:
+            raise ValueError("Stale developer record state")
+        if action == "comment" and note.strip():
+            target = state
+        elif action == "open" and state == "draft":
+            target = "open"
+        elif action == "request_changes" and row["kind"] == "review" and state == "open":
+            target = "changes_requested"
+        elif action == "reopen" and state == "changes_requested":
+            target = "open"
+        elif action == "approve" and row["kind"] == "review" and state == "open" and confirmed is True:
+            if db.execute("SELECT 1 FROM developer_review_refs WHERE record_id=?", (key,)).fetchone() is None:
+                raise ValueError("Review must be bound to commits")
+            target = "approved"
+        elif action == "close" and row["kind"] == "issue" and state == "open" and confirmed is True:
+            target = "closed"
+        else:
+            raise ValueError("Invalid transition or missing confirmation")
+        db.execute("UPDATE developer_records SET state=? WHERE id=?", (target,key))
+        db.execute("INSERT INTO developer_events VALUES (?,?,?,?)", (str(uuid4()),key,json.dumps({"action":action,"before":state,"after":target,"note":note},ensure_ascii=False),cls.now()))
+        return {"id":key,"state":target}
 
     def history(self, key):
         with closing(self.connect()) as db:
