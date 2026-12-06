@@ -249,6 +249,8 @@ class StartupValidation:
         except PermissionError:
             with self.lock:
                 self.state="cancelled"
+                self.row=None
         except (OSError,ValueError,sqlite3.Error,RuntimeError,KeyError,TypeError):
             with self.lock:
                 self.state="incomplete"
+                self.row=None
