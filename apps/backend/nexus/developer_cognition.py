@@ -200,6 +200,30 @@ def exact_proposal(text, files, paths, check):
                           "final_lf_appended": appended, "output_format": output_format}
 
 
+# Only known, non-security exact-edit failures may trigger supervised retry.
+RETRY_REASONS = {
+    "Invalid exact line replacement": "invalid_line_replacement",
+    "Replacement old block missing or ambiguous": "old_block_mismatch_or_ambiguity",
+}
+RETRY_FEEDBACK = {
+    "invalid_line_replacement": (
+        "Previous edit rejected: old and new must differ. Copy the defective line "
+        "exactly into old, then make the actual minimal correction in new."),
+    "old_block_mismatch_or_ambiguity": (
+        "Previous edit rejected: old did not uniquely match complete source lines. "
+        "Copy the exact defective line only, including indentation, and change it in new."),
+}
+
+
+def retry_goal(goal, reason):
+    if not isinstance(reason, str) or reason not in RETRY_FEEDBACK:
+        raise ValueError("Unsupported exact-edit retry reason")
+    revised = goal + "\n" + RETRY_FEEDBACK[reason]
+    if len(revised)>MAX_GOAL:
+        raise ValueError("Retry goal exceeds scope budget")
+    return revised
+
+
 class ProposalRejected(ValueError):
     """Bounded metadata for a rejected model response, not raw model text."""
     def __init__(self, observation):
@@ -312,6 +336,8 @@ async def propose(root, guardian, catalog, *, source, receipt, paths, goal,
                                "model_output_sha256": output_sha,
                                "outcome": "exact_validation_rejected",
                                "functional_validation": False}
+                if type(error) is ValueError and str(error) in RETRY_REASONS:
+                    observation["rejection_reason"] = RETRY_REASONS[str(error)]
                 if reuse is not None:
                     observation["experience_reuse"] = reuse
                 raise ProposalRejected(observation) from error
