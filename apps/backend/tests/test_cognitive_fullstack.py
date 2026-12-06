@@ -83,7 +83,7 @@ def test_candidate_rejects_unapproved_changes(repositories,mode):
 def controller_for(owner):
     return open_guardian(owner.path.parent,Policy(
         allowed=frozenset({"developer.execute","developer.read","learning.read",
-                           "learning.write","learning.read","memory.read","models.configure",*cognition.PERMISSIONS}),
+                           "learning.write","memory.read","models.configure",*cognition.PERMISSIONS}),
         approval_required=frozenset({IMPORT_ACTION,learning.ACTION,
             "developer.cognitive.candidate",VALIDATE_ACTION,functional.ACTION})))
 
@@ -334,3 +334,68 @@ def test_minimal_edit_prompt_keeps_source_exact():
     assert json.loads(payload)["files"][PATH]==before.decode()
     assert "single defective deletion line" in bridge.FIXTURE_GOAL
     assert bridge.FIXTURE_OLD.decode() not in prompt
+
+
+@pytest.mark.parametrize("tamper",[False,True])
+def test_functional_bridge_rechecks_same_run_reports(profile,repositories,monkeypatch,tamper):
+    root,_,owner,_=profile
+    _,repo,trusted,directory=repositories
+    guardian=controller_for(owner)
+    base=bridge.commit_changes(repo,trusted,{PATH:bridge.read_blob(repo,trusted,PATH)},
+         {PATH:b"export const value = 2;\n"},lambda:None,ref="seed",message="seed")
+    prepared=asyncio.run(bridge.prepare(root,guardian,Catalog(),repo,base,[PATH],
+        "Restore value",MODEL,DIGEST,directory,confirm=lambda _:True,
+        infer=inference(replacement(old="export const value = 2;",
+                                    new="export const value = 1;",path=PATH))))
+    head=prepared["head_sha"]
+    manifest={"scripts/local-ci/validate-candidate.py":"a"*64}
+    manifest_sha=bridge.cycle.digest(bridge.cycle.canonical(manifest))
+    monkeypatch.setattr(bridge.cycle,"protected_manifest",lambda _:manifest)
+    bridge.cycle.publish(directory,"controller-manifest.json",manifest)
+    reports=directory/"reports"
+    reports.mkdir(mode=0o700)
+    planner=bridge.cycle.load("validation-plan")
+    checks=[{"name":name,"argv":list(argv),"exit_code":0} for name,_,argv in planner.CHECKS]
+    failed=next(i for i,row in enumerate(checks) if row["argv"]==["npm","test"])
+    artifact={"format":"nexus-local-release-v1","name":head+"-"+"3"*32,
+              "sha256":"b"*64,"packaged_health":True}
+    from types import SimpleNamespace
+    load=bridge.cycle.load
+    verified=[]
+    def fake_load(name):
+        if name=="release_integrity":
+            return SimpleNamespace(verify_release=lambda path,sha:verified.append((path,sha)))
+        return load(name)
+    monkeypatch.setattr(bridge.cycle,"load",fake_load)
+    def execute(candidate):
+        first=candidate==base
+        unit="nexus-validation-"+("1" if first else "2")*32+".service"
+        rows=[dict(row) for row in (checks[:failed+1] if first else checks)]
+        if first:
+            rows[-1]["exit_code"]=1
+        report={"base_sha":trusted,"head_sha":candidate,"service_unit":unit,
+                "executor_sha256":manifest["scripts/local-ci/validate-candidate.py"],
+                "integration_allowed":False,"preflight":{"ready":True},
+                "state":"blocked" if first else "checks_completed",
+                "artifact":None if first else artifact,"results":rows}
+        sha=bridge.cycle.publish(reports,"report-"+unit.removesuffix(".service")+".json",report)
+        outcome=bridge.cycle.classify(report,base=trusted,head=candidate,unit=unit,
+            executor_sha=manifest["scripts/local-ci/validate-candidate.py"],
+            checks=[{k:v for k,v in row.items() if k!="exit_code"} for row in checks],
+            exit_code=1 if first else 0,verify_artifact=lambda _:None)
+        return {**outcome,"head_sha":candidate,"report_sha256":sha,"service_unit":unit}
+    result=bridge.cycle.run_cycle(directory,trusted,[base,head],trusted_sha=trusted,
+        manifest_sha=manifest_sha,confirm=lambda _:True,execute=execute,check=lambda:None)
+    if tamper:
+        path=reports/("report-"+result["attempts"][1]["service_unit"].removesuffix(".service")+".json")
+        path.write_bytes(path.read_bytes()+b" ")
+        with pytest.raises(PermissionError,match="report changed"):
+            bridge.record_functional(root,guardian,repo,directory,reports,trusted,manifest,
+                       prepared,result,confirm=lambda *_:pytest.fail("Tampered report"))
+        assert functional.approved_context(root,guardian,model_identity=identity(MODEL,DIGEST),
+                                          paths=[PATH])["review_counts"]["pending"]==0
+    else:
+        recorded=bridge.record_functional(root,guardian,repo,directory,reports,trusted,manifest,
+                    prepared,result,confirm=lambda *_:True)
+        assert recorded["state"]=="pending" and len(verified)==3
+        assert LearningStore(root/"nexus.db").get(recorded["id"])["state"]=="pending"
