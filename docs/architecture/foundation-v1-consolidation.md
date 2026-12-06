@@ -2077,3 +2077,43 @@ ALPM e pacote sintéticos, sem alteração do host). Total focal 26;
 integrado esperado 311, 16 gates nativos. Ainda não executados
 neste registro. Sem sudo, instalação ou remoção sistêmica, merge,
 deploy ou fechamento de #60/#47.
+
+
+### Developer — assinatura do pacote anterior de recuperação (v72)
+
+[Checkpoint v71](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460194748):
+26/26, 1,63 s, gate nativo de evidência de recuperação aprovado.
+Log isolado sem HEAD/EXIT_CODE, associação contextual ao SHA
+faf6269046e7db480a02b923f23d3c4479199b2f. Regressão integrada
+v71 pendente.
+
+A v72 extrai a sequência GPG da v70 para helper interno compartilhado
+e acrescenta attest_prior/verify_attestation. Valida o recibo
+independente de recuperação, SHA-256 e tamanho do pacote anterior.
+Autorização descartável developer.apps.recovery.signature vincula
+nome, recibo, bytes do pacote, digest da assinatura, digest da chave,
+fingerprint primário e destino. Revalida após confirmação e usa
+a mesma sequência de prévia/importação/ownertrust/verificação
+GnuPG em chaveiro descartável e sandbox offline. Não altera
+chaveiros/configuração do host. Registra chave pública, assinatura
+destacada e recibo separado com hashes e identidade do pacote/plan.
+Recibo original não é reescrito. Revalida conteúdo, orçamento de
+backup e publica por rename sob lease do Guardian e locks
+cooperativos. Sem sobrescrita, sem reinstalação.
+
+verify_attestation valida integridade histórica vinculada ao
+recibo de recuperação e digest externo do comprovante, não
+reexecuta verificação criptográfica nem estabelece confiança
+atual. A chave precisa ser aprovada por canal independente;
+não é cadeia oficial Arch/EndeavourOS, nem garante revogação
+atualizada. A assinatura deverá ser revalidada antes de qualquer
+uso real. Atestado não autoriza execução, não certifica rollback
+nem substitui snapshot/restauração de filesystem e journal
+externo ao estado revertido. Sem transação privilegiada.
+
+16 novos casos (13 contratos, 3 gates nativos com chave descartável,
+Pacman real em banco sintético e GPG válido/chave divergente/
+assinatura inválida). Regressão focal de 92 casos incluindo os
+módulos de recuperação, assinatura e planejamento; integrada
+esperada 327, 19 gates nativos. Não executados no host neste
+registro. #60/#47 abertas, sem merge/deploy.
