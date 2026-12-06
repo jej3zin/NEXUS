@@ -1385,3 +1385,33 @@ excluí-los ou ignorá-los para permitir instalação. Reconciliar política
 de armazenamento de workspaces/drafts, backup, recuperação e migração
 antes de homologar o fluxo Developer. Ainda não exposto em CLI/API/UI.
 Testes v51 verificam importação sintética e revogação; não fecham #60/#47.
+
+
+### Developer — compatibilidade com backup (v52)
+
+[Checkpoint v51](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458138643):
+38 aprovados, 1 fixture nativa omitida intencionalmente, 1,37 s, exit 0.
+O inventário de estado agora verifica, antes do snapshot, os mesmos
+limites de arquivos/bytes e formato de caminhos do backup: 256 entradas
+de estado (incluindo diretórios), 16 MiB por arquivo de configuração,
+64 MiB agregados e manifesto de até 1 MiB. O SQLite tem tratamento
+separado. Não ampliar limites nem excluir projetos silenciosamente.
+
+O importador usa staging privado fora do estado de release, no diretório
+gerenciado. Antes de publicar, verifica o inventário completo incluindo
+a árvore proposta sob seu nome final. A publicação continua sujeita à
+confirmação, lease e Guardian; exige rename no mesmo filesystem.
+Projetos incompatíveis com o backup são recusados, sem publicação.
+A capacidade efetiva pode ser menor que o teto original do TAR; arquivos
+já existentes e diretórios contam. O ensaio v52 inclui restauração de
+arquivos/recibo/diretório vazio, identidade do release preservada e
+rejeição de limites, nomes reservados e caminhos incompatíveis.
+
+Esta é uma admissão limitada para drafts, não uma solução definitiva
+para repositórios Git grandes. Outros escritores devem respeitar o
+inventário, e a atualização ainda exige allowlist explícita dos arquivos.
+Uma interrupção abrupta pode deixar staging privado órfão fora do
+estado; revisar antes de limpar, nunca tratá-lo como código aprovado.
+A estratégia de armazenamento durável e recuperação de workspaces
+Git, aplicação de patches e projetos maiores permanece aberta.
+Não encerrar #60/#47 nem publicar release baseado apenas neste gate.
