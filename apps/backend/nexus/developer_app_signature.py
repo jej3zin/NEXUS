@@ -106,6 +106,27 @@ def signed_command(target, package, trust):
             "--", "/package/" + target)
 
 
+def verify_pinned_signature(package, keys, trust, target, fingerprint, execute):
+    """Internal shared GPG sequence with disposable keyring and fixed commands."""
+    boundary = compiler_boundary(keys, trust, artifact=False)
+    preview = execute((*boundary, *GPG, "--with-colons", "--import-options",
+                       "show-only", "--dry-run", "--import", "/workspace/public.key"))
+    if primary_fingerprints(preview) != [fingerprint]:
+        raise PermissionError("Public key differs from approved fingerprint")
+    execute((*boundary, *GPG, "--import", "/workspace/public.key"))
+    listing = execute((*boundary, *GPG, "--with-colons", "--list-keys"))
+    if primary_fingerprints(listing) != [fingerprint]:
+        raise PermissionError("Imported public key differs from approved fingerprint")
+    # Only this disposable keyring receives ownertrust. No host trust
+    # store, secret keys, agent socket or keyserver is mounted.
+    execute((*boundary, *GPG, "--import-ownertrust", "/workspace/ownertrust"))
+    verify_boundary = compiler_boundary(package, trust, artifact=False)
+    verification = execute((*verify_boundary, *GPG, "--status-fd", "1", "--verify",
+                            "/workspace/" + target + ".sig", "/workspace/" + target))
+    signer = verified_signer(verification, fingerprint)
+    return signer
+
+
 def plan_signed_install(root, guardian, target, expected_sha, *, signature,
                         signature_sha, public_key, key_sha, fingerprint, confirm):
     """Trust only the exact human-approved public key and detached signature."""
@@ -149,22 +170,7 @@ def plan_signed_install(root, guardian, target, expected_sha, *, signature,
                                      f"output={result['log'][:1024]!r})")
                 return result["log"]
 
-            boundary = compiler_boundary(keys, trust, artifact=False)
-            preview = execute((*boundary, *GPG, "--with-colons", "--import-options",
-                               "show-only", "--dry-run", "--import", "/workspace/public.key"))
-            if primary_fingerprints(preview) != [fingerprint]:
-                raise PermissionError("Public key differs from approved fingerprint")
-            execute((*boundary, *GPG, "--import", "/workspace/public.key"))
-            listing = execute((*boundary, *GPG, "--with-colons", "--list-keys"))
-            if primary_fingerprints(listing) != [fingerprint]:
-                raise PermissionError("Imported public key differs from approved fingerprint")
-            # Only this disposable keyring receives ownertrust. No host trust
-            # store, secret keys, agent socket or keyserver is mounted.
-            execute((*boundary, *GPG, "--import-ownertrust", "/workspace/ownertrust"))
-            verify_boundary = compiler_boundary(package, trust, artifact=False)
-            verification = execute((*verify_boundary, *GPG, "--status-fd", "1", "--verify",
-                                    "/workspace/" + target + ".sig", "/workspace/" + target))
-            signer = verified_signer(verification, fingerprint)
+            signer = verify_pinned_signature(package, keys, trust, target, fingerprint, execute)
             inventory = execute(inventory_command())
             installed = {row["name"]: row["version"] for row in parse_inventory(inventory)}
             query = execute(signed_command(target, package, trust))
