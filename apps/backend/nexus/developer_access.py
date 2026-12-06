@@ -12,18 +12,19 @@ from nexus.schema import check_schema
 
 ACTION = "developer.execute"
 READ_ACTION = "developer.read"
+RECORD_ACTION = "developer.records.write"
 
 
 @contextmanager
 def managed_operation(root, guardian, *, action=ACTION):
     """Bind one operation to selected data, independent security and availability.
 
-    Execution callers must be trusted controllers; the read-only API uses
-    only READ_ACTION. This
+    Execution callers must be trusted controllers; the API uses
+    only READ_ACTION or RECORD_ACTION for restricted records. This
     lease is an additional restriction, not approval of a sensitive action.
     Long operations must call the yielded check during work and before effects.
     """
-    if action not in {ACTION, READ_ACTION}:
+    if action not in {ACTION, READ_ACTION, RECORD_ACTION}:
         raise PermissionError("Unknown Developer admission action")
     root = Path(root)
     if not root.is_absolute():
