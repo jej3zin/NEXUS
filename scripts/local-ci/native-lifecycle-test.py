@@ -65,7 +65,7 @@ def report_options(report):
 
 
 @contextmanager
-def fixture_services(root, security, scratch):
+def fixture_services(root, security, scratch, *, driver=None):
     """Only the systemd/transport boundary is replaced for test isolation."""
     launcher = load("launch-managed")
     sandbox = load("sandbox-check")
@@ -82,6 +82,7 @@ def fixture_services(root, security, scratch):
     saved = (services.BACKEND, services.DESKTOP, services.systemctl,
              services.require_inactive, services.http.client.HTTPConnection)
     connection = saved[-1]
+    desktop_receipt = None
 
     class UnixHTTP(connection):
         def connect(self):
@@ -106,6 +107,7 @@ def fixture_services(root, security, scratch):
             raise RuntimeError("Fixture service not inactive")
 
     def control(action, *units):
+        nonlocal desktop_receipt
         if not units or any(unit not in (backend, desktop) for unit in units):
             raise AssertionError("Not a fixture unit")
         if action == "is-active":
@@ -116,10 +118,15 @@ def fixture_services(root, security, scratch):
                 result = subprocess.run(["/usr/bin/systemctl", "--user", "stop", unit],
                                         capture_output=True, text=True, timeout=20)
                 inactive(unit)
-            endpoint.unlink(missing_ok=True)
+            if backend in units:
+                endpoint.unlink(missing_ok=True)
+            if desktop in units:
+                desktop_receipt = None
             return
+        if action == "start" and units == (desktop,) and driver is not None:
+            return start_desktop()
         if action != "start" or units != (backend,):
-            raise AssertionError("Fixture supports backend only")
+            raise AssertionError("Unexpected fixture service operation")
         inactive(backend)
         # Wait for --collect to unload the previous transient unit before
         # reusing its unique test name during activation or rollback.
@@ -164,6 +171,82 @@ def fixture_services(root, security, scratch):
             "--property=LimitCORE=0", "--property=UMask=0077", "--", *command],
             check=True, timeout=30, stdin=subprocess.DEVNULL)
 
+    def start_desktop():
+        nonlocal desktop_receipt
+        inactive(desktop)
+        deadline = time.monotonic() + 8
+        while True:
+            result = subprocess.run(["/usr/bin/systemctl", "--user", "show", desktop,
+                "--property=LoadState", "--value"], capture_output=True, text=True, timeout=5)
+            if result.stdout.strip() == "not-found":
+                break
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Previous fixture desktop did not unload")
+            time.sleep(0.2)
+        cwd, argv, env = launcher.launch_plan(root, security, "desktop")
+        sha = env["NEXUS_MANAGED_RELEASE"]
+        release = root / "releases" / sha
+        state = state_root(root, sha)
+        if Path(argv[0]) != release / "apps/desktop/src-tauri/target/release/nexus-desktop":
+            raise ValueError("Unexpected packaged desktop executable")
+        if not services.healthy(state / "nexus/foundation", sha):
+            raise RuntimeError("Fixture backend not healthy before desktop start")
+        work = Path(tempfile.mkdtemp(prefix="desktop-", dir=scratch))
+        for name in ("home", "data", "receipt"):
+            (work / name).mkdir(mode=0o700)
+        (work / "home/.local/bin").mkdir(mode=0o700, parents=True)
+        (work / "data/nexus/foundation").mkdir(mode=0o700, parents=True)
+        desktop_receipt = work / "receipt/ready.json"
+        command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=work / "home", config_dir=config) + [
+            "--ro-bind", str(release), "/release",
+            "--ro-bind", str(sockets), "/socket",
+            "--bind", str(work / "data"), "/desktop-data",
+            "--ro-bind", str(state / "nexus/foundation"), "/desktop-data/nexus/foundation",
+            "--bind", str(work / "receipt"), "/receipt",
+            "--ro-bind", str(driver), "/home/.local/bin/tauri-driver",
+            "--ro-bind", str(HERE / "managed-desktop-probe.py"), "/desktop-probe.py",
+            "--perms", "0700", "--dir", "/tmp/runtime",
+            "--setenv", "XDG_RUNTIME_DIR", "/tmp/runtime",
+            "--setenv", "XDG_DATA_HOME", "/desktop-data",
+            "--setenv", "XDG_CACHE_HOME", "/home/.cache",
+            "--setenv", "XDG_CONFIG_HOME", "/home/.config",
+            "--setenv", "GDK_BACKEND", "x11",
+            "--setenv", "NEXUS_WEBKIT_SOFTWARE", "1",
+            "--setenv", "WEBKIT_DISABLE_DMABUF_RENDERER", "1",
+            "--setenv", "NEXUS_SESSION_MODE", "offline",
+            "--chdir", "/release/apps/desktop", "--",
+            "xvfb-run", "-a", "-e", "/dev/stderr",
+            "/usr/bin/python3", "-I", "-B", "/desktop-probe.py", sha,
+        ]
+        try:
+            result = subprocess.run(["/usr/bin/systemd-run", "--user", "--collect",
+                "--unit=" + desktop, "--property=Type=exec", "--property=KillMode=control-group",
+                "--property=RuntimeMaxSec=180", "--property=TimeoutStopSec=5s",
+                "--property=MemoryMax=4G", "--property=CPUQuota=200%",
+                "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
+                "--property=LimitCORE=0", "--property=UMask=0077", "--", *command],
+                check=True, timeout=30, stdin=subprocess.DEVNULL)
+            deadline = time.monotonic() + 90
+            while time.monotonic() < deadline:
+                if control("is-active", desktop).returncode != 0:
+                    raise RuntimeError("Fixture desktop exited")
+                if desktop_receipt.exists():
+                    receipt = json.loads(_read_private(desktop_receipt, 4096))
+                    health = receipt.get("ipc_health", {})
+                    if (receipt.get("release_sha") != sha or receipt.get("home_visible") is not True
+                            or health.get("release_sha") != sha or health.get("status") != "ok"
+                            or health.get("database") != "ok"):
+                        raise RuntimeError("Invalid desktop IPC evidence")
+                    print("MANAGED DESKTOP IPC: PASS", sha, flush=True)
+                    return result
+                time.sleep(0.25)
+            raise TimeoutError("Fixture desktop IPC deadline exceeded")
+        except BaseException:
+            subprocess.run(["/usr/bin/journalctl", "--user-unit", desktop,
+                            "--no-pager", "-o", "cat", "-n", "60"],
+                           check=False, timeout=15, stdin=subprocess.DEVNULL)
+            raise
+
     services.BACKEND, services.DESKTOP = backend, desktop
     services.systemctl, services.require_inactive = control, inactive
     services.http.client.HTTPConnection = UnixHTTP
@@ -178,7 +261,7 @@ def fixture_services(root, security, scratch):
              services.require_inactive, services.http.client.HTTPConnection) = saved
 
 
-def scenario(base_report, head_report, candidate, *, failure=False):
+def scenario(base_report, head_report, candidate, *, failure=False, driver=None):
     with tempfile.TemporaryDirectory(prefix=".nxl-", dir=Path.home()) as temporary:
         fixture = Path(temporary)
         root, security, source, scratch = (fixture / x for x in ("managed", "security", "source", "scratch"))
@@ -213,8 +296,8 @@ def scenario(base_report, head_report, candidate, *, failure=False):
                         db.execute("UPDATE schema_version SET version=11")
                         db.execute("DROP TRIGGER memory_protected_update")
 
-        with fixture_services(root, security, scratch):
-            runtime = FaultRuntime(root, security, guardian=guardian, config_paths=(NOTE,), desktop=False)
+        with fixture_services(root, security, scratch, driver=driver):
+            runtime = FaultRuntime(root, security, guardian=guardian, config_paths=(NOTE,), desktop=driver is not None)
             # Prove the previous version can really serve authenticated requests.
             runtime.start(candidate.base_sha)
             runtime.publish(candidate.base_sha)
@@ -237,6 +320,9 @@ def scenario(base_report, head_report, candidate, *, failure=False):
             assert MemoryStore(source / DATABASE).search(MEMORY)[0]["content"] == MEMORY
             assert guardian.status() == {"stopped": False}
             assert journal.recent()[0]["event"] == ("rolled_back" if failure else "deployed")
+            if driver is not None:
+                assert services.systemctl("is-active", services.DESKTOP).returncode == 0
+                print("MANAGED DESKTOP ROLLBACK: PASS" if failure else "MANAGED DESKTOP UPDATE: PASS", flush=True)
             print("NATIVE ROLLBACK: PASS" if failure else "NATIVE INSTALL: PASS", flush=True)
             if failure:
                 # Simulate a process interruption after pointer switch, then
@@ -249,6 +335,9 @@ def scenario(base_report, head_report, candidate, *, failure=False):
                 assert selected(root) == candidate.base_sha
                 assert not installer.pending.exists() and guardian.status()["stopped"]
                 assert services.systemctl("is-active", services.BACKEND).returncode != 0
+                if driver is not None:
+                    assert services.systemctl("is-active", services.DESKTOP).returncode != 0
+                    print("MANAGED DESKTOP INTERRUPTED RECOVERY: PASS", flush=True)
                 print("NATIVE INTERRUPTED RECOVERY + GUARDIAN STOP: PASS", flush=True)
 
 
@@ -259,6 +348,8 @@ def main():
     parser.add_argument("--base", required=True)
     parser.add_argument("--head", required=True)
     parser.add_argument("--confirm-fixture-test", action="store_true")
+    parser.add_argument("--controller-commit", help="Exact reviewed test-controller commit, if distinct from packaged head")
+    parser.add_argument("--desktop", action="store_true", help="Exercise real packaged desktop IPC in isolated fixture")
     args = parser.parse_args()
     if os.getuid() == 0 or not args.confirm_fixture_test:
         parser.error("Explicit normal-user fixture test required")
@@ -266,16 +357,38 @@ def main():
     candidate = Candidate(args.base, args.head)
     checkout = HERE.parents[1]
     actual = subprocess.check_output(["git", "-C", str(checkout), "rev-parse", "HEAD"], text=True).strip()
-    if actual != candidate.head_sha or subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"]):
+    expected_controller = args.controller_commit or candidate.head_sha
+    if actual != expected_controller or subprocess.check_output(["git", "-C", str(checkout), "status", "--porcelain", "--untracked-files=no"]):
         raise ValueError("Exact clean controller checkout required")
     _, base = report_options(args.base_report)
     _, head = report_options(args.head_report)
     if base["head"] != candidate.base_sha or head["base"] != candidate.base_sha or head["head"] != candidate.head_sha:
         raise ValueError("Reports must identify the exact update chain")
     print("FIXTURE ONLY: synthetic data; unique systemd units; no production deployment", flush=True)
-    scenario(args.base_report, args.head_report, candidate)
-    scenario(args.base_report, args.head_report, candidate, failure=True)
-    print("NATIVE LIFECYCLE ACCEPTANCE: PASS (isolated backend services; no production deployment)", flush=True)
+    if args.desktop:
+        # Reuse only the reviewed driver from the same dependency seed as
+        # both packages; copy that binary alone into a private test directory.
+        if base["seed_sha256"] != head["seed_sha256"]:
+            raise ValueError("Desktop fixture requires matching dependency seed")
+        seed_home = args.head_report.parent.parent / "offline-bundle/home"
+        seed = load("offline-bundle")
+        seed.private_directory(seed_home)
+        if seed.inventory(seed_home, independent=True)["sha256"] != head["seed_sha256"]:
+            raise PermissionError("Dependency seed digest mismatch")
+        source = services.private(seed_home / ".local/bin/tauri-driver")
+        with tempfile.TemporaryDirectory(prefix=".nxl-driver-", dir=Path.home()) as work:
+            driver = Path(work) / "tauri-driver"
+            shutil.copyfile(source, driver)
+            driver.chmod(0o700)
+            if hashlib.file_digest(driver.open("rb"), "sha256").digest() != hashlib.file_digest(source.open("rb"), "sha256").digest():
+                raise PermissionError("Driver copy mismatch")
+            scenario(args.base_report, args.head_report, candidate, driver=driver)
+            scenario(args.base_report, args.head_report, candidate, failure=True, driver=driver)
+        print("MANAGED DESKTOP LIFECYCLE: PASS (isolated fixture; no production deployment)", flush=True)
+    else:
+        scenario(args.base_report, args.head_report, candidate)
+        scenario(args.base_report, args.head_report, candidate, failure=True)
+        print("NATIVE LIFECYCLE ACCEPTANCE: PASS (isolated backend services; no production deployment)", flush=True)
 
 
 if __name__ == "__main__":
