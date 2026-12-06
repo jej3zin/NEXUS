@@ -35,11 +35,12 @@ def validate_profile(value):
 
 
 class AgentControls:
-    def __init__(self, path):
+    def __init__(self, path, *, initialize=True):
         self.path = path
-        with closing(self.connect()) as db, db:
-            initialize_domain(db, "agent_controls")
-            initialize_domain(db, "agent_profiles")
+        if initialize:
+            with closing(self.connect()) as db, db:
+                initialize_domain(db, "agent_controls")
+                initialize_domain(db, "agent_profiles")
 
     def connect(self):
         return sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw", uri=True)
