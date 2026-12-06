@@ -1,6 +1,7 @@
 """Authenticated managed Developer metadata API, never an execution or approval channel."""
 from contextlib import closing, contextmanager
 import hashlib
+import logging
 import sqlite3
 from uuid import UUID
 from typing import Literal
@@ -14,24 +15,40 @@ from nexus.developer import DeveloperStore
 from nexus.developer_issues import issue_metadata, set_priority
 
 router = APIRouter(prefix="/api/v1/developer")
+logger = logging.getLogger(__name__)
+# A short bounded wait for SQLite reader/writer contention. Do not replay
+# mutations: an unconfirmed response may follow a successful commit.
+DATA_BUSY_TIMEOUT = 0.75
+
+
+def log_unavailable(operation, phase, error):
+    # Never emit SQL, paths, request data, tokens or exception messages.
+    logger.warning("Developer data unavailable operation=%s phase=%s type=%s sqlite_code=%s errno=%s",
+                   operation, phase, type(error).__name__,
+                   getattr(error, "sqlite_errorcode", None), getattr(error, "errno", None))
 
 
 @contextmanager
 def read_database(request):
     state = request.app.state
+    phase = "admission"
     try:
         with managed_operation(state.db.parent, state.core.guardian, action=READ_ACTION) as check:
+            phase = "read-snapshot"
             with closing(sqlite3.connect(state.db.as_uri() + "?mode=ro",
-                                         uri=True, timeout=0.15)) as db:
+                                         uri=True, timeout=DATA_BUSY_TIMEOUT)) as db:
                 db.row_factory = sqlite3.Row
                 db.execute("PRAGMA query_only=ON")
                 db.execute("BEGIN")
                 check()
+                phase = "read-query"
                 yield db
+                phase = "final-admission"
                 check()
     except PermissionError:
         raise HTTPException(403, "Developer access denied or revoked") from None
-    except (OSError, sqlite3.Error, ValueError):
+    except (OSError, sqlite3.Error, ValueError) as error:
+        log_unavailable("read", phase, error)
         raise HTTPException(503, "Developer data unavailable") from None
 
 
@@ -117,23 +134,31 @@ def write_database(request):
     """
     state = request.app.state
     guardian = state.core.guardian
+    phase = "admission"
     try:
         with managed_operation(state.db.parent, guardian, action=RECORD_ACTION) as check:
             epoch = guardian.epoch
+            phase = "publication-lease"
             with guardian.authorized_publication(epoch, (RECORD_ACTION,)):
+                phase = "begin-write"
                 with closing(sqlite3.connect(state.db.as_uri() + "?mode=rw",
-                                             uri=True, timeout=0.15)) as db, db:
+                                             uri=True, timeout=DATA_BUSY_TIMEOUT)) as db, db:
                     db.row_factory = sqlite3.Row
                     db.execute("PRAGMA foreign_keys=ON")
                     db.execute("BEGIN IMMEDIATE")
                     check()
                     if db.execute("SELECT COUNT(*) FROM developer_events").fetchone()[0] >= MAX_EVENTS:
                         raise HTTPException(409, "Developer event capacity reached")
+                    phase = "write-transaction"
                     yield db
+                    phase = "pre-commit-admission"
                     check()
+                    phase = "commit"
+            phase = "final-admission"
     except PermissionError:
         raise HTTPException(403, "Developer access denied or revoked; refresh records") from None
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as error:
+        log_unavailable("write", phase, error)
         raise HTTPException(503, "Developer write unconfirmed; refresh records") from None
     except ValueError:
         raise HTTPException(409, "Invalid or stale Developer record; refresh records") from None
