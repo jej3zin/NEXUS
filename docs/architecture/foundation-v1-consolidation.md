@@ -1602,3 +1602,36 @@ Os testes v58 cobrem escolhas, exclusão, preview obsoleto,
 revogação, adulteração, conflito binário e recuperação das quatro
 versões. Ainda não executados no ambiente local. Sem deploy,
 merge da PR ou encerramento de #60/#47.
+
+
+### Developer — merge Git divergente supervisionado (v59)
+
+[Checkpoint v58](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458600812):
+121/121, 21,03 s, exit 0. Reconciliação de fontes e recuperação aprovadas.
+
+O lote v59 liga a resolução de três fontes ao histórico Git. Recebe duas
+branches de revisão em workspaces distintos, um base comum explícito,
+dois heads e recibos de três drafts mais o draft resolvido. Recalcula
+preview, escolhas, hashes e árvore resolvida. Admite objetos soltos
+verificados dos dois workspaces, rejeita objetos compartilhados com
+representações diferentes, limita a união a 256 objetos e 16 MiB
+comprimidos (limite expandido de 16 MiB por origem). Em staging privado,
+confere que os dois heads são filhos diretos do mesmo base e que as
+três árvores Git correspondem aos bytes dos três drafts. Cria um commit
+com exatamente dois parents, na ordem ours/theirs, e confere árvore,
+HEAD e estado limpo. A confirmação humana nova vincula base, heads,
+destino, recibo resolvido e digest de identidade. Aprovação Guardian
+não reutilizável; recibo histórico em .git/nexus-merge.json.
+Revalida entradas, aplica inventário prospectivo e publicação protegida
+pelo Guardian. Nenhum workspace ou draft original é sobrescrito.
+
+Limites: histórico de irmãos diretos, objetos soltos, projetos pequenos,
+resolução por arquivo, não merge arbitrário com ancestrais múltiplos,
+renames ou conflitos binários. Os comandos Git fixos operam em staging,
+não executam o código. A futura interface deve apresentar o diff e a
+identidade completa ao operador, não somente hashes. Testes v59
+abrangem Git real, pais/ancestralidade, resolução adulterada, refs
+obsoletos, árvore parental incorreta, confirmação, revogação e backup.
+Ainda não executados localmente neste registro. Não certifica build,
+editor nativo, API/IPC/UI, release v13 ou completude da #60/#47.
+Sem deploy, merge da PR #129 ou encerramento de registros.
