@@ -27,6 +27,7 @@ MAX_ATTEMPTS=3
 MAX_REPORT=262144
 PROTECTED=(
     "scripts/local-ci/development-cycle.py",
+    "scripts/local-ci/cognitive-cycle.py",
     "scripts/local-ci/validate-candidate.py",
     "scripts/local-ci/validation-plan.py",
     "scripts/local-ci/sandbox-check.py",
@@ -285,6 +286,47 @@ def confirm(request):
     return input("Digite YES para autorizar esta tentativa: ")=="YES"
 
 
+def execute_validation(repo, base, head, reports, guardian, check, *,
+                       trusted_sha, manifest, on_unit=None):
+    """Shared trusted executor adapter, including independent artifact checks."""
+    from nexus.local_update_guardian import ACTION, CONSUMER, scope
+    from nexus.local_update_policy import Candidate
+    from nexus.local_update_supervisor import supervise_unit
+    check()
+    if protected_manifest(trusted_sha) != manifest:
+        raise PermissionError("Trusted controller changed")
+    candidate = Candidate(base, head)
+    approval = guardian.approve(ACTION, scope(candidate), consumer=CONSUMER)
+    units = []
+    def remember(unit):
+        units.append(unit)
+        if on_unit is not None:
+            on_unit(unit)
+    command = (sys.executable, "-I", "-B", str(HERE/"validate-candidate.py"),
+               "--repo", str(repo), "--base", base, "--head", head,
+               "--report-dir", str(reports), "--export-release")
+    code = supervise_unit(guardian, candidate, approval, command,
+                          on_unit=remember, check_admission=check)
+    if len(units) != 1 or not UNIT.fullmatch(units[0]):
+        raise ValueError("Missing exact supervised unit")
+    unit = units[0]
+    report, report_sha = read_report(reports/("report-"+unit.removesuffix(".service")+".json"))
+    checked = datetime.fromisoformat(report["checked_at"])
+    if checked.tzinfo is None or not 0 <= (datetime.now(timezone.utc)-checked).total_seconds() <= 300:
+        raise ValueError("Stale validation report")
+    if protected_manifest(trusted_sha) != manifest:
+        raise PermissionError("Trusted controller changed")
+    planner, integrity = load("validation-plan"), load("release_integrity")
+    checks = [{"name":name,"argv":list(argv)} for name,_,argv in planner.CHECKS]
+    outcome = classify(report, base=base, head=head, unit=unit,
+        executor_sha=manifest["scripts/local-ci/validate-candidate.py"],
+        checks=checks, exit_code=code,
+        verify_artifact=lambda artifact: integrity.verify_release(
+            reports/"artifacts"/artifact["name"], artifact["sha256"]))
+    check()
+    return {**outcome, "head_sha":head, "report_sha256":report_sha, "service_unit":unit}
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("--repo",type=Path,required=True)
@@ -314,45 +356,17 @@ def main(argv=None):
         directory=cycles/("cycle-"+uuid4().hex)
         directory.mkdir(mode=0o700)
         publish(directory,"controller-manifest.json",manifest)
-        planner=load("validation-plan")
-        integrity=load("release_integrity")
-        checks=[{"name":name,"argv":list(argv)} for name,_,argv in planner.CHECKS]
         sys.path.insert(0,str(ROOT/"apps/backend"))
         from nexus.developer_task_controller import open_managed_controller
         from nexus.developer_access import managed_operation
-        from nexus.local_update_guardian import ACTION,CONSUMER,scope
-        from nexus.local_update_policy import Candidate
-        from nexus.local_update_supervisor import supervise_unit
+        from nexus.local_update_guardian import ACTION
         root,guardian=open_managed_controller({ACTION})
         with managed_operation(root,guardian) as admission:
             def check():
                 admission()
             def execute(head):
-                check()
-                if protected_manifest(args.trusted_sha)!=manifest:
-                    raise PermissionError("Trusted controller changed")
-                candidate=Candidate(args.base,head)
-                approval=guardian.approve(ACTION,scope(candidate),consumer=CONSUMER)
-                units=[]
-                command=(sys.executable,"-I","-B",str(HERE/"validate-candidate.py"),
-                         "--repo",str(repo),"--base",args.base,"--head",head,
-                         "--report-dir",str(reports),"--export-release")
-                code=supervise_unit(guardian,candidate,approval,command,on_unit=units.append,
-                                    check_admission=check)
-                if len(units)!=1 or not UNIT.fullmatch(units[0]):
-                    raise ValueError("Missing exact supervised unit")
-                unit=units[0]
-                report,report_sha=read_report(reports/("report-"+unit.removesuffix(".service")+".json"))
-                checked=datetime.fromisoformat(report["checked_at"])
-                if checked.tzinfo is None or not 0<=(datetime.now(timezone.utc)-checked).total_seconds()<=300:
-                    raise ValueError("Stale validation report")
-                if protected_manifest(args.trusted_sha)!=manifest:
-                    raise PermissionError("Trusted controller changed")
-                outcome=classify(report,base=args.base,head=head,unit=unit,
-                    executor_sha=manifest["scripts/local-ci/validate-candidate.py"],checks=checks,exit_code=code,
-                    verify_artifact=lambda artifact:integrity.verify_release(reports/"artifacts"/artifact["name"],artifact["sha256"]))
-                check()
-                return {**outcome,"head_sha":head,"report_sha256":report_sha,"service_unit":unit}
+                return execute_validation(repo,args.base,head,reports,guardian,check,
+                    trusted_sha=args.trusted_sha,manifest=manifest)
             result=run_cycle(directory,args.base,args.heads,trusted_sha=args.trusted_sha,
                              manifest_sha=manifest_sha,confirm=confirm,execute=execute,check=check)
         print(json.dumps(result,ensure_ascii=True,sort_keys=True))
