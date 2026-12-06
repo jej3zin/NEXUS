@@ -1,0 +1,126 @@
+"""Managed source import: synthetic archives, real Guardian and private state."""
+import hashlib
+import io
+import json
+import os
+import tarfile
+
+import pytest
+
+from nexus.developer_import import IMPORT_ACTION, MAX_FILE, stage_import
+from nexus.guardian import Policy
+from nexus.guardian_storage import open_guardian
+from test_developer_access import profile
+
+
+@pytest.fixture
+def importer(profile, tmp_path):
+    root, _, owner, _ = profile
+    guardian = open_guardian(owner.path.parent, Policy(
+        allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({IMPORT_ACTION})))
+    return root, owner, guardian, tmp_path / "source.tar"
+
+
+def archive(path, entries):
+    with tarfile.open(path, "w") as tar:
+        for name, kind, data in entries:
+            info = tarfile.TarInfo(name)
+            info.mode = 0o777
+            info.type = kind
+            if kind == tarfile.REGTYPE:
+                info.size = len(data)
+                tar.addfile(info, io.BytesIO(data))
+            else:
+                if kind in (tarfile.SYMTYPE, tarfile.LNKTYPE):
+                    info.linkname = "outside"
+                tar.addfile(info)
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def invoke(importer, digest, *, name="fixture", confirm=lambda scope: True):
+    root, _, guardian, path = importer
+    return stage_import(root, guardian, name, path, digest, confirm=confirm)
+
+
+def test_prepared_source_is_not_a_workspace(importer):
+    root, _, guardian, path = importer
+    digest = archive(path, [("src/main.py", tarfile.REGTYPE, b"print('fixture')\n")])
+    scopes = []
+    receipt = invoke(importer, digest, confirm=lambda scope: scopes.append(scope) or True)
+    target = root / "source-imports/fixture"
+    assert scopes == ["source-import:fixture:" + digest]
+    assert receipt == json.loads((target / "receipt.json").read_text())
+    assert receipt["archive_sha256"] == digest and receipt["state"] == "prepared"
+    assert receipt["executable"] is False and receipt["files"] == 1
+    assert (target / "source/src/main.py").read_bytes() == b"print('fixture')\n"
+    assert (target / "source/src/main.py").stat().st_mode & 0o777 == 0o600
+    assert not (target / "source/.git").exists()
+    assert not (root / "workspaces").exists()
+    assert not guardian.approvals
+    with pytest.raises(FileExistsError):
+        invoke(importer, digest)
+    assert (target / "receipt.json").is_file()
+
+
+@pytest.mark.parametrize("entry", [
+    ("../outside", tarfile.REGTYPE, b"x"),
+    ("/outside", tarfile.REGTYPE, b"x"),
+    ("a/.GiT/config", tarfile.REGTYPE, b"x"),
+    ("a/./b", tarfile.REGTYPE, b"x"),
+    ("a//b", tarfile.REGTYPE, b"x"),
+    ("alias", tarfile.SYMTYPE, b""),
+    ("hard", tarfile.LNKTYPE, b""),
+    ("device", tarfile.FIFOTYPE, b""),
+    ("big", tarfile.REGTYPE, b"x" * (MAX_FILE + 1)),
+])
+def test_invalid_archive_never_publishes(importer, entry):
+    root, _, _, path = importer
+    digest = archive(path, [("valid", tarfile.REGTYPE, b"ok"), entry])
+    with pytest.raises(ValueError):
+        invoke(importer, digest)
+    directory = root / "source-imports"
+    assert not (directory / "fixture").exists()
+    assert not list(directory.glob(".import-*"))
+
+
+def test_duplicate_entry_denied(importer):
+    root, _, _, path = importer
+    digest = archive(path, [("same", tarfile.REGTYPE, b"a"), ("same", tarfile.REGTYPE, b"b")])
+    with pytest.raises(ValueError):
+        invoke(importer, digest)
+    assert not (root / "source-imports/fixture").exists()
+
+
+def test_digest_and_confirmation_are_required(importer):
+    root, _, _, path = importer
+    digest = archive(path, [("source", tarfile.REGTYPE, b"a")])
+    with pytest.raises(PermissionError, match="digest mismatch"):
+        invoke(importer, "0" * 64, confirm=lambda scope: pytest.fail("wrong digest"))
+    with pytest.raises(PermissionError, match="confirmation"):
+        invoke(importer, digest, confirm=lambda scope: False)
+    assert not (root / "source-imports").exists()
+
+
+def test_revocation_during_confirmation(importer):
+    root, owner, _, path = importer
+    digest = archive(path, [("source", tarfile.REGTYPE, b"a")])
+
+    def revoke(scope):
+        owner.set_stopped(True)
+        owner.set_stopped(False)
+        return True
+
+    with pytest.raises(PermissionError):
+        invoke(importer, digest, confirm=revoke)
+    assert not (root / "source-imports").exists()
+
+
+def test_symlink_archive_refused(importer):
+    root, _, _, path = importer
+    real = path.with_name("real.tar")
+    digest = archive(real, [("source", tarfile.REGTYPE, b"a")])
+    path.symlink_to(real)
+    with pytest.raises(OSError):
+        invoke(importer, digest)
+    assert not (root / "source-imports").exists()
