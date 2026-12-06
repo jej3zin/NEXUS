@@ -86,12 +86,17 @@ def _systemctl(*args):
 
 
 def _execute(workspace, argv, check, deadline):
-    command = sandbox_command(workspace, argv)
+    return _execute_command(sandbox_command(workspace, argv), workspace.parent, check, deadline)
+
+
+def _execute_command(command, output_parent, check, deadline, *, artifact=False):
+    """Internal fixed-command adapter; never expose argv to external callers."""
+    file_limit = "16M" if artifact else "1M"
     unit = "nexus-developer-" + uuid4().hex + ".service"
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Developer deadline exceeded")
-    with tempfile.TemporaryDirectory(prefix="nexus-developer-", dir=workspace.parent) as temporary:
+    with tempfile.TemporaryDirectory(prefix="nexus-developer-", dir=output_parent) as temporary:
         output = Path(temporary) / "output"
         fd = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
@@ -102,7 +107,7 @@ def _execute(workspace, argv, check, deadline):
                 "--property=KillMode=control-group", "--property=TimeoutStopSec=3s",
                 "--property=MemoryMax=1G", "--property=CPUQuota=100%",
                 "--property=TasksMax=64", "--property=LimitCORE=0",
-                "--property=LimitFSIZE=1M", "--property=LimitNOFILE=128",
+                "--property=LimitFSIZE=" + file_limit, "--property=LimitNOFILE=128",
                 "--property=RuntimeMaxSec=" + str(max(1, int(remaining))) + "s",
                 "--property=UMask=0077", "--property=NoNewPrivileges=yes",
                 "--property=StandardOutput=append:" + str(output),
