@@ -41,11 +41,17 @@ def compiler_executable():
         info = executable.stat()
     except OSError as exc:
         raise ValueError("Native compiler unavailable at /usr/bin/cc") from exc
+    return validate_compiler_target(executable, info)
+
+
+def validate_compiler_target(executable, info):
+    """Validate canonical driver metadata; never infer ownership from overflow UIDs."""
     if (executable.parent != Path("/usr/bin")
             or not re.fullmatch(r"(?:[A-Za-z0-9_.+-]+-)?(?:gcc|clang|cc)(?:-[0-9][0-9.]*)?", executable.name)
             or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
             or info.st_mode & 0o022 or not info.st_mode & 0o111):
-        raise ValueError(f"Unsupported native compiler target: {str(executable)!r}")
+        raise ValueError(f"Unsupported native compiler target: {str(executable)!r} "
+                         f"(uid={info.st_uid}, mode={info.st_mode:#o})")
     return str(executable)
 
 
