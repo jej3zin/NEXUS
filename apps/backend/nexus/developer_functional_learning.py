@@ -230,8 +230,7 @@ def select_reuse(root,guardian,*,ids,model_identity,model_profile_sha256,paths):
                 lesson=("A prior correction in these files passed the selected full-stack gate. "
                         "Check the current defect independently; do not reuse old edits blindly.")
                 if paths==["apps/desktop/src/chatReactions.ts"]:
-                    lesson=("A prior controlled reaction-removal correction passed the full-stack gate. "
-                            "Check both message sides independently and preserve the other side.")
+                    lesson="Prior reaction-removal fix passed full-stack validation; preserve the unselected side."
                 entries.append({"id":key,"evidence_sha256":digest(cognition.canonical(evidence)),
                                 "advisory":lesson})
         check()
