@@ -5,6 +5,8 @@ import sqlite3
 from uuid import uuid4
 from nexus.schema_objects import initialize_domain
 
+DEVELOPER_OBSERVATION_PREFIX = "developer-observation:v1:"
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -22,6 +24,8 @@ class LearningStore:
     def propose(self,kind,content,source,confidence):
         if kind not in {"feedback","correction","experience","knowledge"} or not content.strip() or len(content)>16000 or not source.strip() or len(source)>500 or not 0<=confidence<=1:
             raise ValueError("Invalid proposal")
+        if source.strip().casefold().startswith("developer-observation:"):
+            raise ValueError("Reserved Developer observation source")
         item = str(uuid4())
         with closing(self.connect()) as db, db:
             db.execute("INSERT INTO learning_proposals VALUES (?,?,?,?,?,'pending',?,NULL,NULL)",(item,kind,content,source,confidence,now()))
