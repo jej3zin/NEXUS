@@ -175,3 +175,37 @@ def test_real_native_c_build_in_bubblewrap(project):
     assert native.verify_native(directory, result["manifest_sha256"])["installed"] is False
     assert not (directory / "program").stat().st_mode & 0o111
     print("NATIVE DEVELOPER C BUILD: PASS", flush=True)
+
+
+def test_compiler_uses_canonical_trusted_driver(project, compiler):
+    executable = native.compiler_executable()
+    assert Path(executable).parent == Path("/usr/bin")
+    assert Path(executable).resolve(strict=True) == Path(executable)
+    result = invoke(project)
+    assert compiler[0][-2:] == (executable, "--version")
+    assert result["argv"][0] == executable
+    assert compiler[1][compiler[1].index("--") + 1] == executable
+
+
+@pytest.mark.parametrize("code,log", [(127, "prlimit: compiler not found\n"),
+                                      (0, ""), (0, "x" * 4097)])
+def test_compiler_version_failure_preserves_bounded_diagnostic(project, monkeypatch, code, log):
+    calls = []
+    def fail(command, *args, **kwargs):
+        calls.append(command)
+        return {"exit_code": code, "log": log}
+    monkeypatch.setattr(native, "_execute_command", fail)
+    with pytest.raises(ValueError, match="Native compiler identity unavailable") as error:
+        invoke(project)
+    message = str(error.value)
+    assert f"exit={code}" in message
+    assert repr(log[:1024]) in message
+    assert len(message) < 1200
+    assert len(calls) == 1
+    assert not (project[0] / "developer-builds/native").exists()
+
+
+def test_compiler_failure_escapes_control_characters():
+    error = native.compiler_failure("Compiler failed", {"exit_code": 1, "log": "bad\x1b[31m\n"})
+    assert "\x1b" not in str(error)
+    assert r"\x1b" in str(error)
