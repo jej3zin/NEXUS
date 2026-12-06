@@ -2030,3 +2030,50 @@ ownertrust e VALIDSIG/TRUST_ULTIMATE em fixture; não substitui
 gate integrado Pacman. Suíte focal esperada: 50; integrada: 285.
 Ainda não executadas no host neste registro. #60/#47 abertas;
 sem alteração sistêmica, merge ou deploy.
+
+
+### Developer — evidências duráveis de recuperação de pacotes (v71)
+
+[Checkpoint integrado v70](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460103271):
+285/285, 71,51 s, exit 0, 15 gates nativos, SHA
+11b4b631e3b000f1d1805d5dfe8c0b33838265f8.
+
+A v71 implementa prepare_recovery e verify_recovery. Plano de
+alvo único print-only, digest independente fornecido por controller
+confiável, campos restritos, instalação somente com evidência
+de prévia assinada. O digest não autentica por si só a origem do
+plano; nenhum dado vindo de modelo pode conceder confiança.
+Congela o plano antes de confirmação; nova autorização de uso
+único vincula plano, nome do registro e identidade do pacote anterior.
+Consulta novamente inventário real e exige hash idêntico ao
+revisado. Para remoção ou mudança de versão, exige pacote anterior
+no cache com SHA-256 independente, verifica nome/versão via Pacman
+-Qp em sandbox e preserva os bytes em staging privado. Não afirma
+assinatura verificada do pacote anterior. Para instalação nova,
+registra estratégia de revisão de remoção, sem pacote anterior.
+Recusa reinstalação de versão idêntica, plano adulterado,
+inventário divergente, pacote anterior incorreto e colisão.
+Recibo canônico, inventário e artefato são verificados por hash,
+inventário prospectivo de capacidade e publicação por rename
+sob lease do Guardian. Mantém dados recuperáveis pelo backup
+gerenciado, sem tocar a base de pacotes do host.
+
+reconcile_inventory compara inventário anterior/comportamento
+esperado/inventário posterior: unchanged, expected-versions ou
+unexpected-versions; nunca certifica filesystem ou saúde do sistema.
+Registro não é snapshot transacional, não inclui arquivos de
+configuração/hook ou dados de aplicativos, não contém assinatura
+verificada do pacote anterior, não autoriza execução e não prova
+rollback. Cache de até 16 MiB e limites de estado existentes.
+A verificação de assinatura do artefato anterior, recuperação de
+estado do sistema (snapshot adequado ao filesystem e teste de
+restauração), journal externo ao estado revertido e controlador
+privilegiado continuam pendentes antes de operação sistêmica.
+Confiabilidade de host/cache e serialização cooperativa são
+pressupostos, não proteção contra adversário com mesmo UID.
+
+26 novos casos (25 contratos e 1 gate nativo Pacman com banco
+ALPM e pacote sintéticos, sem alteração do host). Total focal 26;
+integrado esperado 311, 16 gates nativos. Ainda não executados
+neste registro. Sem sudo, instalação ou remoção sistêmica, merge,
+deploy ou fechamento de #60/#47.
