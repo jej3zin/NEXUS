@@ -43,6 +43,8 @@ export function DeveloperCognition(){
    {error&&<p role="status">{error}</p>}
    {result&&<div><h4>Diff proposto — não validado funcionalmente</h4>
     <p>Modelo: {result.model_identity}</p><p>SHA-256 do patch: {result.patch_sha256}</p>
+    <p>SHA-256 da resposta original: {result.model_output_sha256}</p>
+    {result.final_lf_appended&&<p>Uma quebra de linha final foi acrescentada antes da validação. Nenhuma outra edição automática.</p>}
     <p>Identidade da proposta: {result.proposal_sha256}</p><textarea readOnly aria-label="Diff proposto" rows={12} value={result.patch}/>
     <p>Para materializar um rascunho separado, salve o diff exatamente como recebido e use o controlador humano patch-source com seu SHA-256. A revisão e os testes são etapas separadas.</p>
    </div>}
