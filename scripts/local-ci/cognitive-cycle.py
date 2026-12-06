@@ -41,14 +41,14 @@ FIXTURE_GOAL = ("Fix setReaction: when reaction is undefined, remove only the re
                 "code, indentation, and existing behavior unchanged.")
 
 
-def git(repo, *args, data=None, index=None, local_fetch=False):
+def git(repo, *args, data=None, index=None, local_fetch=False, timeout=120):
     env = dict(GIT_ENV)
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     if local_fetch:
         env["GIT_ALLOW_PROTOCOL"] = "file"
     result = subprocess.run([*GIT,"-C",str(repo),*args], env=env, input=data,
-                            capture_output=True, check=True, timeout=120, umask=0o077)
+                            capture_output=True, check=True, timeout=timeout, umask=0o077)
     if len(result.stdout)>16*1024**2:
         raise ValueError("Git output exceeds bridge capacity")
     return result.stdout
@@ -132,7 +132,7 @@ def commit_changes(repo, base, before, after, check, *, ref, message, publicatio
         check()
         with publication():
             check()
-            git(repo,"update-ref","refs/heads/"+ref,head,"0"*40)
+            git(repo,"update-ref","refs/heads/"+ref,head,"0"*40,timeout=5)
         check()
         return head
     finally:
@@ -189,9 +189,11 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
             raise ValueError("Invalid candidate path count")
         archive=directory/"selected.tar"
         archive_sha=archive_selected(archive,before)
-        stage_import(root,guardian,source,archive,archive_sha,
-                     confirm=lambda scope:confirm({"operation":"import","scope":scope}))
-        archive.unlink()
+        try:
+            stage_import(root,guardian,source,archive,archive_sha,
+                         confirm=lambda scope:confirm({"operation":"import","scope":scope}))
+        finally:
+            archive.unlink(missing_ok=True)
         receipt=patch.digest((root/"source-imports"/source/"receipt.json").read_bytes())
         learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
             paths=paths,goal=goal,name=name,digest=model_digest,
@@ -224,7 +226,10 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         result={"base_sha":base,"head_sha":head,"proposal_sha256":proposal["proposal_sha256"],
                 "patch_sha256":proposal["patch_sha256"],"learning_id":learned["learning"]["id"],
                 "source_receipt_sha256":receipt,"integration_allowed":False}
-        cycle.publish(directory,"candidate.json",result)
+        with guardian.authorized_publication(epoch,("developer.execute",)):
+            check()
+            cycle.publish(directory,"candidate.json",result)
+        check()
         return result
 
 
