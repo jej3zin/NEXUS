@@ -73,7 +73,7 @@ class OperatorWindow:
         frame = self.tk.Frame(parent, bg=BACKGROUND)
         frame.pack(fill="both", expand=True, padx=8, pady=4)
         widget = self.tk.Text(frame, bg=PANEL, fg=TEXT, insertbackground=TEXT,
-                              wrap="none", height=height, undo=editable)
+                              wrap="none", width=20, height=height, undo=editable)
         y = self.tk.Scrollbar(frame, command=widget.yview)
         x = self.tk.Scrollbar(frame, orient="horizontal", command=widget.xview)
         widget.configure(yscrollcommand=y.set, xscrollcommand=x.set)
@@ -149,7 +149,7 @@ class OperatorWindow:
                 column.pack(side="left", fill="both", expand=True)
                 self.label(column, title).pack(fill="x", padx=8)
                 self.text(column, display_text(item[key]), height=8)
-            self.label(body, "Texto personalizado (UTF-8, newline final quando não vazio):").pack(fill="x", padx=8)
+            self.label(body, "Texto personalizado (UTF-8, termine com nova linha). Clique em Salvar texto antes de navegar.").pack(fill="x", padx=8)
             custom = self.text(body, choices.get(path) or "", editable=True, height=6)
             bar = self.tk.Frame(body, bg=BACKGROUND)
             bar.pack(fill="x", padx=8)
