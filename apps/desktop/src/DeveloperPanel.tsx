@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {startupLabels,type StartupReport} from "./developerStartup";
 import {PAGE_SIZE,allowedChanges,envelope,parseDetail,parseHistory,parsePage,parseRecord,parseRun} from "./developerMetadata";
 import type {Change,HistoryRow,Kind,Page,Priority,RecordRow,RunDetail,RunRow} from "./developerMetadata";
 
@@ -11,7 +12,7 @@ const read=(action:"records"|"runs"|"history"|"run-detail",id?:string,offset?:nu
 function Pager({offset,more,disabled,onChange,label}:{offset:number;more:boolean;disabled:boolean;onChange:(offset:number)=>void;label:string}){
  return <div role="group" aria-label={label}><button type="button" disabled={disabled||offset===0} onClick={()=>onChange(offset-PAGE_SIZE)}>Anterior</button><span> Página {offset/PAGE_SIZE+1} </span><button type="button" disabled={disabled||!more||offset+PAGE_SIZE>10000} onClick={()=>onChange(offset+PAGE_SIZE)}>Próxima</button></div>;
 }
-export function DeveloperPanel(){
+export function DeveloperPanel({startup=null}:{startup?:StartupReport|null}){
  const [tab,setTab]=useState<"records"|"runs">("records");
  const [offset,setOffset]=useState(0),[historyOffset,setHistoryOffset]=useState(0);
  const [selected,setSelected]=useState("");
@@ -82,6 +83,7 @@ export function DeveloperPanel(){
  const busy=reading||writing;
  return <section aria-label="Developer" className="developer-panel">
   <h2>Developer — registros e evidências</h2>
+  <article className="timeline-record" aria-label="Autovalidação na inicialização"><h3>Autovalidação na inicialização</h3><p role="status">{startup?startupLabels[startup.state]:"Status indisponível"}</p>{startup?.result&&<><time>{startup.result.timestamp}</time><p>Release: {startup.release_sha}</p><ul>{Object.entries(startup.result.checks).map(([key,value])=><li key={key}>{({release_tree:"Integridade da release",backend:"Arquivo backend",desktop:"Executável desktop",database:"Banco SQLite"} as Record<string,string>)[key]}: {startupLabels[value]}</li>)}</ul></>}<p>Diagnóstico local, não substitui testes funcionais nem autoriza atualização.</p></article>
   <p>Metadados locais. Aprovações históricas e integridade de logs não autorizam execução, instalação ou merge.</p>
   <details><summary>Editor de conflitos e revisão humana (janela independente)</summary><p>No terminal da instalação gerenciada revisada, abra o controlador gráfico. Exige confirmação humana e Tk/display disponíveis; não é iniciado pela WebView.</p><pre>python -m nexus.developer_operator_gui --help</pre><p>Use resolve para comparar três rascunhos ou review para revisar o diff Git exato. Merge continua separado.</p></details>
   <div role="group" aria-label="Área do Developer">
