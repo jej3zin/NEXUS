@@ -19,7 +19,7 @@ def draft(profile, tmp_path):
     root, _, owner, _ = profile
     guardian = open_guardian(owner.path.parent, Policy(
         allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({IMPORT_ACTION, PATCH_ACTION, workspace.ACTION, workspace.REVIEW_ACTION})))
+        approval_required=frozenset({IMPORT_ACTION, PATCH_ACTION, workspace.ACTION, workspace.REVIEW_ACTION, workspace.MERGE_ACTION})))
     source = tmp_path / "source.tar"
     sha = archive(source, [("main.py", tarfile.REGTYPE, b"print('fixture')\n"),
                            ("data.bin", tarfile.REGTYPE, b"\x00\xff"),
@@ -244,3 +244,127 @@ def test_review_rejects_invalid_loose_object_before_confirmation(review, corrupt
     with pytest.raises(ValueError):
         prepare(review, confirm=lambda scope: pytest.fail("invalid object"))
     assert not (root / "workspaces/candidate").exists()
+
+
+@pytest.fixture
+def approved_candidate(review):
+    evidence = prepare(review)
+    return (*review, evidence["commit_sha"])
+
+
+def merge(candidate, *, confirm=lambda scope: True, base=None, head=None,
+          target="merged", source="edited", receipt=None):
+    root, _, guardian, original, reviewed, child = candidate
+    return workspace.merge_review(root, guardian, "candidate", source, target, "review-code",
+                                  base or original, head or child, receipt or reviewed, confirm=confirm)
+
+
+def test_merge_preserves_exact_commit_and_both_inputs(approved_candidate):
+    import json
+    root, _, guardian, base, reviewed, child = approved_candidate
+    scopes = []
+    result = merge(approved_candidate, confirm=lambda scope: scopes.append(scope) or True)
+    target = root / "workspaces/merged"
+    candidate = root / "workspaces/candidate"
+    origin = root / "workspaces/fixture"
+    assert scopes[0].startswith(f"workspace-merge:candidate:merged:review-code:{base}:{child}:edited:{reviewed}:")
+    assert result["kind"] == "fast-forward"
+    assert result["commit_sha"] == result["head_sha"] == child
+    assert git(target, "symbolic-ref", "HEAD").strip() == b"refs/heads/main"
+    assert git(target, "rev-parse", "main").strip().decode() == child
+    assert git(target, "rev-parse", "review-code").strip().decode() == child
+    assert git(target, "rev-list", "--count", "HEAD").strip() == b"2"
+    assert git(target, "show", "HEAD:main.py") == b"print('reviewed')\n"
+    assert git(target, "status", "--porcelain") == b""
+    assert git(candidate, "rev-parse", "main").strip().decode() == base
+    assert git(candidate, "rev-parse", "HEAD").strip().decode() == child
+    assert git(origin, "rev-parse", "HEAD").strip().decode() == base
+    receipt = json.loads((target / ".git/nexus-merge.json").read_text())
+    assert receipt["head_sha"] == child and receipt["source_receipt_sha256"] == reviewed
+    assert not guardian.approvals
+    with pytest.raises(FileExistsError):
+        merge(approved_candidate)
+
+
+@pytest.mark.parametrize("which", ["base", "head"])
+def test_merge_refuses_stale_refs_before_confirmation(approved_candidate, which):
+    root = approved_candidate[0]
+    with pytest.raises(PermissionError, match="identity changed"):
+        merge(approved_candidate, **{which: "c"*40},
+              confirm=lambda scope: pytest.fail("stale refs"))
+    assert not (root / "workspaces/merged").exists()
+
+
+def test_merge_requires_fresh_confirmation(approved_candidate):
+    root = approved_candidate[0]
+    with pytest.raises(PermissionError, match="confirmation"):
+        merge(approved_candidate, confirm=lambda scope: False)
+    assert not (root / "workspaces/merged").exists()
+
+
+def test_merge_revocation_during_confirmation(approved_candidate):
+    root, owner, _, _, _, _ = approved_candidate
+    def revoke(scope):
+        owner.set_stopped(True)
+        owner.set_stopped(False)
+        return True
+    with pytest.raises(PermissionError):
+        merge(approved_candidate, confirm=revoke)
+    assert not (root / "workspaces/merged").exists()
+
+
+def test_merge_wrong_tree_is_never_published(approved_candidate):
+    root = approved_candidate[0]
+    receipt = digest((root / "source-imports/original/receipt.json").read_bytes())
+    with pytest.raises(ValueError, match="exact changed child"):
+        merge(approved_candidate, source="original", receipt=receipt)
+    assert not (root / "workspaces/merged").exists()
+    assert not list(root.parents[3].glob(".developer-merge-*"))
+
+
+def test_merge_rejects_non_child_commit(approved_candidate):
+    root, _, _, base, _, child = approved_candidate
+    # Construct a third commit with the reviewed tree but no parent.
+    candidate = root / "workspaces/candidate"
+    tree = git(candidate, "rev-parse", child + "^{tree}").strip().decode()
+    result = subprocess.run(["/usr/bin/git", "-C", str(candidate),
+                             "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+                             "commit-tree", tree, "-m", "Unrelated"],
+                            capture_output=True, check=True, umask=0o077)
+    unrelated = result.stdout.strip().decode()
+    git(candidate, "update-ref", "refs/heads/review-code", unrelated, child)
+    with pytest.raises(ValueError, match="exact changed child"):
+        merge(approved_candidate, head=unrelated)
+    assert not (root / "workspaces/merged").exists()
+
+
+def test_merge_revoked_after_preparation(approved_candidate, monkeypatch):
+    root, owner, _, _, _, _ = approved_candidate
+    real = workspace.build_workspace
+    def revoke(*args, **kwargs):
+        evidence = real(*args, **kwargs)
+        owner.set_stopped(True)
+        return evidence
+    monkeypatch.setattr(workspace, "build_workspace", revoke)
+    with pytest.raises(PermissionError):
+        merge(approved_candidate)
+    assert not (root / "workspaces/merged").exists()
+    assert not list(root.parents[3].glob(".developer-merge-*"))
+
+
+def test_merge_survives_managed_backup(approved_candidate):
+    from nexus.local_update_policy import Candidate
+    from nexus.local_update_state import inventory, prepare_state
+    root, _, _, base, _, child = approved_candidate
+    merge(approved_candidate)
+    state, manager = root.parents[1], root.parents[3]
+    candidate = Candidate(state.name, "b"*40)
+    (manager / "releases" / candidate.head_sha).mkdir(mode=0o700)
+    files, dirs = inventory(state)
+    target = prepare_state(manager, candidate, config_paths=tuple(sorted(files)))["state"]
+    workspaces = target / "nexus/foundation/workspaces"
+    assert git(workspaces / "merged", "rev-parse", "HEAD").strip().decode() == child
+    assert git(workspaces / "candidate", "rev-parse", "main").strip().decode() == base
+    assert git(workspaces / "fixture", "rev-parse", "HEAD").strip().decode() == base
+    assert (workspaces / "merged/.git/nexus-merge.json").is_file()
+    assert inventory(target) == (files, dirs)
