@@ -1469,3 +1469,38 @@ não de exclusão definitiva, instalação ou release.
 Validar casos mistos, colisões, exclusão parcial/errada, revogação,
 backup/recuperação e regressões v53. Nenhum teste v54 foi executado
 neste registro. #60/#47 seguem abertas.
+
+
+### Developer — promoção de draft a workspace Git (v55)
+
+[Checkpoint v54](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458352996):
+83/83, 6,34 s, exit 0. O lote v55 cria um repositório local novo a
+partir de um draft revisado, com confirmação vinculada ao hash do recibo,
+diretórios observados e nome do workspace. Usa o Guardian independente,
+lease de dados e locks de importação/workspace. Git inicializa sem
+templates, em staging privado; escreve blobs a partir dos bytes revisados,
+verifica identidade de cada blob, constrói índice/tree sem git add,
+cria commit inicial e publica refs/heads/main por CAS. O commit inclui
+a referência SHA-256 do recibo original e diretórios. Configuração
+global/sistema, hooks, protocolos, manutenção automática e credenciais
+herdadas são desabilitados para os comandos fixos. Não há execução
+de código do projeto, clone, push, fetch ou alteração de repositório existente.
+Arquivos .gitattributes e .gitmodules exigem revisão separada.
+Os bytes binários importados também são preservados, não editados pelo patch.
+
+Confere árvore, HEAD, estado limpo, revalida fonte e capacidade de backup
+antes do rename de publicação protegido pelo Guardian. Rejeita destino
+existente; original não é consumido. Diretórios vazios são preservados
+no filesystem/backup, não versionados pelo Git. Cada comando possui
+timeout, e a preparação Git tem prazo agregado. A revisão assume host
+e ferramentas locais confiáveis, não é isolamento de código de projeto
+arbitrário; somente comandos Git fixos sobre repositório recém-criado.
+A recuperação mantém bytes e identidade do commit, sem herdar autorização.
+
+O limite de 256 entradas do estado inclui os objetos e metadados Git:
+esta primeira promoção atende apenas projetos pequenos. Não ampliar
+automaticamente os limites. Testes v55 usam Git real e fixtures
+descartáveis; a suíte integrada ainda não foi executada neste registro.
+Ainda faltam evolução de workspace existente, branches/reviews/merge,
+resolução de conflitos, builds, interface e homologação. Sem encerramento
+de #60/#47, merge ou deploy.
