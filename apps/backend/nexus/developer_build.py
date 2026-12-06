@@ -133,7 +133,7 @@ def source_archive(files, dirs):
     return raw
 
 
-def compiler_command(source, output):
+def compiler_boundary(source, output):
     _canonical(source, True)
     _canonical(output, True)
     if source == output or source.is_relative_to(output) or output.is_relative_to(source):
@@ -147,7 +147,11 @@ def compiler_command(source, output):
             "--ro-bind", str(source), "/workspace", "--bind", str(output), "/out",
             "--chdir", "/workspace", "/usr/bin/prlimit", "--as=1073741824",
             "--cpu=30", "--fsize=16777216", "--nofile=128", "--core=0",
-            "--nproc=64", "--", "/usr/bin/python", "-I", "-B", "-c", COMPILE_SCRIPT)
+            "--nproc=64", "--")
+
+
+def compiler_command(source, output):
+    return (*compiler_boundary(source, output), "/usr/bin/python", "-I", "-B", "-c", COMPILE_SCRIPT)
 
 
 def fingerprint(directory, name):
