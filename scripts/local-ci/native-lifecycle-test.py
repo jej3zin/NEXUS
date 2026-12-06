@@ -380,8 +380,9 @@ def main():
             driver = Path(work) / "tauri-driver"
             shutil.copyfile(source, driver)
             driver.chmod(0o700)
-            if hashlib.file_digest(driver.open("rb"), "sha256").digest() != hashlib.file_digest(source.open("rb"), "sha256").digest():
-                raise PermissionError("Driver copy mismatch")
+            with driver.open("rb") as copied, source.open("rb") as original:
+                if hashlib.file_digest(copied, "sha256").digest() != hashlib.file_digest(original, "sha256").digest():
+                    raise PermissionError("Driver copy mismatch")
             scenario(args.base_report, args.head_report, candidate, driver=driver)
             scenario(args.base_report, args.head_report, candidate, failure=True, driver=driver)
         print("MANAGED DESKTOP LIFECYCLE: PASS (isolated fixture; no production deployment)", flush=True)
