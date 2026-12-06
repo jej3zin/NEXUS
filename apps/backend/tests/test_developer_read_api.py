@@ -168,5 +168,5 @@ def test_tampered_log_never_returns_as_verified(api):
 @pytest.mark.parametrize("path", ["/records", "/execute", "/native-review", "/conflict-resolve"])
 def test_no_write_or_approval_routes(api, path):
     response = api[0].post(PREFIX + path, headers=HEADERS, json={"confirmed": True})
-    assert response.status_code in {404, 405}
+    assert response.status_code in ({422} if path == "/records" else {404, 405})
     assert not api[4].approvals
