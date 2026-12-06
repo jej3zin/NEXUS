@@ -125,6 +125,76 @@ def test_fixture_restoration_requires_exact_trusted_tree(repositories):
                                 confirm=lambda _:pytest.fail("Unexpected validation"))
 
 
+def fixture_response_diagnostics(result, before):
+    """Only the controlled chat-reaction fixture; never a production log."""
+    from nexus import developer_patch as patch
+    text=result.get("text")
+    if not isinstance(text,str):
+        return {"reason":"invalid_model_text"}
+    raw=text.encode("utf-8")
+    diagnostic={"bytes":len(raw),"sha256":patch.digest(raw),
+                "elapsed_ms":result.get("elapsed_ms"),
+                "starts_json":raw.lstrip().startswith(b"{")}
+    if len(raw)<=4096:
+        diagnostic["fixture_response"]=text
+    # Independent diagnostic only. Never repair or replace the output;
+    # the production proposal pipeline still makes the admission decision.
+    reasons={
+        "Invalid model replacement JSON":"invalid_json",
+        "Invalid model replacement envelope":"invalid_envelope",
+        "No admissible model replacement":"empty_or_excess_edits",
+        "Invalid model replacement fields":"invalid_fields",
+        "Replacement escapes reviewed modification scope":"scope_mismatch",
+        "Invalid exact line replacement":"invalid_line_replacement",
+        "Replacement old block missing or ambiguous":"old_block_mismatch_or_ambiguity",
+        "Only newline-terminated UTF-8 text is supported":"invalid_text",
+        "Invalid proposal size":"size_limit",
+        "Patch context mismatch":"context_mismatch",
+        "Compiled patch round-trip mismatch":"roundtrip_mismatch",
+    }
+    try:
+        cognition.exact_proposal(text,{PATH:before},[PATH],lambda:None)
+    except (ValueError,PermissionError) as error:
+        diagnostic["reason"]=reasons.get(str(error),"exact_validation_rejected")
+    else:
+        diagnostic["reason"]="exact_validation_pass"
+    return diagnostic
+
+
+def test_fixture_diagnostics_expose_reason_without_repair():
+    before=b"export const value = 1;\n"
+    good=replacement(old="export const value = 1;",new="export const value = 2;",path=PATH)
+    bad=replacement(old="wrong",new="export const value = 2;",path=PATH)
+    for text,reason in ((good,"exact_validation_pass"),(bad,"old_block_mismatch_or_ambiguity"),
+                        ('{"edits":[]}',"empty_or_excess_edits"),("x"*4097,"exact_validation_rejected")):
+        response={"text":text,"elapsed_ms":2}
+        diagnostic=fixture_response_diagnostics(response,before)
+        assert diagnostic["reason"]==reason
+        assert response["text"]==text
+        assert ("fixture_response" in diagnostic)==(len(text.encode())<=4096)
+
+
+@pytest.mark.parametrize("record",[False,True])
+def test_rejected_model_observation_never_materializes_candidate(profile,repositories,record):
+    root,_,owner,_=profile
+    _,repo,base,directory=repositories
+    guardian=controller_for(owner)
+    def confirm(doc):
+        if doc["operation"]=="materialize-candidate":
+            pytest.fail("Rejected model must not reach materialization")
+        if doc["operation"]=="observation" and doc["evidence"].get("outcome")=="exact_validation_rejected":
+            return record
+        return True
+    with pytest.raises(ValueError if record else PermissionError):
+        asyncio.run(bridge.prepare(root,guardian,Catalog(),repo,base,[PATH],
+            "Change value to two",MODEL,DIGEST,directory,confirm=confirm,
+            infer=inference(replacement(old="wrong",new="export const value = 2;",path=PATH))))
+    assert not (directory/"candidate.json").exists()
+    assert learning.summarize(root,guardian)["distinct_evidence"]==int(record)
+    with pytest.raises(subprocess.CalledProcessError):
+        bridge.git(repo,"rev-parse","--verify","refs/heads/candidate")
+
+
 @pytest.mark.skipif(os.environ.get("NEXUS_TEST_LIVE_FULLSTACK")!="1",
                     reason="Explicit native full-stack acceptance only")
 def test_live_cognitive_fullstack(profile):
@@ -157,8 +227,22 @@ def test_live_cognitive_fullstack(profile):
         repo=bridge.initialize_repo(ROOT,directory/"candidate.git",trusted)
         seed=bridge.seed_fixture(repo,trusted,check)
     print("SEEDED BASE:",seed,flush=True)
+    original=bridge.read_blob(repo,seed,PATH)
+    async def observe_real_inference(*args,**kwargs):
+        result=await cognition.generate_local(*args,**kwargs)
+        print("LIVE FULLSTACK MODEL RESPONSE",cognition.canonical(
+            fixture_response_diagnostics(result,original)).decode("ascii"),flush=True)
+        return result
+    def confirm_fixture(doc):
+        if (doc.get("operation")=="observation" and
+                doc.get("evidence",{}).get("outcome")=="exact_validation_rejected"):
+            print("Proposta rejeitada. YES registra apenas a observacao pendente; "
+                  "nao aplica patch, nao executa codigo e nao aprova memoria. "
+                  "Qualquer outra resposta encerra sem registrar.",flush=True)
+        return bridge.confirm(doc)
     prepared=asyncio.run(bridge.prepare(root,guardian,catalog,repo,seed,[PATH],
-        bridge.FIXTURE_GOAL,name,digest,directory,confirm=bridge.confirm))
+        bridge.FIXTURE_GOAL,name,digest,directory,confirm=confirm_fixture,
+        infer=observe_real_inference))
     print("COGNITIVE FULL-TREE CANDIDATE",bridge.cycle.canonical(prepared).decode(),flush=True)
     units=[]
     def remember(unit):
