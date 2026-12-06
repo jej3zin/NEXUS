@@ -31,7 +31,7 @@ AFTER = b"def combine(a, b):\n    return a + b\n"
 CASES = ((2, 3), (-2, 5), (0, -4), (9, 0), (-5, -7))
 GOAL = ("Fix the arithmetic bug in combine(a, b): it must return the sum "
         "of its two arguments. Preserve the function signature and change "
-        "only the incorrect operator. Return an exact unified diff.")
+        "only the incorrect operator.")
 
 
 def score(source):
@@ -149,16 +149,19 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
     receipt = patch.digest((root / "source-imports/original/receipt.json").read_bytes())
     base = workspace.promote_draft(root, controller, "original", "base", receipt, confirm=confirm)
     print("BASE ORACLE:", score(BEFORE), "/", len(CASES), flush=True)
+    observed = {}
     async def observe_real_inference(*args, **kwargs):
         # This is the production router, not a mock or a replacement answer.
         result = await cognition.generate_local(*args, **kwargs)
         text = result.get("text")
         if isinstance(text, str):
             raw = text.encode("utf-8")
+            observed["sha256"] = patch.digest(raw)
             print("LIVE MODEL RESPONSE", cognition.canonical({
                 "bytes": len(raw), "sha256": patch.digest(raw),
                 "ends_lf": raw.endswith(b"\n"),
                 "starts_diff": raw.startswith(b"diff --git "),
+                "starts_json": raw.lstrip().startswith(b"{"),
                 "contains_cr": b"\r" in raw,
                 "contains_fence": b"```" in raw,
                 "has_control": any(ord(c) < 32 and c not in "\n\t" or ord(c) == 127 for c in text),
@@ -170,8 +173,13 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         name=name, digest=digest, confirmed=True, infer=observe_real_inference))
     assert proposal["model_identity"] == ident and proposal["provider"] == "ollama"
     raw = verify_candidate(proposal, receipt)
-    original = raw[:-1] if proposal["final_lf_appended"] else raw
-    assert patch.digest(original) == proposal["model_output_sha256"]
+    assert observed["sha256"] == proposal["model_output_sha256"]
+    if proposal["output_format"] == "git-diff-v1":
+        original = raw[:-1] if proposal["final_lf_appended"] else raw
+        assert patch.digest(original) == proposal["model_output_sha256"]
+    else:
+        assert proposal["output_format"] == "exact-replacement-v1"
+        assert proposal["final_lf_appended"] is False
     print("LIVE PROPOSAL SHA256:", proposal["proposal_sha256"], flush=True)
     # JSON escaping prevents terminal escape sequences from model text.
     print(cognition.canonical({"patch": proposal["patch"],
@@ -199,6 +207,7 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         "patch_sha256": proposal["patch_sha256"], "base_sha": base["commit_sha"],
         "model_output_sha256": proposal["model_output_sha256"],
         "final_lf_appended": proposal["final_lf_appended"],
+        "output_format": proposal["output_format"],
         "head_sha": head, "baseline_passed": score(BEFORE),
         "candidate_passed": score(candidate), "cases": len(CASES),
         "generated_code_executed": False, "integration_allowed": False,
