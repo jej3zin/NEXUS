@@ -45,6 +45,7 @@ from nexus.memory import MemoryStore
 from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
 from nexus.developer_api import router as developer_router
+from nexus.developer_startup import StartupValidation
 
 logger = logging.getLogger("nexus")
 VERSION = "1.0.0"
@@ -111,11 +112,15 @@ async def foundation_services(app, root, *, managed=None):
     app.state.operational_monitor = OperationalMonitor(
         app.state.db, app.state.core.guardian, recent_gpu_devices, enabled=mode != "private",
         history_version=VERSION)
+    app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
+        app.state.release_sha, enabled=mode != "private")
     try:
+        app.state.developer_startup.start()
         if app.state.operational_monitor.enabled:
             app.state.operational_monitor.thread.start()
         yield
     finally:
+        app.state.developer_startup.close()
         app.state.operational_monitor.closed.set()
         if app.state.operational_monitor.thread.ident is not None:
             app.state.operational_monitor.thread.join()
