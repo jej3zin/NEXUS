@@ -261,3 +261,42 @@ def test_live_cognitive_fullstack(profile):
     assert result["integration_allowed"] is False
     assert learning.summarize(root,guardian)["groups"][0]["pending"]==1
     print("LIVE COGNITIVE FULLSTACK PASS",bridge.cycle.canonical(result).decode(),flush=True)
+
+
+def test_observed_reformatting_rejected_and_minimal_edit_preserves_tree(repositories):
+    original,repo,base,_=repositories
+    # Reproduce the observed R2 response, including its partial closing line.
+    before=(b"    const next = { ...turn.reactions };\n"
+            b'    if (reaction === undefined) delete next["assistant"];\n'
+            b"    else next[side] = reaction;\n"
+            b"    return { ...turn, reactions: next };\n"
+            b"  });\n")
+    old=before.decode().removesuffix("  });\n")+"  "
+    new=("    const next = { ...turn.reactions };\n"
+         "    if (reaction === undefined) {\n"
+         "      delete next[side];\n"
+         "    } else {\n"
+         "      next[side] = reaction;\n"
+         "    }\n"
+         "    return { ...turn, reactions: next };\n  ")
+    response=replacement(old=old,new=new,path=PATH)
+    assert fixture_response_diagnostics({"text":response},before)["reason"]=="old_block_mismatch_or_ambiguity"
+    minimal=replacement(old='    if (reaction === undefined) delete next["assistant"];',
+                        new="    if (reaction === undefined) delete next[side];",path=PATH)
+    _,changes,_=cognition.exact_proposal(minimal,{PATH:before},[PATH],lambda:None)
+    assert changes=={PATH:before.replace(bridge.FIXTURE_BAD,bridge.FIXTURE_OLD)}
+    assert bridge.read_blob(repo,base,PATH)==(original/PATH).read_bytes()
+
+
+def test_minimal_edit_prompt_keeps_source_exact():
+    import json
+    before=b'    if (reaction === undefined) delete next["assistant"];\n  });\n'
+    prompt=cognition.prompt_for({"paths":[PATH],"goal":bridge.FIXTURE_GOAL},
+                               {PATH:before},4096,512)
+    instructions,payload=prompt.split("\n",1)
+    assert "smallest possible edit" in instructions
+    assert "do not append partial lines" in instructions
+    assert "do not reformat" in instructions.lower()
+    assert json.loads(payload)["files"][PATH]==before.decode()
+    assert "single defective deletion line" in bridge.FIXTURE_GOAL
+    assert bridge.FIXTURE_OLD.decode() not in prompt
