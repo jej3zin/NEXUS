@@ -6,6 +6,7 @@ import { Header } from "./Header";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
+import {parseStartup,startupNotice,type StartupReport} from "./developerStartup";
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
 import {listen} from "@tauri-apps/api/event";
@@ -112,6 +113,30 @@ function App() {
   const [chatCommand,setChatCommand]=useState<{action:"history"|"new"|"first"|"last"|"search";seq:number}>();
   const chatSeq=useRef(0);
   function chatAction(action:"history"|"new"|"first"|"last"|"search"){navigate("home");setConversationOpen(true);setChatCommand({action,seq:++chatSeq.current});}
+  const [startup,setStartup]=useState<StartupReport|null>(null);
+  useEffect(()=>{
+    let alive=true,busy=false;const notified=new Set<string>();
+    async function poll(){
+      if(!alive||busy||document.hidden)return;
+      busy=true;
+      try{
+        const report=parseStartup(await invoke("backend_developer",{action:"startup",id:null,limit:null,offset:null,payload:null}));
+        if(!alive||document.hidden)return;
+        setStartup(report);
+        const notice=startupNotice(report);
+        if(notice&&!notified.has(notice.source)){
+          notified.add(notice.source);
+          let seen=false;
+          try{seen=localStorage.getItem("nexus.startup.last-notice.v1")===notice.source;localStorage.setItem("nexus.startup.last-notice.v1",notice.source);}catch{}
+          if(!seen)notify(notice.category,notice.title,notice.message,{source:notice.source});
+        }
+      }catch{if(alive)setStartup(null);}
+      finally{busy=false;}
+    }
+    void poll();const timer=window.setInterval(poll,5000);
+    document.addEventListener("visibilitychange",poll);
+    return()=>{alive=false;clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
+  },[]);
   const [noticesOpen,setNoticesOpen]=useState(false);
   const [unread,setUnread]=useState(0);
   const [musicOpen,setMusicOpen]=useState(false);
@@ -277,7 +302,7 @@ function App() {
   const agentSelectionSeq=useRef(0);
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/>{page === "tasks" && <DeveloperPanel/>}<AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
+    tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/>{page === "tasks" && <DeveloperPanel startup={startup}/>}<AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
     workspace: <WorkspacePanel visible={page === "workspace"}/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
