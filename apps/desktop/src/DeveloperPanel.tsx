@@ -1,10 +1,11 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {PAGE_SIZE,allowedChanges,envelope,parseDetail,parseHistory,parsePage,parseRecord,parseRun} from "./developerMetadata";
-import type {Change,HistoryRow,Kind,Page,RecordRow,RunDetail,RunRow} from "./developerMetadata";
+import type {Change,HistoryRow,Kind,Page,Priority,RecordRow,RunDetail,RunRow} from "./developerMetadata";
 
 const stateLabels:Record<string,string>={draft:"Rascunho",open:"Aberto",changes_requested:"Alterações solicitadas",approved:"Aprovado (histórico)",closed:"Fechado",running:"Em execução",passed:"Aprovado",failed:"Falhou"};
-const changeLabels:Record<Change,string>={open:"Abrir registro",comment:"Comentar",request_changes:"Solicitar alterações",reopen:"Reabrir revisão"};
+const priorityLabels:Record<Priority,string>={low:"Baixa",normal:"Normal",high:"Alta",critical:"Crítica"};
+const changeLabels:Record<Change,string>={open:"Abrir registro",comment:"Comentar",request_changes:"Solicitar alterações",reopen:"Reabrir registro"};
 const kindLabels:Record<Kind,string>={issue:"Issue",review:"Revisão",release:"Release (rascunho)"};
 const read=(action:"records"|"runs"|"history"|"run-detail",id?:string,offset?:number)=>invoke<unknown>("backend_developer",{action,id:id??null,limit:offset===undefined?null:PAGE_SIZE,offset:offset??null,payload:null});
 function Pager({offset,more,disabled,onChange,label}:{offset:number;more:boolean;disabled:boolean;onChange:(offset:number)=>void;label:string}){
@@ -62,15 +63,16 @@ export function DeveloperPanel(){
   document.addEventListener("visibilitychange",visibility);
   return()=>{active=false;generation.current++;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
  },[tab,offset,selected,historyOffset,revision]);
- async function write(action:"create"|"change",change?:Change){
+ async function write(action:"create"|"change"|"priority",change?:Change,priority?:Priority){
   if(writeLock.current||reading||document.hidden||!records||error)return;
   if(action==="create"&&(!title.trim()||title.length>200||body.length>16000))return;
   if(action==="change"&&(!currentRecord||!change||!allowedChanges(currentRecord).includes(change)||note.length>16000||(change==="comment"&&!note.trim())))return;
+  if(action==="priority"&&(!currentRecord?.issue||!priority||!["draft","open"].includes(currentRecord.state)))return;
   writeLock.current=true;generation.current++;setWriting(true);setWriteMessage("");
   try{
-   const payload=action==="create"?{kind,title,body}:{action:change,expected_state:currentRecord!.state,note};
-   const response=envelope(await invoke<unknown>("backend_developer",{action,id:action==="change"?currentRecord!.id:null,limit:null,offset:null,payload}));
-   if(typeof response.id!=="string"||(action==="create"&&response.state!=="draft")||(action==="change"&&response.id!==currentRecord!.id))throw Error("Unconfirmed record");
+   const payload=action==="create"?{kind,title,body}:action==="priority"?{priority,expected_revision:currentRecord!.issue!.revision}:{action:change,expected_state:currentRecord!.state,note};
+   const response=envelope(await invoke<unknown>("backend_developer",{action,id:action==="create"?null:currentRecord!.id,limit:null,offset:null,payload}));
+   if(typeof response.id!=="string"||(action==="create"&&response.state!=="draft")||(action!=="create"&&response.id!==currentRecord!.id))throw Error("Unconfirmed record");
    if(!alive.current)return;
    setWriteMessage("Alteração de metadados confirmada. Nenhuma autorização de execução foi concedida.");
    if(action==="create"){setTitle("");setBody("");setOffset(0);resetSelection();}else setNote("");
@@ -97,11 +99,12 @@ export function DeveloperPanel(){
     <label>Descrição <textarea maxLength={16000} disabled={busy} value={body} onChange={e=>setBody(e.target.value)}/></label>
     <button type="submit" disabled={busy||!title.trim()}>Criar rascunho</button>
    </form>
-   {records.items.length?<ul className="task-list">{records.items.map(r=><li key={r.id}><button type="button" disabled={writing||r.id===selected} aria-pressed={r.id===selected} onClick={()=>select(r.id)}>{kindLabels[r.kind]} · {stateLabels[r.state]} · {r.title}</button></li>)}</ul>:<p>Nenhum registro nesta página.</p>}
+   {records.items.length?<ul className="task-list">{records.items.map(r=><li key={r.id}><button type="button" disabled={writing||r.id===selected} aria-pressed={r.id===selected} onClick={()=>select(r.id)}>{kindLabels[r.kind]} · {stateLabels[r.state]} · {r.issue&&priorityLabels[r.issue.priority]+" · "}{r.title}</button></li>)}</ul>:<p>Nenhum registro nesta página.</p>}
    <Pager offset={offset} more={records.has_more} disabled={busy} onChange={changePage} label="Páginas de registros"/>
    {currentRecord&&<article className="timeline-record">
     <h3>{currentRecord.title}</h3><p>{stateLabels[currentRecord.state]}</p><p>{currentRecord.body}</p><p>ID: {currentRecord.id}</p><time>{currentRecord.created_at}</time>
     {currentRecord.workspace&&<p>Workspace: {currentRecord.workspace}</p>}{currentRecord.base_sha&&<p>Base: {currentRecord.base_sha}</p>}{currentRecord.head_sha&&<p>Head: {currentRecord.head_sha}</p>}
+    {currentRecord.issue&&<div><h4>Prioridade: {priorityLabels[currentRecord.issue.priority]}</h4><label>Alterar prioridade <select value={currentRecord.issue.priority} disabled={busy||!["draft","open"].includes(currentRecord.state)} onChange={e=>void write("priority",undefined,e.target.value as Priority)}>{Object.entries(priorityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><h4>Commits vinculados (histórico)</h4>{currentRecord.issue.commit_links.length?<ul>{currentRecord.issue.commit_links.map(link=><li key={link.workspace+":"+link.commit_sha}>{link.workspace} · {link.commit_sha}</li>)}</ul>:<p>Nenhum commit vinculado.</p>}<p>Vinculação Git e fechamento exigem confirmação humana no terminal. O vínculo não certifica a resolução.</p></div>}
     <label>Nota <textarea maxLength={16000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label>
     {allowedChanges(currentRecord).map(action=><button key={action} type="button" disabled={busy||(action==="comment"&&!note.trim())} onClick={()=>void write("change",action)}>{changeLabels[action]}</button>)}
     <h4>Histórico</h4>
