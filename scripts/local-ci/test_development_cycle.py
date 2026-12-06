@@ -173,3 +173,16 @@ def test_real_git_chain(tmp_path):
     cycle.validate_chain(repo,commits[0],commits[1:])
     with pytest.raises(subprocess.CalledProcessError):
         cycle.validate_chain(repo,commits[0],list(reversed(commits[1:])))
+
+
+@pytest.mark.parametrize("extra",[
+    {"base_sha":THIRD},{"attempt":99},{"controller_sha256":"0"*64},
+    {"report_sha256":"not-a-digest"},{"service_unit":"other.service"},
+    {"integration_allowed":True},
+])
+def test_attempt_cannot_override_authorized_identity(tmp_path,extra):
+    with pytest.raises(ValueError,match="Invalid attempt evidence"):
+        run(tmp_path,[FIRST],lambda head:{**outcome(head,"validated"),**extra})
+    assert (tmp_path/"attempt-1-interrupted.json").exists()
+    assert not (tmp_path/"attempt-1-result.json").exists()
+    assert not (tmp_path/"result.json").exists()
