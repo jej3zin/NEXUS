@@ -498,8 +498,10 @@ def merge_divergent(root, guardian, review_names, review_branches, base, heads,
                              "heads": heads, "sources": source_names, "receipts": source_receipts,
                              "resolved": resolved_name, "resolved_sha256": resolved_sha,
                              "target": target_name, "directory_sha256": directory_sha}
-        scope = "workspace-merge-divergent:" + digest(json.dumps(
+        identity_sha = digest(json.dumps(
             evidence_identity, sort_keys=True, separators=(",", ":")).encode())
+        scope = (f"workspace-merge-divergent:{target_name}:{base}:{heads[0]}:{heads[1]}:"
+                 f"{resolved_sha}:{identity_sha}")
         check()
         if confirm(scope) is not True:
             raise PermissionError("Explicit divergent merge confirmation required")
