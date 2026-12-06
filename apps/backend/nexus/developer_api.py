@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from nexus.developer_access import READ_ACTION, RECORD_ACTION, managed_operation
 from nexus.developer import DeveloperStore
+from nexus.developer_issues import issue_metadata, set_priority
 
 router = APIRouter(prefix="/api/v1/developer")
 
@@ -54,6 +55,8 @@ def records(request: Request, limit: int = Query(30, ge=1, le=100),
                              FROM developer_records d LEFT JOIN developer_review_refs r
                              ON r.record_id=d.id ORDER BY d.created_at DESC,d.id DESC""",
                       (), limit, offset)
+        for row in result["items"]:
+            row["issue"] = issue_metadata(db, row["id"]) if row["kind"] == "issue" else None
     return response(result)
 
 
@@ -172,3 +175,18 @@ def change(key: UUID, body: RecordChange, request: Request):
         result = DeveloperStore.change_in(db, str(key), body.action, body.note,
                                           confirmed=False, expected_state=body.expected_state)
     return response({**result, "authorization_to_execute": False})
+
+
+class IssuePriority(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    priority: Literal["low", "normal", "high", "critical"]
+    expected_revision: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/records/{key}/priority")
+def priority(key: UUID, body: IssuePriority, request: Request):
+    with write_database(request) as db:
+        if db.execute("SELECT 1 FROM developer_records WHERE id=?", (str(key),)).fetchone() is None:
+            raise HTTPException(404, "Unknown Developer record")
+        result = set_priority(db, str(key), body.priority, body.expected_revision)
+    return response(result)
