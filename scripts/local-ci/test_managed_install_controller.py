@@ -91,3 +91,86 @@ def test_installed_definition_rejects_unsafe_identity(tmp_path, kind):
         installed = alias / "helper"
     with pytest.raises(PermissionError):
         controller.verify_installed_file(installed, reviewed)
+
+
+@pytest.fixture
+def bootstrap_fixture(tmp_path, monkeypatch):
+    from nexus.local_update_journal import UpdateJournal
+    from release_integrity import tree_digest
+    source = tmp_path / "clean-source"
+    foundation = source / "nexus/foundation"
+    for path in (source, source / "nexus", foundation):
+        path.mkdir(mode=0o700)
+    initialize_schema(foundation / "nexus.db")
+    root, security = tmp_path / "managed", tmp_path / "security"
+    root.mkdir(mode=0o700)
+    security.mkdir(mode=0o700)
+    owner = provision_guardian(security, foundation / "nexus.db", Policy(
+        allowed=frozenset({"guardian.stop", "guardian.resume"})), confirmed_quiesced=True)
+    owner.set_stopped(False)
+    guardian = controller.controller_guardian(security)
+    release = root / "releases" / C.head_sha
+    release.parent.mkdir(mode=0o700)
+    release.mkdir(mode=0o700)
+    journal = UpdateJournal(tmp_path / "events.db")
+    monkeypatch.setattr(controller.services, "require_inactive", lambda unit: None)
+    monkeypatch.setattr(controller.services, "systemctl",
+                        lambda *args: pytest.fail("bootstrap must not start or stop services"))
+    monkeypatch.setattr(controller, "verify_staged",
+                        lambda *args, **kwargs: (release, tree_digest(release)))
+
+    def probe(root, release, state, sha, check):
+        check()
+        assert sha == C.head_sha
+        assert (state / "nexus/foundation/nexus.db").is_file()
+        assert not (root / "current").exists()
+
+    monkeypatch.setattr(controller, "isolated_probe", probe)
+    return root, security, source, owner, guardian, journal
+
+
+def run_bootstrap(fixture):
+    root, security, source, owner, guardian, journal = fixture
+    return controller.bootstrap_reviewed(root, security, guardian, journal, C,
+                                          root / "report.json", source_state=source)
+
+
+def test_clean_bootstrap_selection_without_start(bootstrap_fixture):
+    root, security, source, owner, guardian, journal = bootstrap_fixture
+    result = run_bootstrap(bootstrap_fixture)
+    assert controller.selected(root) == C.head_sha
+    assert (result["state"] / "nexus/foundation/nexus.db").is_file()
+    assert (source / "nexus/foundation/nexus.db").is_file()
+    assert not (result["state"] / "nexus/foundation/api-token").exists()
+    assert [entry["event"] for entry in journal.recent()] == ["backup_created", "approved"]
+    with pytest.raises(FileExistsError, match="Managed selection"):
+        run_bootstrap(bootstrap_fixture)
+
+
+@pytest.mark.parametrize("failure", ["probe", "revoked"])
+def test_bootstrap_failure_preserves_unselected_state(bootstrap_fixture, monkeypatch, failure):
+    root, security, source, owner, guardian, journal = bootstrap_fixture
+
+    def probe(*args):
+        if failure == "probe":
+            raise RuntimeError("injected health failure")
+        owner.set_stopped(True)
+
+    monkeypatch.setattr(controller, "isolated_probe", probe)
+    with pytest.raises((RuntimeError, PermissionError)):
+        run_bootstrap(bootstrap_fixture)
+    assert not (root / "current").exists()
+    assert (root / "state" / C.head_sha / "nexus/foundation/nexus.db").is_file()
+    assert (source / "nexus/foundation/nexus.db").is_file()
+    assert journal.recent()[0]["event"] == "blocked"
+
+
+def test_bootstrap_cannot_resume_guardian(bootstrap_fixture):
+    root, security, source, owner, guardian, journal = bootstrap_fixture
+    owner.set_stopped(True)
+    with pytest.raises(PermissionError, match="revoked"):
+        run_bootstrap(bootstrap_fixture)
+    assert not (root / "current").exists()
+    assert not (root / "state").exists()
+    assert guardian.status()["stopped"]
+    assert not journal.recent()
