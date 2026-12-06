@@ -44,6 +44,8 @@ def primary_fingerprints(log):
     primary = False
     for line in log.splitlines():
         fields = line.split(":")
+        if fields[0] in {"sec", "ssb"}:
+            raise PermissionError("Secret key material is not accepted")
         if fields[0] == "pub":
             primary = True
         elif fields[0] == "sub":
@@ -58,6 +60,7 @@ def primary_fingerprints(log):
 
 def verified_signer(log, expected):
     good = []
+    trusted = False
     denied = {"BADSIG", "ERRSIG", "NO_PUBKEY", "EXPSIG", "EXPKEYSIG",
               "REVKEYSIG", "KEYEXPIRED", "SIGEXPIRED", "KEYREVOKED", "FAILURE"}
     for line in log.splitlines():
@@ -68,18 +71,20 @@ def verified_signer(log, expected):
             continue
         if fields[0] in denied:
             raise PermissionError("Signature verification rejected")
+        if fields[0] == "TRUST_ULTIMATE":
+            trusted = True
         if fields[0] == "VALIDSIG":
             # VALIDSIG fingerprint date timestamp expiration version reserved
             # pubkey-algo hash-algo class [primary-key-fingerprint].
             if (len(fields) not in (10, 11) or not FINGERPRINT.fullmatch(fields[1])
-                    or fields[8] not in {"8", "9", "10", "11"}):
+                    or fields[8] not in {"8", "9", "10", "11"} or fields[9] != "00"):
                 raise PermissionError("Unsupported signature evidence")
             primary = fields[10] if len(fields) == 11 else fields[1]
             if primary != expected:
                 raise PermissionError("Signature signer differs from approved key")
             good.append(fields[1])
-    if len(good) != 1:
-        raise PermissionError("Exactly one valid signature required")
+    if len(good) != 1 or not trusted:
+        raise PermissionError("Exactly one valid trusted binary signature required")
     return good[0]
 
 
@@ -145,6 +150,10 @@ def plan_signed_install(root, guardian, target, expected_sha, *, signature,
                 return result["log"]
 
             boundary = compiler_boundary(keys, trust, artifact=False)
+            preview = execute((*boundary, *GPG, "--with-colons", "--import-options",
+                               "show-only", "--dry-run", "--import", "/workspace/public.key"))
+            if primary_fingerprints(preview) != [fingerprint]:
+                raise PermissionError("Public key differs from approved fingerprint")
             execute((*boundary, *GPG, "--import", "/workspace/public.key"))
             listing = execute((*boundary, *GPG, "--with-colons", "--list-keys"))
             if primary_fingerprints(listing) != [fingerprint]:
