@@ -6,6 +6,7 @@ from uuid import uuid4
 from nexus.schema_objects import initialize_domain
 
 DEVELOPER_OBSERVATION_PREFIX = "developer-observation:v1:"
+DEVELOPER_FUNCTIONAL_PREFIX = "developer-functional:v1:"
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -24,7 +25,7 @@ class LearningStore:
     def propose(self,kind,content,source,confidence):
         if kind not in {"feedback","correction","experience","knowledge"} or not content.strip() or len(content)>16000 or not source.strip() or len(source)>500 or not 0<=confidence<=1:
             raise ValueError("Invalid proposal")
-        if source.strip().casefold().startswith("developer-observation:"):
+        if source.strip().casefold().startswith(("developer-observation:","developer-functional:")):
             raise ValueError("Reserved Developer observation source")
         item = str(uuid4())
         with closing(self.connect()) as db, db:
@@ -62,6 +63,10 @@ class LearningStore:
                 row = db.execute("SELECT kind,content,source,confidence FROM learning_proposals WHERE id=?",(item,)).fetchone()
                 if row["source"].strip().casefold().startswith("developer-observation:"):
                     from nexus.developer_learning import verify_stored_observation
-                    verify_stored_observation(item,row["kind"],row["content"],row["source"],row["confidence"])
+                    if row["source"].startswith(DEVELOPER_FUNCTIONAL_PREFIX):
+                        from nexus.developer_functional_learning import verify_stored_functional
+                        verify_stored_functional(item,row["kind"],row["content"],row["source"],row["confidence"],db)
+                    else:
+                        verify_stored_observation(item,row["kind"],row["content"],row["source"],row["confidence"])
                 db.execute("INSERT INTO memories(id,content,source,created_at) VALUES (?,?,?,?)",(item,row["content"],"learning:"+item,reviewed_at))
         return self.get(item)
