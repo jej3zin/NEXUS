@@ -86,7 +86,7 @@ def close_issue(fixture, confirm=lambda *a:True):
     return issues.human_operation(root,guardian,key,"close",reason="Reviewed locally",confirm=confirm)
 
 
-def test_real_commit_link_close_reopen_and_restore_projection(linked_issue):
+def test_real_commit_link_close_reopen_and_restore_projection(linked_issue,tmp_path):
     root,_,guardian,store,key,head=linked_issue
     result = link(linked_issue)
     assert result["commit_links"] == [{"workspace":"fixture","commit_sha":head}]
@@ -97,6 +97,13 @@ def test_real_commit_link_close_reopen_and_restore_projection(linked_issue):
     assert result["state"] == "closed" and not guardian.approvals
     store.change(key,"reopen","Follow-up")
     with closing(sqlite3.connect(root/"nexus.db")) as db:
+        assert issues.issue_metadata(db,key)["commit_links"] == result["commit_links"]
+        assert db.execute("SELECT state FROM developer_records WHERE id=?",(key,)).fetchone() == ("open",)
+    from nexus.schema import initialize_schema
+    restored=tmp_path/"restored.db"
+    initialize_schema(restored)
+    assert DeveloperStore(restored).restore(store.export()) == 1
+    with closing(sqlite3.connect(restored)) as db:
         assert issues.issue_metadata(db,key)["commit_links"] == result["commit_links"]
         assert db.execute("SELECT state FROM developer_records WHERE id=?",(key,)).fetchone() == ("open",)
 
