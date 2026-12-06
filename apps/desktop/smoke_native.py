@@ -97,6 +97,158 @@ def synthetic_catalog(data):
             thread.join(timeout=5)
 
 
+def developer_profile(data, backend, sha):
+    """Disposable managed identity; never selects the installed release."""
+    import re
+    import sqlite3
+    from contextlib import closing
+    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+        raise ValueError("Expected exact candidate SHA")
+    sys.path.insert(0, str(backend))
+    from nexus.schema import initialize_schema
+    from nexus.guardian import Policy
+    from nexus.guardian_storage import provision_guardian
+    from nexus.developer import DeveloperStore
+
+    base = Path(data) / "nexus"
+    managed = base / "managed"
+    state = managed / "state" / sha
+    root = state / "nexus/foundation"
+    release = managed / "releases" / sha
+    security = base / "security"
+    root.mkdir(parents=True, mode=0o700)
+    release.mkdir(parents=True, mode=0o700)
+    security.mkdir(mode=0o700)
+    for path in (base, managed, managed / "state", state, root.parent, root,
+                 managed / "releases", release, security):
+        path.chmod(0o700)
+    marker = release / "approved-release"
+    marker.write_text(sha + "\n")
+    marker.chmod(0o600)
+    (managed / "current").symlink_to("releases/" + sha)
+    db = root / "nexus.db"
+    initialize_schema(db)
+    with closing(sqlite3.connect(db)) as conn, conn:
+        conn.execute("UPDATE guardian_state SET stopped=1")
+    owner = provision_guardian(security, db, Policy(
+        allowed=frozenset({"guardian.stop", "guardian.resume"})), confirmed_quiesced=True)
+    owner.set_stopped(False)
+    store = DeveloperStore(db)
+    # This evidence is synthetic, not an actual successful test execution.
+    run = store.begin_test_run("smoke-fixture", sha)
+    store.finish_test_run(run, "passed", 12, 0, "synthetic Developer smoke evidence\n")
+    for i in range(21):
+        store.create("issue", f"Smoke pagination {i:02}", "Disposable fixture")
+    return state, security, db
+
+
+def developer_smoke(browser, wait, click, navigate, authorization, db):
+    """Real native clicks -> Tauri IPC -> HTTP -> independent Guardian/SQLite."""
+    import sqlite3
+    from contextlib import closing
+    from nexus.agent_controls import AgentControls
+    local = build_opener(ProxyHandler({}))
+
+    def api(path, payload=None):
+        req = Request("http://127.0.0.1:8765/api/v1/" + path,
+                      headers={**authorization, "Content-Type": "application/json"},
+                      data=None if payload is None else json.dumps(payload).encode())
+        with local.open(req, timeout=5) as response:
+            return json.load(response)
+
+    panel = "//section[@aria-label='Developer']"
+    def button(label):
+        return By.XPATH, panel + f"//button[normalize-space()='{label}']"
+    def visible(path):
+        return wait.until(conditions.visibility_of_element_located((By.XPATH, panel + path)))
+    def text_in(path, text):
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, panel + path), text))
+    def denied(path, code):
+        try:
+            api(path)
+        except HTTPError as error:
+            with error:
+                assert error.code == code, error.code
+        else:
+            raise AssertionError("Expected Developer denial")
+
+    navigate("Órbita Operacional")
+    visible("//form")
+    text_in("", "Smoke pagination")
+    click(button("Próxima"))
+    text_in("", "Página 2")
+    click(button("Anterior"))
+    text_in("", "Página 1")
+    title = "Native Developer review " + uuid4().hex[:8]
+    kind = visible("//form//select")
+    kind.send_keys(Keys.HOME, Keys.ARROW_DOWN)
+    wait.until(lambda _: visible("//form//select").get_attribute("value") == "review")
+    visible("//form//input").send_keys(title)
+    visible("//form//textarea").send_keys("Isolated native metadata")
+    click(button("Criar rascunho"))
+
+    def record():
+        return next((r for r in api("developer/records?limit=30")["items"] if r["title"] == title), None)
+    wait.until(lambda _: record() is not None)
+    key = record()["id"]
+    assert record()["state"] == "draft"
+    click((By.XPATH, panel + f"//button[contains(., '{title}')]"))
+    visible("//article/h3")
+    for action, state in (("Abrir registro", "open"),
+                          ("Solicitar alterações", "changes_requested"),
+                          ("Reabrir revisão", "open")):
+        click(button(action))
+        wait.until(lambda _: record()["state"] == state)
+    note = "Native smoke comment"
+    visible("//article//textarea").send_keys(note)
+    click(button("Comentar"))
+    wait.until(lambda _: any(note in row["event"] for row in api(f"developer/records/{key}/history")["items"]))
+    text_in("//article", note)
+    assert len(api(f"developer/records/{key}/history")["items"]) == 5
+    print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
+
+    navigate("Início")
+    wait.until(conditions.invisibility_of_element_located((By.XPATH, panel)))
+    navigate("Órbita Operacional")
+    text_in("", title)
+    click(button("Execuções registradas"))
+    click((By.XPATH, panel + "//button[contains(., 'smoke-fixture')]"))
+    text_in("//article", "synthetic Developer smoke evidence")
+    text_in("//article", "Integridade do log verificada pelo backend")
+    detail = api("developer/runs")["items"][0]
+    evidence = api("developer/runs/" + detail["id"])
+    assert evidence["authorization_to_execute"] is False and evidence["log_integrity_verified"] is True
+    print("NATIVE DEVELOPER EVIDENCE AND NAVIGATION: PASS", flush=True)
+
+    # Revoke while the panel is visible and confirm that cached data disappear.
+    assert api("guardian/stop", {}) == {"stopped": True}
+    try:
+        denied("developer/records", 403)
+        text_in("//*[@role='alert']", "acesso revogado")
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + "//article")))
+        assert not browser.find_elements(By.XPATH, panel + "//button[contains(., 'smoke-fixture')]")
+    finally:
+        assert api("guardian/resume", {}) == {"stopped": False}
+    click(button("Registros"))
+    text_in("", title)
+    controls = AgentControls(db)
+    controls.set("agent", "developer", False)
+    try:
+        denied("developer/records", 403)
+        text_in("//*[@role='alert']", "acesso revogado")
+        assert not browser.find_elements(By.XPATH, panel + "//form")
+    finally:
+        controls.set("agent", "developer", True)
+    click(button("Atualizar"))
+    text_in("", title)
+    with closing(sqlite3.connect(db)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM developer_review_refs").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM developer_records WHERE state='approved'").fetchone()[0] == 0
+        assert conn.execute("SELECT stopped FROM guardian_state").fetchone() == (1,)
+    print("NATIVE DEVELOPER GUARDIAN AND AGENT REVOCATION: PASS", flush=True)
+    print("NATIVE DEVELOPER E2E: PASS (disposable managed profile; synthetic run evidence)", flush=True)
+
+
 def main():
     desktop = Path(__file__).resolve().parent
     backend = desktop.parent / "backend"
@@ -104,6 +256,7 @@ def main():
     parser.add_argument("application", type=Path)
     parser.add_argument("--expect-resource-denial", action="store_true",
                         help="Verify fail-closed admission in the isolated CI sandbox")
+    parser.add_argument("--developer-sha", help="Run focused native Developer E2E in a disposable managed profile")
     args = parser.parse_args()
     application = args.application.resolve(strict=True)
     with socket.socket() as proxy_socket, socket.socket() as native_socket:
@@ -114,14 +267,23 @@ def main():
     driver_url = f"http://127.0.0.1:{driver_port}"
 
     with TemporaryDirectory() as data, ExitStack() as stack:
-        stack.enter_context(synthetic_catalog(data))
         environment = dict(os.environ, XDG_DATA_HOME=data, GDK_BACKEND="x11")
+        if args.developer_sha:
+            # Fail rather than use an existing backend on the fixed IPC port.
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 8765))
+            state, security, db = developer_profile(data, backend, args.developer_sha)
+            environment.update(XDG_DATA_HOME=str(state), NEXUS_MANAGED_RELEASE=args.developer_sha,
+                               NEXUS_GUARDIAN_ROOT=str(security), NEXUS_SESSION_MODE="offline",
+                               XDG_CONFIG_HOME=str(Path(data)/"config"), XDG_CACHE_HOME=str(Path(data)/"cache"))
+        else:
+            stack.enter_context(synthetic_catalog(data))
         api = stack.enter_context(service(
             [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
             backend,
             environment,
         ))
-        token_file = Path(data) / "nexus/foundation/api-token"
+        token_file = Path(environment["XDG_DATA_HOME"]) / "nexus/foundation/api-token"
         deadline = time.monotonic() + 20
         while not token_file.exists():
             if api.poll() is not None or time.monotonic() >= deadline:
@@ -192,6 +354,12 @@ def main():
             ))
 
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        if args.developer_sha:
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
+                assert json.load(response)["release_sha"] == args.developer_sha
+            developer_smoke(browser, wait, click, navigate, authorization, db)
+            return
         composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
         wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
         navigate("Configurações")
