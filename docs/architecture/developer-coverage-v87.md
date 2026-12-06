@@ -1,0 +1,30 @@
+# v87 — Matriz de cobertura Developer (#60 / #47 / #48)
+
+Data: 06/12/2026. Comparação estática da PR #60 (c2a65333745b00ecdcf0024214d8b547f004a2f0) com a PR #129 (ddf183c22d21a37e79abb555577808f370712b4f), incluindo documentação original e issues #47/#48. 35 caminhos alterados na #60, 21 também alterados na #129, 14 fora da interseção. Treze dos 14 caminhos não existem no candidato consultado; AgentControlsPanel.tsx existe. Ausência de arquivo não significa ausência de função: o candidato usa controladores separados e contratos diferentes.
+
+Evidências locais já registradas: [v83, 558 testes incluindo 27 nativos](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461801753) (SHA não incluído no log copiado); [v84, 80 testes frontend e build](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461860910); [v85, E2E focal WebKit/IPC](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461955564); [v86, 68 testes focais](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7462052618). Essas evidências são de SHAs anteriores, não certificam v87.
+
+| Requisito original / fonte | Candidato #129 | Estado / próxima ação |
+|---|---|---|
+| SQLite issues/reviews/releases e histórico | developer.py, developer_api.py, DeveloperPanel, IPC restrito | Criação, comentários e estados restritos comprovados; prioridade, vínculo issue/commit, fechamento confirmado e fluxo release/tag ainda pendentes. |
+| Git init, branch, commit, review, merge | developer_workspace, source_controller, human_review | Fluxo de fontes TAR, patch, Git exato, revisão humana e merge privado (inclusive divergente) testado por etapas. Abrir/inspecionar repositório existente e histórico bundle ainda não equivalentes. |
+| developer_git / git_security / controller | source/task/lifecycle controllers, loose_objects, build_workspace | Substituição arquitetural parcial; não reintroduzir comandos de índice mutável ou Git genérico. Preservar confirmação separada de merge. |
+| developer_native_review / Zenity | human_review terminal, histórico via painel | Revisão exata comprovada; diálogo nativo gráfico ainda ausente; não converter flag HTTP em autoridade. |
+| developer_conflict_editor / ConflictEditor | developer_conflicts, source_controller | Preview/resolução de três fontes e merge separado existentes; edição gráfica e leitura das versões não integradas ao painel. Evitar escrita direta no índice do checkout original. |
+| developer_bundle | import TAR não preserva histórico Git | Lacuna real: bundle autossuficiente limitado, validação de objetos/expansão, sem checkout inseguro ou remotos. |
+| developer_multifile | developer_native_build | Perfil C multifile, compilação e pacote testados; limites distintos documentar, não equivale a build full-stack. |
+| Build/testes, logs e artefatos | developer_sandbox, developer_build, native_build, arch_package, lifecycle_controller | Tarefas fixas e artefatos ligados ao SHA; suíte integrada anterior cobre operações nativas. Pipeline próprio NEXUS e quotas agregadas não demonstrados. |
+| Instalação e retirada | developer_install, developer_run, apps controllers | Instalação privada, execução isolada, retirada e diagnóstico Pacman; instalação/remoção privilegiada e rollback do SO permanecem bloqueados. |
+| Backup/restore e exportação aberta | DeveloperStore.export/restore, managed backup, developer_restore_drill, evidence_export | Recuperação gerenciada testada por etapas; interface/CLI de exportação e restauração dos registros não demonstradas ponta a ponta; restauração não concede autorização. |
+| developer_github / test_developer_github | DeveloperStore.import_external_draft | Persistência de rascunho presente; adaptador GET opcional não integrado; consulta checks, export/sync/publicação com aprovação e conflitos pendentes. Não importar código de transporte antigo sem revisar policy/limites. |
+| #48 disponibilidade | managed_operation, AgentControls, v85 E2E | Revogação por agente/Guardian validada no painel; fila cognitiva permanece não implementada. Corrigida descrição/estado individual do painel na v87 sem habilitar a fila. |
+| #47 autodesenvolvimento full-stack | Local CI, controladores fixos | Não demonstrado ciclo candidato backend/frontend com falha/correção/reteste, aprendizado, promoção e rollback. |
+| #47 autovalidação startup | Local CI e monitoramento existentes | Não demonstrado disparo único por sessão, integridade crítica anterior à liberação, evidência/estado/notificação de sucesso/incompleto/falha, sem bloqueio da UI. |
+
+## Disposição
+
+Não fazer merge direto da #60, não fechá-la nem fechar #47/#48 até equivalência demonstrada ou decisão explícita de escopo. A aprovação histórica da v86 não concede autorização de execução ou merge. Não alterar migrações ou dependências para copiar arquivos antigos.
+
+Ordem proposta: v88 ciclo de issues (prioridade, vínculo e fechamento humano; revisão de schema); v89 release local (tag e pacote/checksums); v90 bundle e inspeção Git restritos; v91 editor de conflitos e aprovação gráfica confiável; v92 adaptador GitHub opcional; v93 pipeline full-stack de autovalidação/aprendizado; v94 disparo startup e notificações; gate final integrado. Numeração de checkpoints é proposta, não promessa de escopo concluído nem versão pública.
+
+Gate v87: regressão Developer + local_update_state esperada 572 casos (558 + 14), sem skips, com NEXUS_TEST_NATIVE_DEVELOPER=1; frontend Vitest 80 e build após correção de estado visual. Registrar SHA e exit code no mesmo log. Auditoria estática não equivale a auditoria integral da Foundation; testes ainda pendentes. Sem merge/deploy.
