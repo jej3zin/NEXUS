@@ -1669,3 +1669,40 @@ simulados com execução nativa. Ainda falta validar o lote no host.
 Build C/native, pacote Arch, instalação/desinstalação, revisão visual,
 API/IPC/UI e homologação permanecem pendentes. Sem encerramento de
 #60/#47, merge da PR #129 ou deploy.
+
+
+### Developer — compilação nativa C e pacote portátil Linux (v61)
+
+[Checkpoint v60](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458727320):
+152/152, 38,24 s, exit 0; compilação Python e workspace read-only
+validados com Bubblewrap/systemd reais.
+
+O lote v61 adapta o build nativo de #60 à mesma admissão gerenciada.
+Confere draft/recibo e árvore exata do commit em main. Admite main.c
+mais até 32 arquivos C ao todo e 64 arquivos C/H, UTF-8 sem NUL,
+até 1 MiB agregado. Usa somente fontes C/H selecionadas, em staging
+privado, e comando /usr/bin/cc fixo com flags C17 e diretório de
+saída isolado. Não executa scripts de build, configurações do projeto,
+ou o programa produzido. Compilador e ferramentas locais são
+pressupostos confiáveis. Registra versão declarada pelo compilador,
+argv e hashes de fontes; duas unidades transitórias compartilham
+deadline agregado de 60 s, sem rede, limites de CPU, RAM e processos.
+Verifica cabeçalho ELF 64-bit little-endian da arquitetura local,
+armazenando program com modo 0600, sem execução. Produz TAR portátil
+determinístico com bin/program modo 0755 no arquivo interno, source.tar,
+build.log e manifest.json; verifica bytes e hashes contra digest
+independente. O pacote não é extraído/instalado automaticamente.
+Revalida fontes, objetos e capacidade de backup antes de publicação
+sob o Guardian. Não sobrescreve destinos.
+
+Escopo: projetos pequenos em C, bibliotecas padrão disponíveis
+no toolchain local, sem Make/CMake, Rust, dependências externas,
+cross-compilation ou validação de execução do ELF. Verificação de
+cabeçalho e integridade não certifica segurança ou compatibilidade
+ABI, e não equivale a pacote Arch instalável. Testes incluem cc real
+em fixture via adapter (sem alegar isolamento), recusa, sintaxe
+inválida, revogação, adulteração, modo executável, recuperação e
+gate nativo NEXUS_TEST_NATIVE_DEVELOPER=1. Ainda não executados
+neste registro. Pacote Arch, instalação/desinstalação, integração
+CLI/API/IPC/UI, projetos maiores e homologação permanecem pendentes.
+Sem deploy, merge da PR ou encerramento de #60/#47.
