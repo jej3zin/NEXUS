@@ -23,14 +23,14 @@ def tree_digest(root: Path, check=lambda: None) -> str:
     def add(entry):
         digest.update(json.dumps(entry, ensure_ascii=True, separators=(',', ':')).encode('ascii') + b'\n')
 
-    def check(meta):
+    def check_metadata(meta):
         if meta.st_uid != os.getuid() or meta.st_mode & 0o022 or meta.st_mode & 0o7000:
             raise PermissionError('Unsafe release ownership or mode')
 
     def walk(fd, prefix):
         nonlocal count, total
         before_dir = os.fstat(fd)
-        check(before_dir)
+        check_metadata(before_dir)
         for name in sorted(os.listdir(fd)):
             check()
             count += 1
@@ -40,7 +40,7 @@ def tree_digest(root: Path, check=lambda: None) -> str:
             meta = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if not (stat.S_ISDIR(meta.st_mode) or stat.S_ISREG(meta.st_mode)):
                 raise ValueError('Release contains links or special files')
-            check(meta)
+            check_metadata(meta)
             mode = stat.S_IMODE(meta.st_mode)
             if stat.S_ISDIR(meta.st_mode):
                 child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
@@ -53,7 +53,7 @@ def tree_digest(root: Path, check=lambda: None) -> str:
                 child = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
                 with os.fdopen(child, 'rb') as stream:
                     before = os.fstat(stream.fileno())
-                    check(before)
+                    check_metadata(before)
                     if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1 or before.st_ino != meta.st_ino or before.st_dev != meta.st_dev:
                         raise ValueError('Unsafe or replaced release file')
                     if before.st_size > MAX_BYTES - total:
@@ -79,7 +79,9 @@ def tree_digest(root: Path, check=lambda: None) -> str:
 
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
+        check()
         walk(fd, '')
+        check()
     finally:
         os.close(fd)
     return digest.hexdigest()
