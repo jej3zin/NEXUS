@@ -180,3 +180,66 @@ def test_v11_adds_routed_cache_without_moving_canonical_memory(tmp_path):
         assert db.execute("SELECT content FROM memories WHERE id=?",(row["id"],)).fetchone()==("Keep canonical memory",)
         assert db.execute("SELECT model FROM memory_vectors").fetchone()==("legacy",)
         assert db.execute("SELECT count(*) FROM routed_memory_vectors").fetchone()==(0,)
+
+
+def v12_fixture(path):
+    """Reconstruct the pre-Developer v12 structure without touching real profiles."""
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        for name in ("developer_events", "developer_review_refs", "developer_runs", "developer_records"):
+            db.execute("DROP TABLE " + name)
+        db.execute("UPDATE schema_version SET version=12")
+        db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+        db.execute("INSERT INTO memories VALUES ('fixture','preserve','test','time')")
+        db.execute("INSERT INTO agent_availability_epoch VALUES ('developer',7)")
+
+
+def test_v12_to_v13_preserves_foundation_and_creates_developer_domains(tmp_path):
+    path = tmp_path / "nexus.db"
+    v12_fixture(path)
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (13,)
+        assert db.execute("SELECT stopped FROM guardian_state").fetchone() == (1,)
+        assert db.execute("SELECT content FROM memories WHERE id='fixture'").fetchone() == ("preserve",)
+        assert db.execute("SELECT revision FROM agent_availability_epoch WHERE agent='developer'").fetchone() == (7,)
+        for name in ("developer_records", "developer_review_refs", "developer_events", "developer_runs"):
+            assert db.execute("SELECT count(*) FROM " + name).fetchone() == (0,)
+    before = path.read_bytes()
+    initialize_schema(path)
+    assert path.read_bytes() == before
+
+
+def test_v12_incompatible_developer_table_rolls_back(tmp_path):
+    path = tmp_path / "nexus.db"
+    v12_fixture(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE developer_runs (bad INTEGER)")
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match="developer_runs"):
+        initialize_schema(path)
+    assert path.read_bytes() == before
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (12,)
+        assert db.execute("SELECT name FROM sqlite_schema WHERE name='developer_records'").fetchone() is None
+
+
+def test_experimental_developer_records_do_not_inherit_authority(tmp_path):
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("INSERT INTO developer_records VALUES ('review','review','title','body','approved','time')")
+        db.execute("INSERT INTO developer_review_refs VALUES (?,?,?,?)",
+                   ("review", "workspace", "a"*40, "b"*40))
+        db.execute("INSERT INTO developer_events VALUES ('event','review','approved','time')")
+        db.execute("INSERT INTO developer_runs VALUES (?,?,?,?,?,?,?,?,?,?)",
+                   ("run", "workspace", "b"*40, "{}", "running", "time", None, None, None, None))
+        db.execute("UPDATE schema_version SET version=12")
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT state,body FROM developer_records").fetchone() == ("open", "body")
+        assert db.execute("SELECT base_sha,head_sha FROM developer_review_refs").fetchone() == ("a"*40, "b"*40)
+        assert db.execute("SELECT event FROM developer_events").fetchone() == ("approved",)
+        assert db.execute("SELECT state,exit_code,log FROM developer_runs").fetchone() == ("interrupted", None, None)
