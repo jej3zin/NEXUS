@@ -259,3 +259,63 @@ def test_missing_final_lf_normalized_and_both_digests_bound(prepared):
 def test_final_lf_does_not_repair_or_admit_invalid_patch(prepared,invalid):
     with pytest.raises((ValueError,PermissionError)):
         invoke(prepared,inference(invalid))
+
+
+def replacement(old="old",new="new",path=PATH):
+    return cognition.canonical({"edits":[{"path":path,"old":old,"new":new}]}).decode()
+
+
+def test_exact_replacement_compiles_verified_patch(prepared):
+    text=replacement()
+    result=invoke(prepared,inference(text))
+    assert result["output_format"]=="exact-replacement-v1"
+    assert result["final_lf_appended"] is False
+    assert result["model_output_sha256"]==patch.digest(text.encode())
+    raw=result["patch"].encode()
+    assert result["patch_sha256"]==patch.digest(raw)
+    assert patch.apply_exact(raw,{PATH:b"old\n"},lambda:None)=={PATH:b"new\n"}
+    assert result["authorization_to_execute"] is False
+    assert result["proposal_sha256"]==patch.digest(cognition.canonical({
+        k:v for k,v in result.items() if k not in {"patch","proposal_sha256"}}))
+
+
+@pytest.mark.parametrize("text",[
+    replacement(old="wrong"),replacement(old="old",new="old"),
+    replacement(path=PROTECTED),replacement(path=OTHER),
+    replacement(new="new\n"),replacement(new="new\r"),
+    replacement(old=""),replacement(new=""),
+    '{"edits":[]}', '{"edits":[],"edits":[]}', '{"edits":[],"execute":true}',
+    '{"edits":[{"path":null,"old":"old","new":"new"}]}',
+    '{"edits":[{"path":"'+PATH+'","old":"old","new":"new","extra":true}]}',
+    cognition.canonical({"edits":[{"path":PATH,"old":"old","new":"new"}]*2}).decode(),
+])
+def test_replacement_rejects_invalid_or_unapproved_input(prepared,text):
+    with pytest.raises((ValueError,PermissionError)):
+        invoke(prepared,inference(text))
+
+
+def test_replacement_refuses_ambiguous_old_block():
+    with pytest.raises(ValueError,match="ambiguous"):
+        cognition.exact_proposal(replacement(),{PATH:b"old\nold\n"},[PATH],lambda:None)
+
+
+def test_replacement_preserves_exact_indentation_and_surroundings():
+    before=b"def f(x):\n    return x - 1\n"
+    text=replacement("    return x - 1","    return x + 1")
+    raw,changes,meta=cognition.exact_proposal(text,{PATH:before},[PATH],lambda:None)
+    assert changes=={PATH:b"def f(x):\n    return x + 1\n"}
+    assert patch.apply_exact(raw,{PATH:before},lambda:None)==changes
+    assert meta["output_format"]=="exact-replacement-v1"
+    with pytest.raises(ValueError):
+        cognition.exact_proposal(replacement("return x - 1","return x + 1"),{PATH:before},[PATH],lambda:None)
+
+
+def test_replacement_multiple_lines_and_files():
+    files={PATH:b"head\nold\nnext\ntail\n",OTHER:b"before\n"}
+    text=cognition.canonical({"edits":[
+        {"path":OTHER,"old":"before","new":"after"},
+        {"path":PATH,"old":"old\nnext","new":"fixed"},
+    ]}).decode()
+    raw,changes,_=cognition.exact_proposal(text,files,[PATH,OTHER],lambda:None)
+    assert changes=={PATH:b"head\nfixed\ntail\n",OTHER:b"after\n"}
+    assert patch.apply_exact(raw,files,lambda:None)==changes
