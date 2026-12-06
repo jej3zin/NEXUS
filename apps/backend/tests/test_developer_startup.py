@@ -173,3 +173,28 @@ def test_status_native_http_boundary_and_timeline(prepared,monkeypatch):
     timeline=client.get("/api/v1/home/timeline",headers=headers)
     assert timeline.status_code==200
     assert any(e["id"]=="developer-startup:"+worker.session for e in timeline.json()["events"])
+
+
+@pytest.mark.parametrize("exception",[TimeoutError,PermissionError])
+def test_digest_callback_is_invoked_and_propagates_cancellation(prepared,exception):
+    release=prepared[-1]
+    calls=[]
+    expected=startup_integrity.tree_digest(release)
+    def observe():
+        calls.append(True)
+    startup_integrity.verify_release(release,expected,observe)
+    assert len(calls)>2
+    def cancel():
+        raise exception("cancelled")
+    with pytest.raises(exception,match="cancelled"):
+        startup_integrity.verify_release(release,expected,cancel)
+
+
+def test_probe_stops_on_digest_timeout(prepared,monkeypatch):
+    def timed_out(*args):
+        raise TimeoutError("hash budget")
+    monkeypatch.setattr(startup,"verify_release",timed_out)
+    monkeypatch.setattr(startup,"component",lambda *a:pytest.fail("continued after timeout"))
+    result=run(prepared).report()
+    assert result["state"]=="incomplete"
+    assert set(result["result"]["checks"].values())=={"incomplete"}
