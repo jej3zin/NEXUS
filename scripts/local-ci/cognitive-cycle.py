@@ -37,8 +37,9 @@ FIXTURE_PATH = "apps/desktop/src/chatReactions.ts"
 FIXTURE_OLD = b"if (reaction === undefined) delete next[side];"
 FIXTURE_BAD = b'if (reaction === undefined) delete next["assistant"];'
 FIXTURE_GOAL = ("Fix setReaction: when reaction is undefined, remove only the reaction "
-                "for the supplied side, preserving the other side. Keep all unrelated "
-                "code, indentation, and existing behavior unchanged.")
+                "for the supplied side, preserving the other side. Replace only the "
+                "single defective deletion line; preserve its single-line form, "
+                "indentation, punctuation and all other source lines.")
 
 
 def git(repo, *args, data=None, index=None, local_fetch=False, timeout=120):
