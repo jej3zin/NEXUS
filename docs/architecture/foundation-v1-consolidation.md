@@ -1838,3 +1838,43 @@ colisões, recuperação e gate nativo com compilador real.
 Nenhum teste v65 executado no host neste registro.
 CLI/API/IPC/UI, ativação, homologação e #60/#47 continuam pendentes.
 Sem merge da PR #129, deploy ou encerramento.
+
+
+### Developer — execução efêmera supervisionada (v66)
+
+[Checkpoint v65](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459709328):
+204/204, 61,64 s, exit 0; cinco gates nativos, instalação
+privada inativa e retirada recuperável aprovados.
+
+O lote v66 implementa run_native para instalações privadas verificadas
+por digest independente do recibo e hash dos bytes ELF. A confirmação
+humana e autorização descartável developer.run.native vinculam nome,
+recibo, commit e binário. Revalida após confirmação, copia somente os
+bytes aprovados para staging privado fora do estado, verifica a cópia,
+atribui modo 0700 temporário e executa argv fixo /workspace/program.
+Sem argumentos arbitrários, shell, bind gravável do host, montagem
+do diretório pessoal, GUI, acesso ao registro original ou rede de
+host. Bubblewrap usa namespaces, /usr somente leitura, /proc e /dev
+privados, /tmp efêmero, ambiente limpo, capacidades removidas;
+systemd limita memória, CPU, processos, tamanho de saída, duração
+(30 s) e encerra o cgroup no finally. O host/toolchain/kernel são
+pressupostos confiáveis; não é certificação de isolamento absoluto.
+A instalação permanece 0600 e activation=not-authorized. Uma nova
+execução requer nova autorização. O lock impede retirada concorrente
+cooperativa durante a execução. A admissão revalida Guardian e agente
+durante o polling e antes/depois do efeito. Revogação encerra a unidade,
+mas não desfaz ações já executadas. Saída limitada, exit code e hash do
+log retornam ao controller; log é dado não confiável e não constitui
+prova de correção ou registro persistente de execução.
+
+Quinze novos casos: 12 testes de contrato com adapter simulado de
+execução, compilação de fixtures, integridade, autorizações novas,
+retirada, código de saída e revogação; três testes nativos opt-in
+executam binários reais (exit 0/7, leitura/isolamento da cópia) e
+revogam um processo em execução, verificando inatividade do cgroup.
+Não executados no host neste registro. Total esperado da suíte
+selecionada: 219. A prova nativa não é homologação de todos os
+aplicativos. Não há ativação persistente, execução interativa,
+launcher, acesso de rede, instalação sistêmica de terceiros,
+restauração direta de retirada, CLI/API/IPC/UI ou integração final.
+#60/#47 permanecem abertas; sem merge/deploy.
