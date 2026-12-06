@@ -1,0 +1,10 @@
+[Unit]
+Description=Periodic NEXUS local update discovery
+
+[Timer]
+OnStartupSec=30s
+OnUnitInactiveSec=5min
+Unit=nexus-local-ci.service
+
+[Install]
+WantedBy=timers.target
