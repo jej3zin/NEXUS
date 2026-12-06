@@ -20,6 +20,7 @@ from nexus.local_update_state import inventory
 ACTION = "developer.workspace.create"
 REVIEW_ACTION = "developer.workspace.review"
 MERGE_ACTION = "developer.workspace.merge"
+DIVERGENT_ACTION = "developer.workspace.merge_divergent"
 OID = re.compile(r"[0-9a-f]{40}")
 GIT = ("/usr/bin/git", "--no-pager", "--no-replace-objects",
        "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
@@ -35,7 +36,8 @@ def git_blob(data):
 
 
 def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, check,
-                    *, parent=None, objects=None, review_branch=None, reviewed_head=None):
+                    *, parent=None, objects=None, review_branch=None, reviewed_head=None,
+                    divergent=None):
     """Only called on a newly created private staging directory, never an existing repository."""
     _canonical(work, True)
     if any(work.iterdir()) or not files:
@@ -73,6 +75,8 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
         return value
 
     git("init", "--quiet", "--template=", "--object-format=sha1", "--initial-branch=main")
+    if divergent is not None and (parent is None or reviewed_head is not None):
+        raise ValueError("Invalid divergent merge configuration")
     if reviewed_head is not None and (parent is None or not OID.fullmatch(reviewed_head)):
         raise ValueError("Invalid approved merge head")
     if parent is not None:
@@ -86,6 +90,25 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
             raise ValueError("Review parent must be a commit")
         git("update-ref", "refs/heads/main", parent, "0" * 40)
         git("fsck", "--strict", "--no-reflogs", parent)
+    if divergent is not None:
+        ours, theirs, source_trees = divergent
+        if len({parent, ours, theirs}) != 3:
+            raise ValueError("Distinct merge parents required")
+        for child in (ours, theirs):
+            if git("rev-list", "--parents", "-n", "1", child).split() != [child.encode(), parent.encode()]:
+                raise ValueError("Merge branches must be direct children of the same base")
+        for commit_id, source_files in zip((parent, ours, theirs), source_trees):
+            observed = {}
+            for row in git("ls-tree", "-r", "-z", commit_id).split(b"\0"):
+                if not row:
+                    continue
+                meta, name = row.split(b"\t", 1)
+                mode, kind, blob = meta.decode("ascii").split()
+                if mode != "100644" or kind != "blob":
+                    raise ValueError("Unsupported parent tree entry")
+                observed[name.decode("ascii")] = blob
+            if observed != {path: git_blob(value) for path, value in source_files.items()}:
+                raise ValueError("Merge parent tree differs from reviewed source")
     for relative in dirs:
         check()
         (work / relative).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -121,6 +144,13 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
     if parent is None:
         commit = oid(git("commit-tree", tree, data=message))
         git("update-ref", "refs/heads/main", commit, "0" * 40)
+    elif divergent is not None:
+        ours, theirs, _ = divergent
+        commit = oid(git("commit-tree", tree, "-p", ours, "-p", theirs, data=message))
+        if git("rev-list", "--parents", "-n", "1", commit).split() != [commit.encode(), ours.encode(), theirs.encode()]:
+            raise ValueError("Merge parent identity mismatch")
+        git("update-ref", "refs/heads/main", commit, parent)
+        git("fsck", "--strict", "--no-reflogs", commit)
     elif reviewed_head is not None:
         if (git("cat-file", "-t", reviewed_head).strip() != b"commit"
                 or git("rev-list", "--parents", "-n", "1", reviewed_head).split()
