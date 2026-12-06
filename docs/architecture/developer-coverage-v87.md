@@ -123,3 +123,38 @@ Histórico JSON privado e limitado a 64 resultados/64 KiB, retenção de sete di
 ### v94 — Correção do primeiro gate local
 
 SHA inicial cd2787ee0c586461fed2773857e7b4dd9cf719c2: 88 passed, 14 errors no setup da fixture de startup, 1 aviso conhecido Starlette/httpx, 3,33 s, EXIT_CODE 1. Frontend/Rust não executados pelo fail-fast. Causa única observada: função interna check(meta) sombreava callback check() no inventário de integridade. Corrigido com check_metadata(meta) e checkpoints de cancelamento também antes/depois da caminhada. TimeoutError durante digest agora propaga ao controlador em vez de ser tratado como OSError genérico. Acrescentados três casos de regressão: callback real e propagação de TimeoutError/PermissionError (dois casos), interrupção do probe após timeout. Gate completo deve ser repetido no novo SHA (105 casos Python previstos mais frontend/Rust). Não afirmar aprovação antes do log.
+
+
+## v95 — Auditoria cruzada e regressão integrada
+
+Checkpoint v94-R2: [204 testes aprovados](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7463195520). Revisão dirigida do HEAD ec2054f89ea282895dd1fa9d62079514ae00aa48: fluxo de startup/publicação, admissão Developer, controlador de ciclo, revisão humana, GUI, adaptador GitHub, contrato de validação e smoke nativo. Não equivale a revisão integral de todos os arquivos do repositório nem a auditoria independente.
+
+### Achados e correções
+
+| Achado | Correção | Evidência pendente |
+|---|---|---|
+| Startup podia expor resultado atual antes da última rechecagem de admissão, ou conservar row incompatível com estado cancelado/incompleto | Publicação do status em memória após saída bem-sucedida do contexto, limpeza da row em exceção. Observação histórica já publicada antes da revogação não é desfeita | Novo teste de revogação na saída |
+| Ciclo aceitava metadados adicionais do executor que podiam sobrescrever identidade da tentativa | Allowlist dos campos, digest válido, unidade válida quando presente, identidade autorizada prevalece | Seis casos de regressão |
+| Novo artigo de startup interfere com seletores genéricos de article no smoke Developer | Seletores específicos para registros e diagnóstico, preservando teste de desaparecimento dos registros sob revogação | Smoke nativo recompilado no mesmo SHA |
+| Smoke gerenciado não tinha arquivos/recibo de digest para o diagnóstico v94 | Fixture descartável com cópia de main.py e executável testado, recibo calculado e comparação de status IPC + Timeline | Marcador NATIVE DEVELOPER STARTUP IPC AND TIMELINE: PASS |
+
+### Matriz de rastreabilidade e limites
+
+| Checkpoint | Evidência focal anterior | Ainda não comprovado |
+|---|---|---|
+| v85 | E2E Developer | Regressão no HEAD atual |
+| v86 | Revisão humana Git | Homologação humana final |
+| v87 | Auditoria de cobertura | Auditoria integral e resolução de lacunas |
+| v88 | Gestão de issues | Regressão integrada |
+| v89 | Exportação de release | Homologação de instalação/promoção real |
+| v90 | Importação Git restrita | Casos de histórico fora dos limites definidos |
+| v91 | Editor e revisão gráfica Tk | Homologação visual DA001 |
+| v92 | 126 casos locais | API real, autenticação privada/escrita remota não implementadas |
+| v93 | 74 casos | Ciclo real de candidato falho/corrigido, geração cognitiva e aprendizado revisado; executor separado não protege semântica de testes modificados pelo candidato |
+| v94 | 204 casos | Release completa real, entrega de aviso Linux e DA001 |
+
+Não eliminar duplicação do algoritmo de digest entre instalador e runtime por importação de código candidato no host. Manter teste de paridade. Não alterar política Guardian para tornar testes verdes. Código revisado deve manter validação sem rede e sem autoridade de merge. O controlador v93 pressupõe ambiente confiável, inclusive dependências e bytecode; -I -B não é garantia de ausência de bytecode pré-existente.
+
+### Gate v95
+
+Executar suíte inteira de apps/backend/tests e scripts/local-ci sob Xvfb, com flags NEXUS_TEST_NATIVE_DEVELOPER=1 e NEXUS_TEST_NATIVE_GUI=1; depois Vitest, TypeScript/Vite, Rust all-targets, build Tauri offline e smoke Developer com --developer-sha apontando HEAD exato. Registrar falhas, skips e avisos, não promover por exit zero isolado. O smoke usa fixture de digest e não constitui aceitação de release empacotada completa. Porta 8765 deve estar livre; nunca parar serviços do proprietário automaticamente. Sem instalação de dependências, sem merge/deploy. Gate V1 (incluindo resistência 72h, caos, migração/rollback, auditoria integral, revisão independente e aprovação do proprietário) continua aberto.
