@@ -177,7 +177,7 @@ def verified_changes(proposal, before, receipt, check):
 
 
 async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
-                  directory, *, confirm, infer=None):
+                  directory, *, confirm, infer=None, admit_changes=None):
     """Import selected blobs, record one observation, then prepare one full-tree child."""
     from nexus import developer_learning as learning, developer_patch as patch
     from nexus.developer_access import managed_operation
@@ -204,6 +204,9 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
             raise ValueError("Model rejected; pending observation retained")
         proposal=learned["proposal"]
         changes=verified_changes(proposal,before,receipt,check)
+        if admit_changes is not None:
+            admit_changes(before,changes)
+            check()
         evidence={"operation":"materialize-candidate","base_sha":base,
                   "proposal_sha256":proposal["proposal_sha256"],"patch":proposal["patch"],
                   "patch_sha256":proposal["patch_sha256"],"integration_allowed":False}
@@ -315,10 +318,16 @@ def diagnosis_goal(diagnosis):
     if (diagnosis.get("test_file")!=FIXTURE_TEST_FILE or diagnosis.get("test_name")!=FIXTURE_TEST
             or diagnosis.get("kind")!="frontend-test-failure"):
         raise ValueError("Unknown diagnostic scope")
-    return ("Frontend npm test failed: "+FIXTURE_TEST+
-            ". Fix setReaction so that removing a reaction preserves the other side. "
-            "Use the smallest exact line replacement, preserve indentation, "
-            "punctuation, and all unrelated source lines.")
+    return FIXTURE_GOAL + " Failing frontend test: " + diagnosis["test_name"] + "."
+
+
+def admit_fixture_correction(before,changes,original):
+    """Independent exact-byte oracle for the controlled regression only."""
+    if (set(before)!={FIXTURE_PATH} or set(changes)!={FIXTURE_PATH}
+            or original.count(FIXTURE_OLD)!=1 or FIXTURE_BAD in original
+            or before[FIXTURE_PATH]!=original.replace(FIXTURE_OLD,FIXTURE_BAD)
+            or changes[FIXTURE_PATH]!=original):
+        raise PermissionError("Diagnostic correction does not restore the controlled source")
 
 
 def validate_diagnostic_fixture(root,guardian,catalog,repo,directory,reports,trusted_sha,
@@ -363,7 +372,8 @@ def validate_diagnostic_fixture(root,guardian,catalog,repo,directory,reports,tru
             if cycle.read_report(report_path)!=(report,sha):
                 raise PermissionError("Baseline report changed after confirmation")
             prepared=asyncio.run(prepare(root,guardian,catalog,repo,seed,[FIXTURE_PATH],
-                goal,name,model_digest,directory,confirm=confirm,infer=infer))
+                goal,name,model_digest,directory,confirm=confirm,infer=infer,
+                admit_changes=lambda before,changes:admit_fixture_correction(before,changes,original)))
             head=prepared["head_sha"]
             cycle.validate_chain(repo,trusted_sha,[seed,head])
             if (git(repo,"rev-list","--parents","-n","1",head).split()!=[head.encode(),seed.encode()]
