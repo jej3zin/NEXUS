@@ -296,7 +296,7 @@ def test_minimal_edit_prompt_keeps_source_exact():
     instructions,payload=prompt.split("\n",1)
     assert "smallest possible edit" in instructions
     assert "do not append partial lines" in instructions
-    assert "do not reformat" in instructions.lower()
+    assert "or reformat the source" in instructions.lower()
     assert json.loads(payload)["files"][PATH]==before.decode()
     assert "single defective deletion line" in bridge.FIXTURE_GOAL
     assert bridge.FIXTURE_OLD.decode() not in prompt
