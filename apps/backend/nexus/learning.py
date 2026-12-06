@@ -59,6 +59,9 @@ class LearningStore:
             if db.execute("UPDATE learning_proposals SET state=?,reviewed_at=?,review_note=? WHERE id=? AND state='pending'",(decision,reviewed_at,note,item)).rowcount != 1:
                 raise ValueError("Proposal not pending")
             if decision == "approved":
-                row = db.execute("SELECT content FROM learning_proposals WHERE id=?",(item,)).fetchone()
+                row = db.execute("SELECT kind,content,source,confidence FROM learning_proposals WHERE id=?",(item,)).fetchone()
+                if row["source"].strip().casefold().startswith("developer-observation:"):
+                    from nexus.developer_learning import verify_stored_observation
+                    verify_stored_observation(item,row["kind"],row["content"],row["source"],row["confidence"])
                 db.execute("INSERT INTO memories(id,content,source,created_at) VALUES (?,?,?,?)",(item,row["content"],"learning:"+item,reviewed_at))
         return self.get(item)
