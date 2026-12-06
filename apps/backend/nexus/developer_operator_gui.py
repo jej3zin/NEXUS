@@ -6,10 +6,9 @@ Tk is optional; absence of a display or Tk fails closed.
 import argparse
 import json
 import os
-import sqlite3
-import subprocess
 import sys
 
+from nexus.developer_access import managed_operation
 from nexus import developer_conflicts as conflicts
 from nexus import developer_human_review as human
 from nexus.developer_patch import NAME, SHA
@@ -27,7 +26,7 @@ def display_text(value):
     # Keep untrusted invisible/bidi/control characters visible; no interpretation.
     if value is None:
         return "[Arquivo ausente]"
-    return json.dumps(value, ensure_ascii=True)[1:-1]
+    return "\n".join(json.dumps(line, ensure_ascii=True)[1:-1] for line in value.split("\n"))
 
 
 def validate_choices(preview, choices):
@@ -192,14 +191,22 @@ class OperatorWindow:
 def resolve_graphically(root, guardian, names, receipts, target, ui):
     if not NAME.fullmatch(target) or target in names:
         raise ValueError("Invalid target")
+    with managed_operation(root, guardian) as check:
+        return _resolve_graphically(root, guardian, names, receipts, target, ui, check)
+
+
+def _resolve_graphically(root, guardian, names, receipts, target, ui, check):
     preview = conflict_preview(root, guardian, names, receipts, confirm=lambda scope:
         ui.confirm("NEXUS — Ler conflitos", "Somente leitura de fontes locais revisadas.",
                    json.dumps({"scope":scope,"drafts":names,"receipts":receipts}, indent=2)))
+    check()
     selected = ui.edit(preview)
+    check()
     if selected is None:
         raise PermissionError("Conflict editor cancelled")
     choices = validate_choices(preview, selected)
     def approve(scope):
+        check()
         return ui.confirm("NEXUS — Confirmar resolução",
                           "Cria somente um novo rascunho não executável; não faz merge.",
                           json.dumps({"scope":scope,"preview":preview,"target":target,"choices":choices},
