@@ -174,3 +174,58 @@ def test_bootstrap_cannot_resume_guardian(bootstrap_fixture):
     assert not (root / "state").exists()
     assert guardian.status()["stopped"]
     assert not journal.recent()
+
+
+@pytest.fixture
+def installed_definitions(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    import shutil
+    home = tmp_path / "home"
+    helpers = home / ".local/lib/nexus-local-ci"
+    units = home / ".config/systemd/user"
+    helpers.mkdir(parents=True)
+    units.mkdir(parents=True)
+    for name in ("launch-managed.py", "managed_services.py", "release_integrity.py"):
+        shutil.copyfile(HERE / name, helpers / name)
+    for unit in (controller.services.BACKEND, controller.services.DESKTOP):
+        shutil.copyfile(HERE / unit, units / unit)
+    monkeypatch.setattr(controller.Path, "home", staticmethod(lambda: home))
+    settings = {"LoadState": "loaded", "DropInPaths": "", "NeedDaemonReload": "no"}
+    environment = {}
+
+    def systemctl(argv, **kwargs):
+        assert argv[:2] == ["/usr/bin/systemctl", "--user"]
+        if argv[2] == "show":
+            unit = argv[3]
+            fields = dict(settings, FragmentPath=str(units / unit))
+        elif argv[2] == "show-environment":
+            fields = environment
+        else:
+            pytest.fail("verification must not mutate systemd")
+        return SimpleNamespace(stdout="".join(k + "=" + v + "\n" for k, v in fields.items()))
+
+    monkeypatch.setattr(controller.subprocess, "run", systemctl)
+    return settings, environment
+
+
+def test_persistent_unit_definitions_match_reviewed_sources(installed_definitions):
+    controller.check_units()
+
+
+@pytest.mark.parametrize("key,value", [
+    ("LoadState", "not-found"),
+    ("DropInPaths", "/unexpected/override.conf"),
+    ("NeedDaemonReload", "yes"),
+])
+def test_persistent_units_deny_unreviewed_manager_state(installed_definitions, key, value):
+    settings, _ = installed_definitions
+    settings[key] = value
+    with pytest.raises(PermissionError, match="Unexpected managed unit"):
+        controller.check_units()
+
+
+def test_persistent_units_deny_conflicting_data_home(installed_definitions):
+    _, environment = installed_definitions
+    environment["XDG_DATA_HOME"] = "/unexpected/data"
+    with pytest.raises(PermissionError, match="XDG_DATA_HOME"):
+        controller.check_units()
