@@ -1731,3 +1731,32 @@ continua obrigatório; executar novamente com opt-in e -x para
 parar no primeiro erro. Nenhuma validação v62 executada no host
 neste registro. Não declarar gate C aprovado até resultado real;
 não avançar Arch, instalação ou merge da PR.
+
+
+### Developer — alinhamento de limites FSIZE (v63)
+
+[Checkpoint v62](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458865586):
+16 aprovados, 1 falha, 5,70 s, exit 1, interrupção -x.
+O diagnóstico confirma que o probe de versão do cc tentava elevar
+RLIMIT_FSIZE de 1 MiB (systemd) para 16 MiB (prlimit), sem privilégio
+para elevar o hard limit. A hipótese anterior de symlink não explica
+essa falha. A v63 centraliza a política de tamanho de arquivo:
+1 MiB para tarefas/probe, 16 MiB para artefatos. Boundary e unidade
+transitória usam a mesma política em bytes. O adapter verifica
+a presença e correspondência de exatamente um limite FSIZE nos
+argumentos de prlimit antes de iniciar systemd. Probe e compilação
+C usam boundaries distintos com prazo agregado original de 60 s.
+O limite de leitura do log continua 1 MiB. Nenhum aumento de
+privilégios ou alteração de namespaces.
+
+Reprodução independente em Linux com ulimit/prlimit: limite
+herdado de 1 MiB e pedido de 16 MiB falhou com a mesma mensagem
+(exit 1); pares 1/1 e 16/16 MiB passaram (exit 0). Isso confirma
+a correção do mecanismo de limite, não o build C isolado completo.
+Três novos casos verificam perfil do probe e rejeição de mismatch
+nos dois sentidos antes de iniciar serviço; adapter de teste C
+também confere limite por perfil. Rodar suíte v63 com gate nativo
+opt-in, primeiro a fixture C real e depois regressões completas
+no mesmo SHA. Nenhuma validação v63 nativa executada neste registro.
+Arch, instalação e homologação continuam bloqueados até aprovação
+do gate C. Sem merge da PR, deploy ou encerramento de #60/#47.
