@@ -2171,3 +2171,47 @@ Próximos: preflight de capacidade de snapshot e restauração
 em ambiente descartável, prova de recuperação e política
 privilegiada antes de qualquer alteração no host. #60/#47
 abertas. Sem merge, deploy ou alteração sistêmica.
+
+
+### Developer — diagnóstico de armazenamento para recuperação (v74)
+
+[Checkpoint v73](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7460319905):
+111/111, 14,94 s, exit 0, onze gates nativos, SHA
+20b491e7edadaa3d20e0c576001f086be8019551. Regressão integrada
+no SHA v73 ainda pendente.
+
+A v74 implementa inspect_storage, diagnóstico local read-only
+sob managed_operation, confirmação humana e autorização
+descartável developer.apps.storage.inspect. Lê /proc/self/mountinfo
+com limite de 2 MiB/8192 entradas, valida estrutura, decodifica
+paths octais, identifica montagem por caminho resolvido e
+major:minor observado, recusando mapeamentos ambíguos. Inspeciona
+/, /usr, /etc, /var, /var/lib/pacman, /boot, /efi, /boot/efi,
+Foundation, Guardian e localização do journal (manager se ainda
+inexistente, explicitado por journal_exists). Detecta ferramentas
+fixas root-owned sob /usr/bin, sem executar seus binários.
+Sinaliza montagens/dispositivos distintos e journal/Guardian
+compartilhando dispositivo lógico com áreas do sistema.
+Sugere somente candidatos a análise de topologia Btrfs, ZFS
+ou LVM; não interpreta presença da ferramenta como capacidade
+de snapshot. Revalida bytes da tabela de mounts e autorização,
+retorna diagnóstico com SHA-256. Não persiste nem transmite
+o inventário. Campos coverage_complete, snapshot_verified,
+restore_verified e authorization_to_execute sempre falsos.
+
+Limites: visão do namespace atual, caminhos selecionados, não
+inventário exaustivo de montagens internas, topologia de discos,
+subvolumes, RAID, LVM thin pools, quotas, criptografia ou
+espaço para snapshot. Major:minor distinto não prova separação
+física, nem major:minor igual prova cobertura por snapshot.
+Boot/EFI e journal externo precisam de cobertura/restauração
+separada quando aplicável. Mountinfo estável não garante
+consistência de conteúdo. Nenhum snapshot criado ou restaurado.
+Nenhum sudo, instalação, alteração de partição ou transação.
+
+19 novos testes (18 contratos e 1 gate nativo de leitura real
+do armazenamento). Suíte focal 19; integrada esperada 365,
+21 gates nativos. Ainda não executados no host neste registro.
+A próxima escolha de mecanismo deve considerar a topologia
+real e testar restauração descartável antes de qualquer
+habilitação privilegiada. #60/#47 abertas; sem merge/deploy.
