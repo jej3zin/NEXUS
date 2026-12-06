@@ -1,0 +1,145 @@
+"""Fixed Developer tasks with disposable managed profile; process adapter simulated."""
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from nexus import developer_sandbox as sandbox
+from nexus.developer import DeveloperStore
+from nexus.guardian import Policy
+from nexus.guardian_storage import open_guardian
+from test_developer_access import profile
+
+HEAD = "b" * 40
+
+
+@pytest.fixture
+def workspace(profile):
+    root, manager, owner, _ = profile
+    parent = root / "workspaces"
+    parent.mkdir(mode=0o700)
+    work = parent / "fixture"
+    work.mkdir(mode=0o700)
+    (work / ".git").mkdir(mode=0o700)
+    guardian = open_guardian(owner.path.parent, Policy(
+        allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({sandbox.ACTION})))
+    return root, work, owner, guardian
+
+
+def invoke(workspace, task="python-tests", expected=HEAD, confirm=lambda scope: True):
+    root, work, owner, guardian = workspace
+    return sandbox.run_task(root, guardian, work.name, task, expected, confirm=confirm)
+
+
+def adapter(monkeypatch, *, log="Ran 1 test in 0.001s\nOK\n", code=0, effect=None):
+    calls = []
+
+    def execute(work, argv, check, deadline):
+        check()
+        calls.append(argv)
+        if argv == sandbox.HEAD:
+            return {"exit_code": 0, "log": HEAD + "\n"}
+        if argv == sandbox.STATUS:
+            return {"exit_code": 0, "log": ""}
+        if effect is not None:
+            effect()
+        check()
+        return {"exit_code": code, "log": log}
+
+    monkeypatch.setattr(sandbox, "_execute", execute)
+    return calls
+
+
+def test_recorded_task_pins_sha_and_log(workspace, monkeypatch):
+    calls = adapter(monkeypatch)
+    scopes = []
+    result = invoke(workspace, confirm=lambda scope: scopes.append(scope) or True)
+    assert scopes == ["python-tests:fixture:" + HEAD]
+    assert result["state"] == "passed"
+    assert calls == [sandbox.STATUS, sandbox.HEAD, sandbox.TASKS["python-tests"], sandbox.STATUS, sandbox.HEAD]
+    row = DeveloperStore(workspace[0] / "nexus.db").run_detail(result["run_id"])
+    assert row["commit_sha"] == HEAD
+    assert row["log_sha256"] == hashlib.sha256(row["log"].encode()).hexdigest()
+    assert not workspace[3].approvals
+
+
+def test_zero_tests_not_pass(workspace, monkeypatch):
+    adapter(monkeypatch, log="Ran 0 tests in 0.000s\nOK\n")
+    assert invoke(workspace)["state"] == "interrupted"
+
+
+def test_nonzero_test_run_is_failed(workspace, monkeypatch):
+    adapter(monkeypatch, code=1)
+    assert invoke(workspace)["state"] == "failed"
+
+
+def test_confirmation_rejected_before_any_execution(workspace, monkeypatch):
+    calls = adapter(monkeypatch)
+    with pytest.raises(PermissionError):
+        invoke(workspace, confirm=lambda scope: False)
+    assert not calls
+    assert DeveloperStore(workspace[0] / "nexus.db").runs() == []
+
+
+def test_wrong_commit_blocks_test_execution(workspace, monkeypatch):
+    calls = adapter(monkeypatch)
+    with pytest.raises(PermissionError, match="commit changed"):
+        invoke(workspace, expected="c" * 40)
+    assert calls == [sandbox.STATUS, sandbox.HEAD]
+
+
+def test_stop_resume_interrupts_run(workspace, monkeypatch):
+    owner = workspace[2]
+
+    def effect():
+        owner.set_stopped(True)
+        owner.set_stopped(False)
+
+    adapter(monkeypatch, effect=effect)
+    with pytest.raises(PermissionError):
+        invoke(workspace)
+    row = DeveloperStore(workspace[0] / "nexus.db").runs()[0]
+    assert row["state"] == "interrupted" and row["log_sha256"] is None
+
+
+def test_read_only_task_has_no_test_record(workspace, monkeypatch):
+    calls = adapter(monkeypatch, log="fixture\n")
+    assert invoke(workspace, task="git-log")["log"] == "fixture\n"
+    assert calls == [sandbox.HEAD, sandbox.TASKS["git-log"], sandbox.HEAD]
+    assert DeveloperStore(workspace[0] / "nexus.db").runs() == []
+
+
+def test_command_boundary(workspace):
+    work = workspace[1]
+    command = sandbox.sandbox_command(work, sandbox.TASKS["python-tests"])
+    assert "--unshare-all" in command and "--clearenv" in command
+    assert "--bind" not in command
+    assert command[command.index(str(work)) - 1] == "--ro-bind"
+    assert str(workspace[0] / "nexus.db") not in command
+    with pytest.raises(PermissionError):
+        sandbox.sandbox_command(work, ("/bin/sh", "-c", "true"))
+
+
+def test_external_git_alternates_rejected(workspace):
+    work = workspace[1]
+    path = work / ".git/objects/info"
+    path.mkdir(parents=True)
+    (path / "alternates").write_text("/outside")
+    with pytest.raises(PermissionError, match="External Git"):
+        sandbox.sandbox_command(work, sandbox.HEAD)
+
+
+def test_lock_prevents_second_operation(workspace):
+    parent = workspace[1].parent
+    with sandbox.workspace_lock(parent):
+        with pytest.raises(BlockingIOError):
+            with sandbox.workspace_lock(parent):
+                pytest.fail("Concurrent operation admitted")
+
+
+def test_invalid_task_never_confirms(workspace):
+    with pytest.raises(ValueError):
+        invoke(workspace, task="shell", confirm=lambda scope: pytest.fail("unknown task"))
