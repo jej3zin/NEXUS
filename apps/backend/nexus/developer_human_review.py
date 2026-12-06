@@ -40,10 +40,13 @@ def record_snapshot(db, key):
     if row is None or tuple(row[:2]) != ("review", "open"):
         raise PermissionError("Open review record required")
     events = db.execute("SELECT id,event,created_at FROM developer_events WHERE record_id=? "
-                        "ORDER BY id LIMIT 10001", (key,)).fetchall()
-    if len(events) > 10000:
-        raise ValueError("Review history capacity exceeded")
-    return tuple(row), digest(canonical([tuple(e) for e in events]))
+                        "ORDER BY id LIMIT 10001", (key,))
+    history = hashlib.sha256()
+    for count, event in enumerate(events, 1):
+        if count > 10000:
+            raise ValueError("Review history capacity exceeded")
+        history.update(canonical(tuple(event)) + b"\n")
+    return tuple(row), history.hexdigest()
 
 
 def git_diff(stage, base, head):
