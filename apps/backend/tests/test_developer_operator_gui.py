@@ -154,3 +154,35 @@ def test_native_window_exact_confirmation_and_cancel():
     assert Native("YES").confirm("Test","Review","Exact diff") is True
     assert Native("yes",True).confirm("Test","Review","Exact diff") is False
     print("NATIVE DEVELOPER OPERATOR GUI: PASS",flush=True)
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_GUI") != "1",
+                    reason="Explicit Tk display gate required")
+def test_native_conflict_editor_selects_versions_and_custom_text():
+    import tkinter as tk
+    preview={"identity":"a"*64,"conflicts":[
+        {"path":"one.py","base":"base\n","ours":"ours\n","theirs":"theirs\n"},
+        {"path":"two.py","base":None,"ours":"first\n","theirs":"second\n"}]}
+    class Native(gui.OperatorWindow):
+        def window(self,title):
+            root=super().window(title)
+            def descendants(widget):
+                for child in widget.winfo_children():
+                    yield child
+                    yield from descendants(child)
+            def button(label):
+                next(w for w in descendants(root) if isinstance(w,tk.Button)
+                     and w.cget("text")==label).invoke()
+            def act():
+                button("Nossa")
+                button("Próximo")
+                edit=next(w for w in descendants(root) if isinstance(w,tk.Text)
+                          and w.cget("state")=="normal")
+                edit.insert("1.0","combined\n")
+                button("Salvar texto")
+                button("Revisar escolhas")
+            root.after(100,act)
+            root.after(3000,root.destroy)
+            return root
+    assert Native().edit(preview)=={"one.py":"ours\n","two.py":"combined\n"}
+    print("NATIVE DEVELOPER CONFLICT EDITOR: PASS",flush=True)
