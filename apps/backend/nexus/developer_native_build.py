@@ -158,9 +158,10 @@ def build_native(root, guardian, workspace_name, head, source_name, receipt_sha,
                 for path in inputs:
                     check()
                     _write(source, path, files[path])
-                boundary = compiler_boundary(source, output)
+                boundary = compiler_boundary(source, output, artifact=True)
+                probe_boundary = compiler_boundary(source, output, artifact=False)
                 deadline = time.monotonic() + 60
-                version = _execute_command((*boundary, executable, "--version"),
+                version = _execute_command((*probe_boundary, executable, "--version"),
                                            Path(temp), check, deadline)
                 if version["exit_code"] or not version["log"].strip() or len(version["log"].encode()) > 4096:
                     raise compiler_failure("Native compiler identity unavailable", version)
