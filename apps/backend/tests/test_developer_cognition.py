@@ -237,10 +237,14 @@ def test_real_router_and_ollama_contract_with_mock_transport(prepared,monkeypatc
                                  transport=httpx.MockTransport(handler),trust_env=False,follow_redirects=False)
     monkeypatch.setattr(runtime,"client",client)
     monkeypatch.setattr(model_providers,"client",client)
-    result=asyncio.run(cognition.propose(root,guardian,catalog,**request))
-    assert patch.apply_exact(result["patch"].encode(),{PATH:b"old\n"},lambda:None)=={PATH:b"new\n"}
-    assert result["output_format"]==("exact-replacement-v1" if structured else "git-diff-v1")
-    assert result["authorization_to_execute"] is False
+    if structured:
+        result=asyncio.run(cognition.propose(root,guardian,catalog,**request))
+        assert patch.apply_exact(result["patch"].encode(),{PATH:b"old\n"},lambda:None)=={PATH:b"new\n"}
+        assert result["output_format"]=="exact-replacement-v1"
+        assert result["authorization_to_execute"] is False
+    else:
+        with pytest.raises(ValueError,match="Expected structured"):
+            asyncio.run(cognition.propose(root,guardian,catalog,**request))
     assert calls.count("/api/chat")==1 and calls.count("/api/tags")>=2
 
 
