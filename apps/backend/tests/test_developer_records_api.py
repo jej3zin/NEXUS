@@ -179,3 +179,73 @@ def test_revocation_detected_before_commit_rolls_back(api, monkeypatch):
     monkeypatch.setattr(DeveloperStore, "create_in", staticmethod(invalidate))
     assert post(api, "/records", DRAFT).status_code == 403
     assert counts(api) == (0, 0, 0)
+
+
+def test_short_concurrent_reader_does_not_lose_record(api, monkeypatch):
+    """Reproduce rollback-journal commit contention without replaying a write."""
+    from threading import Event, Thread
+    ready, inserted, done = Event(), Event(), Event()
+    errors = []
+    calls = []
+    original = DeveloperStore.create_in
+
+    def reader():
+        try:
+            with closing(sqlite3.connect(api[1] / "nexus.db")) as db:
+                assert db.execute("PRAGMA journal_mode").fetchone()[0] == "delete"
+                db.execute("BEGIN")
+                db.execute("SELECT COUNT(*) FROM developer_records").fetchone()
+                ready.set()
+                if not inserted.wait(5):
+                    raise RuntimeError("Writer did not reach insert")
+                # Outlast the previous 150 ms busy timeout, but release well
+                # within the new bounded wait. No retry of create_in.
+                done.wait(0.30)
+        except Exception as error:
+            errors.append(error)
+            ready.set()
+
+    def observed(db, *args):
+        calls.append(1)
+        key = original(db, *args)
+        inserted.set()
+        return key
+
+    monkeypatch.setattr(DeveloperStore, "create_in", staticmethod(observed))
+    worker = Thread(target=reader)
+    worker.start()
+    try:
+        assert ready.wait(5) and not errors
+        result = post(api, "/records", DRAFT)
+        assert result.status_code == 201, result.text
+        assert calls == [1]
+        assert counts(api) == (1, 1, 0)
+    finally:
+        done.set()
+        inserted.set()
+        worker.join(5)
+    assert not worker.is_alive() and not errors
+
+
+def test_busy_write_is_unconfirmed_without_retry_or_partial_record(api, monkeypatch, caplog):
+    monkeypatch.setattr(developer_api, "DATA_BUSY_TIMEOUT", 0.05)
+    with closing(sqlite3.connect(api[1] / "nexus.db")) as blocker:
+        blocker.execute("BEGIN IMMEDIATE")
+        result = post(api, "/records", DRAFT)
+        assert result.status_code == 503
+        assert result.json()["detail"] == "Developer write unconfirmed; refresh records"
+        assert counts(api) == (0, 0, 0)
+    assert "operation=write phase=begin-write" in caplog.text
+    assert "sqlite_code=5" in caplog.text
+    assert DRAFT["title"] not in caplog.text
+    assert create(api)
+
+
+def test_read_failure_logs_only_fixed_diagnostic_metadata(api, monkeypatch, caplog):
+    def fail(*args):
+        raise sqlite3.OperationalError("private-path secret-token")
+    monkeypatch.setattr(developer_api, "page", fail)
+    result = api[0].get(PREFIX + "/records", headers=HEADERS)
+    assert result.status_code == 503
+    assert "operation=read phase=read-query" in caplog.text
+    assert "private-path" not in caplog.text and "secret-token" not in caplog.text
