@@ -39,6 +39,7 @@ def unpack_source(data, destination, check):
     seen = set()
     paths = set()
     total = files = 0
+    manifest = []
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for entry in archive:
             check()
@@ -65,6 +66,7 @@ def unpack_source(data, destination, check):
             target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             with os.fdopen(fd, "wb") as output, archive.extractfile(entry) as content:
+                digest = hashlib.sha256()
                 remaining = entry.size
                 while remaining:
                     check()
@@ -72,14 +74,16 @@ def unpack_source(data, destination, check):
                     if not chunk:
                         raise ValueError("Incomplete source entry")
                     output.write(chunk)
+                    digest.update(chunk)
                     remaining -= len(chunk)
                 output.flush()
                 os.fsync(output.fileno())
+            manifest.append({"path": name.as_posix(), "bytes": entry.size, "sha256": digest.hexdigest()})
             files += 1
     check()
     if not files:
         raise ValueError("Source archive contains no files")
-    return {"files": files, "bytes": total}
+    return {"files": files, "bytes": total, "manifest": sorted(manifest, key=lambda item: item["path"])}
 
 
 IMPORT_ACTION = "developer.source.import"
@@ -118,6 +122,7 @@ def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
         token = guardian.approve(IMPORT_ACTION, scope)
         guardian.require(IMPORT_ACTION, scope=scope, approval=token)
         check()
+        epoch = guardian.epoch
         imports = root / "source-imports"
         imports.mkdir(mode=0o700, exist_ok=True)
         _canonical(imports, True)
@@ -144,11 +149,13 @@ def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
                     check()
                     _sync_directory(Path(directory))
                 check()
-                if os.path.lexists(target):
-                    raise FileExistsError("Source draft already exists")
-                # Cooperating writers are serialized. A prepared draft is
-                # non-executable evidence, not an approval for later actions.
-                os.rename(wrapper, target)
-                _sync_directory(imports)
+                with guardian.authorized_publication(epoch, ("developer.execute",)):
+                    check()
+                    if os.path.lexists(target):
+                        raise FileExistsError("Source draft already exists")
+                    # Cooperating writers are serialized. A prepared draft is
+                    # non-executable evidence, not an approval for later actions.
+                    os.rename(wrapper, target)
+                    _sync_directory(imports)
                 check()
                 return receipt
