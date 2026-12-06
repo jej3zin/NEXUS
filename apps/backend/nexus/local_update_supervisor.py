@@ -10,7 +10,7 @@ from nexus.local_update_policy import Candidate
 
 
 def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[str, ...],
-                   *, timeout: int = 7200, on_unit=None) -> int:
+                   *, timeout: int = 7200, on_unit=None, check_admission=None) -> int:
     """Run the entire trusted executor under one named transient user service."""
     from uuid import uuid4
 
@@ -18,11 +18,15 @@ def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[st
         raise ValueError("Invalid validation timeout")
     if not guardian.shared_control:
         raise PermissionError("Independent Guardian required")
+    if check_admission is not None:
+        check_admission()
     generation = guardian.stop_generation()
     epoch = guardian.epoch
     require_validation(guardian, candidate, approval)
 
     def check():
+        if check_admission is not None:
+            check_admission()
         require_running(guardian)
         if guardian.stop_generation() != generation or guardian.epoch != epoch:
             raise PermissionError("Guardian authorization revoked")
