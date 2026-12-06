@@ -62,6 +62,20 @@ class OllamaProvider(OllamaCatalog):
         return value
 
     async def generate(self, name, prompt, context, output):
+        return await self._generate(name, prompt, context, output)
+
+    async def generate_developer_edits(self, name, prompt, context, output):
+        # Fixed internal contract; no caller-supplied arbitrary schema.
+        schema = {"type": "object", "additionalProperties": False,
+                  "required": ["edits"], "properties": {"edits": {
+                      "type": "array", "minItems": 0, "maxItems": 2,
+                      "items": {"type": "object", "additionalProperties": False,
+                                "required": ["path", "old", "new"],
+                                "properties": {key: {"type": "string"}
+                                               for key in ("path", "old", "new")}}}}}
+        return await self._generate(name, prompt, context, output, schema=schema)
+
+    async def _generate(self, name, prompt, context, output, *, schema=None):
         started=monotonic()
         record("generate","start",started,output_budget=output)
         try:
@@ -69,6 +83,7 @@ class OllamaProvider(OllamaCatalog):
                 "model": name, "stream": False, "keep_alive": 0, "think": False,
                 "messages": [{"role": "user", "content": prompt}],
                 "options": {"num_ctx": context, "num_predict": output,"temperature":0},
+                **({"format": schema} if schema is not None else {}),
             })
             record("generate","response",started,output_budget=output,envelope=value)
         finally:
@@ -153,8 +168,12 @@ def retryable(error):
 
 
 async def generate_local(g, catalog, root, prompt, task, context, output,
-                         preference, max_attempts, provider=None, pinned=None):
+                         preference, max_attempts, provider=None, pinned=None, *, response_contract=None):
+    if response_contract is not None and (response_contract != "developer-edits-v1"
+            or provider is not None or task != "coding" or pinned is None or max_attempts != 1):
+        raise ValueError("Unsupported structured inference contract")
     provider = provider if provider is not None else OllamaProvider()
+    generate = provider.generate_developer_edits if response_contract else provider.generate
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt)>16000 or type(context) is not int or not 256<=context<=1048576 or type(output) is not int or not 1<=output<=1024 or output>=context:
         raise ValueError("Invalid inference input")
     if type(max_attempts) is not int or not 1 <= max_attempts <= 3 or (pinned is not None and max_attempts != 1):
@@ -176,7 +195,7 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
             gpu_before = gpu_snapshot()
             start = monotonic()
             try:
-                result = await guarded(g, epoch, action, lambda: provider.generate(
+                result = await guarded(g, epoch, action, lambda: generate(
                     live[0]["profile"]["name"], prompt, context, output))
             except httpx.HTTPError as error:
                 check(g, epoch, action)
