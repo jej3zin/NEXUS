@@ -207,16 +207,21 @@ def publish(directory,name,record):
     return digest(raw)
 
 
-def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,check):
+def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,check,repair=None):
     """Each attempt requires fresh authorization; immutable events survive interruption."""
     if (not 1<=len(heads)<=MAX_ATTEMPTS or len(set((base,*heads)))!=len(heads)+1
             or not all(isinstance(s,str) and SHA.fullmatch(s) for s in (base,*heads,trusted_sha))
             or not isinstance(manifest_sha,str) or not DIGEST.fullmatch(manifest_sha)):
         raise ValueError("Invalid cycle identity")
+    if repair is not None and (not callable(repair) or len(heads)!=1):
+        raise ValueError("Diagnostic repair requires exactly one initial candidate")
+    heads=list(heads)
     directory=private(directory)
     cycle={"version":1,"cycle_id":directory.name,"trusted_sha":trusted_sha,
            "controller_sha256":manifest_sha,"base_sha":base,"candidates":list(heads),
            "network_allowed":False,"integration_allowed":False}
+    if repair is not None:
+        cycle["repair_after_failure"]=True
     publish(directory,"cycle.json",cycle)
     outcomes=[]
     state="attempt_budget_exhausted"
@@ -256,6 +261,17 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
         if outcome["state"]!="check_failed":
             state="blocked"
             break
+        if repair is not None and index==1:
+            # Only one later candidate may be generated, after the first
+            # failure is verified and durably recorded. Never retry a block.
+            check()
+            next_head=repair(dict(outcome))
+            check()
+            if not isinstance(next_head,str) or not SHA.fullmatch(next_head) or next_head in {base,head}:
+                raise ValueError("Invalid diagnostic repair commit")
+            publish(directory,"repair-result.json",{"base_sha":head,"head_sha":next_head,
+                    "failed_report_sha256":outcome["report_sha256"],"integration_allowed":False})
+            heads.append(next_head)
     check()
     lesson=None
     if state=="candidate_validated" and len(outcomes)>1:
@@ -267,7 +283,7 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
                 "claim":"A later candidate passed the selected gate; causal correction requires review.",
                 "memory_written":False,"integration_allowed":False}
         publish(directory,"learning-proposal.json",lesson)
-    result={**cycle,"state":state,"attempts":outcomes,"learning_proposal":lesson,
+    result={**cycle,"candidates":list(heads),"state":state,"attempts":outcomes,"learning_proposal":lesson,
             "finished_at":now(),"integration_allowed":False}
     publish(directory,"result.json",result)
     return result
