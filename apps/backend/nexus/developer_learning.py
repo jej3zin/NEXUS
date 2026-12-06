@@ -35,13 +35,15 @@ def validate_observation(observation):
         raise ValueError("Invalid Developer observation")
     outcome = observation.get("outcome")
     extra = {"proposal_sha256", "patch_sha256", "output_format"} if outcome == "patch_verified" else set()
-    if (outcome not in {"patch_verified", "exact_validation_rejected"}
+    if (not isinstance(outcome, str) or outcome not in {"patch_verified", "exact_validation_rejected"}
             or set(observation) != COMMON | extra
             or type(observation["version"]) is not int or observation["version"] != 1
             or observation["task"] != "coding"
             or observation["functional_validation"] is not False
             or type(observation["model_revision"]) is not int or observation["model_revision"] < 1):
         raise ValueError("Invalid Developer observation contract")
+    if not isinstance(observation["model_identity"], str):
+        raise ValueError("Invalid observation model")
     name, separator, model_digest = observation["model_identity"].rpartition("@")
     if not separator or identity(name, model_digest) != observation["model_identity"]:
         raise ValueError("Invalid observation model")
@@ -52,8 +54,8 @@ def validate_observation(observation):
                                    "model_revision", "outcome", "functional_validation", "output_format"}:
         if not isinstance(observation[key], str) or not SHA.fullmatch(observation[key]):
             raise ValueError("Invalid observation digest")
-    if outcome == "patch_verified" and observation["output_format"] not in {
-            "git-diff-v1", "exact-replacement-v1"}:
+    if outcome == "patch_verified" and (not isinstance(observation["output_format"], str) or observation["output_format"] not in {
+            "git-diff-v1", "exact-replacement-v1"}):
         raise ValueError("Invalid observation output format")
     return observation
 
@@ -66,6 +68,17 @@ def observation_row(observation):
     # Fixed factual framing; no free-form model text, source lines or goals.
     content = cognition.canonical(observation).decode("ascii")
     return key, source, content, evidence_sha
+
+
+def verify_stored_observation(key, kind, content, source, confidence):
+    if not isinstance(content, str) or len(content) > 4096:
+        raise ValueError("Invalid stored observation")
+    item = json.loads(content, object_pairs_hook=cognition.unique_object)
+    expected, origin, canonical, _ = observation_row(item)
+    if (key, kind, content, source, confidence) != (
+            expected, "experience", canonical, origin, CONFIDENCE):
+        raise ValueError("Stored observation differs from evidence")
+    return item
 
 
 def _publish(root, guardian, observation, check, confirm):
@@ -150,14 +163,9 @@ def summarize(root, guardian):
         groups = {}
         for key,kind,content,source,confidence,state in rows:
             check()
-            if not isinstance(content,str) or len(content)>4096:
-                raise ValueError("Invalid stored observation")
-            item = json.loads(content, object_pairs_hook=cognition.unique_object)
-            expected, origin, canonical, _ = observation_row(item)
-            if ((key,kind,content,source,confidence) !=
-                    (expected,"experience",canonical,origin,CONFIDENCE)
-                    or state not in {"pending","approved","rejected"}):
-                raise PermissionError("Stored observation differs from evidence")
+            item = verify_stored_observation(key, kind, content, source, confidence)
+            if state not in {"pending","approved","rejected"}:
+                raise PermissionError("Invalid stored review state")
             group = (item["model_identity"],item["model_profile_sha256"],item["release_sha"])
             counts = groups.setdefault(group,{"model_identity":group[0],"model_profile_sha256":group[1],
                 "release_sha":group[2],"patch_verified":0,"exact_validation_rejected":0,
