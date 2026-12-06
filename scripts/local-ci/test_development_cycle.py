@@ -1,0 +1,175 @@
+"""Regression for trusted full-stack cycle orchestration, not a real full-stack run."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+
+import pytest
+
+spec=importlib.util.spec_from_file_location("development_cycle",Path(__file__).with_name("development-cycle.py"))
+cycle=importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cycle)
+BASE="a"*40
+FIRST="b"*40
+SECOND="c"*40
+THIRD="d"*40
+TRUSTED="e"*40
+HASH="f"*64
+UNIT="nexus-validation-"+"1"*32+".service"
+CHECKS=[{"name":"backend","argv":["pytest"]},{"name":"frontend","argv":["npm","test"]},
+        {"name":"rust","argv":["cargo","test"]},{"name":"native_smoke","argv":["smoke"]}]
+
+
+def report():
+    return {"base_sha":BASE,"head_sha":SECOND,"service_unit":UNIT,"executor_sha256":HASH,
+            "integration_allowed":False,"state":"checks_completed","preflight":{"ready":True},
+            "results":[{**row,"exit_code":0} for row in CHECKS],
+            "artifact":{"format":"nexus-local-release-v1","packaged_health":True,
+                        "name":SECOND+"-"+"2"*32,"sha256":HASH}}
+
+
+def classify(doc,code=0,verify=lambda artifact:None):
+    return cycle.classify(doc,base=BASE,head=SECOND,unit=UNIT,executor_sha=HASH,
+                          checks=CHECKS,exit_code=code,verify_artifact=verify)
+
+
+def test_exact_complete_report_and_artifact():
+    seen=[]
+    result=classify(report(),verify=seen.append)
+    assert result["state"]=="validated" and len(seen)==1
+    assert seen[0]==report()["artifact"]
+
+
+@pytest.mark.parametrize("key,value",[("head_sha",FIRST),("service_unit","other.service"),
+                                     ("executor_sha256","0"*64),("integration_allowed",True),
+                                     ("results",[]),("artifact",None),("preflight",{"ready":False})])
+def test_invalid_success_never_validates(key,value):
+    with pytest.raises(ValueError):
+        classify({**report(),key:value},verify=lambda *a:pytest.fail("invalid success"))
+
+
+def test_wrong_order_and_bool_exit_code_rejected():
+    doc=report()
+    doc["results"].reverse()
+    with pytest.raises(ValueError):
+        classify(doc)
+    doc=report()
+    doc["results"][0]["exit_code"]=False
+    with pytest.raises(ValueError):
+        classify(doc)
+
+
+def test_artifact_tampering_blocks():
+    def tampered(*args):
+        raise PermissionError("Digest mismatch")
+    with pytest.raises(PermissionError):
+        classify(report(),verify=tampered)
+
+
+def test_classification_separates_failed_checks_and_environment():
+    doc=report()
+    doc.update(state="blocked",artifact=None,results=[{**CHECKS[0],"exit_code":1}])
+    assert classify(doc,1)["state"]=="check_failed"
+    doc.update(preflight={"ready":False},results=[])
+    assert classify(doc,1)["state"]=="environment_or_export_blocked"
+    doc=report()
+    doc.update(state="blocked",artifact=None)
+    assert classify(doc,1)["state"]=="environment_or_export_blocked"
+
+
+def run(tmp_path,heads,execute,confirm=lambda *a:True,check=lambda:None):
+    tmp_path.chmod(0o700)
+    return cycle.run_cycle(tmp_path,BASE,heads,trusted_sha=TRUSTED,manifest_sha=HASH,
+                           execute=execute,confirm=confirm,check=check)
+
+
+def outcome(head,state):
+    return {"head_sha":head,"state":state,"failed_check":"backend" if state=="check_failed" else None,
+            "report_sha256":HASH,"artifact":None}
+
+
+def test_failure_then_corrected_candidate_generates_pending_lesson(tmp_path):
+    called=[]
+    def execute(head):
+        called.append(head)
+        return outcome(head,"check_failed" if head==FIRST else "validated")
+    result=run(tmp_path,[FIRST,SECOND,THIRD],execute)
+    assert called==[FIRST,SECOND] and result["state"]=="candidate_validated"
+    assert result["integration_allowed"] is False
+    lesson=json.loads((tmp_path/"learning-proposal.json").read_text())
+    assert lesson["validated_head"]==SECOND and lesson["failed_attempts"][0]["head_sha"]==FIRST
+    assert lesson["state"]=="pending-human-review" and lesson["memory_written"] is False
+    assert not (tmp_path/"attempt-3-started.json").exists()
+    assert json.loads((tmp_path/"attempt-1-result.json").read_text())["state"]=="check_failed"
+
+
+def test_three_failures_exhaust_budget(tmp_path):
+    result=run(tmp_path,[FIRST,SECOND,THIRD],lambda head:outcome(head,"check_failed"))
+    assert result["state"]=="attempt_budget_exhausted"
+    assert len(result["attempts"])==3 and result["learning_proposal"] is None
+
+
+def test_environment_block_never_retries(tmp_path):
+    result=run(tmp_path,[FIRST,SECOND],lambda head:outcome(head,"environment_or_export_blocked"))
+    assert result["state"]=="blocked" and len(result["attempts"])==1
+
+
+def test_decline_next_candidate_no_execution(tmp_path):
+    called=[]
+    def execute(head):
+        called.append(head)
+        return outcome(head,"check_failed")
+    result=run(tmp_path,[FIRST,SECOND],execute,confirm=lambda request:request["attempt"]==1)
+    assert called==[FIRST] and result["state"]=="operator_cancelled"
+
+
+def test_revocation_never_publishes_success_or_lesson(tmp_path):
+    revoked=False
+    def check():
+        if revoked:
+            raise PermissionError("Revoked")
+    def execute(head):
+        nonlocal revoked
+        revoked=True
+        return outcome(head,"validated")
+    with pytest.raises(PermissionError):
+        run(tmp_path,[FIRST,SECOND],execute,check=check)
+    assert (tmp_path/"attempt-1-started.json").exists()
+    assert (tmp_path/"attempt-1-interrupted.json").exists()
+    assert not (tmp_path/"attempt-1-result.json").exists()
+    assert not (tmp_path/"result.json").exists()
+
+
+@pytest.mark.parametrize("heads",[[],[FIRST,FIRST],[BASE],[FIRST,SECOND,THIRD,TRUSTED]])
+def test_invalid_attempt_budget(tmp_path,heads):
+    with pytest.raises(ValueError):
+        run(tmp_path,heads,lambda *a:pytest.fail("invalid cycle"))
+
+
+def test_evidence_no_overwrite_and_duplicate_json(tmp_path):
+    tmp_path.chmod(0o700)
+    cycle.publish(tmp_path,"result.json",{"original":True})
+    with pytest.raises(FileExistsError):
+        cycle.publish(tmp_path,"result.json",{"original":False})
+    assert cycle.read_report(tmp_path/"result.json")[0]=={"original":True}
+    (tmp_path/"duplicate.json").write_text('{"x":1,"x":2}')
+    (tmp_path/"duplicate.json").chmod(0o600)
+    with pytest.raises(ValueError):
+        cycle.read_report(tmp_path/"duplicate.json")
+
+
+def test_real_git_chain(tmp_path):
+    repo=tmp_path/"repo"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.run(["/usr/bin/git","-C",str(repo),"-c","user.name=Fixture",
+                               "-c","user.email=fixture@localhost",*args],check=True,
+                              capture_output=True,text=True).stdout.strip()
+    git("init","--quiet")
+    commits=[]
+    for message in ("base","first","second"):
+        git("commit","--allow-empty","--quiet","-m",message)
+        commits.append(git("rev-parse","HEAD"))
+    cycle.validate_chain(repo,commits[0],commits[1:])
+    with pytest.raises(subprocess.CalledProcessError):
+        cycle.validate_chain(repo,commits[0],list(reversed(commits[1:])))
