@@ -97,7 +97,7 @@ def synthetic_catalog(data):
             thread.join(timeout=5)
 
 
-def developer_profile(data, backend, sha):
+def developer_profile(data, backend, sha, application):
     """Disposable managed identity; never selects the installed release."""
     import re
     import sqlite3
@@ -109,6 +109,8 @@ def developer_profile(data, backend, sha):
     from nexus.guardian import Policy
     from nexus.guardian_storage import provision_guardian
     from nexus.developer import DeveloperStore
+    from nexus.startup_integrity import tree_digest
+    import shutil
 
     base = Path(data) / "nexus"
     managed = base / "managed"
@@ -126,6 +128,18 @@ def developer_profile(data, backend, sha):
     marker.write_text(sha + "\n")
     marker.chmod(0o600)
     (managed / "current").symlink_to("releases/" + sha)
+    # A disposable digest fixture, not a complete packaged release.
+    for source, relative, mode in ((backend/"nexus/main.py","apps/backend/nexus/main.py",0o600),
+                                   (application,"apps/desktop/src-tauri/target/release/nexus-desktop",0o700)):
+        target=release/relative
+        target.parent.mkdir(parents=True,mode=0o700,exist_ok=True)
+        shutil.copyfile(source,target)
+        target.chmod(mode)
+    approvals=managed/"approvals"
+    approvals.mkdir(mode=0o700)
+    receipt=approvals/(sha+".sha256")
+    receipt.write_text(tree_digest(release)+"\n")
+    receipt.chmod(0o600)
     db = root / "nexus.db"
     initialize_schema(db)
     with closing(sqlite3.connect(db)) as conn, conn:
@@ -157,6 +171,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
             return json.load(response)
 
     panel = "//section[@aria-label='Developer']"
+    records_article = "//article[not(@aria-label='Autovalidação na inicialização')]"
+    startup_article = "//article[@aria-label='Autovalidação na inicialização']"
     def button(label):
         return By.XPATH, panel + f"//button[normalize-space()='{label}']"
     def visible(path):
@@ -174,6 +190,12 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
 
     navigate("Órbita Operacional")
     visible("//form")
+    text_in(startup_article, "Integridade verificada")
+    status=api("developer/startup")
+    assert status["state"]=="passed" and status["authorization_to_execute"] is False
+    assert all(value=="passed" for value in status["result"]["checks"].values())
+    assert any(row["id"]=="developer-startup:"+status["session"] for row in api("home/timeline")["events"])
+    print("NATIVE DEVELOPER STARTUP IPC AND TIMELINE: PASS (disposable digest fixture)",flush=True)
     text_in("", "Smoke pagination")
     click(button("Próxima"))
     text_in("", "Página 2")
@@ -193,17 +215,17 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     key = record()["id"]
     assert record()["state"] == "draft"
     click((By.XPATH, panel + f"//button[contains(., '{title}')]"))
-    visible("//article/h3")
+    visible(records_article+"/h3")
     for action, state in (("Abrir registro", "open"),
                           ("Solicitar alterações", "changes_requested"),
                           ("Reabrir revisão", "open")):
         click(button(action))
         wait.until(lambda _: record()["state"] == state)
     note = "Native smoke comment"
-    visible("//article//textarea").send_keys(note)
+    visible(records_article+"//textarea").send_keys(note)
     click(button("Comentar"))
     wait.until(lambda _: any(note in row["event"] for row in api(f"developer/records/{key}/history")["items"]))
-    text_in("//article", note)
+    text_in(records_article, note)
     assert len(api(f"developer/records/{key}/history")["items"]) == 5
     print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
 
@@ -213,8 +235,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     text_in("", title)
     click(button("Execuções registradas"))
     click((By.XPATH, panel + "//button[contains(., 'smoke-fixture')]"))
-    text_in("//article", "synthetic Developer smoke evidence")
-    text_in("//article", "Integridade do log verificada pelo backend")
+    text_in(records_article, "synthetic Developer smoke evidence")
+    text_in(records_article, "Integridade do log verificada pelo backend")
     detail = api("developer/runs")["items"][0]
     evidence = api("developer/runs/" + detail["id"])
     assert evidence["authorization_to_execute"] is False and evidence["log_integrity_verified"] is True
@@ -225,7 +247,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     try:
         denied("developer/records", 403)
         text_in("//*[@role='alert']", "acesso revogado")
-        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + "//article")))
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + records_article)))
         assert not browser.find_elements(By.XPATH, panel + "//button[contains(., 'smoke-fixture')]")
     finally:
         assert api("guardian/resume", {}) == {"stopped": False}
@@ -272,7 +294,7 @@ def main():
             # Fail rather than use an existing backend on the fixed IPC port.
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 8765))
-            state, security, db = developer_profile(data, backend, args.developer_sha)
+            state, security, db = developer_profile(data, backend, args.developer_sha, application)
             environment.update(XDG_DATA_HOME=str(state), NEXUS_MANAGED_RELEASE=args.developer_sha,
                                NEXUS_GUARDIAN_ROOT=str(security), NEXUS_SESSION_MODE="offline",
                                XDG_CONFIG_HOME=str(Path(data)/"config"), XDG_CACHE_HOME=str(Path(data)/"cache"))
