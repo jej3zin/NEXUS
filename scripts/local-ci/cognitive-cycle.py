@@ -366,11 +366,12 @@ def validate_diagnostic_fixture(root,guardian,catalog,repo,directory,reports,tru
                     or oid(git(repo,"rev-parse",head+"^{tree}"))!=oid(git(repo,"rev-parse",trusted_sha+"^{tree}"))):
                 raise PermissionError("Diagnostic correction must restore exact trusted tree")
             check()
-            print("LIVE DIAGNOSTIC REPAIR PREPARED",cycle.canonical({
-                "diagnosis_sha256":cycle.digest(cycle.canonical(diagnosis)),
+            linkage={"diagnosis_sha256":cycle.digest(cycle.canonical(diagnosis)),
                 "failed_report_sha256":sha,"head_sha":head,
-                "proposal_sha256":prepared["proposal_sha256"],"integration_allowed":False
-            }).decode("ascii"),flush=True)
+                "proposal_sha256":prepared["proposal_sha256"],
+                "goal_sha256":cycle.digest(goal.encode("utf-8")),"integration_allowed":False}
+            cycle.publish(directory,"diagnosis-repair.json",linkage)
+            print("LIVE DIAGNOSTIC REPAIR PREPARED",cycle.canonical(linkage).decode("ascii"),flush=True)
             return head
         result=cycle.run_cycle(directory,trusted_sha,[seed],trusted_sha=trusted_sha,
             manifest_sha=cycle.digest(cycle.canonical(manifest)),confirm=confirm,
@@ -416,6 +417,22 @@ def record_functional(root,guardian,repo,directory,reports,trusted_sha,manifest,
                     or second["head_sha"]!=head or first["state"]!="check_failed"
                     or first["failed_check"]!="frontend" or second["state"]!="validated"):
                 raise ValueError("Unexpected functional attempts")
+            if result.get("repair_after_failure") is True:
+                diagnosis,diagnosis_sha=cycle.read_report(directory/"diagnosis.json")
+                linkage,_=cycle.read_report(directory/"diagnosis-repair.json")
+                repair_record,_=cycle.read_report(directory/"repair-result.json")
+                if (diagnosis.get("head_sha")!=base
+                        or diagnosis.get("report_sha256")!=first["report_sha256"]
+                        or diagnosis.get("service_unit")!=first["service_unit"]
+                        or diagnosis.get("integration_allowed") is not False
+                        or linkage!={"diagnosis_sha256":diagnosis_sha,
+                            "failed_report_sha256":first["report_sha256"],"head_sha":head,
+                            "proposal_sha256":prepared["proposal_sha256"],
+                            "goal_sha256":cycle.digest(diagnosis_goal(diagnosis).encode("utf-8")),
+                            "integration_allowed":False}
+                        or repair_record!={"base_sha":base,"head_sha":head,
+                            "failed_report_sha256":first["report_sha256"],"integration_allowed":False}):
+                    raise PermissionError("Diagnostic repair linkage changed")
             cycle.validate_chain(repo,trusted_sha,[base,head])
             if (git(repo,"rev-list","--parents","-n","1",base).split()!=[base.encode(),trusted_sha.encode()]
                     or git(repo,"rev-list","--parents","-n","1",head).split()!=[head.encode(),base.encode()]
