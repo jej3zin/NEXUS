@@ -1,0 +1,177 @@
+"""Native C build acceptance; real compiler on synthetic code, never run the binary."""
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tarfile
+
+import pytest
+
+from nexus import developer_native_build as native
+from nexus import developer_workspace as ws
+from nexus.developer_import import IMPORT_ACTION, stage_import
+from nexus.developer_patch import digest
+from nexus.guardian import Policy
+from nexus.guardian_storage import open_guardian
+from test_developer_access import profile
+from test_developer_import import archive
+
+SOURCES = {"main.c": b'#include "helper.h"\nint main(void) { return value() == 42 ? 0 : 1; }\n',
+           "helper.h": b"int value(void);\n",
+           "src/helper.c": b'#include "helper.h"\nint value(void) { return 42; }\n'}
+
+
+def make_project(profile, tmp_path, sources=None):
+    root, _, owner, _ = profile
+    guardian = open_guardian(owner.path.parent, Policy(
+        allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({IMPORT_ACTION, ws.ACTION, native.ACTION})))
+    files = SOURCES if sources is None else sources
+    path = tmp_path / "native.tar"
+    sha = archive(path, [(name, tarfile.REGTYPE, value) for name, value in files.items()])
+    stage_import(root, guardian, "original", path, sha, confirm=lambda scope: True)
+    receipt = digest((root / "source-imports/original/receipt.json").read_bytes())
+    head = ws.promote_draft(root, guardian, "original", "fixture", receipt,
+                            confirm=lambda scope: True)["commit_sha"]
+    return root, owner, guardian, head, receipt
+
+
+@pytest.fixture
+def project(profile, tmp_path):
+    return make_project(profile, tmp_path)
+
+
+def invoke(project, *, confirm=lambda scope: True, **overrides):
+    root, _, guardian, head, receipt = project
+    args = dict(workspace_name="fixture", head=head, source_name="original",
+                receipt_sha=receipt, build_name="native")
+    args.update(overrides)
+    return native.build_native(root, guardian, **args, confirm=confirm)
+
+
+@pytest.fixture
+def compiler(monkeypatch):
+    """Real host compiler on harmless test inputs; not evidence of isolation."""
+    if not shutil.which("cc"):
+        pytest.skip("C compiler unavailable")
+    calls = []
+    def execute(command, output_parent, check, deadline, *, artifact=False):
+        check()
+        calls.append(command)
+        assert "--unshare-all" in command and "--clearenv" in command
+        source = command[command.index("/workspace") - 1]
+        output = command[command.index("/out") - 1]
+        args = command[command.index("--") + 1:]
+        args = [source + arg[len("/workspace"):] if arg.startswith("/workspace") else
+                output + arg[len("/out"):] if arg.startswith("/out") else arg for arg in args]
+        proc = subprocess.run(args, capture_output=True, text=True, timeout=20, umask=0o077)
+        check()
+        return {"exit_code": proc.returncode, "log": proc.stdout + proc.stderr}
+    monkeypatch.setattr(native, "_execute_command", execute)
+    return calls
+
+
+def test_native_multifile_build_and_package(project, compiler):
+    root, _, guardian, head, receipt = project
+    scopes = []
+    result = invoke(project, confirm=lambda scope: scopes.append(scope) or True)
+    directory = root / "developer-builds/native"
+    assert len(compiler) == 2
+    assert scopes[0].startswith(f"native-build:fixture:{head}:")
+    assert result["commit_sha"] == head and result["source_receipt_sha256"] == receipt
+    assert result["inputs"] == {path: digest(data) for path, data in SOURCES.items()}
+    assert result["installed"] is False and not guardian.approvals
+    assert not (directory / "program").stat().st_mode & 0o111
+    assert native.verify_native(directory, result["manifest_sha256"])["kind"] == "linux-c-portable"
+    with tarfile.open(directory / "package.tar") as package:
+        entries = package.getmembers()
+        assert len(entries) == 1 and entries[0].name == "bin/program"
+        assert entries[0].mode == 0o755
+        assert package.extractfile(entries[0]).read() == (directory / "program").read_bytes()
+    with pytest.raises(FileExistsError):
+        invoke(project)
+
+
+def test_confirmation_denied_before_compiler(project, compiler):
+    with pytest.raises(PermissionError, match="confirmation"):
+        invoke(project, confirm=lambda scope: False)
+    assert not compiler
+    assert not (project[0] / "developer-builds").exists()
+
+
+def test_wrong_head_denied_before_compiler(project, compiler):
+    with pytest.raises(PermissionError, match="identity changed"):
+        invoke(project, head="c"*40, confirm=lambda scope: pytest.fail("wrong head"))
+    assert not compiler
+
+
+def test_syntax_failure_never_publishes(profile, tmp_path, compiler):
+    project = make_project(profile, tmp_path, {"main.c": b"int main( {\n"})
+    with pytest.raises(ValueError, match="compilation failed"):
+        invoke(project)
+    assert not (project[0] / "developer-builds/native").exists()
+    assert not list(project[0].parents[3].glob(".developer-native-*"))
+
+
+@pytest.mark.parametrize("files", [{"helper.c": b"int x;\n"}, {"main.c": b"\0"},
+                                   {"main.c": b"x"*(1024**2+1)},
+                                   {"main.c": b"int main(void) {return 0;}\n", "bad.h": b""}])
+def test_invalid_source_set_rejected(files):
+    with pytest.raises(ValueError):
+        native.compiler_argv(files)
+
+
+def test_revocation_after_compilation_prevents_publication(project, compiler, monkeypatch):
+    real = native._execute_command
+    def revoke(*args, **kwargs):
+        result = real(*args, **kwargs)
+        if kwargs.get("artifact"):
+            project[1].set_stopped(True)
+        return result
+    monkeypatch.setattr(native, "_execute_command", revoke)
+    with pytest.raises(PermissionError):
+        invoke(project)
+    assert not (project[0] / "developer-builds/native").exists()
+
+
+@pytest.mark.parametrize("name", ["source.tar", "program", "package.tar", "build.log", "manifest.json"])
+def test_tampered_artifacts_rejected(project, compiler, name):
+    result = invoke(project)
+    directory = project[0] / "developer-builds/native"
+    (directory / name).write_bytes(b"changed")
+    with pytest.raises((ValueError, PermissionError)):
+        native.verify_native(directory, result["manifest_sha256"])
+
+
+def test_executable_mode_change_rejected(project, compiler):
+    result = invoke(project)
+    directory = project[0] / "developer-builds/native"
+    (directory / "program").chmod(0o700)
+    with pytest.raises(ValueError, match="metadata mismatch"):
+        native.verify_native(directory, result["manifest_sha256"])
+
+
+def test_native_package_recovered(project, compiler):
+    from nexus.local_update_policy import Candidate
+    from nexus.local_update_state import inventory, prepare_state
+    root = project[0]
+    result = invoke(project)
+    state, manager = root.parents[1], root.parents[3]
+    candidate = Candidate(state.name, "b"*40)
+    (manager / "releases" / candidate.head_sha).mkdir(mode=0o700)
+    files, dirs = inventory(state)
+    recovered = prepare_state(manager, candidate, config_paths=tuple(sorted(files)))["state"]
+    directory = recovered / "nexus/foundation/developer-builds/native"
+    assert native.verify_native(directory, result["manifest_sha256"])["commit_sha"] == project[3]
+    assert inventory(recovered) == (files, dirs)
+
+
+@pytest.mark.skipif(os.environ.get("NEXUS_TEST_NATIVE_DEVELOPER") != "1",
+                    reason="Explicit native sandbox compiler acceptance required")
+def test_real_native_c_build_in_bubblewrap(project):
+    assert Path("/usr/bin/cc").exists(), "Native compiler must be installed for this gate"
+    result = invoke(project)
+    directory = project[0] / "developer-builds/native"
+    assert native.verify_native(directory, result["manifest_sha256"])["installed"] is False
+    assert not (directory / "program").stat().st_mode & 0o111
+    print("NATIVE DEVELOPER C BUILD: PASS", flush=True)
