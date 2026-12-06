@@ -1760,3 +1760,39 @@ opt-in, primeiro a fixture C real e depois regressões completas
 no mesmo SHA. Nenhuma validação v63 nativa executada neste registro.
 Arch, instalação e homologação continuam bloqueados até aprovação
 do gate C. Sem merge da PR, deploy ou encerramento de #60/#47.
+
+
+### Developer — exportação Arch Linux (v64)
+
+[Checkpoint integrado v63](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459091600):
+177/177, 45,95 s, exit 0, gates C/Python/read-only nativos aprovados.
+O log integrado é continuação do teste focal no SHA
+2ae72f99d3f69148c13e5bc6c4d64a76ac7f5123; não imprime HEAD novamente.
+
+O lote v64 adapta a exportação Arch da #60 ao build nativo gerenciado,
+com recibo independente de SHA-256, ELF x86_64, nome derivado do workspace
+e versão vinculada ao commit. Cria TAR restrito com .PKGINFO v2
+(xdata = pkgtype=pkg), .MTREE comprimido e um único binário em usr/bin
+com diretórios necessários, uid/gid 0 no arquivo, sem scripts de
+instalação. Referência de metadados: https://man.archlinux.org/man/PKGINFO.5.en.
+Usa zstd fixo, roundtrip com comparação integral do TAR e pacman -Qp
+para conferir nome/versão em sandbox offline. O pacman recebe config
+/dev/null, DB e log descartáveis em /tmp, sem montar a base do host.
+Nenhum comando de instalação, sudo, hook ou execução do binário.
+Limites FSIZE alinhados conforme v63; deadline agregado 60 s,
+artefatos de até 16 MiB. Confirmação e autorização novas vinculam
+manifesto, commit, destino e hash do TAR. Recibo registra digest do
+pacote, build e consulta. Revalida build, orçamento de backup e
+publica sem sobrescrever sob lease do Guardian.
+
+Exportação local não assinada, não é pacote oficial de distribuição:
+não gera .BUILDINFO completo do makepkg, não certifica dependências
+ou compatibilidade ABI, usa perfil glibc/x86_64. A consulta pacman
+não equivale a instalação nem verifica política de assinatura do host.
+verify_package confere integridade a partir de digest externo do
+recibo; não reexecuta pacman. Testes com compilador/zstd reais em
+fixtures via adapter e consulta simulada não comprovam isolamento;
+gate opt-in executa C, zstd e pacman em Bubblewrap/systemd real.
+Ainda não executados neste registro. Instalação/desinstalação,
+interface e homologação integral pendentes. Sem deploy, merge ou
+encerramento de #60/#47.
