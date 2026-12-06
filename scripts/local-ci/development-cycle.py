@@ -234,9 +234,14 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
             check()
             if (not isinstance(outcome,dict) or outcome.get("state") not in
                     {"validated","check_failed","environment_or_export_blocked"}
-                    or outcome.get("head_sha")!=head):
+                    or outcome.get("head_sha")!=head
+                    or set(outcome)-{"state","head_sha","failed_check","exit_code","artifact","report_sha256","service_unit"}
+                    or not isinstance(outcome.get("report_sha256"),str)
+                    or not DIGEST.fullmatch(outcome["report_sha256"])
+                    or ("service_unit" in outcome and
+                        (not isinstance(outcome["service_unit"],str) or not UNIT.fullmatch(outcome["service_unit"])))):
                 raise ValueError("Invalid attempt evidence")
-            outcome={**request,**outcome,"finished_at":now(),"integration_allowed":False}
+            outcome={**outcome,**request,"finished_at":now(),"integration_allowed":False}
         except Exception as exc:
             # An interrupted service cannot produce a passing result. Do not retry.
             publish(directory,f"attempt-{index}-interrupted.json",
