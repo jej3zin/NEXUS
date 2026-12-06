@@ -5,7 +5,7 @@ import type {Change,HistoryRow,Kind,Page,Priority,RecordRow,RunDetail,RunRow} fr
 
 const stateLabels:Record<string,string>={draft:"Rascunho",open:"Aberto",changes_requested:"Alterações solicitadas",approved:"Aprovado (histórico)",closed:"Fechado",running:"Em execução",passed:"Aprovado",failed:"Falhou"};
 const priorityLabels:Record<Priority,string>={low:"Baixa",normal:"Normal",high:"Alta",critical:"Crítica"};
-const changeLabels:Record<Change,string>={open:"Abrir registro",comment:"Comentar",request_changes:"Solicitar alterações",reopen:"Reabrir registro"};
+const changeLabels:Record<Change,string>={open:"Abrir registro",comment:"Comentar",request_changes:"Solicitar alterações",reopen:"Reabrir revisão"};
 const kindLabels:Record<Kind,string>={issue:"Issue",review:"Revisão",release:"Release (rascunho)"};
 const read=(action:"records"|"runs"|"history"|"run-detail",id?:string,offset?:number)=>invoke<unknown>("backend_developer",{action,id:id??null,limit:offset===undefined?null:PAGE_SIZE,offset:offset??null,payload:null});
 function Pager({offset,more,disabled,onChange,label}:{offset:number;more:boolean;disabled:boolean;onChange:(offset:number)=>void;label:string}){
@@ -75,7 +75,7 @@ export function DeveloperPanel(){
    if(typeof response.id!=="string"||(action==="create"&&response.state!=="draft")||(action!=="create"&&response.id!==currentRecord!.id))throw Error("Unconfirmed record");
    if(!alive.current)return;
    setWriteMessage("Alteração de metadados confirmada. Nenhuma autorização de execução foi concedida.");
-   if(action==="create"){setTitle("");setBody("");setOffset(0);resetSelection();}else setNote("");
+   if(action==="create"){setTitle("");setBody("");setOffset(0);resetSelection();}else if(action==="change")setNote("");
   }catch{if(alive.current)setWriteMessage("Alteração negada ou não confirmada. Confira registros e histórico antes de tentar novamente; não houve reenvio automático.");}
   finally{writeLock.current=false;if(alive.current){setWriting(false);refresh();}}
  }
@@ -106,7 +106,7 @@ export function DeveloperPanel(){
     {currentRecord.workspace&&<p>Workspace: {currentRecord.workspace}</p>}{currentRecord.base_sha&&<p>Base: {currentRecord.base_sha}</p>}{currentRecord.head_sha&&<p>Head: {currentRecord.head_sha}</p>}
     {currentRecord.issue&&<div><h4>Prioridade: {priorityLabels[currentRecord.issue.priority]}</h4><label>Alterar prioridade <select value={currentRecord.issue.priority} disabled={busy||!["draft","open"].includes(currentRecord.state)} onChange={e=>void write("priority",undefined,e.target.value as Priority)}>{Object.entries(priorityLabels).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label><h4>Commits vinculados (histórico)</h4>{currentRecord.issue.commit_links.length?<ul>{currentRecord.issue.commit_links.map(link=><li key={link.workspace+":"+link.commit_sha}>{link.workspace} · {link.commit_sha}</li>)}</ul>:<p>Nenhum commit vinculado.</p>}<p>Vinculação Git e fechamento exigem confirmação humana no terminal. O vínculo não certifica a resolução.</p></div>}
     <label>Nota <textarea maxLength={16000} disabled={busy} value={note} onChange={e=>setNote(e.target.value)}/></label>
-    {allowedChanges(currentRecord).map(action=><button key={action} type="button" disabled={busy||(action==="comment"&&!note.trim())} onClick={()=>void write("change",action)}>{changeLabels[action]}</button>)}
+    {allowedChanges(currentRecord).map(action=><button key={action} type="button" disabled={busy||(action==="comment"&&!note.trim())} onClick={()=>void write("change",action)}>{action==="reopen"&&currentRecord.kind==="issue"?"Reabrir issue":changeLabels[action]}</button>)}
     <h4>Histórico</h4>
     {history&&<>{history.items.length?<ul>{history.items.map(event=><li key={event.id}><time>{event.created_at}</time><pre>{event.event}</pre></li>)}</ul>:<p>Nenhum evento.</p>}<Pager offset={historyOffset} more={history.has_more} disabled={busy} onChange={changeHistory} label="Páginas de histórico"/></>}
    </article>}
