@@ -1504,3 +1504,37 @@ descartáveis; a suíte integrada ainda não foi executada neste registro.
 Ainda faltam evolução de workspace existente, branches/reviews/merge,
 resolução de conflitos, builds, interface e homologação. Sem encerramento
 de #60/#47, merge ou deploy.
+
+
+### Developer — branch de revisão e commit descendente (v56)
+
+[Checkpoint v55](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458404488):
+92/92, 7,12 s, exit 0. Nove casos de Git local e recuperação aprovados.
+
+O lote v56 prepara um workspace independente de revisão a partir de
+um workspace original com HEAD simbólico em main, ref base exata e
+objetos Git soltos, e de um draft revisado por SHA-256. Não carrega a
+configuração Git do original, não copia hooks/índice/remotes e não
+executa comandos Git no original. Admite somente objetos soltos
+standalone, verifica descompressão limitada, formato, tamanho e SHA-1
+de cada objeto, recusa alternates, shallow, packs e metadados externos.
+Limites de 256 objetos, 2 MiB por objeto e 16 MiB agregados tanto
+comprimidos como expandidos. Git fsck valida a cópia em staging.
+A branch main da cópia aponta para o SHA base; review-* aponta para
+um commit filho cuja árvore corresponde aos bytes do draft. Não
+interpreta conteúdo do projeto. Verifica novamente as entradas e
+capacidade de backup antes da publicação protegida pelo Guardian.
+Confirmação inclui nomes, branch, base exata, hash do recibo e
+diretórios. Sem modificação do workspace original, sem push/fetch
+ou merge, sem autorização herdada. Alterações não commitadas no
+workspace original não integram a revisão; a referência é o commit
+base. O draft selecionado é uma árvore revisada completa, não prova
+automática de proveniência de todos os seus arquivos a partir do base.
+
+Escopo restrito a projetos pequenos e Git local standalone; branches
+existentes arbitrárias, histórico compactado e atualização in-place
+continuam fora desta etapa. O aceite deve incluir testes reais Git
+de ancestralidade, revisão rejeitada, revogação, adulteração de
+objetos e recuperação das duas branches. Ainda não há merge,
+resolução de conflitos ou integração UI/API. Nenhum teste v56
+executado neste registro. #60/#47 continuam abertas.
