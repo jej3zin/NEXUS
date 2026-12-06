@@ -2398,3 +2398,43 @@ A política continua bloqueando instalação, remoção e rollback
 sistêmicos. Recuperação integral do SO, integração de outras
 capacidades Developer e API/IPC/UI permanecem pendentes.
 #60/#47 abertas; sem merge, deploy ou alterações sistêmicas.
+
+
+### Developer — controller de ciclo de vida privado (v79)
+
+[Checkpoint v78](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461031472):
+102/102, 3,94 s, exit 0, cinco gates nativos, SHA
+d53df96de27d258198b3921646d6d6961318d309.
+21 novos casos aprovados. Regressão integrada v78 pendente.
+
+Novo módulo developer_lifecycle_controller com lista fechada:
+build-python WORKSPACE HEAD SOURCE SOURCE_RECEIPT BUILD,
+build-native com os mesmos argumentos, package-arch BUILD
+MANIFEST TARGET, install-private BUILD MANIFEST TARGET,
+run-private TARGET RECEIPT e retire-private TARGET RECEIPT.
+Reutiliza os módulos anteriormente validados sem ampliar
+seus privilégios, admissão terminal gerenciada, apenas uma
+ação específica por invocação, confirmação humana YES e
+validação de nomes/SHA-256/SHA de commit. Sem comandos
+arbitrários, argumentos de programa, sudo ou instalação
+Pacman do host. Empacotamento Arch produz artefato não
+assinado e inativo; instalação privada registra bytes
+inertes, execução isolada é única, retirada preserva os
+bytes em diretório privado. Não autoriza ativação persistente.
+Saída JSON escapada; execução com exit não zero retorna
+status CLI 1; inconsistência do resultado ou autoridade
+sistêmica inesperada é recusada. Exceções não garantem
+ausência de efeitos já publicados.
+
+24 novos casos (23 contratos e um gate nativo de compilação
+C, empacotamento Arch, instalação privada, execução em
+sandbox e retirada). Gate usa fixture revisada, Guardian
+real, compilador e ferramentas reais; admissão TTY e
+consentimento simulados. Focal 24 esperados; integrada
+472 esperados, 26 marcadores nativos. Não executados no host
+neste registro. Controller Python ainda validado por dispatch
+e gates de build anteriores, não pelo novo handoff C.
+Sem exposição HTTP/IPC/UI ou integração de todos os fluxos
+de fonte/Git neste controller. Transações sistêmicas continuam
+bloqueadas e recuperação integral do SO pendente.
+#60/#47 abertas, sem merge/deploy.
