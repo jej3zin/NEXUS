@@ -265,6 +265,97 @@ def validate_fixture(root,guardian,repo,directory,reports,trusted_sha,manifest,
             confirm=confirm,execute=execute,check=check)
 
 
+def record_functional(root,guardian,repo,directory,reports,trusted_sha,manifest,
+                      prepared,result,*,confirm):
+    """Recheck same-run immutable evidence and publish a pending functional lesson."""
+    from contextlib import closing
+    import sqlite3
+    from nexus import developer_functional_learning as functional
+    from nexus import developer_learning as learning
+    from nexus.developer_access import managed_operation, READ_ACTION
+    with managed_operation(root,guardian,action=READ_ACTION) as check:
+        def verify():
+            check()
+            if cycle.protected_manifest(trusted_sha)!=manifest:
+                raise PermissionError("Trusted controller changed")
+            cycle.private(directory)
+            cycle.private(reports)
+            stored,_=cycle.read_report(directory/"result.json")
+            candidate,_=cycle.read_report(directory/"candidate.json")
+            stored_manifest,_=cycle.read_report(directory/"controller-manifest.json")
+            if stored!=result or candidate!=prepared or stored_manifest!=manifest:
+                raise PermissionError("Cycle evidence changed")
+            manifest_sha=cycle.digest(cycle.canonical(manifest))
+            if (result["trusted_sha"]!=trusted_sha or result["base_sha"]!=trusted_sha
+                    or result["controller_sha256"]!=manifest_sha
+                    or result["cycle_id"]!=directory.name
+                    or result["state"]!="candidate_validated"
+                    or result["integration_allowed"] is not False
+                    or result["network_allowed"] is not False
+                    or len(result["attempts"])!=2
+                    or prepared["integration_allowed"] is not False):
+                raise ValueError("Incomplete functional cycle")
+            first,second=result["attempts"]
+            base,head=prepared["base_sha"],prepared["head_sha"]
+            if (result["candidates"]!=[base,head] or first["head_sha"]!=base
+                    or second["head_sha"]!=head or first["state"]!="check_failed"
+                    or first["failed_check"]!="frontend" or second["state"]!="validated"):
+                raise ValueError("Unexpected functional attempts")
+            cycle.validate_chain(repo,trusted_sha,[base,head])
+            if (git(repo,"rev-list","--parents","-n","1",base).split()!=[base.encode(),trusted_sha.encode()]
+                    or git(repo,"rev-list","--parents","-n","1",head).split()!=[head.encode(),base.encode()]
+                    or oid(git(repo,"rev-parse",head+"^{tree}"))!=oid(git(repo,"rev-parse",trusted_sha+"^{tree}"))):
+                raise PermissionError("Controlled tree restoration not established")
+            paths=git(repo,"diff-tree","--no-commit-id","--name-only","-r","-z",
+                      "--no-renames",base,head).rstrip(b"\0").decode("ascii").split("\0")
+            if paths!=[FIXTURE_PATH]:
+                raise PermissionError("Unexpected controlled fixture change")
+            planner,integrity=cycle.load("validation-plan"),cycle.load("release_integrity")
+            checks=[{"name":name,"argv":list(argv)} for name,_,argv in planner.CHECKS]
+            for index,attempt in enumerate((first,second),1):
+                record,_=cycle.read_report(directory/f"attempt-{index}-result.json")
+                if record!=attempt or attempt["attempt"]!=index or attempt["base_sha"]!=trusted_sha or attempt["controller_sha256"]!=manifest_sha:
+                    raise PermissionError("Attempt evidence changed")
+                unit=attempt["service_unit"]
+                if not cycle.UNIT.fullmatch(unit):
+                    raise ValueError("Invalid unit")
+                report,sha=cycle.read_report(reports/("report-"+unit.removesuffix(".service")+".json"))
+                if sha!=attempt["report_sha256"]:
+                    raise PermissionError("Validation report changed")
+                outcome=cycle.classify(report,base=trusted_sha,head=attempt["head_sha"],unit=unit,
+                    executor_sha=manifest["scripts/local-ci/validate-candidate.py"],checks=checks,
+                    exit_code=attempt.get("exit_code",0),
+                    verify_artifact=lambda artifact:integrity.verify_release(
+                        reports/"artifacts"/artifact["name"],artifact["sha256"]))
+                if any(attempt.get(k)!=v for k,v in outcome.items()):
+                    raise PermissionError("Validation outcome changed")
+                if index==1 and report["results"][-1]["argv"]!=["npm","test"]:
+                    raise ValueError("Expected frontend test failure")
+            with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=ro",uri=True)) as db:
+                row=db.execute("SELECT id,kind,content,source,confidence FROM learning_proposals WHERE id=?",
+                               (prepared["learning_id"],)).fetchone()
+                if row is None:
+                    raise ValueError("Missing textual observation")
+                observed=learning.verify_stored_observation(*row)
+            evidence={"version":1,"task":"coding","outcome":"later_candidate_validated",
+                "functional_validation":True,"causality_proven":False,"integration_allowed":False,
+                "network_allowed":False,"trusted_sha":trusted_sha,"base_sha":base,"head_sha":head,
+                "controller_sha256":manifest_sha,"failed_report_sha256":first["report_sha256"],
+                "validated_report_sha256":second["report_sha256"],"failed_unit":first["service_unit"],
+                "validated_unit":second["service_unit"],"failed_check":"frontend",
+                "artifact_sha256":second["artifact"]["sha256"],"proposal_sha256":prepared["proposal_sha256"],
+                "patch_sha256":prepared["patch_sha256"],"source_receipt_sha256":prepared["source_receipt_sha256"],
+                "observation_id":prepared["learning_id"],"model_identity":observed["model_identity"],
+                "model_profile_sha256":observed["model_profile_sha256"],"paths":paths}
+            check()
+            return evidence
+        evidence=verify()
+        def recheck():
+            if verify()!=evidence:
+                raise PermissionError("Functional evidence changed")
+        return functional.publish_verified(root,guardian,evidence,confirm=confirm,recheck=recheck)
+
+
 def run_directory(state):
     state=cycle.private(Path(state).absolute())
     cycle.private(state/"offline-bundle")
