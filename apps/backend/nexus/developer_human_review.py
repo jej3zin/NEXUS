@@ -66,7 +66,9 @@ def git_diff(stage, base, head):
 
 
 def review_record(root, guardian, key, workspace, branch, base, head, source, receipt,
-                  *, confirm):
+                  *, confirm, channel="interactive-terminal"):
+    if channel not in {"interactive-terminal", "interactive-native-gui"}:
+        raise ValueError("Unsupported review channel")
     identity(key)
     if (not all(isinstance(n, str) and NAME.fullmatch(n) for n in (workspace, branch, source))
             or not branch.startswith("review-")
@@ -93,7 +95,7 @@ def review_record(root, guardian, key, workspace, branch, base, head, source, re
             built = build_workspace(stage, files, dirs, source, receipt, directory_sha, check,
                                     parent=base, objects=objects, review_branch=branch, reviewed_head=head)
             patch = git_diff(stage, base, head)
-            evidence = {"version":1, "channel":"interactive-terminal", "record_id":key,
+            evidence = {"version":1, "channel":channel, "record_id":key,
                         "workspace":workspace, "branch":branch, "base_sha":base, "head_sha":head,
                         "tree_sha":built["tree_sha"], "source":source, "source_receipt_sha256":receipt,
                         "directory_sha256":directory_sha, "diff_sha256":hashlib.sha256(patch).hexdigest(),
