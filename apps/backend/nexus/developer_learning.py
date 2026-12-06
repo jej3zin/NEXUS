@@ -35,6 +35,12 @@ def validate_observation(observation):
         raise ValueError("Invalid Developer observation")
     outcome = observation.get("outcome")
     extra = {"proposal_sha256", "patch_sha256", "output_format"} if outcome == "patch_verified" else set()
+    if "rejection_reason" in observation:
+        if (outcome!="exact_validation_rejected"
+                or not isinstance(observation["rejection_reason"],str)
+                or observation["rejection_reason"] not in cognition.RETRY_FEEDBACK):
+            raise ValueError("Invalid exact-edit rejection reason")
+        extra.add("rejection_reason")
     if "experience_reuse" in observation:
         from nexus.developer_functional_learning import validate_reuse_receipt
         validate_reuse_receipt(observation["experience_reuse"])
@@ -55,7 +61,7 @@ def validate_observation(observation):
     if not isinstance(release, str) or len(release) != 40 or any(c not in "0123456789abcdef" for c in release):
         raise ValueError("Invalid observation release")
     for key in set(observation) - {"version", "release_sha", "task", "model_identity",
-                                   "model_revision", "outcome", "functional_validation", "output_format", "experience_reuse"}:
+                                   "model_revision", "outcome", "functional_validation", "output_format", "experience_reuse", "rejection_reason"}:
         if not isinstance(observation[key], str) or not SHA.fullmatch(observation[key]):
             raise ValueError("Invalid observation digest")
     if outcome == "patch_verified" and (not isinstance(observation["output_format"], str) or observation["output_format"] not in {
