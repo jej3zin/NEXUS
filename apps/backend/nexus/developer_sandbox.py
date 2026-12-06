@@ -30,7 +30,12 @@ TASKS = {
 STATUS = (*GIT, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all", "--ignored=matching")
 HEAD = (*GIT, "rev-parse", "--verify", "HEAD^{commit}")
 MAX_OUTPUT = 1048576
+ARTIFACT_FILE_LIMIT = 16 * 1024**2
 TIMEOUT = 60
+
+
+def file_size_limit(*, artifact=False):
+    return ARTIFACT_FILE_LIMIT if artifact else MAX_OUTPUT
 
 
 @contextmanager
@@ -76,7 +81,7 @@ def sandbox_command(workspace, argv):
             "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
             "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
             "--ro-bind", str(workspace), "/workspace", "--chdir", "/workspace",
-            "/usr/bin/prlimit", "--as=1073741824", "--cpu=30", "--fsize=1048576",
+            "/usr/bin/prlimit", "--as=1073741824", "--cpu=30", f"--fsize={file_size_limit()}",
             "--nofile=128", "--core=0", "--nproc=64", "--", *argv)
 
 
@@ -91,7 +96,17 @@ def _execute(workspace, argv, check, deadline):
 
 def _execute_command(command, output_parent, check, deadline, *, artifact=False):
     """Internal fixed-command adapter; never expose argv to external callers."""
-    file_limit = "16M" if artifact else "1M"
+    file_limit = file_size_limit(artifact=artifact)
+    # Refuse inconsistent limits before launching a transient service.
+    # Only inspect the trusted prlimit options, not the payload argv.
+    try:
+        start = command.index("/usr/bin/prlimit")
+        end = command.index("--", start + 1)
+    except ValueError as exc:
+        raise ValueError("Missing Developer resource boundary") from exc
+    sizes = [arg for arg in command[start + 1:end] if arg.startswith("--fsize=")]
+    if sizes != [f"--fsize={file_limit}"]:
+        raise ValueError("Developer file size limits do not match")
     unit = "nexus-developer-" + uuid4().hex + ".service"
     remaining = deadline - time.monotonic()
     if remaining <= 0:
@@ -107,7 +122,7 @@ def _execute_command(command, output_parent, check, deadline, *, artifact=False)
                 "--property=KillMode=control-group", "--property=TimeoutStopSec=3s",
                 "--property=MemoryMax=1G", "--property=CPUQuota=100%",
                 "--property=TasksMax=64", "--property=LimitCORE=0",
-                "--property=LimitFSIZE=" + file_limit, "--property=LimitNOFILE=128",
+                "--property=LimitFSIZE=" + str(file_limit), "--property=LimitNOFILE=128",
                 "--property=RuntimeMaxSec=" + str(max(1, int(remaining))) + "s",
                 "--property=UMask=0077", "--property=NoNewPrivileges=yes",
                 "--property=StandardOutput=append:" + str(output),
