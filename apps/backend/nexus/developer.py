@@ -69,7 +69,7 @@ class DeveloperStore:
             target = "open"
         elif action == "request_changes" and row["kind"] == "review" and state == "open":
             target = "changes_requested"
-        elif action == "reopen" and state == "changes_requested":
+        elif action == "reopen" and (state == "changes_requested" or (row["kind"] == "issue" and state == "closed")):
             target = "open"
         elif action == "approve" and row["kind"] == "review" and state == "open" and confirmed is True:
             if db.execute("SELECT 1 FROM developer_review_refs WHERE record_id=?", (key,)).fetchone() is None:
