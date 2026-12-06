@@ -1571,3 +1571,34 @@ de conflitos e a homologação de build permanecem pendentes.
 Testes v57 incluem Git real, refs obsoletos, recusa/revogação,
 árvore incorreta, commit não descendente e recuperação das três
 cópias. Ainda não executados neste registro. #60/#47 seguem abertas.
+
+
+### Developer — resolução supervisionada de conflitos de fontes (v58)
+
+[Checkpoint v57](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458541308):
+110/110, 17,95 s, exit 0. Merge fast-forward em cópia independente validado.
+
+O lote v58 compara três drafts distintos selecionados explicitamente
+(base, ours, theirs), com recibos SHA-256 verificados. Alterações
+iguais ou unilaterais, incluindo remoções, são reconciliadas por arquivo.
+Alterações incompatíveis exigem resolução explícita de todos os caminhos
+em conflito (texto UTF-8 terminado em LF, vazio ou null para remoção).
+O preview vincula os três recibos, diretórios e conteúdos conflitantes
+por SHA-256. A confirmação nova inclui identidade do preview, destino
+e digest das escolhas; consome autorização específica do Guardian.
+Conflitos binários e colisões arquivo/diretório são recusados; preserva
+a união dos diretórios. Limites: 64 conflitos, 16 KiB por texto,
+orçamento de fontes e backup gerenciado existentes. A publicação
+revalida as três entradas e usa staging privado, lease e lock
+cooperativo. O quarto draft mantém recibo e resolution.json, sem
+modificar as três versões originais. Não autoriza execução nem release.
+
+Esta etapa é reconciliação por arquivo, não merge Git divergente
+ou merge automático por linhas. A base é selecionada pelo operador;
+não há verificação automática de ancestralidade Git, detecção de
+renames ou criação de commit com dois parents. Editor nativo e
+integração com índice Git, API/IPC/UI permanecem pendentes.
+Os testes v58 cobrem escolhas, exclusão, preview obsoleto,
+revogação, adulteração, conflito binário e recuperação das quatro
+versões. Ainda não executados no ambiente local. Sem deploy,
+merge da PR ou encerramento de #60/#47.
