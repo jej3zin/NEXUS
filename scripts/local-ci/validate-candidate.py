@@ -134,6 +134,7 @@ def validate(repo, base, head, service_unit, report_dir, *, export_release=False
             return {"base_sha":base,"head_sha":head,"results":[],"state":"blocked",
                     "preflight":preflight,"integration_allowed":False}
         preflight["host_compiler_identity"]=host_compiler
+        print("HOST COMPILER IDENTITY:", json.dumps(host_compiler,sort_keys=True),flush=True)
         # Archive avoids checking out candidate hooks or copying host credentials.
         archive = root / "candidate.tar"
         with archive.open("wb") as output:
