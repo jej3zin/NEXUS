@@ -13,10 +13,11 @@ from nexus.developer_import import _sync_directory
 from nexus.developer_patch import NAME, SHA, digest, snapshot
 from nexus.developer_sandbox import workspace_lock
 from nexus.guardian_storage import _canonical
-from nexus.local_update_config import _write
+from nexus.local_update_config import _read, _write
 from nexus.local_update_state import inventory
 
 ACTION = "developer.workspace.create"
+REVIEW_ACTION = "developer.workspace.review"
 OID = re.compile(r"[0-9a-f]{40}")
 GIT = ("/usr/bin/git", "--no-pager", "--no-replace-objects",
        "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
@@ -31,7 +32,8 @@ def git_blob(data):
                         usedforsecurity=False).hexdigest()
 
 
-def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, check):
+def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, check,
+                    *, parent=None, objects=None, review_branch=None):
     """Only called on a newly created private staging directory, never an existing repository."""
     _canonical(work, True)
     if any(work.iterdir()) or not files:
@@ -69,6 +71,17 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
         return value
 
     git("init", "--quiet", "--template=", "--object-format=sha1", "--initial-branch=main")
+    if parent is not None:
+        if (not OID.fullmatch(parent) or not review_branch or not NAME.fullmatch(review_branch)
+                or review_branch == "main" or not objects):
+            raise ValueError("Invalid review parent or branch")
+        for relative, value in sorted(objects.items()):
+            check()
+            _write(work / ".git/objects", relative, value)
+        if git("cat-file", "-t", parent).strip() != b"commit":
+            raise ValueError("Review parent must be a commit")
+        git("update-ref", "refs/heads/main", parent, "0" * 40)
+        git("fsck", "--strict", "--no-reflogs", parent)
     for relative in dirs:
         check()
         (work / relative).mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -101,8 +114,19 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
     message = (f"NEXUS reviewed source: {source_name}\n\n"
                f"Draft receipt SHA256: {receipt_sha}\n"
                f"Directory SHA256: {directory_sha}\n").encode("ascii")
-    commit = oid(git("commit-tree", tree, data=message))
-    git("update-ref", "refs/heads/main", commit, "0" * 40)
+    if parent is None:
+        commit = oid(git("commit-tree", tree, data=message))
+        git("update-ref", "refs/heads/main", commit, "0" * 40)
+    else:
+        if oid(git("rev-parse", parent + "^{tree}")) == tree:
+            raise ValueError("Review must change the source tree")
+        commit = oid(git("commit-tree", tree, "-p", parent, data=message))
+        git("update-ref", "refs/heads/" + review_branch, commit, "0" * 40)
+        git("symbolic-ref", "HEAD", "refs/heads/" + review_branch)
+        if (oid(git("rev-parse", commit + "^")) != parent
+                or oid(git("rev-parse", "refs/heads/main")) != parent):
+            raise ValueError("Review parent identity mismatch")
+        git("fsck", "--strict", "--no-reflogs", commit)
     if (oid(git("rev-parse", "--verify", "HEAD^{commit}")) != commit
             or oid(git("rev-parse", "--verify", "HEAD^{tree}")) != tree
             or git("status", "--porcelain", "--untracked-files=all", "--ignored=matching").strip()):
@@ -169,3 +193,99 @@ def promote_draft(root, guardian, source_name, workspace_name, expected_receipt,
                 check()
                 return {**evidence, "workspace": workspace_name, "source": source_name,
                         "source_receipt_sha256": expected_receipt, "branch": "main"}
+
+
+def loose_objects(workspace, expected_head, check):
+    """Read bounded loose objects only; never load origin Git configuration."""
+    _canonical(workspace, True)
+    gitdir = workspace / ".git"
+    _canonical(gitdir, True)
+    for relative in ("HEAD", "refs/heads/main"):
+        _canonical(gitdir / relative)
+    if (_read(gitdir, "HEAD", 128) != b"ref: refs/heads/main\n"
+            or _read(gitdir, "refs/heads/main", 128) != expected_head.encode() + b"\n"):
+        raise PermissionError("Source workspace main identity changed")
+    for name in ("commondir", "shallow", "packed-refs", "objects/info/alternates",
+                 "objects/info/http-alternates"):
+        if os.path.lexists(gitdir / name):
+            raise ValueError("Unsupported external or packed Git metadata")
+    root = gitdir / "objects"
+    _canonical(root, True)
+    objects, total = {}, 0
+    for folder in sorted(root.iterdir()):
+        check()
+        _canonical(folder, True)
+        if folder.name in {"info", "pack"}:
+            if any(folder.iterdir()):
+                raise ValueError("Only standalone loose Git objects supported")
+            continue
+        if not re.fullmatch(r"[0-9a-f]{2}", folder.name):
+            raise ValueError("Unexpected Git object directory")
+        for path in sorted(folder.iterdir()):
+            check()
+            _canonical(path)
+            if not re.fullmatch(r"[0-9a-f]{38}", path.name) or len(objects) >= 256:
+                raise ValueError("Invalid or excessive Git objects")
+            relative = folder.name + "/" + path.name
+            data = _read(root, relative, 2 * 1024**2)
+            total += len(data)
+            if total > 16 * 1024**2:
+                raise ValueError("Git object budget exceeded")
+            objects[relative] = data
+    if expected_head[:2] + "/" + expected_head[2:] not in objects:
+        raise ValueError("Missing reviewed parent object")
+    return objects
+
+
+def prepare_review(root, guardian, origin_name, source_name, target_name, review_branch,
+                   expected_head, expected_receipt, *, confirm):
+    """Create independent review workspace, with main at base and review at child."""
+    if (not all(isinstance(n, str) and NAME.fullmatch(n)
+                for n in (origin_name, source_name, target_name, review_branch))
+            or origin_name == target_name or not review_branch.startswith("review-")
+            or not isinstance(expected_head, str) or not OID.fullmatch(expected_head)
+            or not isinstance(expected_receipt, str) or not SHA.fullmatch(expected_receipt)):
+        raise ValueError("Invalid review identity")
+    root = Path(root)
+    imports = root / "source-imports"
+    workspaces = root / "workspaces"
+    original = imports / source_name
+    origin = workspaces / origin_name
+    target = workspaces / target_name
+    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+        if os.path.lexists(target):
+            raise FileExistsError("Developer review workspace already exists")
+        files, dirs = snapshot(original, expected_receipt, check)
+        objects = loose_objects(origin, expected_head, check)
+        directory_sha = digest(json.dumps(dirs, separators=(",", ":")).encode())
+        scope = (f"workspace-review:{origin_name}:{target_name}:{review_branch}:{expected_head}:"
+                 f"{source_name}:{expected_receipt}:{directory_sha}")
+        check()
+        if confirm(scope) is not True:
+            raise PermissionError("Explicit review confirmation required")
+        check()
+        token = guardian.approve(REVIEW_ACTION, scope)
+        guardian.require(REVIEW_ACTION, scope=scope, approval=token)
+        check()
+        epoch = guardian.epoch
+        manager, state = root.parents[3], root.parents[1]
+        _canonical(manager, True)
+        with tempfile.TemporaryDirectory(prefix=".developer-review-", dir=manager) as temp:
+            stage = Path(temp) / "workspace"
+            stage.mkdir(mode=0o700)
+            evidence = build_workspace(stage, files, dirs, source_name, expected_receipt,
+                                       directory_sha, check, parent=expected_head,
+                                       objects=objects, review_branch=review_branch)
+            if (snapshot(original, expected_receipt, check) != (files, dirs)
+                    or loose_objects(origin, expected_head, check) != objects):
+                raise PermissionError("Review inputs changed during preparation")
+            inventory(state, prepared=(stage, target.relative_to(state).as_posix()))
+            with guardian.authorized_publication(epoch, ("developer.execute",)):
+                check()
+                if os.path.lexists(target):
+                    raise FileExistsError("Developer review workspace already exists")
+                os.rename(stage, target)
+                _sync_directory(workspaces)
+            check()
+            return {**evidence, "workspace": target_name, "branch": review_branch,
+                    "base_sha": expected_head, "source_receipt_sha256": expected_receipt}
