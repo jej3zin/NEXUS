@@ -57,6 +57,25 @@ fn priority_payload(body: &Value) -> bool {
             s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
 }
 
+fn proposal_payload(body: &Value) -> bool {
+    let hex = |key: &str| body[key].as_str().is_some_and(|s| {
+        s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    });
+    exact_fields(body, &["source", "receipt", "paths", "goal", "name", "digest", "confirmed"])
+        && body["confirmed"].as_bool() == Some(true)
+        && body["source"].as_str().is_some_and(|s| (1..=64).contains(&s.len()) &&
+            s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
+        && hex("receipt") && hex("digest")
+        && bounded_text(body, "goal", 1000, true) && bounded_text(body, "name", 200, true)
+        && body["paths"].as_array().is_some_and(|paths| (1..=2).contains(&paths.len()) &&
+            paths.iter().all(|p| p.as_str().is_some_and(|s| matches!(s,
+                "apps/backend/nexus/agenda_events.py" | "apps/backend/nexus/ollama_metrics.py" |
+                "apps/desktop/src/agendaCalendar.ts" | "apps/desktop/src/audioSpectrum.ts" |
+                "apps/desktop/src/chatReactions.ts" | "apps/desktop/src/profileSounds.ts" |
+                "apps/desktop/src/memoryUniverse.ts"))) &&
+            (paths.len() == 1 || paths[0] != paths[1]))
+}
+
 fn operation(action: &str, id: Option<&str>, limit: Option<u32>,
              offset: Option<u32>, payload: Option<Value>) -> Result<Operation, String> {
     let paged = |path: String| -> Result<Operation, String> {
@@ -70,6 +89,9 @@ fn operation(action: &str, id: Option<&str>, limit: Option<u32>,
     };
     let valid_id = id.filter(|value| valid_id(value));
     match action {
+        "proposal" if id.is_none() && limit.is_none() && offset.is_none()
+            && payload.as_ref().is_some_and(proposal_payload) =>
+            Ok(Operation { method: Method::POST, url: format!("{BASE}/proposals"), body: payload }),
         "startup" if id.is_none() && limit.is_none() && offset.is_none() && payload.is_none() =>
             Ok(Operation { method: Method::GET, url: format!("{BASE}/startup"), body: None }),
         "records" | "runs" if id.is_none() && payload.is_none() =>
@@ -125,7 +147,7 @@ pub(crate) async fn backend_developer(action: String, id: Option<String>, limit:
     let client = intelligence_client()?;
     let mut response = request(&client, operation)
         .bearer_auth(local_token()?)
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(if action == "proposal" { 135 } else { 8 }))
         .send().await.map_err(|_| "Developer operation unconfirmed; refresh before retrying")?;
     if !response.status().is_success() {
         return Err(format!("Developer operation denied or unconfirmed (HTTP {}); refresh before retrying",
@@ -147,6 +169,23 @@ mod tests {
     use serde_json::json;
 
     const ID: &str = "12345678-1234-1234-1234-123456789abc";
+
+    #[test]
+    fn proposal_has_fixed_scope_and_never_accepts_execution() {
+        let body = json!({"source":"fixture","receipt":"a".repeat(64),
+            "paths":["apps/backend/nexus/agenda_events.py"],"goal":"Correct fixture",
+            "name":"qwen3:4b","digest":"b".repeat(64),"confirmed":true});
+        let op = operation("proposal", None, None, None, Some(body.clone())).unwrap();
+        assert_eq!(op.url, format!("{BASE}/proposals"));
+        assert_eq!(op.method, Method::POST);
+        for (key, value) in [("confirmed",json!(false)),("paths",json!(["apps/backend/nexus/guardian.py"])),
+            ("execute",json!(true)),("receipt",json!("wrong"))] {
+            let mut invalid=body.clone();
+            invalid[key]=value;
+            assert!(operation("proposal", None, None, None, Some(invalid)).is_err());
+        }
+        assert!(operation("proposal", Some(ID), None, None, Some(body)).is_err());
+    }
 
     #[test]
     fn startup_status_is_read_only_and_has_no_arguments() {
