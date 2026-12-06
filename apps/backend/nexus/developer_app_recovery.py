@@ -45,6 +45,14 @@ def validate_plan(plan, expected):
     if operation == "install":
         if body.get("signature_verified") is not True or body.get("trust") != "explicit-pinned-key":
             raise PermissionError("Signed installation preview required")
+    if operation == "install":
+        from nexus.developer_app_signature import FINGERPRINT
+        for key in ("signature_sha256", "public_key_sha256"):
+            if not isinstance(body.get(key), str) or not SHA.fullmatch(body[key]):
+                raise ValueError("Invalid signed plan evidence")
+        for key in ("approved_primary_fingerprint", "signer_fingerprint"):
+            if not isinstance(body.get(key), str) or not FINGERPRINT.fullmatch(body[key]):
+                raise ValueError("Invalid signed plan fingerprint")
     for key in ("inventory_sha256", "query_sha256"):
         if not isinstance(body.get(key), str) or not SHA.fullmatch(body[key]):
             raise ValueError("Invalid plan evidence digest")
@@ -81,6 +89,8 @@ def validate_inventory(plan, raw):
 
 def reconcile_inventory(plan, before, after):
     """Compare full version inventories; cannot establish filesystem health."""
+    if not isinstance(plan, dict):
+        raise ValueError("Invalid package plan identity")
     validate_plan(plan, plan.get("plan_sha256"))
     original = validate_inventory(plan, before)
     current = {r["name"]: r["version"] for r in parse_inventory(after)}
@@ -135,13 +145,15 @@ def prepare_recovery(root, guardian, name, plan, expected_plan, *, prior_filenam
                      prior_sha=None, confirm):
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise ValueError("Invalid recovery name")
+    # Freeze the reviewed plan before any callback can mutate caller data.
+    if not isinstance(plan, dict):
+        raise ValueError("Invalid package plan identity")
+    plan = json.loads(encoded(plan))
     row = validate_plan(plan, expected_plan)
     if row["installed_version"] is not None:
         validate_request("install", prior_filename, prior_sha)
     elif prior_filename is not None or prior_sha is not None:
         raise ValueError("New installation has no prior package")
-    # Freeze caller-supplied data before confirmation.
-    plan = json.loads(encoded(plan))
     root = Path(root)
     records = root / "developer-app-recovery"
     target = records / name
