@@ -1635,3 +1635,37 @@ obsoletos, árvore parental incorreta, confirmação, revogação e backup.
 Ainda não executados localmente neste registro. Não certifica build,
 editor nativo, API/IPC/UI, release v13 ou completude da #60/#47.
 Sem deploy, merge da PR #129 ou encerramento de registros.
+
+
+### Developer — compilação Python e artefato offline (v60)
+
+[Checkpoint v59](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458658207):
+128/128, 32,54 s, exit 0. Merge Git divergente supervisionado validado.
+
+O lote v60 implementa build Python de código revisado para workspaces
+com HEAD em main. Confere o recibo SHA-256, objetos Git soltos e bytes
+de cada blob na árvore do commit, sem confiar no diretório de trabalho
+como origem do build. Diretórios vazios são vinculados separadamente.
+Empacota fontes em TAR determinístico, compila em Bubblewrap/systemd
+transitório com Python -I -B e script fixo, sem importar ou executar
+módulos do projeto. Somente o diretório de saída descartável é gravável;
+sem rede e com limites de CPU/memória/processos/tempo e artefato.
+Produz source.tar, bytecode.zip (PYC checked-hash) e manifest.json com
+commit/tree, recibo de fonte, versão/magic Python e SHA-256 dos artefatos.
+Confirmação explícita e aprovação descartável vinculadas ao build.
+Verifica conteúdo esperado do ZIP, integridade dos artefatos e revalida
+entradas antes da publicação protegida, sem sobrescrever destinos.
+Orçamento de backup gerenciado permanece obrigatório.
+
+Não é wheel, pacote instalável, aplicação executável, certificação de
+segurança do código, assinatura criptográfica, prova de testes ou
+autorização de instalação. verify_build confere integridade contra
+digest independente; não executa bytecode. Python do host dentro de
+sandbox, sem dependências externas, projetos pequenos, objetos soltos.
+Testes incluem compilação real de fixture sem sandbox por adapter
+controlado, sintaxe inválida, revogação, adulteração, backup, e teste
+nativo opt-in NEXUS_TEST_NATIVE_DEVELOPER=1. Não confundir testes
+simulados com execução nativa. Ainda falta validar o lote no host.
+Build C/native, pacote Arch, instalação/desinstalação, revisão visual,
+API/IPC/UI e homologação permanecem pendentes. Sem encerramento de
+#60/#47, merge da PR #129 ou deploy.
