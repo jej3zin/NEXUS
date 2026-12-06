@@ -184,3 +184,71 @@ def approved_context(root,guardian,*,model_identity,paths):
         guardian.policy.require("memory.read")
         return {"review_counts":counts,"approved_advisory":items,
                 "automatic_ranking":False,"authorization_to_execute":False}
+
+
+MAX_REUSE = 2
+
+
+def reuse_ids(ids):
+    if (not isinstance(ids,(list,tuple)) or not 1<=len(ids)<=MAX_REUSE
+            or any(not isinstance(key,str) or str(UUID(key))!=key for key in ids)
+            or len(set(ids))!=len(ids)):
+        raise ValueError("One or two distinct approved experience IDs required")
+    return sorted(ids)
+
+
+def select_reuse(root,guardian,*,ids,model_identity,model_profile_sha256,paths):
+    """Select exact active approved records; emit fixed advisory, never raw memory."""
+    keys=reuse_ids(ids)
+    if (not isinstance(model_profile_sha256,str) or not SHA.fullmatch(model_profile_sha256)
+            or not isinstance(paths,list) or not 1<=len(paths)<=2
+            or any(not isinstance(p,str) or p not in cognition.ALLOWED_PATHS for p in paths)
+            or paths!=sorted(set(paths))):
+        raise ValueError("Invalid reuse scope")
+    root=Path(root)
+    with managed_operation(root,guardian,action=READ_ACTION) as check:
+        guardian.require("learning.read")
+        guardian.require("memory.read")
+        entries=[]
+        with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=ro",uri=True,timeout=0.75)) as db:
+            db.execute("BEGIN")
+            for key in keys:
+                check()
+                row=db.execute("SELECT id,kind,content,source,confidence,state FROM learning_proposals WHERE id=?",
+                               (key,)).fetchone()
+                if row is None or row[5]!="approved":
+                    raise PermissionError("Experience is not approved")
+                evidence=verify_stored_functional(*row[:5],db)
+                if (evidence["model_identity"]!=model_identity
+                        or evidence["model_profile_sha256"]!=model_profile_sha256
+                        or evidence["paths"]!=paths):
+                    raise PermissionError("Experience scope or reviewed model profile differs")
+                memory=db.execute("SELECT content,source FROM memories WHERE id=? AND "+active_clause(db),
+                                  (key,)).fetchone()
+                if memory is None or tuple(memory)!=(row[2],"learning:"+key):
+                    raise PermissionError("Active approved experience unavailable")
+                lesson=("A prior correction in these files passed the selected full-stack gate. "
+                        "Check the current defect independently; do not reuse old edits blindly.")
+                if paths==["apps/desktop/src/chatReactions.ts"]:
+                    lesson=("A prior controlled reaction-removal correction passed the full-stack gate. "
+                            "Check both message sides independently and preserve the other side.")
+                entries.append({"id":key,"evidence_sha256":digest(cognition.canonical(evidence)),
+                                "advisory":lesson})
+        check()
+        guardian.policy.require("learning.read")
+        guardian.policy.require("memory.read")
+    return {"version":1,"entries":entries,"authorization_to_execute":False}
+
+
+def reuse_receipt(context):
+    """Compact provenance for observations; exact prompt hash is stored separately."""
+    return {"ids":[entry["id"] for entry in context["entries"]],
+            "context_sha256":digest(cognition.canonical(context))}
+
+
+def validate_reuse_receipt(receipt):
+    if (not isinstance(receipt,dict) or set(receipt)!={"ids","context_sha256"}
+            or not isinstance(receipt["ids"],list) or reuse_ids(receipt["ids"])!=receipt["ids"]
+            or not isinstance(receipt["context_sha256"],str) or not SHA.fullmatch(receipt["context_sha256"])):
+        raise ValueError("Invalid experience reuse receipt")
+    return receipt
