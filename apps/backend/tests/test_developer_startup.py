@@ -198,3 +198,21 @@ def test_probe_stops_on_digest_timeout(prepared,monkeypatch):
     result=run(prepared).report()
     assert result["state"]=="incomplete"
     assert set(result["result"]["checks"].values())=={"incomplete"}
+
+
+def test_revocation_at_final_context_exit_does_not_expose_success(prepared,monkeypatch):
+    real=startup.managed_operation
+    @contextmanager
+    def final_revocation(*args,**kwargs):
+        with real(*args,**kwargs) as check:
+            yield check
+            prepared[2].set_stopped(True)
+            prepared[2].set_stopped(False)
+    monkeypatch.setattr(startup,"managed_operation",final_revocation)
+    worker=run(prepared)
+    result=worker.report()
+    assert result["state"]=="cancelled"
+    assert result["result"] is None
+    # The historical observation was committed before the revocation;
+    # it is not current admission or an execution authorization.
+    assert len(startup.recent(prepared[0]))==1
