@@ -65,6 +65,26 @@ def private_report_dir(path):
     return path
 
 
+def compiler_host_identity():
+    """Trusted executor observation, before any candidate code is executed."""
+    executable = Path("/usr/bin/cc").resolve(strict=True)
+    info = executable.stat()
+    if (executable.parent != Path("/usr/bin")
+            or not re.fullmatch(r"(?:[A-Za-z0-9_.+-]+-)?(?:gcc|clang|cc)(?:-[0-9][0-9.]*)?", executable.name)
+            or not stat.S_ISREG(info.st_mode) or info.st_uid != 0
+            or info.st_mode & 0o022 or not info.st_mode & 0o111
+            or not 0 < info.st_size <= 128 * 1024**2):
+        raise PermissionError("Host compiler identity unavailable")
+    with executable.open("rb") as stream:
+        sha = hashlib.file_digest(stream,"sha256").hexdigest()
+        after = os.fstat(stream.fileno())
+    if (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns,info.st_mode,info.st_uid) != (
+            after.st_dev,after.st_ino,after.st_size,after.st_mtime_ns,after.st_ctime_ns,after.st_mode,after.st_uid):
+        raise PermissionError("Host compiler changed during observation")
+    return {"path":str(executable),"uid":info.st_uid,"mode":info.st_mode,
+            "sha256":sha,"overflow_uid":int(Path("/proc/sys/kernel/overflowuid").read_text().strip())}
+
+
 def validate(repo, base, head, service_unit, report_dir, *, export_release=False):
     if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
         raise PermissionError("Managed validation unit required")
@@ -107,6 +127,13 @@ def validate(repo, base, head, service_unit, report_dir, *, export_release=False
             return {"base_sha": base, "head_sha": head, "results": [],
                     "state": "blocked", "preflight": preflight,
                     "integration_allowed": False}
+        try:
+            host_compiler = compiler_host_identity()
+        except (OSError,ValueError):
+            preflight.update(ready=False,reason="host_compiler_identity_unavailable")
+            return {"base_sha":base,"head_sha":head,"results":[],"state":"blocked",
+                    "preflight":preflight,"integration_allowed":False}
+        preflight["host_compiler_identity"]=host_compiler
         # Archive avoids checking out candidate hooks or copying host credentials.
         archive = root / "candidate.tar"
         with archive.open("wb") as output:
@@ -126,8 +153,13 @@ def validate(repo, base, head, service_unit, report_dir, *, export_release=False
             tar.extractall(source, members=members, filter="data")
         for check in plan["checks"]:
             cwd = "/work/" + check["cwd"]
+            # Only the backend pytest fixture consumes this evidence. Production
+            # compiler admission never reads it or accepts an overflow owner.
+            test_env = (["--setenv","NEXUS_TEST_COMPILER_HOST_PROOF",
+                         json.dumps(host_compiler,sort_keys=True,separators=(",",":"))]
+                        if check["argv"] == ["uv","run","--locked","--offline","pytest","-v"] else [])
             cmd = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=run_home,
-                                         config_dir=config_dir) + [
+                                         config_dir=config_dir) + test_env + [
                 "--bind", str(source), "/work",
                 "--chdir", cwd, "--", *check["argv"],
             ]
