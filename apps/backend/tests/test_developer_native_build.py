@@ -40,6 +40,14 @@ def make_project(profile, tmp_path, sources=None):
     return root, owner, guardian, head, receipt
 
 
+def single_guest_uid(mapping, uid, overflow):
+    return (type(uid) is int and uid > 0 and type(overflow) is int
+            and overflow > 0 and uid != overflow
+            and len(mapping) == 1 and len(mapping[0]) == 3
+            and mapping[0][0] == uid and mapping[0][1] >= 0
+            and mapping[0][2] == 1)
+
+
 def adapt_guest_compiler_fixture(monkeypatch):
     """Adapt only synthetic workflow tests, never real native acceptance.
 
@@ -65,13 +73,13 @@ def adapt_guest_compiler_fixture(monkeypatch):
     if info.st_uid == 0:
         assert native.validate_compiler_target(executable,info) == str(executable)
         return
-    # No guessing from an unknown non-root owner: require exactly the
-    # kernel overflow value and a namespace that does not map parent UID 0.
+    # The outside column can refer to an intermediate namespace, not the
+    # initial host namespace. Require a single mapped non-root guest UID,
+    # plus the independently verified host identity and observed overflow.
     mapping = [tuple(map(int,line.split())) for line in
                Path("/proc/self/uid_map").read_text().splitlines()]
-    assert mapping and all(len(row)==3 and row[2]>0 for row in mapping)
-    assert not any(outside <= 0 < outside+count for _,outside,count in mapping)
-    assert os.getuid()!=0 and info.st_uid == evidence["overflow_uid"]
+    assert single_guest_uid(mapping,os.getuid(),evidence["overflow_uid"])
+    assert info.st_uid == evidence["overflow_uid"]
     assert info.st_uid != os.getuid()
     with pytest.raises(ValueError,match="Unsupported native compiler target"):
         native.validate_compiler_target(executable,info)
@@ -297,3 +305,16 @@ def test_compiler_identity_never_accepts_untrusted_metadata(path,uid,mode):
 def test_compiler_identity_accepts_only_reviewed_driver_metadata():
     assert native.validate_compiler_target(Path("/usr/bin/gcc"),
         SimpleNamespace(st_mode=stat.S_IFREG|0o755,st_uid=0))=="/usr/bin/gcc"
+
+
+@pytest.mark.parametrize("mapping,uid,overflow,expected",[
+    ([(1000,0,1)],1000,65534,True),
+    ([(1000,1000,1)],1000,65534,True),
+    ([(0,1000,1)],0,65534,False),
+    ([(1000,0,2)],1000,65534,False),
+    ([(1000,0,1),(0,1001,1)],1000,65534,False),
+    ([(65534,0,1)],65534,65534,False),
+    ([(1001,0,1)],1000,65534,False),
+])
+def test_guest_uid_mapping_does_not_confuse_parent_and_host(mapping,uid,overflow,expected):
+    assert single_guest_uid(mapping,uid,overflow) is expected
