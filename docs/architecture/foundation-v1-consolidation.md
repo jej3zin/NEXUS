@@ -1706,3 +1706,28 @@ gate nativo NEXUS_TEST_NATIVE_DEVELOPER=1. Ainda não executados
 neste registro. Pacote Arch, instalação/desinstalação, integração
 CLI/API/IPC/UI, projetos maiores e homologação permanecem pendentes.
 Sem deploy, merge da PR ou encerramento de #60/#47.
+
+
+### Developer — correção do gate nativo C (v62)
+
+[Checkpoint v61](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7458817949):
+168 aprovados, 1 falha, 42,59 s, exit 1. Python e sandbox read-only
+nativos passaram. O gate C real falhou antes do build na consulta
+de versão do compilador. O log v61 não preserva exit/log do probe;
+a causa exata permanece indeterminada. Uma hipótese é cc atravessar
+um link fora da árvore /usr montada no sandbox.
+
+A v62 resolve /usr/bin/cc no host, admite apenas driver gcc/clang/cc
+canônico em /usr/bin, arquivo regular root-owned executável sem
+escrita por grupo/outros; recusa wrappers e caminhos fora dessa
+árvore. Usa o mesmo caminho na consulta de versão e compilação,
+vincula-o à confirmação e ao manifesto argv e revalida o destino
+antes da publicação. Sem montar /etc, relaxar namespaces,
+herdar PATH ou substituir por compilação fora do sandbox.
+Falhas de versão e compilação incluem exit code e trecho limitado
+de saída escapado. Cinco casos adicionais cobrem identidade,
+diagnóstico (falha, vazio, excesso) e escapes. O teste nativo
+continua obrigatório; executar novamente com opt-in e -x para
+parar no primeiro erro. Nenhuma validação v62 executada no host
+neste registro. Não declarar gate C aprovado até resultado real;
+não avançar Arch, instalação ou merge da PR.
