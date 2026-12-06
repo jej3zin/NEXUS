@@ -61,12 +61,12 @@ class LearningStore:
                 raise ValueError("Proposal not pending")
             if decision == "approved":
                 row = db.execute("SELECT kind,content,source,confidence FROM learning_proposals WHERE id=?",(item,)).fetchone()
-                if row["source"].strip().casefold().startswith("developer-observation:"):
+                origin = row["source"].strip().casefold()
+                if origin.startswith("developer-functional:"):
+                    from nexus.developer_functional_learning import verify_stored_functional
+                    verify_stored_functional(item,row["kind"],row["content"],row["source"],row["confidence"],db)
+                elif origin.startswith("developer-observation:"):
                     from nexus.developer_learning import verify_stored_observation
-                    if row["source"].startswith(DEVELOPER_FUNCTIONAL_PREFIX):
-                        from nexus.developer_functional_learning import verify_stored_functional
-                        verify_stored_functional(item,row["kind"],row["content"],row["source"],row["confidence"],db)
-                    else:
-                        verify_stored_observation(item,row["kind"],row["content"],row["source"],row["confidence"])
+                    verify_stored_observation(item,row["kind"],row["content"],row["source"],row["confidence"])
                 db.execute("INSERT INTO memories(id,content,source,created_at) VALUES (?,?,?,?)",(item,row["content"],"learning:"+item,reviewed_at))
         return self.get(item)
