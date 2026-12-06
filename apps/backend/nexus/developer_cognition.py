@@ -187,6 +187,13 @@ def exact_proposal(text, files, paths, check):
                           "final_lf_appended": appended, "output_format": output_format}
 
 
+class ProposalRejected(ValueError):
+    """Bounded metadata for a rejected model response, not raw model text."""
+    def __init__(self, observation):
+        self.observation = observation
+        super().__init__("Model proposal rejected by exact validation")
+
+
 async def interruptible(operation, check, timeout):
     task = asyncio.create_task(operation)
     try:
@@ -203,7 +210,7 @@ async def interruptible(operation, check, timeout):
 
 
 async def propose(root, guardian, catalog, *, source, receipt, paths, goal,
-                  name, digest, confirmed, infer=None):
+                  name, digest, confirmed, infer=None, observe_rejection=False):
     if confirmed is not True:
         raise PermissionError("Explicit local proposal confirmation required")
     request = scope(source, receipt, paths, goal, name, digest)
@@ -241,7 +248,28 @@ async def propose(root, guardian, catalog, *, source, receipt, paths, goal,
         with workspace_lock(imports):
             if patch.snapshot(imports/source, receipt, check) != (files, dirs):
                 raise PermissionError("Source changed during proposal")
-            raw, changes, normalization = exact_proposal(result.get("text"), files, request["paths"], check)
+            try:
+                raw, changes, normalization = exact_proposal(result.get("text"), files, request["paths"], check)
+            except (ValueError, PermissionError) as error:
+                # Never turn a revocation or changed admission into a model error.
+                check()
+                if observe_rejection is not True:
+                    raise
+                text = result.get("text")
+                if not isinstance(text, str):
+                    raise
+                try:
+                    output_sha = patch.digest(text.encode("utf-8"))
+                except UnicodeError:
+                    raise error
+                observation = {"model_identity": ident, "model_revision": revision[0],
+                               "model_profile_sha256": revision[1],
+                               "source_receipt_sha256": receipt,
+                               "prompt_sha256": patch.digest(prompt.encode("utf-8")),
+                               "model_output_sha256": output_sha,
+                               "outcome": "exact_validation_rejected",
+                               "functional_validation": False}
+                raise ProposalRejected(observation) from error
         evidence = {**request, "version": 1, "provider": "ollama",
                     "model_revision": revision[0], "model_profile_sha256": revision[1],
                     "prompt_sha256": patch.digest(prompt.encode("utf-8")),
