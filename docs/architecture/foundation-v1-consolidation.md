@@ -1913,3 +1913,42 @@ AppImage, Steam ou software instalado manualmente. Gestão real de
 instalação e remoção de terceiros, dependências, privilégios,
 aprovação de plano de transação, rollback e CLI/API/IPC/UI ainda
 pendentes. #60/#47 abertas; sem merge/deploy.
+
+
+### Developer — planejamento de pacotes externos (v68)
+
+[Checkpoint v67](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7459887917):
+235/235, 69,62 s, exit 0; nove gates nativos, incluindo inventário
+real do Pacman no SHA b7bd0d9053466f158b1644ac8c5cd0d518d6be59.
+
+A v68 acrescenta plan_apps com autorização independente e confirmação
+explícita por operação/alvo/digest. Usa exclusivamente Pacman -R ou -U
+com --print --print-format "%n %v" no sandbox offline read-only.
+Referência: https://man.archlinux.org/man/pacman.8.
+Instalação planejada somente a partir de arquivo local do cache
+/var/cache/pacman/pkg, com basename restrito, arquivo regular root-owned,
+sem links, no máximo 16 MiB, SHA-256 esperado e staging privado.
+Sem downloads, refresh, sudo, hooks ou escrita no banco do host.
+Consulta o inventário, solicita a prévia e registra versões anterior
+e proposta, hashes da saída e identidade do plano. Revalida metadados
+do banco e bytes do cache. Prazo agregado 30 s. Recusa pacotes
+protegidos conhecidos, alvos extras, dependências recusadas pelo
+Pacman e saída inesperada. Não tenta contornar as recusas com flags
+de força ou nodeps.
+
+Limites: prévia de um único alvo, sem resolver/download de novas
+dependências de repositório, sem cascata, sem certificação de
+assinatura, compatibilidade de arquitetura, conflito de arquivos,
+impactos de hooks, versão do sistema ou consistência transacional
+do banco. Lista de pacotes protegidos não é exaustiva. --print
+não equivale a ensaio completo de instalação. Não autoriza execução;
+não persiste plano nem modifica o sistema. Cache real root-owned
+ainda não coberto por gate nativo específico; três gates novos
+usam Pacman real sobre banco sintético descartável e pacote fixture,
+incluindo recusa de remoção que quebra dependência. Outros casos
+usam adapter simulado. 25 novos testes, 260 esperados na suíte
+selecionada, ainda não executados neste registro.
+Próximos gates: verificação de assinatura e plano transacional
+com política privilegiada separada, rollback/recuperação e aprovação
+humana específica antes de qualquer alteração real; CLI/API/IPC/UI.
+#60/#47 abertas. Sem merge/deploy.
