@@ -19,6 +19,7 @@ from nexus.local_update_state import inventory
 
 ACTION = "developer.workspace.create"
 REVIEW_ACTION = "developer.workspace.review"
+MERGE_ACTION = "developer.workspace.merge"
 OID = re.compile(r"[0-9a-f]{40}")
 GIT = ("/usr/bin/git", "--no-pager", "--no-replace-objects",
        "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
@@ -34,7 +35,7 @@ def git_blob(data):
 
 
 def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, check,
-                    *, parent=None, objects=None, review_branch=None):
+                    *, parent=None, objects=None, review_branch=None, reviewed_head=None):
     """Only called on a newly created private staging directory, never an existing repository."""
     _canonical(work, True)
     if any(work.iterdir()) or not files:
@@ -72,6 +73,8 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
         return value
 
     git("init", "--quiet", "--template=", "--object-format=sha1", "--initial-branch=main")
+    if reviewed_head is not None and (parent is None or not OID.fullmatch(reviewed_head)):
+        raise ValueError("Invalid approved merge head")
     if parent is not None:
         if (not OID.fullmatch(parent) or not review_branch or not NAME.fullmatch(review_branch)
                 or review_branch == "main" or not objects):
@@ -118,6 +121,17 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
     if parent is None:
         commit = oid(git("commit-tree", tree, data=message))
         git("update-ref", "refs/heads/main", commit, "0" * 40)
+    elif reviewed_head is not None:
+        if (git("cat-file", "-t", reviewed_head).strip() != b"commit"
+                or git("rev-list", "--parents", "-n", "1", reviewed_head).split()
+                   != [reviewed_head.encode(), parent.encode()]
+                or oid(git("rev-parse", reviewed_head + "^{tree}")) != tree
+                or oid(git("rev-parse", parent + "^{tree}")) == tree):
+            raise ValueError("Approved review is not an exact changed child of base")
+        git("fsck", "--strict", "--no-reflogs", reviewed_head)
+        git("update-ref", "refs/heads/" + review_branch, reviewed_head, "0" * 40)
+        git("update-ref", "refs/heads/main", reviewed_head, parent)
+        commit = reviewed_head
     else:
         if oid(git("rev-parse", parent + "^{tree}")) == tree:
             raise ValueError("Review must change the source tree")
@@ -196,16 +210,22 @@ def promote_draft(root, guardian, source_name, workspace_name, expected_receipt,
                         "source_receipt_sha256": expected_receipt, "branch": "main"}
 
 
-def loose_objects(workspace, expected_head, check):
+def loose_objects(workspace, expected_head, check, *, review_branch=None, review_head=None):
     """Read bounded loose objects only; never load origin Git configuration."""
     _canonical(workspace, True)
     gitdir = workspace / ".git"
     _canonical(gitdir, True)
-    for relative in ("HEAD", "refs/heads/main"):
+    head_ref = "main" if review_branch is None else review_branch
+    if review_branch is not None and (not NAME.fullmatch(review_branch)
+            or not review_branch.startswith("review-") or not OID.fullmatch(review_head or "")):
+        raise ValueError("Invalid reviewed branch identity")
+    for relative in ("HEAD", "refs/heads/main", "refs/heads/" + head_ref):
         _canonical(gitdir / relative)
-    if (_read(gitdir, "HEAD", 128) != b"ref: refs/heads/main\n"
+    if (_read(gitdir, "HEAD", 128) != ("ref: refs/heads/" + head_ref + "\n").encode()
             or _read(gitdir, "refs/heads/main", 128) != expected_head.encode() + b"\n"):
         raise PermissionError("Source workspace main identity changed")
+    if review_branch is not None and _read(gitdir, "refs/heads/" + head_ref, 128) != review_head.encode() + b"\n":
+        raise PermissionError("Reviewed branch identity changed")
     for name in ("commondir", "shallow", "packed-refs", "objects/info/alternates",
                  "objects/info/http-alternates"):
         if os.path.lexists(gitdir / name):
@@ -305,3 +325,69 @@ def prepare_review(root, guardian, origin_name, source_name, target_name, review
             check()
             return {**evidence, "workspace": target_name, "branch": review_branch,
                     "base_sha": expected_head, "source_receipt_sha256": expected_receipt}
+
+
+def merge_review(root, guardian, review_name, source_name, target_name, review_branch,
+                 expected_base, expected_head, expected_receipt, *, confirm):
+    """Publish a separate fast-forward result; never mutate origin or review.
+
+    The fresh confirmation is mandatory even if an old record says approved.
+    Both refs in the new workspace point to the exact reviewed commit.
+    """
+    if (not all(isinstance(n, str) and NAME.fullmatch(n)
+                for n in (review_name, source_name, target_name, review_branch))
+            or review_name == target_name or not review_branch.startswith("review-")
+            or not all(isinstance(v, str) and OID.fullmatch(v) for v in (expected_base, expected_head))
+            or expected_base == expected_head
+            or not isinstance(expected_receipt, str) or not SHA.fullmatch(expected_receipt)):
+        raise ValueError("Invalid merge identity")
+    root = Path(root)
+    imports = root / "source-imports"
+    workspaces = root / "workspaces"
+    draft, review, target = imports / source_name, workspaces / review_name, workspaces / target_name
+    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+        if os.path.lexists(target):
+            raise FileExistsError("Merge destination already exists")
+        files, dirs = snapshot(draft, expected_receipt, check)
+        objects = loose_objects(review, expected_base, check,
+                                review_branch=review_branch, review_head=expected_head)
+        directory_sha = digest(json.dumps(dirs, separators=(",", ":")).encode())
+        scope = (f"workspace-merge:{review_name}:{target_name}:{review_branch}:"
+                 f"{expected_base}:{expected_head}:{source_name}:{expected_receipt}:{directory_sha}")
+        check()
+        if confirm(scope) is not True:
+            raise PermissionError("Explicit merge confirmation required")
+        check()
+        token = guardian.approve(MERGE_ACTION, scope)
+        guardian.require(MERGE_ACTION, scope=scope, approval=token)
+        check()
+        epoch = guardian.epoch
+        manager, state = root.parents[3], root.parents[1]
+        _canonical(manager, True)
+        with tempfile.TemporaryDirectory(prefix=".developer-merge-", dir=manager) as temp:
+            stage = Path(temp) / "workspace"
+            stage.mkdir(mode=0o700)
+            evidence = build_workspace(stage, files, dirs, source_name, expected_receipt,
+                                       directory_sha, check, parent=expected_base, objects=objects,
+                                       review_branch=review_branch, reviewed_head=expected_head)
+            if (snapshot(draft, expected_receipt, check) != (files, dirs)
+                    or loose_objects(review, expected_base, check, review_branch=review_branch,
+                                     review_head=expected_head) != objects):
+                raise PermissionError("Merge inputs changed during preparation")
+            # The receipt is historical evidence, never a reusable grant.
+            receipt = {"version": 1, "kind": "fast-forward", "workspace": target_name,
+                       "review_workspace": review_name, "review_branch": review_branch,
+                       "base_sha": expected_base, "head_sha": expected_head,
+                       "tree_sha": evidence["tree_sha"], "source_receipt_sha256": expected_receipt,
+                       "directory_sha256": directory_sha}
+            _write(stage / ".git", "nexus-merge.json",
+                   (json.dumps(receipt, sort_keys=True) + "\n").encode())
+            inventory(state, prepared=(stage, target.relative_to(state).as_posix()))
+            with guardian.authorized_publication(epoch, ("developer.execute",)):
+                check()
+                if os.path.lexists(target):
+                    raise FileExistsError("Merge destination already exists")
+                os.rename(stage, target)
+                _sync_directory(workspaces)
+            check()
+            return {**evidence, **receipt, "branch": "main"}
