@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 from nexus import developer_apps, developer_app_plan, developer_storage, developer_restore_drill
+from nexus import developer_evidence_export
 from nexus.developer_task_controller import open_managed_controller
 from nexus import developer_app_signature, developer_app_recovery, developer_recovery_signature, developer_app_journal
 from nexus.developer_patch import NAME, SHA, digest
@@ -183,7 +184,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="operation", required=True)
     for operation in (*DIAGNOSTICS, *EVIDENCE, *BLOCKED):
-        sub = commands.add_parser(operation)
+        sub = commands.add_parser(operation, allow_abbrev=False)
+        if operation not in BLOCKED:
+            sub.add_argument("--export", type=name_argument, metavar="NAME",
+                             help="Export exact JSON to a private managed file after separate confirmation")
         if operation == "preview-remove":
             sub.add_argument("target")
         elif operation in EVIDENCE:
@@ -195,7 +199,13 @@ def main(argv=None):
         target = getattr(args, "target", None)
         if args.operation == "preview-remove":
             developer_app_plan.validate_request("remove", target, None)
-        root, guardian = open_managed_controller({action})
+        export_name = getattr(args, "export", None)
+        actions = {action}
+        if export_name is not None:
+            actions.add(developer_evidence_export.ACTION)
+        root, guardian = open_managed_controller(actions)
+        if export_name is not None:
+            developer_evidence_export.export_target(root, export_name)
         if args.operation in EVIDENCE:
             result = dispatch_evidence(root, guardian, args, confirm=confirm)
         else:
@@ -205,6 +215,16 @@ def main(argv=None):
         if result.get("authorization_to_execute", False) is not False:
             raise PermissionError("Unexpected system transaction authority")
         print(json.dumps(result, ensure_ascii=True, sort_keys=True))
+        if export_name is not None:
+            try:
+                exported = developer_evidence_export.export_evidence(
+                    root, guardian, export_name, result, confirm=confirm)
+            except (ValueError, OSError, RuntimeError, EOFError, KeyError, TypeError) as error:
+                print(json.dumps({"state": "operation-completed-export-unconfirmed",
+                                  "error": str(error)[:1024], "authorization_to_execute": False},
+                                 ensure_ascii=True), file=sys.stderr)
+                return 1
+            print(json.dumps({"state": "exported", **exported}, ensure_ascii=True), file=sys.stderr)
         return 0
     except (ValueError, OSError, RuntimeError, EOFError, KeyError, TypeError) as error:
         print(json.dumps({"state": "refused", "error": str(error)[:1024],
