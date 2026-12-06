@@ -1227,3 +1227,48 @@ package-health.py reconciliado para criar layout gerenciado descartável, copiar
 
 ### Executor canônico — primeira integração controlada
 Portados do SHA 6a804656efa68792d9cfea0aba29dfcb702d65e2 os scripts de validação, plano, sandbox, seed offline, exportação de pacote, acceptance-test e política/supervisor do candidato, com seus testes. Removido o caminho alternativo de supervisão por process group; somente unit transitória com limites preexistentes, Guardian compartilhado, generation/epoch, grant de base/head para consumidor local_update.validate e uso único. Plano fixo inclui todos os testes Rust e release locked, além das verificações backend/frontend/native existentes. Git usa binário fixo, sem replace objects, sem protocolo externo/lazy fetch. Acceptance-test usa Guardian descartável compartilhado, verifica bytes dos helpers contra SHA explícito, e exige relatório privado, fresco, sem chaves duplicadas, unidade correspondente, hash do executor e sequência exata de checks, sem autorização de integração. Não é aprovação de deploy, nem prova independente contra adulteração pelo mesmo UID. Teste real necessita seed offline revisada e systemd/bwrap locais; Selenium ainda é faixa offline não integralmente pinada, Node22 precisa ser verificado no sandbox, orçamento de disco agregado e supervisão de falha/limpeza precisam de revisão. UpdateController produtivo, journal de resultados, publicação, rollback, monitor de discovery e conexão a incidentes não habilitados. Nenhuma API de execução, serviço instalado ou candidato executado neste commit; testes portados e novos aguardam validação.
+
+
+## Checkpoint de dependências — 06/12/2026
+
+Inventário parcial consultado no GitHub no candidato operacional
+`c3f87a4c8f6dad3209939a4d310704bc2fe14af9`, base da PR #129
+`5574f54302ee5ef5d9635f9e4ae696be86fb54be`. Atualizações documentais
+posteriores não alteram os resultados operacionais anteriores.
+
+| PR | HEAD observado | Estado remoto | Arquivos do diff em comum com #129 | Pendência a verificar |
+|---|---|---|---:|---|
+| #60 | `c2a65333745b00ecdcf0024214d8b547f004a2f0` | aberta draft | 7/35 | Developer, Git confiável, editor/conflitos, build e instalação |
+| #62 | `4f23a6819866b33cf4d38da9c6eb7c8b2ff913bb` | merged | não medido | validar workflows efetivos no candidato |
+| #63 | `6a804656efa68792d9cfea0aba29dfcb702d65e2` | aberta draft | 59/77 | monitor/timers, integração do controlador, contratos e autorização |
+| #71 | `cfe9b8fa3b3f07f3425daf85c7e97f1752655122` | aberta draft | 8/17 | inventário de legado, importação de agenda e autostart |
+| #86 | `9c707d429085382055c6b2d2ce9cfd5f6b6d4b85` | aberta draft | 12/155 | autovalidação startup, sandbox, recuperação, evidências e correções supervisionadas |
+| #83 | não disponível | consulta 404 | não medido | identificar registro de design efetivo antes de concluir rastreabilidade |
+| #126–128 | consultadas separadamente | abertas draft | fora do escopo v1 | manter roadmaps sem iniciar funcionalidades futuras |
+
+A sobreposição resulta da interseção das listas de arquivos modificados de
+cada PR, não de comparação semântica ou inventário de todos os arquivos.
+Um arquivo fora do diff pode já existir e não implica ausência do recurso.
+Não somar contagens para estimar percentual concluído. O inventário completo
+de PRs, issues, requisitos, código legado e evidências continua aberto (G1/G2).
+
+Ordem de reconciliação proposta, sem autorizar merge ou instalação:
+
+1. #63: comparar monitor, timers, journal, modos e autoridade de rede;
+   aproveitar os contratos já endurecidos na #129, sem duplicar serviço.
+2. #60 e #86: comparar contratos e implementação do Developer e da
+   autovalidação; mapear o caminho único de execução, aprovação, cancelamento,
+   supervisão e evidência. Não permitir autoaprovação nem chamadas de
+   instalação por rotas consultivas.
+3. #71: revisar reutilização do legado, migração, agenda, launcher e
+   autostart, preservando dados e código até aceite específico.
+4. Auditar integração visual e demais PRs da série v1, congelar o
+   candidato somente depois de resolver os bloqueios. Executar G1–G8.
+
+Referências de evidência: [v41](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7451364252),
+[v43](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7451725554),
+[v46](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7451910455).
+O fluxo gerenciado está descrito em
+[instalação e recuperação](../guides/mvp-installation-recovery.md).
+Nenhuma evidência deste checkpoint substitui revisão independente ou
+homologação no SHA final.
