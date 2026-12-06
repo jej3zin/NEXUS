@@ -2604,3 +2604,10 @@ empacotado, a validar junto ao painel oficial. Próximo:
 painel Developer consumindo somente este bridge, com
 estados de erro, revogação, histórico e gestão de registros.
 #60/#47 abertas; sem merge/deploy ou transação sistêmica.
+
+
+### Developer — painel de metadados (v84)
+
+Checkpoint v83: [regressão integrada nativa](https://github.com/jej3zin/NEXUS/pull/129#issuecomment-7461801753), 558/558, incluindo 27 casos nativos; log copiado sem SHA/exit explícitos. Aviso Starlette/httpx permanece.
+
+Painel lazy na Órbita Operacional, desmontado ao sair da página. Consulta paginada de registros, histórico e execuções, detalhe com manifesto, SHA e integridade de log reportada pelo backend; criação de rascunhos e transições de metadados restritas. Invoca somente backend_developer, sem fetch externo, credenciais JavaScript, aprovação, execução, merge ou instalação. Estado esperado enviado na alteração. Respostas exigem autoridade explicitamente falsa, paginação e identidade compatíveis; falha limpa dados; geração invalida respostas antigas, consulta periódica de 5 s quando visível, sem reenvio automático de escrita incerta. Revogação é detectada na próxima consulta, não instantaneamente; backend/Guardian continuam autoritativos. Seis testes Vitest de contrato adicionados; build, testes e E2E real ainda pendentes. Sem alteração de dependências, backend ou schema. #60/#47 abertas; sem merge/deploy.
