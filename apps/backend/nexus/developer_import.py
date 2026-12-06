@@ -105,6 +105,7 @@ def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
     import tempfile
     from nexus.developer_access import managed_operation
     from nexus.developer_sandbox import workspace_lock
+    from nexus.local_update_state import inventory
 
     if (not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
             or not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
@@ -131,7 +132,13 @@ def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
         with workspace_lock(imports):
             if os.path.lexists(target):
                 raise FileExistsError("Source draft already exists")
-            with tempfile.TemporaryDirectory(prefix=".import-", dir=imports) as temporary:
+            # Stage outside the release state so preflight sees exactly the
+            # proposed permanent tree, not temporary names. Same-filesystem
+            # rename is required; EXDEV fails closed.
+            state = root.parents[1]
+            staging_parent = root.parents[3]
+            _canonical(staging_parent, True)
+            with tempfile.TemporaryDirectory(prefix=".developer-import-", dir=staging_parent) as temporary:
                 wrapper = Path(temporary) / "draft"
                 wrapper.mkdir(mode=0o700)
                 source = wrapper / "source"
@@ -148,6 +155,8 @@ def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
                 for directory, _, _ in os.walk(wrapper, topdown=False):
                     check()
                     _sync_directory(Path(directory))
+                check()
+                inventory(state, prepared=(wrapper, target.relative_to(state).as_posix()))
                 check()
                 with guardian.authorized_publication(epoch, ("developer.execute",)):
                     check()
