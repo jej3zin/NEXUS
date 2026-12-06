@@ -54,6 +54,17 @@ def sandbox_command(workspace, argv):
         raise PermissionError("Unregistered Developer command")
     _canonical(workspace, True)
     _canonical(workspace / ".git", True)
+    # A linked Git worktree or alternates could escape the admitted tree.
+    for name in ("commondir", "objects/info/alternates", "objects/info/http-alternates"):
+        if os.path.lexists(workspace / ".git" / name):
+            raise PermissionError("External Git storage not supported")
+    # Reject nested mounts before recursive bind; do not expose a host
+    # mount inadvertently placed inside the selected workspace.
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        encoded = line.split()[4]
+        mount = Path(re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), encoded))
+        if mount == workspace or mount.is_relative_to(workspace):
+            raise PermissionError("Mounted Developer workspace not supported")
     return ("/usr/bin/bwrap", "--unshare-all", "--die-with-parent",
             "--new-session", "--cap-drop", "ALL", "--clearenv",
             "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
@@ -80,7 +91,7 @@ def _execute(workspace, argv, check, deadline):
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Developer deadline exceeded")
-    with tempfile.TemporaryDirectory(prefix="nexus-developer-") as temporary:
+    with tempfile.TemporaryDirectory(prefix="nexus-developer-", dir=workspace.parent) as temporary:
         output = Path(temporary) / "output"
         fd = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
