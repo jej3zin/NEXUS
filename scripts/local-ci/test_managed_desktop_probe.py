@@ -63,3 +63,16 @@ def test_bridge_forwards_only_to_fixture_socket(tmp_path, monkeypatch):
         await asyncio.sleep(0)
 
     asyncio.run(exercise())
+
+
+def test_lifecycle_reuses_validated_xvfb_wrapper():
+    spec = importlib.util.spec_from_file_location("native_lifecycle", HERE / "native-lifecycle-test.py")
+    lifecycle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lifecycle)
+    command = lifecycle.desktop_probe_argv(SHA)
+    assert command[:3] == ["/bin/sh", "-c", lifecycle.load("validation-plan").XVFB_WRAPPER]
+    assert 'xvfb-run -a -e "$log" "$@"' in command[2]
+    assert command[-2:] == ["/desktop-probe.py", SHA]
+    assert "/dev/stderr" not in command
+    with pytest.raises(ValueError):
+        lifecycle.desktop_probe_argv("invalid")
