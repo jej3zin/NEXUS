@@ -90,7 +90,7 @@ def build_workspace(work, files, dirs, source_name, receipt_sha, directory_sha, 
             continue
         meta, path = row.split(b"\t", 1)
         mode, kind, blob = meta.decode("ascii").split()
-        if mode != "100644" or kind != "blob" or not OID.fullmatch(blob.decode() if isinstance(blob, bytes) else blob):
+        if mode != "100644" or kind != "blob" or not OID.fullmatch(blob):
             raise ValueError("Unexpected Git tree entry")
         name = path.decode("ascii")
         if name in observed:
