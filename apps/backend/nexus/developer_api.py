@@ -1,13 +1,16 @@
-"""Authenticated managed Developer read API, never an execution or approval channel."""
+"""Authenticated managed Developer metadata API, never an execution or approval channel."""
 from contextlib import closing, contextmanager
 import hashlib
 import sqlite3
 from uuid import UUID
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
-from nexus.developer_access import READ_ACTION, managed_operation
+from nexus.developer_access import READ_ACTION, RECORD_ACTION, managed_operation
+from nexus.developer import DeveloperStore
 
 router = APIRouter(prefix="/api/v1/developer")
 
@@ -96,3 +99,76 @@ def run_detail(key: UUID, request: Request):
         result["log_integrity_verified"] = log is not None
         result["authorization_to_execute"] = False
     return response(result)
+
+
+MAX_RECORDS = 1000
+MAX_EVENTS = 10000
+
+
+@contextmanager
+def write_database(request):
+    """Short transaction guarded against stop and availability changes.
+
+    BEGIN IMMEDIATE serializes record changes with agent preferences.
+    A revocation after commit may hide the response, not undo the commit.
+    """
+    state = request.app.state
+    guardian = state.core.guardian
+    try:
+        with managed_operation(state.db.parent, guardian, action=RECORD_ACTION) as check:
+            epoch = guardian.epoch
+            with guardian.authorized_publication(epoch, (RECORD_ACTION,)):
+                with closing(sqlite3.connect(state.db.as_uri() + "?mode=rw",
+                                             uri=True, timeout=0.15)) as db, db:
+                    db.row_factory = sqlite3.Row
+                    db.execute("PRAGMA foreign_keys=ON")
+                    db.execute("BEGIN IMMEDIATE")
+                    check()
+                    if db.execute("SELECT COUNT(*) FROM developer_events").fetchone()[0] >= MAX_EVENTS:
+                        raise HTTPException(409, "Developer event capacity reached")
+                    yield db
+                    check()
+    except PermissionError:
+        raise HTTPException(403, "Developer access denied or revoked; refresh records") from None
+    except (OSError, sqlite3.Error):
+        raise HTTPException(503, "Developer write unconfirmed; refresh records") from None
+    except ValueError:
+        raise HTTPException(409, "Invalid or stale Developer record; refresh records") from None
+
+
+class RecordInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    kind: Literal["issue", "review", "release"]
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(max_length=16000)
+
+
+class RecordChange(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    action: Literal["open", "comment", "request_changes", "reopen"]
+    expected_state: Literal["draft", "open", "changes_requested", "approved", "closed"]
+    note: str = Field(max_length=16000)
+
+
+@router.post("/records", status_code=201)
+def create(body: RecordInput, request: Request):
+    with write_database(request) as db:
+        if db.execute("SELECT COUNT(*) FROM developer_records").fetchone()[0] >= MAX_RECORDS:
+            raise HTTPException(409, "Developer record capacity reached")
+        key = DeveloperStore.create_in(db, body.kind, body.title, body.body)
+    return JSONResponse(status_code=201, headers={"Cache-Control": "no-store"},
+                        content={"id": key, "state": "draft", "authorization_to_execute": False})
+
+
+@router.post("/records/{key}/change")
+def change(key: UUID, body: RecordChange, request: Request):
+    with write_database(request) as db:
+        if db.execute("SELECT 1 FROM developer_records WHERE id=?", (str(key),)).fetchone() is None:
+            raise HTTPException(404, "Unknown Developer record")
+        # Keep a second explicit allowlist at the boundary. No client-supplied
+        # confirmation, bound refs, approved review, or closed issue authority.
+        if body.action not in {"open", "comment", "request_changes", "reopen"}:
+            raise HTTPException(403, "Unsupported Developer record action")
+        result = DeveloperStore.change_in(db, str(key), body.action, body.note,
+                                          confirmed=False, expected_state=body.expected_state)
+    return response({**result, "authorization_to_execute": False})
