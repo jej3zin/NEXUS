@@ -160,6 +160,9 @@ def audit(state,cycle_id,*,trusted,controller_sha,failed_sha,validated_sha,diagn
             "artifact_sha256":second["artifact"]["sha256"],"reuse_head":reuse_head,
             "evaluation_plan_sha256":plan_sha,"evaluation_report_sha256":evaluation_sha,
             "evaluation_summary":evaluation_report["summary"],
+            "evaluation_trials":[{key:row[key] for key in
+                ("case","arm","outcome","elapsed_ms","output_bytes","resources")}
+                for row in evaluation_report["trials"]],
             "historical_artifact_rehashed":True,"both_trees_restored":True,
             "memory_database_reverified":False,"model_outputs_reexecuted":False,
             "current_release_homologated":False,"automatic_promotion":False,
