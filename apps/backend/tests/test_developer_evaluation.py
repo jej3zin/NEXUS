@@ -109,7 +109,7 @@ def test_paired_evaluation_is_controlled_and_reports_all_outcomes(evaluation_fix
             k:v for k,v in second.items() if k!="approved_experience"}
     for _,kwargs in calls:
         assert kwargs=={"pinned":IDENT,"response_contract":"developer-target-line-v1"}
-    assert report["plan_sha256"]==cognition.patch.digest(cognition.canonical(events["evaluation-plan.json"]))
+    assert report["plan_sha256"]==cognition.patch.digest(cognition.canonical(events["evaluation-plan.json"])+b"\n")
     assert all(row["plan_sha256"]==report["plan_sha256"] for row in report["trials"])
     from copy import deepcopy
     plan=events["evaluation-plan.json"]
