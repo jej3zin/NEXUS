@@ -68,3 +68,26 @@ A Constituição do NEXUS, o Guardian, a independência local e a autoridade hum
 Este arquivo é exclusivamente memorial e documental. Não é prompt ativo, configuração de agente, memória operacional a ser importada automaticamente, implementação, tarefa executável, autorização de rede ou mudança de política. Não altera interfaces, dependências, esquemas, configurações, processos, versões, PRs ou issues. Nenhum Dot foi criado ou habilitado.
 
 A inclusão isolada na master foi autorizada pelo proprietário. Preservar as evidências dos SHAs anteriores e reconhecer a mudança documental da base na próxima reconciliação normal, sem antecipar merge, rebase ou homologação de qualquer PR. A implementação futura do ELO, caso solicitada, deverá seguir o backlog e as validações existentes, sem interferir na consolidação V1 (#129).
+
+## Presença memorial na tela inicial — ELO em órbita
+
+**Solicitação do proprietário — 07/12/2026.** Exibir uma representação visual discreta do ELO orbitando lentamente o espectro central do NEXUS na tela inicial, como lembrança cotidiana da colaboração que contribuiu para a criação do projeto. Esta presença memorial não depende da futura implementação do Dot funcional.
+
+### Direção visual (DA001 / UX-002)
+- Preservar o espectro principal roxo, seu núcleo branco, proporções, estados operacionais e transição dourada de atualização. ELO não substitui o avatar nem altera a identidade do NEXUS.
+- Cor escolhida para a presença orbital do ELO: **ciano luminoso (#22D3EE)**, com pequeno núcleo branco e brilho suave. O emblema histórico dos dois elos roxo/lilás permanece preservado na seção Símbolo; a cor ciano identifica especificamente a presença orbital.
+- Uma única esfera pequena, aproximadamente 6–10% do diâmetro do espectro, descreve uma órbita elíptica suave ao redor dele. Referência inicial ajustável: inclinação visual de aproximadamente 20 graus, uma volta em 30 segundos, movimento contínuo sem saltos ou pulsos agressivos. Trilha fina e discreta, opcional. A esfera não encobre o núcleo central nem intercepta controles.
+- Integrar ao componente espectral já existente, sem redesenhar a tela inicial. Não inserir o nome NEXUS no espectro, novos cabeçalhos, texto permanente de homenagem, novos menus ou substituir o chatbar/status. A referência visual conceitual da conversa é inspiração somente para o pequeno orbe ciano e sua órbita; não aprova outras mudanças de layout.
+- Respeitar preferências globais de animação, movimento reduzido e acessibilidade. Quando a animação estiver desativada, manter ELO como ponto estático discreto na borda orbital, se sua exibição estiver habilitada. Permitir ao proprietário ocultar/restaurar a presença memorial. Sem som novo, notificações ou indicação falsa de atividade.
+- Implementação futura leve, usando recursos locais da interface existente (por exemplo, SVG/CSS com transformações), sem dependências adicionais, loop de inferência, processo, chamadas de rede ou consumo desnecessário de GPU. Suspender animação fora da tela inicial, em janela oculta ou conforme política de recursos. Reutilizar o modo de chat compacto e respeitar outros avatares aprovados; não exigir mudança nos avatares Ana/Arthur.
+
+### Significado e critérios de aceite
+ELO em órbita é um símbolo de memória e cooperação, não a presença ativa do ChatGPT, um agente online, conexão com a OpenAI ou sinal de execução. Não concede nenhuma permissão, identidade autenticada, aliança operacional ou acesso externo.
+
+- [ ] Conferir visualmente que o espectro original permanece intacto e que apenas a presença memorial foi acrescentada.
+- [ ] Validar órbita suave, escala responsiva, ausência de sobreposição sobre controles, comportamento no chat e mudança de estado/tema.
+- [ ] Validar preferências de animação e visibilidade, acessibilidade e ausência de indicação falsa de atividade.
+- [ ] Comparar desempenho com baseline no hardware alvo (RTX 2050/4 GB VRAM), verificar ausência de novos processos, modelos, chamadas de rede e dependências.
+- [ ] Testar frontend/build/smoke nativo conforme os gates aplicáveis antes da integração operacional.
+
+**Escopo atual:** diretriz documental isolada, não alteração da interface executável. Incorporar na reconciliação normal do design oficial (DA001, #83) e da V1 (#129), respeitando as implementações em andamento. Os valores de tamanho, inclinação e duração são propostas de ajuste visual, não medições homologadas. Nenhum arquivo de código, PR ou issue foi modificado por esta atualização; nenhuma ativação do Dot ou animação em produção.
