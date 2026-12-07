@@ -181,3 +181,26 @@ Gates propostos (critérios de projeto, não resultados já obtidos):
 - Pendentes de aprovação: nome dos motores e contratos finais, versão major, metas quantitativas, matrizes de hardware, licenças e política de treinamento, divisão em PRs/cronograma e aceitação final. Nenhuma autorização de produção está implícita.
 
 **Diretriz final:** capacidade real, segurança e aprendizado mensurável acima de quantidade de funcionalidades. O NEXUS deve tornar-se melhor por evidência, sem perder a autoridade do proprietário ou a independência local.
+
+## Pesquisa de eficiência neural — Qwen4 e hardware limitado
+
+**Diretriz de pesquisa acordada em 07/12/2026:** estudar tecnologias de eficiência do Qwen4 para aplicação potencial no NEXUS V2, sem substituir modelos atuais ou interferir na consolidação V1 (#129). Integrar ao Fusion Engine, Neural Lab, Model Router, Resource Manager e Benchmark Engine, sem duplicar motores. Escopo de pesquisa, não adoção definitiva de arquitetura, treinamento, importação de pesos ou autorização para downloads.
+
+Fontes oficiais consultadas em 07/12/2026: https://github.com/QwenLM/Qwen4 (anúncio 04/12/2026), https://huggingface.co/Qwen/Qwen4-35B-A3B (model card Apache-2.0, atenção híbrida linear/esparsa, n-gram embeddings e MTP), https://ollama.com/library/qwen4/tags (Q4_K_M 37 GB, BF16 114 GB, tamanhos de artefato, não medição de RAM). Confirmar revisão, licença, dependências e integridade do artefato antes de experimentar. MoE reduz parâmetros ativos por token, não garante que pesos totais caibam na memória. Contexto máximo anunciado não é orçamento de contexto viável no hardware alvo.
+
+### Linhas de pesquisa
+- MoE e roteamento seletivo de especialistas: distinguir arquitetura neural interna de roteamento externo de modelos/agentes; não alegar fusão de pesos ou equivalência por orquestração.
+- Atenção linear/esparsa, Gated DeltaNet, n-gram embeddings, cache/KV e compressão de contexto: estudar implementação e suporte real nos runtimes; não transferir arquitetura de atenção diretamente a um modelo incompatível sem treinamento e avaliação necessários.
+- MTP e speculative decoding quando disponíveis e compatíveis: medir ganho de throughput, latência, memória e qualidade frente à baseline, sem presumir aceleração.
+- Quantização GGUF, perfis de precisão, offload CPU/GPU e carregamento sob demanda: medir memória real, latência, falhas e qualidade, evitar pressão de swap/disco. Não recomendar Qwen4-35B-A3B oficial para uso cotidiano na RTX 2050 de 4 GB e RAM de aproximadamente 16 GB sem evidência de viabilidade; variantes comunitárias compactas não equivalem ao original e exigem revisão de procedência e benchmarks.
+- Destilação e adaptação de modelos menores (priorizar candidatos 2B–8B, quando disponíveis): avaliar direitos sobre dados e modelos, viabilidade de treinamento, custo e qualidade; não presumir que destilação preserva toda a inteligência do modelo professor. Treinamento pesado permanece condicionado à infraestrutura aprovada.
+- Reusar Ollama e llama.cpp quando homologados; estudar técnicas em isolamento, com suporte offline, fallback e limites do Guardian. Nenhum serviço cloud obrigatório ou transferência silenciosa de dados.
+
+### Critérios de pesquisa e adoção
+- [ ] Congelar baseline dos modelos locais disponíveis no P0, com digests, versão do runtime, quantização, contexto, hardware e tarefas representativas (planejamento, código, ferramentas, memória e raciocínio).
+- [ ] Comparar candidatos com holdout e repetições; registrar qualidade por tarefa, tokens/s, p50/p95, pico de RAM/VRAM, swap, consumo quando mensurável, estabilidade e cancelamento. Qualidade útil sob orçamento de memória é critério; não usar tamanho de parâmetro como medida isolada de inteligência.
+- [ ] Examinar licenças, proveniência, compatibilidade e segurança; validar sem rede não autorizada e sem executar artefato não confiável. Rejeitar mudanças sem ganho reproduzível ou com regressões críticas.
+- [ ] Aproveitar técnicas compatíveis por incrementos revisados conforme PQD-001; preservar baseline, rollback e funcionamento do núcleo local. Promoção NX depende de evidência independente e aprovação, não do uso de Qwen4.
+- [ ] Acompanhar novas variantes pequenas e melhorias de Ollama/llama.cpp no boletim de IA local já existente; nenhuma rotina adicional ou instalação automática decorrente desta diretriz.
+
+**Estado:** pesquisa documentada, implementação e homologação pendentes; iniciar experimentos de V2 somente após os gates e priorização aplicáveis. Nenhuma alteração de código, modelo instalado, dependência, configuração ou branch V1.
