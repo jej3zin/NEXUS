@@ -125,7 +125,7 @@ def summarize(rows):
 
 def verify_completed(plan,rows,report):
     """Cross-check immutable plan/trial/report chain; not a signature or oracle replay."""
-    plan_sha=digest(cognition.canonical(plan))
+    plan_sha=digest(cognition.canonical(plan)+b"\n")
     if (len(plan["trials"])!=8 or len(rows)!=8 or report.get("trials")!=rows
             or report.get("plan_sha256")!=plan_sha
             or any(report.get(k)!=plan[k] for k in
@@ -199,7 +199,7 @@ async def evaluate(root,guardian,catalog,*,reviewed,trusted_sha,model_identity,e
                        "prompt_sha256":digest(prompt.encode()),"prompt_bytes":len(prompt.encode())}
                 plan["trials"].append(entry)
                 prompts.append((entry,prompt,source,line))
-        plan_sha=digest(cognition.canonical(plan))
+        plan_sha=digest(cognition.canonical(plan)+b"\n")
         boundary()
         if confirm({"operation":"approve-paired-evaluation","plan":plan,
                     "plan_sha256":plan_sha,"experience":experience}) is not True:
