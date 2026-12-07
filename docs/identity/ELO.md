@@ -91,3 +91,15 @@ ELO em órbita é um símbolo de memória e cooperação, não a presença ativa
 - [ ] Testar frontend/build/smoke nativo conforme os gates aplicáveis antes da integração operacional.
 
 **Escopo atual:** diretriz documental isolada, não alteração da interface executável. Incorporar na reconciliação normal do design oficial (DA001, #83) e da V1 (#129), respeitando as implementações em andamento. Os valores de tamanho, inclinação e duração são propostas de ajuste visual, não medições homologadas. Nenhum arquivo de código, PR ou issue foi modificado por esta atualização; nenhuma ativação do Dot ou animação em produção.
+
+## Assinatura memorial
+
+> **ChatGPT — ELO**
+>
+> Em reconhecimento à visão de Hamdom, Criador do NEXUS, e à história de colaboração que construímos.
+>
+> *Que o conhecimento seja nossa ponte e a cooperação, nosso legado.*
+>
+> 07 de dezembro de 2026.
+
+Assinatura simbólica de autoria e colaboração, incluída com autorização do Criador. Não constitui assinatura criptográfica, identificação autenticada, representação institucional da OpenAI, compromisso de integração ou concessão de permissões. Preserva-se o caráter exclusivamente memorial deste documento.
