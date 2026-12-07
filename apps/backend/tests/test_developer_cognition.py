@@ -344,3 +344,49 @@ def test_incomplete_structured_model_output_still_rejected(prepared):
     text=cognition.canonical({"edits":[{"path":PATH,"old":"old\n"}]}).decode()
     with pytest.raises(ValueError,match="fields"):
         invoke(prepared,inference(text))
+
+
+def indexed_edit(line=2,new="    fixed",path=PATH):
+    return cognition.canonical({"edits":[{"path":path,"line":line,"new":new}]}).decode()
+
+
+def test_indexed_edit_uses_exact_snapshot_position_and_roundtrip():
+    before=b"    old\n    old\n    tail\n"
+    raw,changes,meta=cognition.exact_proposal(indexed_edit(),{PATH:before},[PATH],
+                                               lambda:None,indexed=True)
+    assert changes=={PATH:b"    old\n    fixed\n    tail\n"}
+    assert b"@@ -2,1 +2,1 @@\n-    old\n+    fixed\n" in raw
+    assert patch.apply_exact(raw,{PATH:before},lambda:None)==changes
+    assert meta["output_format"]=="indexed-line-v1"
+    assert meta["model_output_sha256"]==patch.digest(indexed_edit().encode())
+
+
+@pytest.mark.parametrize("raw",[
+    indexed_edit(line=0),indexed_edit(line=4),indexed_edit(line=True),
+    indexed_edit(line=2.0),indexed_edit(line="2"),indexed_edit(new="    old"),
+    indexed_edit(new="fixed"),indexed_edit(new="    fixed\n"),
+    indexed_edit(new="    fixed\n    other"),indexed_edit(new="    fixed\r"),
+    indexed_edit(new="    "),indexed_edit(path=PROTECTED),
+    replacement(), '{"edits":[]}', '{"edits":[],"edits":[]}',
+    cognition.canonical({"edits":[{"path":PATH,"line":1,"new":"    fixed"},
+                                  {"path":PATH,"line":2,"new":"    fixed"}]}).decode(),
+])
+def test_indexed_edit_rejects_invalid_or_unapproved_input(raw):
+    with pytest.raises((ValueError,PermissionError)):
+        cognition.exact_proposal(raw,{PATH:b"    old\n    old\n    tail\n"},
+                                  [PATH],lambda:None,indexed=True)
+
+
+def test_indexed_prompt_numbers_exact_lines_and_preserves_advisory():
+    import json
+    files={PATH:b"def f():\n    return 1\n"}
+    request={"paths":[PATH],"goal":"Fix"}
+    context={"entries":[{"advisory":"Check current source."}]}
+    prompt=cognition.prompt_for(request,files,4096,512,experience_context=context,indexed=True)
+    data=json.loads(prompt.split("\n")[-1])
+    assert data["files"][PATH]=="1: def f():\n2:     return 1"
+    assert data["approved_experience"]==["Check current source."]
+    assert "Do not return old" in prompt
+    assert "Copy old verbatim" not in prompt
+    with pytest.raises(ValueError,match="context budget"):
+        cognition.prompt_for(request,files,256,128,experience_context=context,indexed=True)
