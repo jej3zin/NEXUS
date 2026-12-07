@@ -112,11 +112,36 @@ def summarize(rows):
         losses+=int(a and not b)
         ties+=int(a==b)
     delta=arms[ARMS[1]]["exact_correct"]-arms[ARMS[0]]["exact_correct"]
+    latency_delta=arms[ARMS[1]]["median_elapsed_ms"]-arms[ARMS[0]]["median_elapsed_ms"]
+    bytes_delta=arms[ARMS[1]]["median_output_bytes"]-arms[ARMS[0]]["median_output_bytes"]
     return {"arms":arms,"paired_wins":wins,"paired_losses":losses,"paired_ties":ties,
+            "median_latency_delta_ms":round(latency_delta,2),
+            "median_output_bytes_delta":bytes_delta,
             "accuracy_delta_percentage_points":100*delta/len(VARIANTS),
             "observed_direction":"positive" if delta>0 else "negative" if delta<0 else "tie",
             "causality_proven":False,"generalization_proven":False,
             "automatic_promotion":False,"functional_validation":False}
+
+
+def verify_completed(plan,rows,report):
+    """Cross-check immutable plan/trial/report chain; not a signature or oracle replay."""
+    plan_sha=digest(cognition.canonical(plan))
+    if (len(plan["trials"])!=8 or len(rows)!=8 or report.get("trials")!=rows
+            or report.get("plan_sha256")!=plan_sha
+            or any(report.get(k)!=plan[k] for k in
+                   ("suite","trusted_sha","model_identity","experience_reuse"))
+            or report.get("summary")!=summarize(rows)
+            or report.get("target_provided") is not True
+            or any(report.get(k) is not False for k in
+                   ("integration_allowed","network_allowed","memory_written"))):
+        raise ValueError("Evaluation report chain differs")
+    for i,(entry,row) in enumerate(zip(plan["trials"],rows),1):
+        if (row.get("trial")!=i or row.get("plan_sha256")!=plan_sha
+                or any(row.get(k)!=v for k,v in entry.items())
+                or row.get("outcome") not in {"exact_correct","exact_rejected","semantic_mismatch"}
+                or row.get("integration_allowed") is not False):
+            raise ValueError("Evaluation trial differs from plan")
+    return True
 
 
 async def evaluate(root,guardian,catalog,*,reviewed,trusted_sha,model_identity,experience_ids,
@@ -208,6 +233,7 @@ async def evaluate(root,guardian,catalog,*,reviewed,trusted_sha,model_identity,e
                 "experience_reuse":receipt,"trials":rows,"summary":summarize(rows),
                 "target_provided":True,"integration_allowed":False,"network_allowed":False,
                 "memory_written":False}
+        verify_completed(plan,rows,report)
         boundary()
         emit("evaluation-result.json",report)
         return report
