@@ -390,3 +390,52 @@ def test_indexed_prompt_numbers_exact_lines_and_preserves_advisory():
     assert "Copy old verbatim" not in prompt
     with pytest.raises(ValueError,match="context budget"):
         cognition.prompt_for(request,files,256,128,experience_context=context,indexed=True)
+
+
+def target_response(body="fixed"):
+    return cognition.canonical({"new":body}).decode("ascii")
+
+
+def test_target_body_compiles_only_reviewed_line_and_preserves_indentation():
+    before=b"head\n\t  old\n\t  old\ntail\n"
+    raw,changes,meta=cognition.exact_proposal(target_response(),{PATH:before},[PATH],
+                                              lambda:None,target_line=3)
+    assert changes=={PATH:b"head\n\t  old\n\t  fixed\ntail\n"}
+    assert b"@@ -3,1 +3,1 @@\n-\t  old\n+\t  fixed\n" in raw
+    assert patch.apply_exact(raw,{PATH:before},lambda:None)==changes
+    assert meta["output_format"]=="target-line-v1"
+    assert meta["model_output_sha256"]==patch.digest(target_response().encode())
+
+
+@pytest.mark.parametrize("line,raw",[
+    (0,target_response()),(4,target_response()),(True,target_response()),
+    (2.0,target_response()),(1,target_response()),
+    (2,target_response("old")),(2,target_response(" fixed")),
+    (2,target_response("fixed ")),(2,target_response("fixed\n")),
+    (2,target_response("fixed\r")),(2,target_response("")),
+    (2,target_response(None)),(2,'{"new":"fixed","line":3}'),
+    (2,'{"new":"fixed","new":"other"}'),(2,indexed_edit()),
+])
+def test_targeted_contract_rejects_wrong_scope_or_body(line,raw):
+    with pytest.raises((ValueError,PermissionError)):
+        cognition.exact_proposal(raw,{PATH:b"\n    old\n    tail\n"},[PATH],
+                                  lambda:None,target_line=line)
+
+
+def test_targeted_prompt_identifies_body_without_supplying_solution():
+    import json
+    source={PATH:b"head\n    old\n    after\n"}
+    request={"paths":[PATH],"goal":"Fix target"}
+    context={"entries":[{"advisory":"Check current source."}]}
+    prompt=cognition.prompt_for(request,source,4096,512,experience_context=context,target_line=2)
+    payload=json.loads(prompt.split("\n")[-1])
+    assert payload=={"goal":"Fix target","target":"old","before":["head"],
+                     "after":["    after"],"approved_experience":["Check current source."]}
+    assert "only new" in prompt
+    assert cognition.reviewed_target(source,[PATH],2)=={
+        "path":PATH,"line":2,"source_sha256":patch.digest(source[PATH]),
+        "line_sha256":patch.digest(b"    old")}
+    with pytest.raises(ValueError,match="one reviewed"):
+        cognition.reviewed_target({**source,OTHER:b"old\n"},[PATH,OTHER],2)
+    with pytest.raises(ValueError,match="trailing whitespace"):
+        cognition.reviewed_target({PATH:b"old \n"},[PATH],1)
