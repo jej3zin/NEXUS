@@ -324,3 +324,30 @@ def test_model_prompt_does_not_depend_on_experience_record_identity():
     assert cognition.prompt_for(request,source,4096,512,experience_context=first)==cognition.prompt_for(
         request,source,4096,512,experience_context=second)
     assert functional.reuse_receipt(first)!=functional.reuse_receipt(second)
+
+
+def test_indexed_reuse_observation_carries_original_output_and_context(reuse_fixture):
+    import json
+    from test_developer_cognition import inference,indexed_edit
+    calls=[]
+    async def infer(*args,**kwargs):
+        calls.append((args[3],kwargs))
+        return await inference(indexed_edit(line=1,new="new"))()
+    result=reuse_invoke(reuse_fixture,infer=infer,indexed=True)
+    assert len(calls)==1
+    assert calls[0][1]["response_contract"]=="developer-lines-v1"
+    assert json.loads(calls[0][0].split("\n")[-1])["files"][PATH]=="1: old"
+    assert result["observation"]["output_format"]=="indexed-line-v1"
+    assert result["observation"]["model_output_sha256"]==cognition.patch.digest(
+        indexed_edit(line=1,new="new").encode())
+    assert result["proposal"]["experience_reuse"]==result["observation"]["experience_reuse"]
+    assert result["proposal"]["tests_executed"] is False
+
+
+def test_indexed_edit_requires_selected_experience(prepared):
+    import asyncio
+    root,_,guardian,catalog,request=prepared
+    async def denied(*args,**kwargs):
+        pytest.fail("Indexed edit without experience reached model")
+    with pytest.raises(ValueError,match="explicit experience"):
+        asyncio.run(cognition.propose(root,guardian,catalog,**request,indexed=True,infer=denied))
