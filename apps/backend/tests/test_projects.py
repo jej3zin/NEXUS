@@ -354,3 +354,79 @@ def test_second_store_does_not_interrupt_live_project(setup, monkeypatch):
     monkeypatch.setattr(skills, "run", observe)
     result = owner.run(guardian, skills, ident, "execute", True, lambda _: None)
     assert result["attempts_used"] == 1 and result["tasks"][0]["state"] == "awaiting_review"
+
+
+def _hold_project_lease(path, ready, release):
+    from nexus.project_activity import project_activity
+    with project_activity(path) as acquired:
+        if not acquired:
+            raise RuntimeError("Lease unavailable")
+        ready.set()
+        release.wait(30)
+
+
+def test_live_peer_recovers_abandoned_claim_without_running(setup):
+    import multiprocessing
+    from nexus.project_activity import project_activity
+    owner, guardian, skills = setup
+    ident = project(setup, [skill_task()])
+    owner.transition(guardian, ident, "approve", True, skills)
+    ctx = multiprocessing.get_context("spawn")
+    ready, release = ctx.Event(), ctx.Event()
+    worker = ctx.Process(target=_hold_project_lease, args=(owner.path, ready, release))
+    worker.start()
+    try:
+        assert ready.wait(10), "Child did not acquire project lease"
+        with sqlite3.connect(owner.path) as db:
+            db.execute("UPDATE strategic_tasks SET state='running',claim='abandoned',attempts=1 WHERE project_id=? AND key='execute'", (ident,))
+        peer = ProjectStore(owner.path)
+        assert peer.get(guardian, ident)["tasks"][0]["state"] == "running"
+        with pytest.raises(ValueError, match="busy"):
+            peer.run(guardian, skills, ident, "execute", True, lambda _: None)
+        worker.terminate()
+        worker.join(10)
+        assert not worker.is_alive()
+        with project_activity(owner.path) as acquired:
+            assert acquired
+        with pytest.raises(ValueError, match="recovered"):
+            peer.run(guardian, skills, ident, "execute", True, lambda _: None)
+        recovered = peer.get(guardian, ident)
+        assert recovered["state"] == "paused"
+        assert recovered["tasks"][0]["state"] == "interrupted"
+        assert recovered["attempts_used"] == 1
+        assert recovered["recovery"]["retry"]["execute"]
+    finally:
+        release.set()
+        if worker.is_alive():
+            worker.terminate()
+        worker.join(10)
+
+
+def test_project_lease_alias_and_unsafe_files(tmp_path):
+    import os
+    from nexus.project_activity import project_activity
+    if os.name != "posix":
+        pytest.skip("POSIX lock ownership and symlink semantics")
+    path = tmp_path / "nexus.db"
+    path.touch()
+    alias = tmp_path / "alias.db"
+    alias.symlink_to(path)
+    lease = tmp_path / "nexus.db.project-activity"
+    with project_activity(path) as acquired:
+        assert acquired
+        with project_activity(alias) as second:
+            assert not second
+    lease.chmod(0o644)
+    with pytest.raises(PermissionError):
+        with project_activity(path):
+            pytest.fail("Unsafe mode accepted")
+    lease.unlink()
+    lease.symlink_to(path)
+    with pytest.raises(OSError):
+        with project_activity(path):
+            pytest.fail("Symlink accepted")
+    lease.unlink()
+    os.link(path, lease)
+    with pytest.raises(PermissionError):
+        with project_activity(path):
+            pytest.fail("Hard-linked lock accepted")

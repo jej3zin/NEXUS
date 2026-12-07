@@ -7,6 +7,7 @@ import stat
 
 @contextmanager
 def project_activity(path):
+    path = path.resolve()
     lock_path = path.with_name(path.name + ".project-activity")
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(lock_path, flags, 0o600)

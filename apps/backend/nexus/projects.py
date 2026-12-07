@@ -379,10 +379,32 @@ class ProjectStore:
                 self.event(db,project,None,"completed")
             return self.detail(db,project)
 
+    def recover_abandoned_claims(self, g):
+        # Caller holds the process lease. A running claim cannot belong to a
+        # live compliant executor; never authorize a new attempt implicitly.
+        with g.lock, closing(self.connect()) as db, db:
+            if not db.execute("SELECT 1 FROM strategic_tasks WHERE state='running' LIMIT 1").fetchone():
+                return False
+            g.require("projects.run")
+            epoch = g.epoch
+            db.execute("BEGIN IMMEDIATE")
+            rows = db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall()
+            for row in rows:
+                self.event(db,row["project_id"],row["key"],"interrupted")
+            db.execute("UPDATE strategic_projects SET state='paused',updated_at=? WHERE state='active' AND id IN (SELECT project_id FROM strategic_tasks WHERE state='running')",(now(),))
+            db.execute("UPDATE strategic_tasks SET state='interrupted',claim=NULL WHERE state='running'")
+            if g.epoch != epoch or g.status()["stopped"]:
+                raise PermissionError("Project recovery revoked")
+            return bool(rows)
+
     def run(self,g,skills,project,key,confirmed,admit,agents=None):
+        if confirmed is not True:
+            raise PermissionError("Explicit execution required")
         with project_activity(self.path) as acquired:
             if not acquired:
                 raise ValueError("Project execution busy")
+            if self.recover_abandoned_claims(g):
+                raise ValueError("Interrupted projects recovered; read current checkpoint")
             return self._run(g,skills,project,key,confirmed,admit,agents)
 
     @staticmethod
@@ -538,6 +560,8 @@ class ProjectStore:
         with project_activity(self.path) as acquired:
             if not acquired:
                 raise ValueError("Project execution busy")
+            if self.recover_abandoned_claims(g):
+                raise ValueError("Interrupted projects recovered; read current checkpoint")
             tickets = {}
             with g.lock,closing(self.connect()) as db:
                 g.require("projects.run")
