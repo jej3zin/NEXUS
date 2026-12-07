@@ -178,7 +178,7 @@ def verified_changes(proposal, before, receipt, check):
 
 async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
                   directory, *, confirm, infer=None, admit_changes=None, experience_ids=None,
-                  retry_rejected=False, indexed=False):
+                  retry_rejected=False, indexed=False, target_line=None):
     """Import selected blobs; optionally retry one exact-edit rejection, never execution."""
     from nexus import developer_learning as learning, developer_patch as patch, developer_cognition as cognition
     from nexus.learning import LearningStore
@@ -203,7 +203,7 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
             paths=paths,goal=goal,name=name,digest=model_digest,
             confirm=lambda title,evidence:confirm({"operation":"observation","title":title,"evidence":evidence}),
-            infer=infer,experience_ids=experience_ids,indexed=indexed)
+            infer=infer,experience_ids=experience_ids,indexed=indexed,target_line=target_line)
         retry_link=None
         if learned["proposal"] is None and retry_rejected:
             rejected=learned["observation"]
@@ -227,6 +227,8 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                             "reason":reason,"goal_sha256":patch.digest(retry_goal.encode("utf-8")),
                             "source_receipt_sha256":receipt,"experience_reuse":rejected["experience_reuse"],
                             "integration_allowed":False}
+                if "target_sha256" in rejected:
+                    retry_link["target_sha256"]=rejected["target_sha256"]
                 if confirm({"operation":"retry-rejected-exact-edit","evidence":retry_link,
                             "goal":retry_goal,"remaining_attempts":1}) is not True:
                     raise PermissionError("Exact-edit retry declined")
@@ -235,17 +237,18 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                 def confirm_retry(title,evidence):
                     check_first()
                     if title=="Autorizar contexto de experiência aprovado":
-                        if evidence.get("reuse")!=retry_link["experience_reuse"]:
+                        if (evidence.get("reuse")!=retry_link["experience_reuse"]
+                                or evidence.get("target_sha256")!=retry_link.get("target_sha256")):
                             raise PermissionError("Approved experience changed before retry")
                     return confirm({"operation":"observation","title":title,"evidence":evidence})
                 learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
                     paths=paths,goal=retry_goal,name=name,digest=model_digest,
-                    confirm=confirm_retry,infer=infer,experience_ids=experience_ids,indexed=indexed)
+                    confirm=confirm_retry,infer=infer,experience_ids=experience_ids,indexed=indexed,target_line=target_line)
                 check_first()
                 second=learned["observation"]
                 if any(second.get(k)!=rejected[k] for k in (
                         "model_identity","model_revision","model_profile_sha256",
-                        "source_receipt_sha256","experience_reuse")):
+                        "source_receipt_sha256","experience_reuse")) or second.get("target_sha256")!=rejected.get("target_sha256"):
                     raise PermissionError("Retry scope differs")
                 retry_link={**retry_link,"second_observation_id":learned["learning"]["id"],
                     "second_evidence_sha256":learned["learning"]["evidence_sha256"],
@@ -283,6 +286,8 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                 "source_receipt_sha256":receipt,"integration_allowed":False}
         if "experience_reuse" in proposal:
             result["experience_reuse"]=proposal["experience_reuse"]
+        if "target_sha256" in proposal:
+            result["target_sha256"]=proposal["target_sha256"]
         if retry_link is not None:
             result["retry"]=retry_link
         with guardian.authorized_publication(epoch,("developer.execute",)):
