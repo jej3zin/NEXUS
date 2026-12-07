@@ -92,6 +92,15 @@ class OllamaProvider(OllamaCatalog):
             raise ValueError("Expected structured Developer model output")
         return result
 
+    async def generate_developer_target(self, name, prompt, context, output):
+        # One already reviewed line; the model supplies only its replacement body.
+        schema={"type":"object","additionalProperties":False,"required":["new"],
+                "properties":{"new":{"type":"string"}}}
+        result=await self._generate(name,prompt,context,output,schema=schema)
+        if not result["text"].lstrip().startswith("{"):
+            raise ValueError("Expected structured Developer model output")
+        return result
+
     async def _generate(self, name, prompt, context, output, *, schema=None):
         started=monotonic()
         record("generate","start",started,output_budget=output)
@@ -186,11 +195,12 @@ def retryable(error):
 
 async def generate_local(g, catalog, root, prompt, task, context, output,
                          preference, max_attempts, provider=None, pinned=None, *, response_contract=None):
-    if response_contract is not None and (response_contract not in {"developer-edits-v1","developer-lines-v1"}
+    if response_contract is not None and (response_contract not in {"developer-edits-v1","developer-lines-v1","developer-target-line-v1"}
             or provider is not None or task != "coding" or pinned is None or max_attempts != 1):
         raise ValueError("Unsupported structured inference contract")
     provider = provider if provider is not None else OllamaProvider()
-    generate = (provider.generate_developer_lines if response_contract=="developer-lines-v1"
+    generate = (provider.generate_developer_target if response_contract=="developer-target-line-v1"
+                else provider.generate_developer_lines if response_contract=="developer-lines-v1"
                 else provider.generate_developer_edits if response_contract else provider.generate)
     if not isinstance(prompt, str) or not prompt.strip() or len(prompt)>16000 or type(context) is not int or not 256<=context<=1048576 or type(output) is not int or not 1<=output<=1024 or output>=context:
         raise ValueError("Invalid inference input")
