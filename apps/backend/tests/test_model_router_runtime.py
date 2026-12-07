@@ -345,11 +345,12 @@ def test_bounded_generation_rejects_nonfinal_qwen_output(monkeypatch,reason,mess
     assert error.value.code==code
 
 
+@pytest.mark.parametrize("contract",["developer-edits-v1","developer-lines-v1"])
 @pytest.mark.parametrize("case",["unknown","chat","unpinned","fallback","provider"])
-def test_developer_contract_requires_fixed_pinned_local_coding(env,case):
+def test_developer_contract_requires_fixed_pinned_local_coding(env,case,contract):
     g,catalog,root,provider=env
     kwargs={"task":"coding","pinned":"small@"+"b"*64,"max_attempts":1,
-            "response_contract":"developer-edits-v1"}
+            "response_contract":contract}
     if case=="unknown":
         kwargs["response_contract"]="arbitrary"
     elif case=="chat":
@@ -364,3 +365,26 @@ def test_developer_contract_requires_fixed_pinned_local_coding(env,case):
         asyncio.run(runtime.generate_local(g,catalog,root,"prompt",
                     context=2048,output=128,preference="balanced",**kwargs))
     assert provider.calls==[]
+
+
+def test_indexed_developer_schema_is_fixed_and_has_no_old_field(monkeypatch):
+    calls=[]
+    async def post(self,path,body):
+        calls.append((path,body))
+        return {"model":"qwen3:4b","done":True,"done_reason":"stop",
+                "message":{"content":'{"edits":[]}'}}
+    monkeypatch.setattr(runtime.OllamaProvider,"_post",post)
+    result=asyncio.run(runtime.OllamaProvider().generate_developer_lines(
+        "qwen3:4b","prompt",4096,128))
+    assert result["text"]=='{"edits":[]}'
+    assert len(calls)==1 and calls[0][0]=="/api/chat"
+    body=calls[0][1]
+    schema=body["format"]
+    item=schema["properties"]["edits"]["items"]
+    assert set(item["required"])=={"path","line","new"}
+    assert set(item["properties"])=={"path","line","new"}
+    assert item["properties"]["line"]=={"type":"integer","minimum":1}
+    assert item["additionalProperties"] is False
+    assert schema["additionalProperties"] is False
+    assert schema["properties"]["edits"]["maxItems"]==2
+    assert body["think"] is False and body["keep_alive"]==0 and "tools" not in body
