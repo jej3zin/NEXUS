@@ -351,3 +351,51 @@ def test_indexed_edit_requires_selected_experience(prepared):
         pytest.fail("Indexed edit without experience reached model")
     with pytest.raises(ValueError,match="explicit experience"):
         asyncio.run(cognition.propose(root,guardian,catalog,**request,indexed=True,infer=denied))
+
+
+def test_targeted_reuse_binds_exact_target_and_observation(reuse_fixture):
+    import json
+    from test_developer_cognition import inference,target_response
+    root,guardian,catalog,request,_,key=reuse_fixture
+    calls=[]
+    confirmations=[]
+    async def infer(*args,**kwargs):
+        calls.append((args[3],kwargs))
+        return await inference(target_response("new"))()
+    result=reuse_invoke(reuse_fixture,infer=infer,target_line=1,
+        confirm=lambda title,doc:confirmations.append((title,doc)) or True)
+    target=cognition.reviewed_target({PATH:b"old\n"},[PATH],1)
+    target_sha=cognition.patch.digest(cognition.canonical(target))
+    assert len(calls)==1 and calls[0][1]["response_contract"]=="developer-target-line-v1"
+    assert json.loads(calls[0][0].split("\n")[-1])["target"]=="old"
+    assert confirmations[1][1]["target"]==target
+    assert confirmations[1][1]["target_sha256"]==target_sha
+    assert result["proposal"]["target_sha256"]==result["observation"]["target_sha256"]==target_sha
+    assert result["observation"]["output_format"]=="target-line-v1"
+    assert result["proposal"]["experience_reuse"]==result["observation"]["experience_reuse"]
+    assert result["proposal"]["authorization_to_execute"] is False
+
+
+@pytest.mark.parametrize("mode",["without-experience","conflicting-contract","wrong-target"])
+def test_targeted_reuse_rejects_unapproved_or_invalid_target(prepared,reuse_fixture,mode):
+    import asyncio
+    root,guardian,catalog,request,_,key=reuse_fixture
+    async def denied(*args,**kwargs):
+        pytest.fail("Invalid target reached model")
+    if mode=="without-experience":
+        with pytest.raises(ValueError,match="explicit experience"):
+            asyncio.run(cognition.propose(root,guardian,catalog,**request,target_line=1,infer=denied))
+    else:
+        with pytest.raises(ValueError):
+            reuse_invoke(reuse_fixture,infer=denied,target_line=2 if mode=="wrong-target" else 1,
+                         indexed=mode=="conflicting-contract")
+
+
+def test_targeted_rejection_keeps_target_provenance(reuse_fixture):
+    from test_developer_cognition import inference,target_response
+    result=reuse_invoke(reuse_fixture,infer=inference(target_response("old")),target_line=1)
+    assert result["proposal"] is None
+    assert result["observation"]["rejection_reason"]=="indexed_line_unchanged"
+    assert result["observation"]["target_sha256"]==cognition.patch.digest(cognition.canonical(
+        cognition.reviewed_target({PATH:b"old\n"},[PATH],1)))
+    assert result["learning"]["state"]=="pending"
