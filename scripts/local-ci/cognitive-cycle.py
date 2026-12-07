@@ -178,7 +178,7 @@ def verified_changes(proposal, before, receipt, check):
 
 async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
                   directory, *, confirm, infer=None, admit_changes=None, experience_ids=None,
-                  retry_rejected=False):
+                  retry_rejected=False, indexed=False):
     """Import selected blobs; optionally retry one exact-edit rejection, never execution."""
     from nexus import developer_learning as learning, developer_patch as patch, developer_cognition as cognition
     from nexus.learning import LearningStore
@@ -203,7 +203,7 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
             paths=paths,goal=goal,name=name,digest=model_digest,
             confirm=lambda title,evidence:confirm({"operation":"observation","title":title,"evidence":evidence}),
-            infer=infer,experience_ids=experience_ids)
+            infer=infer,experience_ids=experience_ids,indexed=indexed)
         retry_link=None
         if learned["proposal"] is None and retry_rejected:
             rejected=learned["observation"]
@@ -240,7 +240,7 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                     return confirm({"operation":"observation","title":title,"evidence":evidence})
                 learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
                     paths=paths,goal=retry_goal,name=name,digest=model_digest,
-                    confirm=confirm_retry,infer=infer,experience_ids=experience_ids)
+                    confirm=confirm_retry,infer=infer,experience_ids=experience_ids,indexed=indexed)
                 check_first()
                 second=learned["observation"]
                 if any(second.get(k)!=rejected[k] for k in (
