@@ -2,8 +2,17 @@
 import importlib.util
 from pathlib import Path
 from copy import deepcopy
+import subprocess
+import sys
 
 import pytest
+
+# Local CI is also collected independently from apps/backend. In that
+# invocation pytest selects the repository root and the backend project
+# is not installed as a package. Bind imports to this test's checkout,
+# not the working directory, ambient PYTHONPATH or another test suite.
+BACKEND=Path(__file__).resolve().parents[2]/"apps"/"backend"
+sys.path.insert(0,str(BACKEND))
 from nexus import developer_evaluation as evaluation
 from nexus import developer_cognition as cognition
 from nexus.developer_functional_learning import REACTION_ADVISORY
@@ -117,3 +126,13 @@ def test_restoration_checks_real_git_objects(tmp_path,mode):
         with pytest.raises(PermissionError):
             audit.restoration(repo,trusted,head if mode=="wrong-parent" else base,
                               base if mode=="wrong-parent" else head,defective,REFERENCE)
+
+
+def test_audit_collection_imports_backend_without_ambient_pythonpath(tmp_path):
+    """Fresh isolated interpreter, outside the checkout, with no earlier imports."""
+    script=Path(__file__).resolve()
+    result=subprocess.run(
+        [sys.executable,"-I","-B","-c",
+         "import runpy, sys; runpy.run_path(sys.argv[1])",str(script)],
+        cwd=tmp_path,capture_output=True,text=True,timeout=30)
+    assert result.returncode==0,result.stdout+result.stderr
