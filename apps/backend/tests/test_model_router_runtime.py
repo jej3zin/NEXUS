@@ -345,7 +345,7 @@ def test_bounded_generation_rejects_nonfinal_qwen_output(monkeypatch,reason,mess
     assert error.value.code==code
 
 
-@pytest.mark.parametrize("contract",["developer-edits-v1","developer-lines-v1"])
+@pytest.mark.parametrize("contract",["developer-edits-v1","developer-lines-v1","developer-target-line-v1"])
 @pytest.mark.parametrize("case",["unknown","chat","unpinned","fallback","provider"])
 def test_developer_contract_requires_fixed_pinned_local_coding(env,case,contract):
     g,catalog,root,provider=env
@@ -387,4 +387,21 @@ def test_indexed_developer_schema_is_fixed_and_has_no_old_field(monkeypatch):
     assert item["additionalProperties"] is False
     assert schema["additionalProperties"] is False
     assert schema["properties"]["edits"]["maxItems"]==2
+    assert body["think"] is False and body["keep_alive"]==0 and "tools" not in body
+
+
+def test_targeted_developer_schema_accepts_only_replacement_body(monkeypatch):
+    calls=[]
+    async def post(self,path,body):
+        calls.append((path,body))
+        return {"model":"qwen3:4b","done":True,"done_reason":"stop",
+                "message":{"content":'{"new":"fixed"}'}}
+    monkeypatch.setattr(runtime.OllamaProvider,"_post",post)
+    result=asyncio.run(runtime.OllamaProvider().generate_developer_target(
+        "qwen3:4b","prompt",4096,128))
+    assert result["text"]=='{"new":"fixed"}'
+    assert len(calls)==1 and calls[0][0]=="/api/chat"
+    body=calls[0][1]
+    assert body["format"]=={"type":"object","additionalProperties":False,
+                             "required":["new"],"properties":{"new":{"type":"string"}}}
     assert body["think"] is False and body["keep_alive"]==0 and "tools" not in body
