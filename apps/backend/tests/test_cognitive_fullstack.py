@@ -221,6 +221,9 @@ def test_live_cognitive_fullstack(profile):
     if os.getuid()==0 or not sys.stdin.isatty():
         pytest.fail("Normal-user interactive terminal required; use pytest -s")
     reuse_enabled=os.environ.get("NEXUS_TEST_LIVE_EXPERIENCE_REUSE")=="1"
+    evaluation_enabled=os.environ.get("NEXUS_TEST_LIVE_EVALUATION")=="1"
+    if evaluation_enabled and not reuse_enabled:
+        pytest.fail("Paired evaluation requires actual integrated experience reuse")
     if reuse_enabled and (os.environ.get("NEXUS_TEST_LIVE_FUNCTIONAL_LEARNING")!="1"
                           or os.environ.get("NEXUS_TEST_LIVE_DIAGNOSTIC")!="1"):
         pytest.fail("Experience reuse requires diagnostic and functional acceptance")
@@ -394,6 +397,38 @@ def test_live_cognitive_fullstack(profile):
                 "prompt_sha256":new_obs["prompt_sha256"],"observation_id":new_item["id"],
                 "head_sha":reused["head_sha"],"exact_tree_restored":True,
                 "functional_validation":False,"integration_allowed":False
+            }).decode("ascii"),flush=True)
+        if evaluation_enabled:
+            from nexus import developer_evaluation as evaluation
+            evaluation_dir=directory/"cognitive-evaluation"
+            # Same trusted commit and actual approved experience from this run.
+            reference=bridge.read_blob(repo,trusted,evaluation.PATH)
+            assert bridge.cycle.protected_manifest(trusted)==manifest
+            with managed_operation(root,guardian) as check:
+                evaluation_dir.mkdir(mode=0o700)
+                check()
+            def evaluation_recheck():
+                if bridge.oid(bridge.git(ROOT,"rev-parse","HEAD"))!=trusted:
+                    raise PermissionError("Evaluation trusted checkout changed")
+                for path,expected in manifest.items():
+                    file=ROOT/path
+                    if (not file.is_file() or file.resolve(strict=True)!=file
+                            or cognition.patch.digest(file.read_bytes())!=expected):
+                        raise PermissionError("Evaluation controller changed")
+                if bridge.read_blob(repo,trusted,evaluation.PATH)!=reference:
+                    raise PermissionError("Evaluation reference changed")
+            evaluation_report=asyncio.run(evaluation.evaluate(root,guardian,catalog,
+                reviewed=reference,trusted_sha=trusted,model_identity=ident,experience_ids=[key],
+                confirm=bridge.confirm,
+                emit=lambda name,record:bridge.cycle.publish(evaluation_dir,name,record),
+                recheck=evaluation_recheck))
+            assert bridge.cycle.protected_manifest(trusted)==manifest
+            stored,report_sha=bridge.cycle.read_report(evaluation_dir/"evaluation-result.json")
+            assert stored==evaluation_report
+            assert len(stored["trials"])==8 and stored["memory_written"] is False
+            print("LIVE PAIRED EVALUATION PASS",cognition.canonical({
+                "report_sha256":report_sha,"plan_sha256":stored["plan_sha256"],
+                "summary":stored["summary"],"integration_allowed":False
             }).decode("ascii"),flush=True)
     print("LIVE COGNITIVE FULLSTACK PASS",bridge.cycle.canonical(result).decode(),flush=True)
 
