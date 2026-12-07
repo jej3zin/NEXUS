@@ -65,7 +65,7 @@ def validate_observation(observation):
         if not isinstance(observation[key], str) or not SHA.fullmatch(observation[key]):
             raise ValueError("Invalid observation digest")
     if outcome == "patch_verified" and (not isinstance(observation["output_format"], str) or observation["output_format"] not in {
-            "git-diff-v1", "exact-replacement-v1"}):
+            "git-diff-v1", "exact-replacement-v1", "indexed-line-v1"}):
         raise ValueError("Invalid observation output format")
     return observation
 
@@ -129,7 +129,7 @@ def _publish(root, guardian, observation, check, confirm):
 
 
 async def observe(root, guardian, catalog, *, source, receipt, paths, goal,
-                  name, digest, confirm, infer=None, experience_ids=None):
+                  name, digest, confirm, infer=None, experience_ids=None, indexed=False):
     """Run the production proposal pipeline once and offer a learning observation."""
     request = cognition.scope(source, receipt, paths, goal, name, digest)
     root = Path(root)
@@ -143,7 +143,7 @@ async def observe(root, guardian, catalog, *, source, receipt, paths, goal,
             proposal = await cognition.propose(root, guardian, catalog, source=source,
                 receipt=receipt, paths=paths, goal=goal, name=name, digest=digest,
                 confirmed=True, infer=infer, observe_rejection=True,
-                experience_ids=experience_ids,
+                experience_ids=experience_ids,indexed=indexed,
                 confirm_experience=lambda evidence:confirm("Autorizar contexto de experiência aprovado",evidence))
         except cognition.ProposalRejected as rejection:
             proposal = None
@@ -207,6 +207,7 @@ def main(argv=None):
         run.add_argument(field)
     run.add_argument("--paths", nargs="+", required=True)
     run.add_argument("--experience-id", action="append", dest="experience_ids")
+    run.add_argument("--indexed-line", action="store_true")
     sub.add_parser("summary", allow_abbrev=False)
     advisory = sub.add_parser("functional-context", allow_abbrev=False)
     advisory.add_argument("name")
@@ -234,7 +235,7 @@ def main(argv=None):
             catalog = ModelCatalog(root/"nexus.db")
             result = asyncio.run(observe(root,guardian,catalog,source=args.source,
                 receipt=args.receipt,paths=args.paths,goal=args.goal,name=args.name,
-                digest=args.digest,confirm=confirm,experience_ids=args.experience_ids))
+                digest=args.digest,confirm=confirm,experience_ids=args.experience_ids,indexed=args.indexed_line))
         print(cognition.canonical(result).decode("ascii"))
         return 0
     except (ValueError,OSError,RuntimeError,EOFError,sqlite3.Error) as error:
