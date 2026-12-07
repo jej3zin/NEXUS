@@ -131,7 +131,17 @@ def test_fixture_restoration_requires_exact_trusted_tree(repositories):
                                 confirm=lambda _:pytest.fail("Unexpected validation"))
 
 
-def fixture_response_diagnostics(result, before, *, indexed=False):
+def controlled_target(defective, variant):
+    # Fixture supplies the known failing line; never use the oracle's solution
+    # to synthesize the model response.
+    matches=[i for i,line in enumerate(cognition.patch.text_lines(defective),1)
+             if line.lstrip(" \t").encode("utf-8")==variant]
+    if len(matches)!=1:
+        raise ValueError("Controlled defect target missing or ambiguous")
+    return matches[0]
+
+
+def fixture_response_diagnostics(result, before, *, indexed=False, target_line=None):
     """Only the controlled chat-reaction fixture; never a production log."""
     from nexus import developer_patch as patch
     text=result.get("text")
@@ -146,6 +156,7 @@ def fixture_response_diagnostics(result, before, *, indexed=False):
     # Independent diagnostic only. Never repair or replace the output;
     # the production proposal pipeline still makes the admission decision.
     reasons={
+        "Invalid targeted replacement body":"target_body_invalid",
         "Indexed replacement unchanged":"indexed_line_unchanged",
         "Invalid indexed replacement line":"indexed_line_invalid",
         "Indexed line outside reviewed source":"indexed_line_out_of_range",
@@ -162,7 +173,7 @@ def fixture_response_diagnostics(result, before, *, indexed=False):
         "Compiled patch round-trip mismatch":"roundtrip_mismatch",
     }
     try:
-        cognition.exact_proposal(text,{PATH:before},[PATH],lambda:None,indexed=indexed)
+        cognition.exact_proposal(text,{PATH:before},[PATH],lambda:None,indexed=indexed,target_line=target_line)
     except (ValueError,PermissionError) as error:
         diagnostic["reason"]=reasons.get(str(error),"exact_validation_rejected")
     else:
@@ -326,9 +337,12 @@ def test_live_cognitive_fullstack(profile):
             variant=b'if (reaction === undefined) delete next["user"];'
             assert reviewed.count(bridge.FIXTURE_OLD)==1 and variant not in reviewed
             defective=reviewed.replace(bridge.FIXTURE_OLD,variant)
+            target_line=controlled_target(defective,variant)
+            target=cognition.reviewed_target({PATH:defective},[PATH],target_line)
+            target_sha=cognition.patch.digest(cognition.canonical(target))
             reuse_dir=directory/"experience-reuse"
             assert bridge.confirm({"operation":"prepare-distinct-controlled-reuse-task",
-                                   "id":key,"path":PATH,"integration_allowed":False})
+                                   "id":key,"target":target,"integration_allowed":False})
             with managed_operation(root,guardian) as check:
                 reuse_dir.mkdir(mode=0o700)
                 reuse_repo=bridge.initialize_repo(ROOT,reuse_dir/"candidate.git",trusted)
@@ -339,7 +353,7 @@ def test_live_cognitive_fullstack(profile):
             captured=[]
             async def infer_with_experience(*args,**kwargs):
                 prompt=args[3]
-                assert kwargs["response_contract"]=="developer-lines-v1"
+                assert kwargs["response_contract"]=="developer-target-line-v1"
                 lessons=json.loads(prompt.split("\n")[-1])["approved_experience"]
                 assert lessons==cognition.experience_advisories(expected_context)
                 assert key not in prompt
@@ -347,7 +361,7 @@ def test_live_cognitive_fullstack(profile):
                                  "prompt_sha256":cognition.patch.digest(prompt.encode("utf-8"))})
                 response=await cognition.generate_local(*args,**kwargs)
                 print("LIVE EXPERIENCE MODEL RESPONSE",cognition.canonical(
-                    fixture_response_diagnostics(response,defective,indexed=True)).decode("ascii"),flush=True)
+                    fixture_response_diagnostics(response,defective,target_line=target_line)).decode("ascii"),flush=True)
                 return response
             def admit_variant(before,changes):
                 if before!={PATH:defective} or changes!={PATH:reviewed}:
@@ -355,7 +369,7 @@ def test_live_cognitive_fullstack(profile):
             reused=asyncio.run(bridge.prepare(root,guardian,catalog,reuse_repo,reuse_seed,[PATH],
                 bridge.FIXTURE_GOAL,name,digest,reuse_dir,confirm=confirm_fixture,
                 infer=infer_with_experience,experience_ids=[key],admit_changes=admit_variant,
-                retry_rejected=True,indexed=True))
+                retry_rejected=True,target_line=target_line))
             assert 1<=len(captured)<=2
             assert ("retry" in reused)==(len(captured)==2)
             if "retry" in reused:
@@ -363,6 +377,7 @@ def test_live_cognitive_fullstack(profile):
                 assert reused["retry"]["second_observation_id"]==reused["learning_id"]
                 print("LIVE EXPERIENCE RETRY PASS",cognition.canonical(reused["retry"]).decode("ascii"),flush=True)
             assert reused["experience_reuse"]==captured[-1]["receipt"]
+            assert reused["target_sha256"]==target_sha
             assert bridge.read_blob(reuse_repo,reused["head_sha"],PATH)==reviewed
             assert bridge.oid(bridge.git(reuse_repo,"rev-parse",reused["head_sha"]+"^{tree}"))==bridge.oid(
                 bridge.git(reuse_repo,"rev-parse",trusted+"^{tree}"))
@@ -371,6 +386,7 @@ def test_live_cognitive_fullstack(profile):
                 new_item["content"],new_item["source"],new_item["confidence"])
             assert new_item["state"]=="pending" and new_obs["functional_validation"] is False
             assert new_obs["experience_reuse"]==captured[-1]["receipt"]
+            assert new_obs["target_sha256"]==target_sha and new_obs["output_format"]=="target-line-v1"
             assert new_obs["prompt_sha256"]==captured[-1]["prompt_sha256"]
             assert reused["integration_allowed"] is False
             print("LIVE EXPERIENCE REUSE PASS",cognition.canonical({
@@ -774,6 +790,8 @@ def test_live_reuse_prompt_probe(profile):
     assert reviewed.count(bridge.FIXTURE_OLD)==1 and variant not in reviewed
     defective=reviewed.replace(bridge.FIXTURE_OLD,variant)
     files={PATH:defective}
+    target_line=controlled_target(defective,variant)
+    target=cognition.reviewed_target(files,[PATH],target_line)
     # Reproduce only the advisory projection, not a fabricated approved memory.
     context={"entries":[{"advisory":functional.REACTION_ADVISORY}]}
     goal=bridge.FIXTURE_GOAL
@@ -782,23 +800,23 @@ def test_live_reuse_prompt_probe(profile):
         rev=cognition.model_revision(catalog,guardian,ident)
         for attempt in (1,2):
             prompt=cognition.prompt_for({"paths":[PATH],"goal":goal},files,
-                       controls["context_tokens"],controls["output_tokens"],experience_context=context,indexed=True)
+                       controls["context_tokens"],controls["output_tokens"],experience_context=context,target_line=target_line)
             assert bridge.confirm({"operation":"synthetic-advisory-precision-probe",
-                "attempt":attempt,"goal":goal,"prompt_sha256":cognition.patch.digest(prompt.encode("utf-8")),
+                "attempt":attempt,"goal":goal,"target":target,"prompt_sha256":cognition.patch.digest(prompt.encode("utf-8")),
                 "advisory":functional.REACTION_ADVISORY,"integration_allowed":False})
             check()
             assert cognition.model_revision(catalog,guardian,ident)==rev
             response=asyncio.run(cognition.interruptible(cognition.generate_local(
                 guardian,catalog,root,prompt,"coding",controls["context_tokens"],controls["output_tokens"],
-                "balanced",1,pinned=ident,response_contract="developer-lines-v1"),
+                "balanced",1,pinned=ident,response_contract="developer-target-line-v1"),
                 check,controls["timeout_seconds"]))
             check()
             assert response["identity"]==ident and response["provider"]=="ollama"
             assert cognition.model_revision(catalog,guardian,ident)==rev
             print("LIVE REUSE PROBE RESPONSE",cognition.canonical(
-                fixture_response_diagnostics(response,defective,indexed=True)).decode("ascii"),flush=True)
+                fixture_response_diagnostics(response,defective,target_line=target_line)).decode("ascii"),flush=True)
             try:
-                _,changes,_=cognition.exact_proposal(response["text"],files,[PATH],check,indexed=True)
+                _,changes,_=cognition.exact_proposal(response["text"],files,[PATH],check,target_line=target_line)
             except ValueError as error:
                 reason=cognition.RETRY_REASONS.get(str(error))
                 if attempt!=1 or reason is None:
