@@ -111,6 +111,21 @@ def test_paired_evaluation_is_controlled_and_reports_all_outcomes(evaluation_fix
         assert kwargs=={"pinned":IDENT,"response_contract":"developer-target-line-v1"}
     assert report["plan_sha256"]==cognition.patch.digest(cognition.canonical(events["evaluation-plan.json"]))
     assert all(row["plan_sha256"]==report["plan_sha256"] for row in report["trials"])
+    from copy import deepcopy
+    plan=events["evaluation-plan.json"]
+    rows=[events[f"evaluation-trial-{i}.json"] for i in range(1,9)]
+    assert evaluation.verify_completed(plan,rows,report)
+    bad=deepcopy(report)
+    bad["summary"]["causality_proven"]=True
+    with pytest.raises(ValueError,match="chain differs"):
+        evaluation.verify_completed(plan,rows,bad)
+    altered=deepcopy(rows)
+    altered[0]["prompt_sha256"]="0"*64
+    bad=deepcopy(report)
+    bad["trials"]=altered
+    with pytest.raises(ValueError,match="trial differs"):
+        evaluation.verify_completed(plan,altered,bad)
+
     assert not guardian.approvals
     with closing(sqlite3.connect(root/"nexus.db")) as db:
         assert db.execute("SELECT count(*) FROM memories").fetchone()[0]==1
