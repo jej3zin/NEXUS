@@ -425,6 +425,11 @@ def test_live_cognitive_fullstack(profile):
             assert bridge.cycle.protected_manifest(trusted)==manifest
             stored,report_sha=bridge.cycle.read_report(evaluation_dir/"evaluation-result.json")
             assert stored==evaluation_report
+            plan,plan_sha=bridge.cycle.read_report(evaluation_dir/"evaluation-plan.json")
+            rows=[bridge.cycle.read_report(evaluation_dir/f"evaluation-trial-{i}.json")[0]
+                  for i in range(1,9)]
+            assert plan_sha==stored["plan_sha256"]
+            assert evaluation.verify_completed(plan,rows,stored)
             assert len(stored["trials"])==8 and stored["memory_written"] is False
             print("LIVE PAIRED EVALUATION PASS",cognition.canonical({
                 "report_sha256":report_sha,"plan_sha256":stored["plan_sha256"],
