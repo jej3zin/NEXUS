@@ -667,7 +667,7 @@ def test_reuse_prompt_requires_exact_single_line_when_goal_requests_it():
     assert payload["files"][PATH]==before.decode("ascii")
 
 
-@pytest.mark.parametrize("mode",["recover-noop","recover-mismatch","two-rejections","declined",
+@pytest.mark.parametrize("mode",["recover-noop","recover-mismatch","recover-indexed","two-rejections","declined",
                                  "provider-error","scope-error","profile-change","disabled"])
 def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixture,mode):
     import json
@@ -699,6 +699,10 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
             raise RuntimeError("provider unavailable")
         if mode=="scope-error":
             return await inference(replacement(old="old",new="new",path="apps/backend/nexus/guardian.py"))()
+        if mode=="recover-indexed":
+            from test_developer_cognition import indexed_edit
+            assert kwargs["response_contract"]=="developer-lines-v1"
+            return await inference(indexed_edit(line=1,new="old" if len(calls)==1 else "new",path=path))()
         if len(calls)==1 or mode=="two-rejections":
             return await inference(replacement(old="wrong" if mode=="recover-mismatch" else "old",
                                                new="new" if mode=="recover-mismatch" else "old",path=path))()
@@ -706,13 +710,14 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
     def invoke():
         return asyncio.run(bridge.prepare(root,guardian,catalog,repo,base,[path],
             "Correct the reviewed fixture",MODEL,DIGEST,directory,confirm=confirm,infer=infer,
-            experience_ids=[key],retry_rejected=mode!="disabled"))
-    if mode in {"recover-noop","recover-mismatch"}:
+            experience_ids=[key],retry_rejected=mode!="disabled",indexed=mode=="recover-indexed"))
+    if mode in {"recover-noop","recover-mismatch","recover-indexed"}:
         result=invoke()
         assert len(calls)==2 and approvals.count("retry-rejected-exact-edit")==1
         assert calls[0]["files"]==calls[1]["files"]
         assert calls[0]["approved_experience"]==calls[1]["approved_experience"]
-        reason="invalid_line_replacement" if mode=="recover-noop" else "old_block_mismatch_or_ambiguity"
+        reason={"recover-noop":"invalid_line_replacement","recover-mismatch":"old_block_mismatch_or_ambiguity",
+                "recover-indexed":"indexed_line_unchanged"}[mode]
         assert calls[1]["goal"]==cognition.retry_goal(calls[0]["goal"],reason)
         assert result["retry"]["reason"]==reason and result["retry"]["second_outcome"]=="patch_verified"
         assert result["retry"]["second_observation_id"]==result["learning_id"]
