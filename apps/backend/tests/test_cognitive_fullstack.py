@@ -131,7 +131,7 @@ def test_fixture_restoration_requires_exact_trusted_tree(repositories):
                                 confirm=lambda _:pytest.fail("Unexpected validation"))
 
 
-def fixture_response_diagnostics(result, before):
+def fixture_response_diagnostics(result, before, *, indexed=False):
     """Only the controlled chat-reaction fixture; never a production log."""
     from nexus import developer_patch as patch
     text=result.get("text")
@@ -146,6 +146,9 @@ def fixture_response_diagnostics(result, before):
     # Independent diagnostic only. Never repair or replace the output;
     # the production proposal pipeline still makes the admission decision.
     reasons={
+        "Indexed replacement unchanged":"indexed_line_unchanged",
+        "Invalid indexed replacement line":"indexed_line_invalid",
+        "Indexed line outside reviewed source":"indexed_line_out_of_range",
         "Invalid model replacement JSON":"invalid_json",
         "Invalid model replacement envelope":"invalid_envelope",
         "No admissible model replacement":"empty_or_excess_edits",
@@ -159,7 +162,7 @@ def fixture_response_diagnostics(result, before):
         "Compiled patch round-trip mismatch":"roundtrip_mismatch",
     }
     try:
-        cognition.exact_proposal(text,{PATH:before},[PATH],lambda:None)
+        cognition.exact_proposal(text,{PATH:before},[PATH],lambda:None,indexed=indexed)
     except (ValueError,PermissionError) as error:
         diagnostic["reason"]=reasons.get(str(error),"exact_validation_rejected")
     else:
@@ -336,6 +339,7 @@ def test_live_cognitive_fullstack(profile):
             captured=[]
             async def infer_with_experience(*args,**kwargs):
                 prompt=args[3]
+                assert kwargs["response_contract"]=="developer-lines-v1"
                 lessons=json.loads(prompt.split("\n")[-1])["approved_experience"]
                 assert lessons==cognition.experience_advisories(expected_context)
                 assert key not in prompt
@@ -343,7 +347,7 @@ def test_live_cognitive_fullstack(profile):
                                  "prompt_sha256":cognition.patch.digest(prompt.encode("utf-8"))})
                 response=await cognition.generate_local(*args,**kwargs)
                 print("LIVE EXPERIENCE MODEL RESPONSE",cognition.canonical(
-                    fixture_response_diagnostics(response,defective)).decode("ascii"),flush=True)
+                    fixture_response_diagnostics(response,defective,indexed=True)).decode("ascii"),flush=True)
                 return response
             def admit_variant(before,changes):
                 if before!={PATH:defective} or changes!={PATH:reviewed}:
@@ -351,7 +355,7 @@ def test_live_cognitive_fullstack(profile):
             reused=asyncio.run(bridge.prepare(root,guardian,catalog,reuse_repo,reuse_seed,[PATH],
                 bridge.FIXTURE_GOAL,name,digest,reuse_dir,confirm=confirm_fixture,
                 infer=infer_with_experience,experience_ids=[key],admit_changes=admit_variant,
-                retry_rejected=True))
+                retry_rejected=True,indexed=True))
             assert 1<=len(captured)<=2
             assert ("retry" in reused)==(len(captured)==2)
             if "retry" in reused:
@@ -773,7 +777,7 @@ def test_live_reuse_prompt_probe(profile):
         rev=cognition.model_revision(catalog,guardian,ident)
         for attempt in (1,2):
             prompt=cognition.prompt_for({"paths":[PATH],"goal":goal},files,
-                       controls["context_tokens"],controls["output_tokens"],experience_context=context)
+                       controls["context_tokens"],controls["output_tokens"],experience_context=context,indexed=True)
             assert bridge.confirm({"operation":"synthetic-advisory-precision-probe",
                 "attempt":attempt,"goal":goal,"prompt_sha256":cognition.patch.digest(prompt.encode("utf-8")),
                 "advisory":functional.REACTION_ADVISORY,"integration_allowed":False})
@@ -781,15 +785,15 @@ def test_live_reuse_prompt_probe(profile):
             assert cognition.model_revision(catalog,guardian,ident)==rev
             response=asyncio.run(cognition.interruptible(cognition.generate_local(
                 guardian,catalog,root,prompt,"coding",controls["context_tokens"],controls["output_tokens"],
-                "balanced",1,pinned=ident,response_contract="developer-edits-v1"),
+                "balanced",1,pinned=ident,response_contract="developer-lines-v1"),
                 check,controls["timeout_seconds"]))
             check()
             assert response["identity"]==ident and response["provider"]=="ollama"
             assert cognition.model_revision(catalog,guardian,ident)==rev
             print("LIVE REUSE PROBE RESPONSE",cognition.canonical(
-                fixture_response_diagnostics(response,defective)).decode("ascii"),flush=True)
+                fixture_response_diagnostics(response,defective,indexed=True)).decode("ascii"),flush=True)
             try:
-                _,changes,_=cognition.exact_proposal(response["text"],files,[PATH],check)
+                _,changes,_=cognition.exact_proposal(response["text"],files,[PATH],check,indexed=True)
             except ValueError as error:
                 reason=cognition.RETRY_REASONS.get(str(error))
                 if attempt!=1 or reason is None:
