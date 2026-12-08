@@ -1,5 +1,6 @@
 """Remote discovery admission, identity, and cancellation: no real network."""
 import importlib.util
+import http.client
 import multiprocessing
 from pathlib import Path
 import subprocess
@@ -59,7 +60,7 @@ def test_remote_ancestry_fails_closed(field, value):
 
 
 def test_reject_arbitrary_request_path(monkeypatch):
-    monkeypatch.setattr(remote.http.client, "HTTPSConnection", lambda *a, **k: pytest.fail("unexpected request"))
+    monkeypatch.setattr(http.client, "HTTPSConnection", lambda *a, **k: pytest.fail("unexpected request"))
     with pytest.raises(ValueError):
         remote.request_json("/repos/other/project")
 
@@ -86,7 +87,7 @@ def test_no_redirect_or_oversized_response(monkeypatch):
         def close(self):
             pass
 
-    monkeypatch.setattr(remote.http.client, "HTTPSConnection", Connection)
+    monkeypatch.setattr(http.client, "HTTPSConnection", Connection)
     with pytest.raises(RuntimeError):
         remote.request_json(remote.REF)
     Response.status = 200
@@ -162,7 +163,7 @@ def test_remote_report_and_journal_preserve_checkout(profile):
     assert not guardian.approvals
 
 
-@pytest.mark.parametrize("revocation", ["stop", "stop_resume", "marker", "mode"])
+@pytest.mark.parametrize("revocation", ["stop", "stop_resume", "marker", "mode", "policy_deny", "policy_allow"])
 def test_revocation_discards_remote_result(profile, revocation):
     repo, config, state, owner, guardian, git = profile
 
@@ -173,8 +174,12 @@ def test_revocation_discards_remote_result(profile, revocation):
                 owner.set_stopped(False)
         elif revocation == "marker":
             (config / "allow-network").unlink()
-        else:
+        elif revocation == "mode":
             (config / "mode").write_text("disabled")
+        else:
+            with guardian.lock:
+                guardian.policy = Policy(allowed=frozenset({remote.PUBLISH, remote.ACTION})
+                                         if revocation == "policy_allow" else frozenset({remote.PUBLISH}))
         return HEAD
 
     assert run(profile, transport) == 1
@@ -206,3 +211,21 @@ def test_worker_revocation_terminates_child():
     with pytest.raises(PermissionError, match="revoked"):
         remote.observe(BASE, check, target=slow_worker)
     assert {p.pid for p in multiprocessing.active_children()} == children
+
+
+def spawn_success_worker(connection, base):
+    assert multiprocessing.get_start_method() == "spawn"
+    connection.send(("ok", HEAD))
+    connection.close()
+
+
+def test_worker_uses_spawn_and_returns_identity():
+    children = {p.pid for p in multiprocessing.active_children()}
+    assert remote.observe(BASE, lambda: None, timeout=10, target=spawn_success_worker) == HEAD
+    assert {p.pid for p in multiprocessing.active_children()} == children
+
+
+def test_real_worker_is_importable_for_spawn():
+    import importlib
+    module = importlib.import_module(remote.worker.__module__)
+    assert module.worker is remote.worker
