@@ -136,3 +136,40 @@ def test_stage_requires_canonical_managed_root(reviewed):
     with pytest.raises(ValueError, match="Canonical private directories"):
         stage.stage_release(wrong, source, report, **options)
     assert list(wrong.iterdir()) == []
+
+
+@pytest.mark.parametrize("kind", ["duplicate_top", "duplicate_nested", "nan", "recursive"])
+def test_pinned_ambiguous_report_is_rejected(reviewed, kind):
+    root, source, report, options, doc, _ = reviewed
+    raw = json.dumps(doc)
+    if kind == "duplicate_top":
+        raw = '{"state":"blocked",' + raw[1:]
+    elif kind == "duplicate_nested":
+        raw = raw.replace('"ready": true', '"ready": false, "ready": true', 1)
+    elif kind == "nan":
+        raw = '{"extra":NaN,' + raw[1:]
+    else:
+        raw = '{"extra":' + "["*2000 + "0" + "]"*2000 + "," + raw[1:]
+    report.write_text(raw)
+    options["report_sha256"] = hashlib.sha256(report.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="evidence JSON"):
+        stage.stage_release(root, source, report, **options)
+    assert not (root / "releases").exists()
+
+
+def test_private_evidence_replaced_during_read(tmp_path, monkeypatch):
+    import pathlib
+    path = tmp_path / "evidence"
+    path.write_text("reviewed")
+    path.chmod(0o600)
+    replacement = tmp_path / "replacement"
+    replacement.write_text("reviewed")
+    replacement.chmod(0o600)
+    real_lstat = pathlib.Path.lstat
+    def replace_on_check(self, *args, **kwargs):
+        if self == path and replacement.exists():
+            os.replace(replacement, path)
+        return real_lstat(self, *args, **kwargs)
+    monkeypatch.setattr(pathlib.Path, "lstat", replace_on_check)
+    with pytest.raises(ValueError, match="changed during read"):
+        stage._read_private(path, 128)

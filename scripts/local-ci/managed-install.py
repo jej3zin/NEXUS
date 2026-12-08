@@ -15,7 +15,7 @@ sys.path[:0] = [str(HERE), str(HERE.parents[1] / "apps/backend")]
 
 import managed_services as services
 from managed_runtime import ManagedRuntime, approved_release, isolated_probe
-from stage_release import _read_private, verify_report, _sync
+from stage_release import _read_private, verify_report, _sync, strict_evidence_json
 from update_settings import config_dir, read_mode
 from nexus.guardian import Policy
 from nexus.guardian_storage import open_guardian
@@ -84,9 +84,12 @@ def verify_staged(root, candidate, report, *, report_sha256, executor_sha256,
         report_sha256=report_sha256, executor_sha256=executor_sha256,
         seed_sha256=seed_sha256, artifact_sha256=artifact_sha256)
     release, digest = approved_release(root, candidate.head_sha)
-    receipt = json.loads(_read_private(root / "approvals" / (candidate.head_sha + ".json"), 16384))
-    if receipt != dict(expected, artifact_sha256=artifact_sha256, release_sha256=digest,
-                       review="explicit_local_operator", activation_allowed=False):
+    receipt = strict_evidence_json(_read_private(root / "approvals" / (candidate.head_sha + ".json"), 16384))
+    required = dict(expected, artifact_sha256=artifact_sha256, release_sha256=digest,
+                    review="explicit_local_operator", activation_allowed=False)
+    if (not isinstance(receipt, dict) or receipt.keys() != required.keys()
+            or any(type(receipt[key]) is not type(value) or receipt[key] != value
+                   for key, value in required.items())):
         raise PermissionError("Staged receipt does not match report and release")
     return release, digest
 

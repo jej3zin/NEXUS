@@ -229,3 +229,34 @@ def test_persistent_units_deny_conflicting_data_home(installed_definitions):
     environment["XDG_DATA_HOME"] = "/unexpected/data"
     with pytest.raises(PermissionError, match="XDG_DATA_HOME"):
         controller.check_units()
+
+
+@pytest.mark.parametrize("kind", ["valid", "integer", "duplicate", "extra"])
+def test_staged_receipt_requires_exact_unambiguous_types(tmp_path, monkeypatch, kind):
+    import json
+    approvals = tmp_path / "approvals"
+    approvals.mkdir(mode=0o700)
+    path = approvals / (C.head_sha + ".json")
+    expected = dict(base_sha=C.base_sha, head_sha=C.head_sha,
+                    report_sha256="c"*64, executor_sha256="d"*64, seed_sha256="e"*64)
+    artifact, digest = "f"*64, "1"*64
+    receipt = dict(expected, artifact_sha256=artifact, release_sha256=digest,
+                   review="explicit_local_operator", activation_allowed=False)
+    if kind == "integer":
+        receipt["activation_allowed"] = 0
+    if kind == "extra":
+        receipt["unexpected"] = True
+    raw = json.dumps(receipt)
+    if kind == "duplicate":
+        raw = '{"activation_allowed":true,' + raw[1:]
+    path.write_text(raw)
+    path.chmod(0o600)
+    monkeypatch.setattr(controller, "verify_report", lambda *a, **k: expected)
+    monkeypatch.setattr(controller, "approved_release", lambda *a: (tmp_path, digest))
+    options = dict(report_sha256="c"*64, executor_sha256="d"*64,
+                   seed_sha256="e"*64, artifact_sha256=artifact, reviewed=True)
+    if kind == "valid":
+        assert controller.verify_staged(tmp_path,C,tmp_path/"report.json",**options) == (tmp_path,digest)
+    else:
+        with pytest.raises((PermissionError, ValueError)):
+            controller.verify_staged(tmp_path,C,tmp_path/"report.json",**options)

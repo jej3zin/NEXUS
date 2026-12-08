@@ -33,6 +33,25 @@ def _hex(value, length):
     return value
 
 
+def strict_evidence_json(raw):
+    """Reject ambiguous evidence even when its raw bytes are explicitly pinned."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate evidence key")
+            result[key] = value
+        return result
+
+    def nonfinite(_):
+        raise ValueError("Nonfinite evidence value")
+
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Invalid or ambiguous evidence JSON") from error
+
+
 def _read_private(path, maximum):
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -43,8 +62,11 @@ def _read_private(path, maximum):
             raise PermissionError("Unsafe evidence file")
         raw = stream.read(maximum + 1)
         after = os.fstat(stream.fileno())
+        current = Path(path).lstat()
         if (len(raw) != info.st_size or len(raw) > maximum
-                or (info.st_mtime_ns, info.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns)):
+                or (info.st_mtime_ns, info.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns)
+                or (after.st_dev, after.st_ino, after.st_mtime_ns, after.st_ctime_ns)
+                   != (current.st_dev, current.st_ino, current.st_mtime_ns, current.st_ctime_ns)):
             raise ValueError("Evidence changed during read")
         return raw
 
@@ -68,7 +90,7 @@ def verify_report(path, *, base, head, report_sha256, executor_sha256, seed_sha2
     raw = _read_private(path, MAX_REPORT)
     if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), report_sha256):
         raise PermissionError("Validation report digest mismatch")
-    doc = json.loads(raw)
+    doc = strict_evidence_json(raw)
     if not isinstance(doc, dict):
         raise ValueError("Invalid validation report")
     preflight = doc.get("preflight")
