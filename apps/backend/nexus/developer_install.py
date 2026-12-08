@@ -59,7 +59,7 @@ def install_native(root, guardian, build_name, expected_manifest, target_name, *
     builds = root / "developer-builds"
     installed = root / "developer-installed"
     original, target = builds / build_name, installed / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(builds):
+    with managed_operation(root, guardian, approval_action=INSTALL_ACTION) as check, workspace_lock(builds):
         manifest, binary = _build(original, expected_manifest)
         scope = (f"install-native:{build_name}:{expected_manifest}:"
                  f"{manifest['commit_sha']}:{digest(binary)}:{target_name}")
@@ -118,7 +118,7 @@ def uninstall_native(root, guardian, target_name, expected_receipt, *, confirm):
     root = Path(root)
     installed, retired = root / "developer-installed", root / "developer-retired"
     target = installed / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(installed):
+    with managed_operation(root, guardian, approval_action=REMOVE_ACTION) as check, workspace_lock(installed):
         doc = verify_installed(target, expected_receipt)
         if doc.get("name") != target_name:
             raise ValueError("Installation name mismatch")

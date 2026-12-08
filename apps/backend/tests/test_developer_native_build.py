@@ -318,3 +318,28 @@ def test_compiler_identity_accepts_only_reviewed_driver_metadata():
 ])
 def test_guest_uid_mapping_does_not_confuse_parent_and_host(mapping,uid,overflow,expected):
     assert single_guest_uid(mapping,uid,overflow) is expected
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_specific_approval_policy_remains_required(project, compiler, monkeypatch, replacement, phase):
+    guardian = project[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(native.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == native.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(project, confirm=confirm)
+    assert not (project[0] / "developer-builds/native").exists()
+    assert not compiler

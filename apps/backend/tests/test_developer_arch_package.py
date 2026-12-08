@@ -187,3 +187,28 @@ def test_real_arch_package_zstd_and_pacman(profile, tmp_path):
     assert result["pacman_query"] == f"{result['name']} {result['pkgver']}"
     assert result["installed"] is False
     print("NATIVE DEVELOPER ARCH PACKAGE: PASS", flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_specific_approval_policy_remains_required(built, packer, monkeypatch, replacement, phase):
+    guardian = built[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(arch.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == arch.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(built, confirm=confirm)
+    assert not (built[0] / "developer-builds/arch").exists()
+    assert not packer

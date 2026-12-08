@@ -174,3 +174,54 @@ def test_real_native_private_install_and_retirement(profile, tmp_path):
     retired = root / "developer-retired" / removed["retirement"]
     assert install.verify_installed(retired, result["receipt_sha256"])["activation"] == "not-authorized"
     print("NATIVE DEVELOPER PRIVATE INSTALL: PASS", flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_specific_approval_policy_remains_required(built, monkeypatch, replacement, phase):
+    guardian = built[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(install.INSTALL_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == install.INSTALL_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(built, confirm=confirm)
+    assert not (built[0] / "developer-installed/sample").exists()
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_retirement_specific_approval_policy_remains_required(built, monkeypatch, replacement, phase):
+    result = invoke(built)
+    guardian = built[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(install.REMOVE_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == install.REMOVE_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        remove(built, result, confirm=confirm)
+    target = built[0] / "developer-installed/sample"
+    assert install.verify_installed(target, result["receipt_sha256"])["name"] == "sample"
+    assert not (built[0] / "developer-retired" / ("sample-" + result["receipt_sha256"])).exists()

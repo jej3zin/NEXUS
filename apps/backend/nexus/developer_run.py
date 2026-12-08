@@ -61,7 +61,7 @@ def run_native(root, guardian, target_name, expected_receipt, *, confirm):
     root = Path(root)
     installed = root / "developer-installed"
     target = installed / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(installed):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(installed):
         doc, binary = installed_input(target, expected_receipt, target_name)
         binary_sha = digest(binary)
         scope = f"run-native:{target_name}:{expected_receipt}:{doc['commit_sha']}:{binary_sha}"

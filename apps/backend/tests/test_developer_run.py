@@ -199,3 +199,27 @@ def test_real_running_application_is_stopped_on_revocation(profile, tmp_path, mo
     assert state.returncode != 0
     assert not list(installed[0].parents[3].glob(".developer-run-*"))
     print("NATIVE DEVELOPER APPLICATION REVOCATION: PASS", flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_specific_approval_policy_remains_required(installed, runner, monkeypatch, replacement, phase):
+    guardian = installed[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(run.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == run.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(installed, confirm=confirm)
+    assert not runner

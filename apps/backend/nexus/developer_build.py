@@ -213,7 +213,7 @@ def build_python(root, guardian, workspace_name, head, source_name, receipt_sha,
     draft, work = imports / source_name, workspaces / workspace_name
     builds = root / "developer-builds"
     target = builds / build_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(imports), workspace_lock(workspaces):
         files, dirs = snapshot(draft, receipt_sha, check)
         objects = loose_objects(work, head, check)
         tree = exact_commit_files(objects, head, files, check)

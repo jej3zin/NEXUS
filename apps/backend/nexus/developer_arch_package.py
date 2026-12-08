@@ -110,7 +110,7 @@ def create_package(root, guardian, build_name, expected_manifest, target_name, *
     root = Path(root)
     builds, exports = root / "developer-builds", root / "developer-exports"
     original, target = builds / build_name, exports / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(builds):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(builds):
         manifest, binary = build_input(original, expected_manifest)
         workspace, head = manifest["workspace"], manifest["commit_sha"]
         name, version, filename = package_identity(workspace, head)
