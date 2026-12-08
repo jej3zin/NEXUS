@@ -66,7 +66,7 @@ def simulate_failure(tree):
 def restore_drill(root, guardian, *, confirm):
     """Demonstrate exact recovery of a small data-only fixture, never host rollback."""
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         scope = "apps-restore-drill:private-data-fixture:backup-and-recover"
         check()
         if confirm(scope) is not True:

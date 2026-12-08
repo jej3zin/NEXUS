@@ -80,7 +80,7 @@ def attest_prior(root, guardian, recovery_name, expected_recovery, target_name, 
     records = root / "developer-app-recovery"
     attestations = root / "developer-app-signatures"
     original, target = records / recovery_name, attestations / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(records):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(records):
         recovery, raw = prior_input(original, expected_recovery, recovery_name)
         package_sha = digest(raw)
         scope = (f"apps-recovery-signature:{recovery_name}:{expected_recovery}:{package_sha}:"

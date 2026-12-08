@@ -261,3 +261,27 @@ def test_unsigned_package_refusal_does_not_return_a_plan(worker, query, monkeypa
         invoke(worker, "install", FILE, SHA)
     assert not worker[2].approvals
     assert not list(worker[0].parents[3].glob(".developer-app-plan-*"))
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_operation_specific_policy_required(worker, query, monkeypatch, replacement, phase):
+    guardian = worker[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(plan.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == plan.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(worker, confirm=confirm)
+    assert not query

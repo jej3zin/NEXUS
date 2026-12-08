@@ -157,7 +157,7 @@ def prepare_recovery(root, guardian, name, plan, expected_plan, *, prior_filenam
     root = Path(root)
     records = root / "developer-app-recovery"
     target = records / name
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         before = database_source()
         scope = f"apps-recovery:{name}:{expected_plan}:{prior_filename or 'none'}:{prior_sha or 'none'}"
         check()

@@ -100,7 +100,7 @@ def prepare_intent(root, guardian, name, recovery_name, expected_recovery, *,
     root = Path(root)
     records = root / "developer-app-recovery"
     original = records / recovery_name
-    with managed_operation(root, guardian) as check, workspace_lock(records):
+    with managed_operation(root, guardian, approval_action=PREPARE_ACTION) as check, workspace_lock(records):
         recovered = verify_recovery(original, expected_recovery)
         if recovered.get("name") != recovery_name:
             raise ValueError("Recovery name mismatch")
@@ -195,7 +195,7 @@ def verify_observation(directory, expected, intent_directory, expected_intent):
 def observe_intent(root, guardian, name, expected_intent, *, confirm):
     identity(name, expected_intent)
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=OBSERVE_ACTION) as check:
         journal = journal_root(root)
         original = journal / ("intent-" + name)
         target = journal / ("observation-" + name)

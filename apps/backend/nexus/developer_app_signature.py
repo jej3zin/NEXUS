@@ -133,7 +133,7 @@ def plan_signed_install(root, guardian, target, expected_sha, *, signature,
     validate_request("install", target, expected_sha)
     validate_trust(public_key, key_sha, fingerprint, signature, signature_sha)
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         before = database_source()
         scope = (f"apps-signed-plan:{target}:{expected_sha}:{signature_sha}:"
                  f"{key_sha}:{fingerprint}:print-only")

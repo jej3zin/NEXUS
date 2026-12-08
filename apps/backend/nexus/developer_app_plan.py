@@ -111,7 +111,7 @@ def parse_plan(log, operation, target):
 def plan_apps(root, guardian, operation, target, *, expected_sha=None, confirm):
     validate_request(operation, target, expected_sha)
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         before = database_source()
         # Reading actual package bytes is covered by the same explicit consent.
         scope = f"apps-plan:{operation}:{target}:{expected_sha or 'local-db'}:print-only"

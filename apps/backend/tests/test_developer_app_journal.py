@@ -238,3 +238,58 @@ def test_revocation_blocks_observation(worker, prepared, proof, live, monkeypatc
         observe(worker, intent)
     assert not dirs(worker)[1].exists()
     assert journal.verify_intent(dirs(worker)[0], intent["intent_sha256"])["state"] == "prepared"
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_operation_specific_policy_required(worker, prepared, proof, live, monkeypatch, replacement, phase):
+    guardian = worker[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(journal.PREPARE_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == journal.PREPARE_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        begin(worker, prepared, proof, confirm=confirm)
+    assert not live
+    assert not dirs(worker)[0].exists()
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_observe_specific_policy_required(worker, prepared, proof, live, monkeypatch, replacement, phase):
+    guardian = worker[2]
+    intent = begin(worker, prepared, proof)
+    before = len(live)
+    target = dirs(worker)[0]
+    original = {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()}
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(journal.OBSERVE_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == journal.OBSERVE_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        observe(worker, intent, confirm=confirm)
+    assert len(live) == before
+    assert not dirs(worker)[1].exists()
+    assert {p.relative_to(target): p.read_bytes() for p in target.rglob("*") if p.is_file()} == original

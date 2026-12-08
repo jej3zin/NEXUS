@@ -75,7 +75,7 @@ def parse_inventory(log):
 def inventory_apps(root, guardian, *, confirm):
     """Trusted controller only: inspect the local package database once."""
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         before = database_source()
         scope = "apps-inventory:pacman:local:read-only"
         check()

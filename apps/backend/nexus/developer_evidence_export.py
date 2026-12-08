@@ -39,7 +39,7 @@ def export_evidence(root, guardian, name, result, *, confirm):
         raise ValueError("Evidence export exceeds capacity")
     sha = digest(raw)
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         target = export_target(root, name)
         scope = f"apps-evidence-export:{name}:{sha}"
         check()
