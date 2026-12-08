@@ -115,3 +115,50 @@ def test_project_task_reminder_waits_for_dependency(tmp_path, monkeypatch):
         assert client.post(base+"claim", json=session).json() == {"due":0}
         client.post(path+"/tasks/prepare/accept", json={"confirmed":True,"note":"Checked"}).raise_for_status()
         assert client.post(base+"claim", json=session).json() == {"due":1}
+
+
+@pytest.mark.parametrize("action", ["agenda.notify", "projects.read"])
+@pytest.mark.parametrize("background", [False, True])
+def test_recurring_claim_rolls_back_when_policy_changes(tmp_path, monkeypatch, action, background):
+    from dataclasses import replace
+    from nexus import agenda_scheduler
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    base = "/api/v1/agenda/reminders/"
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        event = {"id": "due", "title": "Synthetic", "timezone": "UTC",
+                 "date": datetime.now(UTC).date().isoformat(),
+                 "notify": True, "reminder": True}
+        client.put("/api/v1/workspace/collections/agenda",
+                   json={"expected_revision": 0, "items": [event]}).raise_for_status()
+        session = client.post(base + "start", json={"confirmed": True, "background": background}).json()
+        worker = app.state.agenda_scheduler
+        guardian = worker.guardian
+        original_policy = guardian.policy
+        original_claim = agenda_scheduler.claim_due
+        epoch = guardian.epoch
+
+        def revoke_after_claim(*args, **kwargs):
+            count = original_claim(*args, **kwargs)
+            assert count == 1
+            guardian.policy = replace(original_policy, allowed=original_policy.allowed - {action})
+            return count
+
+        monkeypatch.setattr(agenda_scheduler, "claim_due", revoke_after_claim)
+        if background:
+            worker.tick()
+        else:
+            assert client.post(base + "claim", json=session).status_code == 403
+        assert guardian.epoch == epoch
+        assert worker.session is None and worker.pending == 0 and not worker.background
+        with closing(sqlite3.connect(worker.path)) as db:
+            assert db.execute("SELECT COUNT(*) FROM agenda_deliveries").fetchone()[0] == 0
+
+        guardian.policy = original_policy
+        monkeypatch.setattr(agenda_scheduler, "claim_due", original_claim)
+        assert client.post(base + "claim", json=session).status_code == 403
+        fresh = client.post(base + "start", json={"confirmed": True}).json()
+        assert fresh != session
+        assert client.post(base + "claim", json=fresh).json() == {"due": 1}
+        assert client.post(base + "claim", json=fresh).json() == {"due": 0}
