@@ -187,3 +187,24 @@ migração e rollback com fonte v12 e candidato exportado v13, em fixture
 descartável. Evidência v33–v46 permanece histórica e não certifica a
 nova migração ou o release atual. A validação de 13 schemas, instalação,
 recuperação e integração precisa ser repetida antes de homologar G7.
+
+
+## Ensaio de recuperação do arquivo da Agenda legada (v104)
+
+Não use o banco de produção para esta homologação. Com o legado quiescente,
+prepare um snapshot SQLite consistente em arquivo novo e privado. Prepare
+uma base Foundation descartável em um XDG_DATA_HOME separado, usando schema
+compatível, e encerre o backend de teste antes da importação. Em apps/backend:
+
+```sh
+uv run --locked python -m nexus.agenda_import /caminho/legado-snapshot.db /caminho/foundation-teste/nexus.db
+```
+
+A importação é transacional, conserva a origem e registra a pausa e o histórico.
+Repetir o mesmo snapshot retorna zero novos registros; colisões com conteúdo
+diferente são rejeitadas. Limites: 10.000 registros por tipo e 16 KiB por payload.
+Após iniciar apenas o perfil descartável, abra Agenda local > Agenda importada
+e consulte os dois tipos de registro. O arquivo é somente leitura na interface,
+não alimenta o scheduler, não altera eventos atuais e não dispara avisos.
+A conversão para eventos ativos exige revisão própria. Não desligue o serviço
+legado nem apague arquivos originais com base neste ensaio.

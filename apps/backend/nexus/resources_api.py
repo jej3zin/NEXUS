@@ -46,6 +46,7 @@ def status(request: Request):
         epoch = guardian.epoch
     result = dict(snapshot(request.app.state.db.parent), gpu=recent_gpu_devices(), npu=npu_count())
     with guardian.lock:
+        authorize(request, "resources.read")
         if guardian.epoch != epoch or guardian.status()["stopped"]:
             raise HTTPException(403, "Resource read revoked")
     return result

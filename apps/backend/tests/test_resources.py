@@ -179,3 +179,26 @@ def test_admission_rejects_low_or_unknown_effective_memory(tmp_path, monkeypatch
 def test_admission_respects_effective_memory_threshold(tmp_path, monkeypatch):
     monkeypatch.setattr(resources,"snapshot",lambda _:{"ram":{"total":8*1024**3,"available":4*1024**3},"effective_ram":{"total":1024**3,"available":512*1024**2}})
     resources.admit(tmp_path)
+
+
+def test_resource_policy_revoked_without_epoch_during_gpu_probe(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from nexus import resources_api
+    from nexus.guardian import RuntimeGuardian, Policy
+    db = tmp_path / "nexus.db"
+    guardian = RuntimeGuardian(db, Policy(allowed=frozenset({"resources.read"})))
+    epoch = guardian.epoch
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=db, core=SimpleNamespace(guardian=guardian))))
+    monkeypatch.setattr(resources_api, "snapshot", lambda _: {})
+    monkeypatch.setattr(resources_api, "npu_count", lambda: 0)
+    def revoke():
+        with guardian.lock:
+            guardian.policy = Policy(allowed=frozenset())
+        assert guardian.epoch == epoch
+        return []
+    monkeypatch.setattr(resources_api, "recent_gpu_devices", revoke)
+    with pytest.raises(HTTPException) as denied:
+        resources_api.status(request)
+    assert denied.value.status_code == 403
+    assert guardian.audit(action="resources.read")[0]["decision"] == "deny"
