@@ -271,6 +271,66 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     print("NATIVE DEVELOPER E2E: PASS (disposable managed profile; synthetic run evidence)", flush=True)
 
 
+def project_recovery_smoke(browser, wait, click, navigate, authorization):
+    """Exercise real UI/IPC resume, including stale receipt rejection."""
+    opener = build_opener(ProxyHandler({}))
+    base = "http://127.0.0.1:8765/api/v1/projects"
+
+    def request(path="", payload=None):
+        headers = dict(authorization)
+        body = None
+        if payload is not None:
+            body = json.dumps(payload).encode()
+            headers["Content-Type"] = "application/json"
+        with opener.open(Request(base + path, data=body, headers=headers), timeout=5) as response:
+            return json.load(response)
+
+    objective = "V101 Native Recovery " + uuid4().hex[:8]
+    tasks = [
+        {"key":"prepare","title":"Prepare","acceptance":"Reviewed","depends_on":[],
+         "kind":"manual","arguments":{}},
+        {"key":"review","title":"Review","acceptance":"Reviewed","depends_on":["prepare"],
+         "kind":"manual","arguments":{}},
+    ]
+    ident = "/" + request(payload={"objective":objective,"tasks":tasks})["id"]
+    request(ident + "/control/approve", {"confirmed":True})
+    request(ident + "/tasks/prepare/accept", {"confirmed":True,"note":"Verified"})
+    request(ident + "/control/pause", {"confirmed":True})
+    paused = request(ident)
+    navigate("Workspace")
+    section = "//section[h2='Projetos e planejamento estratégico']"
+    click((By.XPATH, section + "//button[.='" + objective + " — paused']"))
+    checkpoint = (By.XPATH, section + "//details//code")
+    wait.until(conditions.text_to_be_present_in_element(checkpoint, paused["recovery"]["state_sha256"]))
+    wait.until(conditions.visibility_of_element_located((
+        By.XPATH, section + "//p[.='Tarefas já concluídas · prepare']")))
+    resume = (By.XPATH, section + "//button[.='Retomar projeto']")
+    status = (By.XPATH, section + "//*[@role='status']")
+
+    # Change the state behind the visible panel; old receipt must be denied.
+    request(ident + "/control/resume", {"confirmed":True,"expected_checkpoint":paused["recovery"]["resume"]})
+    request(ident + "/control/pause", {"confirmed":True})
+    current = request(ident)
+    assert current["recovery"]["resume"] != paused["recovery"]["resume"]
+    click(resume)
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element(status, "Operação indisponível ou negada"))
+    wait.until(conditions.text_to_be_present_in_element(checkpoint, current["recovery"]["state_sha256"]))
+    assert request(ident)["state"] == "paused"
+    print("V101 NATIVE STALE CHECKPOINT DENIED", flush=True)
+
+    click(resume)
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element(status, "Operação concluída."))
+    observed = request(ident)
+    assert observed["state"] == "active"
+    assert observed["completed"] == 1 and observed["attempts_used"] == 0
+    assert {t["key"]:t["state"] for t in observed["tasks"]} == {"prepare":"completed","review":"pending"}
+    wait.until(conditions.visibility_of_element_located((
+        By.XPATH, section + "//p[contains(., 'active · 1/2 tarefas aceitas')]")))
+    print("V101 NATIVE PROJECT RECOVERY PASS", flush=True)
+
+
 def main():
     desktop = Path(__file__).resolve().parent
     backend = desktop.parent / "backend"
@@ -279,7 +339,10 @@ def main():
     parser.add_argument("--expect-resource-denial", action="store_true",
                         help="Verify fail-closed admission in the isolated CI sandbox")
     parser.add_argument("--developer-sha", help="Run focused native Developer E2E in a disposable managed profile")
+    parser.add_argument("--project-recovery", action="store_true", help="Run focused native project recovery E2E")
     args = parser.parse_args()
+    if args.project_recovery and args.developer_sha:
+        parser.error("Choose one focused mode")
     application = args.application.resolve(strict=True)
     with socket.socket() as proxy_socket, socket.socket() as native_socket:
         proxy_socket.bind(("127.0.0.1", 0))
@@ -299,6 +362,11 @@ def main():
                                NEXUS_GUARDIAN_ROOT=str(security), NEXUS_SESSION_MODE="offline",
                                XDG_CONFIG_HOME=str(Path(data)/"config"), XDG_CACHE_HOME=str(Path(data)/"cache"))
         else:
+            if args.project_recovery:
+                with socket.socket() as probe:
+                    probe.bind(("127.0.0.1", 8765))
+                environment.update(XDG_CONFIG_HOME=str(Path(data)/"config"),
+                                   XDG_CACHE_HOME=str(Path(data)/"cache"), NEXUS_SESSION_MODE="offline")
             stack.enter_context(synthetic_catalog(data))
         api = stack.enter_context(service(
             [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
@@ -381,6 +449,9 @@ def main():
             with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
                 assert json.load(response)["release_sha"] == args.developer_sha
             developer_smoke(browser, wait, click, navigate, authorization, db)
+            return
+        if args.project_recovery:
+            project_recovery_smoke(browser, wait, click, navigate, authorization)
             return
         composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
         wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
