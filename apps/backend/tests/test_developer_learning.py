@@ -174,3 +174,47 @@ def test_private_mode_denied(observed,monkeypatch):
     monkeypatch.setenv("NEXUS_SESSION_MODE","private")
     with pytest.raises(PermissionError):
         invoke(observed)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow", "write-deny"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_observation_requires_scoped_policy_and_write(observed, monkeypatch, replacement, phase):
+    root, _, guardian, _, _ = observed
+    def revoke():
+        allowed = {"developer.read", "learning.read", "learning.write", *cognition.PERMISSIONS}
+        required = {learning.ACTION}
+        if replacement == "write-deny":
+            allowed.remove("learning.write")
+        else:
+            required.clear()
+            if replacement == "allow":
+                allowed.add(learning.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed), approval_required=frozenset(required))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == learning.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda *a: pytest.fail("Confirmation after policy revocation")) if phase == "entry" else (lambda *a: True)
+    with pytest.raises(PermissionError):
+        invoke(observed, confirm=confirm)
+    assert learning.summarize(root, guardian)["distinct_evidence"] == 0
+    assert memory_count(root) == 0
+
+
+def test_revoked_learning_write_during_inference_discards_observation(observed):
+    root, _, guardian, _, _ = observed
+    async def changed(*args, **kwargs):
+        guardian.policy = Policy(allowed=frozenset({"developer.read", "learning.read", *cognition.PERMISSIONS}),
+            approval_required=frozenset({learning.ACTION}))
+        return await inference(replacement())()
+    calls = []
+    with pytest.raises(PermissionError):
+        invoke(observed, infer=changed, confirm=lambda *a: calls.append(a) or True)
+    assert len(calls) == 1
+    assert learning.summarize(root, guardian)["distinct_evidence"] == 0
+    assert memory_count(root) == 0

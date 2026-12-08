@@ -399,3 +399,34 @@ def test_targeted_rejection_keeps_target_provenance(reuse_fixture):
     assert result["observation"]["target_sha256"]==cognition.patch.digest(cognition.canonical(
         cognition.reviewed_target({PATH:b"old\n"},[PATH],1)))
     assert result["learning"]["state"]=="pending"
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow", "write-deny"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_functional_record_requires_scoped_policy_and_write(evidence_fixture, monkeypatch, replacement, phase):
+    root, _, guardian, _ = evidence_fixture
+    baseline = memory_count(root)
+    def revoke():
+        allowed = {"developer.read", "learning.read", "learning.write", "memory.read", *cognition.PERMISSIONS}
+        required = {learning.ACTION, functional.ACTION}
+        if replacement == "write-deny":
+            allowed.remove("learning.write")
+        else:
+            required.remove(functional.ACTION)
+            if replacement == "allow":
+                allowed.add(functional.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed), approval_required=frozenset(required))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == functional.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda *a: pytest.fail("Confirmation after policy revocation")) if phase == "entry" else (lambda *a: True)
+    with pytest.raises(PermissionError):
+        record(evidence_fixture, confirm=confirm)
+    assert context(evidence_fixture)["review_counts"] == {"pending": 0, "approved": 0, "rejected": 0}
+    assert memory_count(root) == baseline

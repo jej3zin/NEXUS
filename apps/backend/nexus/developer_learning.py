@@ -108,6 +108,7 @@ def _publish(root, guardian, observation, check, confirm):
     scope = "developer-learning:" + evidence_sha
     token = guardian.approve(ACTION, scope)
     guardian.require(ACTION, scope=scope, approval=token)
+    check()
     with guardian.authorized_publication(epoch, (READ_ACTION, "learning.write")):
         with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=rw",
                                      uri=True, timeout=0.75)) as db, db:
@@ -139,8 +140,13 @@ async def observe(root, guardian, catalog, *, source, receipt, paths, goal,
     """Run the production proposal pipeline once and offer a learning observation."""
     request = cognition.scope(source, receipt, paths, goal, name, digest)
     root = Path(root)
-    with managed_operation(root, guardian, action=READ_ACTION) as check:
+    with managed_operation(root, guardian, action=READ_ACTION, approval_action=ACTION) as admission:
         guardian.require("learning.write")
+        def check():
+            admission()
+            with guardian.lock:
+                guardian.policy.require("learning.write")
+        check()
         release = managed_identity(root).release_sha
         if confirm("Uma inferência local, sem execução ou alteração de código", request) is not True:
             raise PermissionError("Explicit inference confirmation required")

@@ -108,8 +108,13 @@ def publish_verified(root,guardian,evidence,*,confirm,recheck):
     """
     root=Path(root)
     key,source,content,sha=row_for(evidence)
-    with managed_operation(root,guardian,action=READ_ACTION) as check:
+    with managed_operation(root,guardian,action=READ_ACTION,approval_action=ACTION) as admission:
         guardian.require("learning.write")
+        def check():
+            admission()
+            with guardian.lock:
+                guardian.policy.require("learning.write")
+        check()
         recheck()
         check()
         if confirm("Registrar resultado funcional pendente; sem gravar memória",evidence) is not True:
@@ -120,6 +125,7 @@ def publish_verified(root,guardian,evidence,*,confirm,recheck):
         scope="developer-functional:"+sha
         token=guardian.approve(ACTION,scope)
         guardian.require(ACTION,scope=scope,approval=token)
+        check()
         with guardian.authorized_publication(epoch,(READ_ACTION,"learning.write")):
             with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=rw",uri=True,timeout=0.75)) as db,db:
                 db.execute("BEGIN IMMEDIATE")

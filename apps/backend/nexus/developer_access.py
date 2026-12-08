@@ -27,8 +27,13 @@ def managed_operation(root, guardian, *, action=ACTION, approval_action=None):
     """
     if action not in {ACTION, READ_ACTION, RECORD_ACTION}:
         raise PermissionError("Unknown Developer admission action")
-    if approval_action is not None and (action != ACTION or not isinstance(approval_action, str)
-            or not approval_action.startswith("developer.") or approval_action == ACTION):
+    # Learning publishers have read admission plus a separate learning.write
+    # permission and one narrowly scoped approval. No general write authority
+    # is added to read admission.
+    if approval_action is not None and (not isinstance(approval_action, str)
+            or not approval_action.startswith("developer.") or approval_action == ACTION
+            or (action != ACTION and not (action == READ_ACTION and approval_action in {
+                "developer.learning.record", "developer.learning.functional"}))):
         raise PermissionError("Invalid Developer approval action")
     root = Path(root)
     if not root.is_absolute():
