@@ -17,7 +17,7 @@ import managed_services as services
 from managed_runtime import ManagedRuntime, approved_release, isolated_probe
 from stage_release import _read_private, verify_report, _sync, strict_evidence_json
 from update_settings import config_dir, read_mode
-from nexus.guardian import Policy
+from nexus.guardian import Decision, Policy
 from nexus.guardian_storage import open_guardian
 from nexus.local_update_install import Installer, ACTION
 from nexus.local_update_guardian import scope
@@ -120,9 +120,12 @@ def bootstrap_reviewed(root, security, guardian, journal, candidate, report,
         epoch = guardian.epoch
 
         def check():
-            if (guardian.status()["stopped"] or guardian.stop_generation() != generation
-                    or guardian.epoch != epoch or services.security_generation(security) != generation):
-                raise PermissionError("Bootstrap authorization revoked")
+            with guardian.lock:
+                if (guardian.status()["stopped"] or guardian.stop_generation() != generation
+                        or guardian.epoch != epoch
+                        or guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED
+                        or services.security_generation(security) != generation):
+                    raise PermissionError("Bootstrap authorization revoked")
 
         check()
         release, digest = verify_staged(root, candidate, report, **review)

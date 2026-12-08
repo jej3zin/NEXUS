@@ -9,3 +9,5 @@ R2: rejeição de JSON ambíguo (chaves duplicadas, constantes não finitas e pr
 R2 executada: 62/63 PASS, EXIT_CODE 1; JSON com 2000 níveis aceito pelo runtime Python 3.12.16. R3 aplica limite explícito de 32 níveis antes de decodificar, contabiliza objetos/listas e ignora delimitadores escapados dentro de strings; rejeita também overflow numérico para infinito. Sete novos casos de fronteira. Reteste pendente.
 
 R3: 70/70 PASS, 0.79s, EXIT_CODE 0. R4: exigir política APPROVAL_REQUIRED para validação, inclusive após consumo do grant; revalidar revogação e prazo após consulta systemd, rejeitar propriedades duplicadas. Seis casos novos (2 grant, 4 conclusão); execução systemd simulada. Preservada unidade transitória e cleanup do grupo. O sandbox nativo e cancelamento real ainda requerem ensaio.
+
+R4: 67/67 PASS, 1.40s, EXIT_CODE 0. R5: estender exigência de política APPROVAL_REQUIRED à instalação e bootstrap; revalidar durante execução, permitir rollback do ponteiro sem reiniciar serviços quando política revogada, inclusive sem mudança de época. Seis casos novos. Testes locais pendentes, nenhuma instalação real.

@@ -135,3 +135,15 @@ def test_runtime_rejects_revoked_generation(managed):
     with pytest.raises(PermissionError, match="revoked"):
         runtime.check()
     assert not calls
+
+
+@pytest.mark.parametrize("policy", ["allow", "deny"])
+def test_runtime_rejects_changed_install_policy(managed, policy):
+    installer, guardian, runtime, calls = managed
+    before = guardian.epoch
+    with guardian.lock:
+        guardian.policy = Policy(allowed=frozenset({ACTION}) if policy == "allow" else frozenset())
+    assert guardian.epoch == before
+    with pytest.raises(PermissionError, match="revoked"):
+        runtime.check()
+    assert not calls

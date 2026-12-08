@@ -1,5 +1,7 @@
 import os
+from threading import RLock
 import pytest
+from nexus.guardian import Policy
 
 from nexus.local_update_install import Installer, ACTION
 from nexus.local_update_policy import Candidate, Evidence, REQUIRED_CHECKS, UpdateMode
@@ -12,6 +14,10 @@ E = Evidence(C, REQUIRED_CHECKS)
 class Guardian:
     shared_control = True
     generation = 0
+
+    def __init__(self):
+        self.lock = RLock()
+        self.policy = Policy(approval_required=frozenset({ACTION}))
 
     @property
     def epoch(self):
@@ -275,3 +281,32 @@ def test_marker_rename_failure_does_not_publish(installation, monkeypatch):
     assert not installer.pending.exists()
     assert not list(installer.root.glob(".install-*"))
     assert runtime.calls == []
+
+
+@pytest.mark.parametrize("policy", ["allow", "deny"])
+def test_install_policy_requires_explicit_approval(installation, policy):
+    installer, runtime, journal = installation
+    runtime.guardian.policy = Policy(allowed=frozenset({ACTION}) if policy == "allow" else frozenset())
+    with pytest.raises(PermissionError, match="Explicit installation approval"):
+        installer.install(C, E, "valid")
+    assert not runtime.calls and not journal.events
+    assert not installer.pending.exists()
+    assert selected(installer.root) == C.base_sha
+
+
+@pytest.mark.parametrize("policy", ["allow", "deny"])
+def test_policy_revoked_during_probe_rolls_back_without_restart(installation, monkeypatch, policy):
+    installer, runtime, journal = installation
+    original = runtime.healthy
+    def healthy(sha):
+        if sha == C.head_sha:
+            runtime.guardian.policy = Policy(allowed=frozenset({ACTION}) if policy == "allow" else frozenset())
+        return original(sha)
+    monkeypatch.setattr(runtime, "healthy", healthy)
+    with pytest.raises(PermissionError, match="revoked"):
+        installer.install(C, E, "valid")
+    assert selected(installer.root) == C.base_sha
+    assert not installer.pending.exists()
+    assert ("start", C.base_sha) not in runtime.calls
+    assert not any(action == "publish" for action, _ in runtime.calls)
+    assert journal.events == ["backup_created", "rolled_back"]

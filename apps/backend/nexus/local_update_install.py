@@ -13,6 +13,7 @@ import tempfile
 import stat
 from typing import Protocol
 
+from nexus.guardian import Decision
 from nexus.local_update_guardian import require_running, scope
 from nexus.local_update_policy import Candidate, Evidence, UpdateMode, integration_eligible
 from nexus.local_update_release import release_path, selected, switch_release
@@ -102,9 +103,11 @@ class Installer:
         self._sync()
 
     def _check(self, generation, epoch):
-        require_running(self.guardian)
-        if self.guardian.stop_generation() != generation or self.guardian.epoch != epoch:
-            raise PermissionError('Installation authorization revoked')
+        with self.guardian.lock:
+            require_running(self.guardian)
+            if (self.guardian.stop_generation() != generation or self.guardian.epoch != epoch
+                    or self.guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED):
+                raise PermissionError('Installation authorization revoked')
 
     def _rollback(self, candidate, generation, epoch):
         current = selected(self.root)
@@ -114,9 +117,13 @@ class Installer:
         self.runtime.stop(candidate.base_sha)
         if current == candidate.head_sha:
             switch_release(self.root, current, candidate.base_sha)
-        # Never restart an application after an emergency stop.
-        if (not self.guardian.status()['stopped'] and self.guardian.stop_generation() == generation
-                and self.guardian.epoch == epoch):
+        # Restore the pointer even after revocation, but never restart services
+        # unless the original authorization remains valid.
+        try:
+            self._check(generation, epoch)
+        except PermissionError:
+            restart = False
+        else:
             try:
                 self.runtime.start(candidate.base_sha)
                 if not self.runtime.healthy(candidate.base_sha):
@@ -130,8 +137,6 @@ class Installer:
                 self.runtime.stop(candidate.base_sha)
                 raise
             restart = True
-        else:
-            restart = False
         self.journal.record(candidate, 'rolled_back', 'nexus')
         self._clear()
         # Published launchers reject pending transactions. Keep the health
@@ -155,10 +160,13 @@ class Installer:
                     guardian_allowed=True, approved=candidate):
                 raise PermissionError('Installation prerequisites not met')
             release_path(self.root, candidate.head_sha)
-            generation = self.guardian.stop_generation()
-            epoch = self.guardian.epoch
-            self.guardian.require(ACTION, scope=scope(candidate), approval=approval)
-            self._check(generation, epoch)
+            with self.guardian.lock:
+                generation = self.guardian.stop_generation()
+                epoch = self.guardian.epoch
+                if self.guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED:
+                    raise PermissionError('Explicit installation approval required')
+                self.guardian.require(ACTION, scope=scope(candidate), approval=approval)
+                self._check(generation, epoch)
             self._mark(candidate, generation)
             try:
                 self.runtime.stop(candidate.base_sha)

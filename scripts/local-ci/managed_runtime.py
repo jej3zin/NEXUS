@@ -11,6 +11,8 @@ import uuid
 import managed_services as services
 from release_integrity import verify_release
 from stage_release import _read_private
+from nexus.guardian import Decision
+from nexus.local_update_install import ACTION
 from nexus.local_update_release import selected
 from nexus.local_update_state import DATABASE, inventory, prepare_state, state_root
 from nexus.database_backup import copy_database
@@ -127,10 +129,12 @@ class ManagedRuntime:
         self.checked = None
 
     def check(self):
-        if (self.guardian.status()['stopped'] or self.guardian.stop_generation() != self.generation
-                or self.guardian.epoch != self.epoch
-                or services.security_generation(self.security) != self.generation):
-            raise PermissionError("Installation authorization revoked")
+        with self.guardian.lock:
+            if (self.guardian.status()['stopped'] or self.guardian.stop_generation() != self.generation
+                    or self.guardian.epoch != self.epoch
+                    or self.guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED
+                    or services.security_generation(self.security) != self.generation):
+                raise PermissionError("Installation authorization revoked")
 
     def stop(self, sha):
         # Stop both published services; never kill an unrelated process or port.
