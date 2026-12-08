@@ -13,22 +13,25 @@ from nexus.guardian import Decision
 PREVIEW_READ_TIMEOUT = 240
 PREVIEW_TOTAL_TIMEOUT = 300
 
-def preview_schema():
+def preview_schema(allow_skills=True):
     """Constrain generation; validate_graph/validate_plan remain authoritative."""
     def obj(properties):
         return {"type":"object","properties":properties,"required":list(properties),"additionalProperties":False}
     def text(maximum):
         return {"type":"string","minLength":1,"maxLength":maximum}
     key={"type":"string","pattern":"^[a-z][a-z0-9-]{0,39}$"}
-    arguments={"anyOf":[obj({}),obj({"slug":text(100),"version":{"type":"integer","minimum":1,"maximum":100},"text":text(200)}),
-                        obj({"role":{"enum":["planner","archivist","reviewer"]},"goal":text(2000)})]}
-    task=obj({"key":key,"title":text(200),"acceptance":text(500),
-              "depends_on":{"type":"array","items":key,"maxItems":30},
-              "kind":{"enum":["manual","skill","agent"]},"arguments":arguments})
+    common={"key":key,"title":text(200),"acceptance":text(500),
+            "depends_on":{"type":"array","items":key,"maxItems":30}}
+    def task(kind, arguments):
+        return obj({**common,"kind":{"type":"string","enum":[kind]},"arguments":arguments})
+    kinds=[task("manual",obj({})),
+           task("agent",obj({"role":{"type":"string","enum":["planner","archivist","reviewer"]},"goal":text(2000)}))]
+    if allow_skills:
+        kinds.append(task("skill",obj({"slug":text(100),"version":{"type":"integer","minimum":1,"maximum":100},"text":text(200)})))
     plan=obj({**{name:{"type":"array","items":text(500),"maxItems":5} for name in ("alternatives","risks","assumptions")},
               "milestones":{"type":"array","items":key,"maxItems":10,"description":"Distinct exact keys from tasks in this response, or [] if none."},
               "max_attempts":{"type":"integer","minimum":1,"maximum":60}})
-    return obj({"tasks":{"type":"array","items":task,"minItems":1,"maxItems":30},"plan":plan})
+    return obj({"tasks":{"type":"array","items":{"anyOf":kinds},"minItems":1,"maxItems":30},"plan":plan})
 
 
 def parse_preview(value, allowed):
@@ -115,7 +118,7 @@ async def preview(g,skills,path,objective,model,feedback="",cognition=None,avail
                         started_at=monotonic()
                         record("planner","start",started_at,output_budget=1800)
                         async with c.stream("POST","/api/chat",json={
-                            "model":selected_model,"stream":False,"format":preview_schema(),"keep_alive":0,"think":False,
+                            "model":selected_model,"stream":False,"format":preview_schema(bool(catalog)),"keep_alive":0,"think":False,
                             "options":{"num_predict":1800,"num_ctx":4096,"temperature":0},
                             "messages":messages
                         }) as response:

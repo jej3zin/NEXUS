@@ -145,3 +145,55 @@ def test_preview_preserves_valid_milestone_subset(milestones):
     result=planning.parse_preview(candidate,set())
     assert result["plan"]["milestones"]==milestones
     assert result["tasks"]==candidate["tasks"]
+
+
+def test_preview_schema_excludes_skill_without_catalog():
+    def kinds(allow):
+        items=planning.preview_schema(allow)["properties"]["tasks"]["items"]["anyOf"]
+        return {item["properties"]["kind"]["enum"][0]:item["properties"]["arguments"] for item in items}
+    assert set(kinds(False)) == {"manual","agent"}
+    assert set(kinds(True)) == {"manual","agent","skill"}
+    assert kinds(False)["manual"]["properties"] == {}
+    assert kinds(False)["manual"]["additionalProperties"] is False
+    assert set(kinds(True)["skill"]["required"]) == {"slug","version","text"}
+
+
+@pytest.mark.parametrize("mode", ["repair","invalid_twice","revoked","tool_call","duplicate_keys"])
+def test_ollama_preview_bounded_repair(setup, monkeypatch, mode):
+    store, _, skills=setup
+    g=RuntimeGuardian(store.path,Policy(allowed=frozenset(ACTIONS|{"models.read","chat.generate"})))
+    valid={"tasks":[task("review")],"plan":{"milestones":["review"]}}
+    invalid={"tasks":[{**task("review"),"kind":"private-marker"}],"plan":{}}
+    calls=[]
+    def handler(request):
+        if request.url.path=="/api/show":
+            return httpx.Response(200,json={})
+        assert request.url.path=="/api/chat"
+        body=json.loads(request.content)
+        calls.append(body)
+        assert body["format"]==planning.preview_schema(True) and "tools" not in body
+        assert "private-marker" not in json.dumps(body["messages"])
+        if len(calls)==1:
+            if mode=="revoked":
+                g.policy=Policy(allowed=g.policy.allowed-{"chat.generate"})
+            if mode=="tool_call":
+                return httpx.Response(200,json={"message":{"content":"{}","tool_calls":[{}]}})
+            content=json.dumps(invalid)
+            if mode=="duplicate_keys":
+                content='{"tasks":[],"tasks":'+json.dumps(valid["tasks"])+',"plan":{}}'
+            return httpx.Response(200,json={"message":{"content":content}})
+        assert "previous preview was invalid" in body["messages"][-1]["content"]
+        return httpx.Response(200,json={"message":{"content":json.dumps(invalid if mode=="invalid_twice" else valid)}})
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"admit",lambda _:None)
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    def run():
+        return asyncio.run(planning.preview(g,skills,store.path,"Review","local"))
+    if mode in {"repair","duplicate_keys"}:
+        assert run()["tasks"]==valid["tasks"]
+    else:
+        with pytest.raises(PermissionError if mode=="revoked" else ValueError):
+            run()
+    assert len(calls)==(2 if mode in {"repair","invalid_twice","duplicate_keys"} else 1)
+    assert store.list(g)==[]
+    assert not planning.generation.locked()
