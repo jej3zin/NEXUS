@@ -238,3 +238,37 @@ def test_select_branch_discards_unrelated_history(controller,input_bundle,parser
     assert not (dest/"data.bin").exists()
     assert not (dest/".git/objects"/head[:2]/head[2:]).exists()
     assert len(bundle.inspect_workspace(root,guardian,"imported",base,confirm=lambda *a:True)["history"])==1
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("operation", ["import", "inspect"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_bundle_specific_policy_required(controller,input_bundle,parser,monkeypatch,
+                                         replacement,operation,phase):
+    root,_,guardian=controller
+    action=bundle.IMPORT_ACTION if operation=="import" else bundle.INSPECT_ACTION
+    if operation=="inspect":
+        invoke(controller,input_bundle)
+    def revoke():
+        allowed={"developer.execute"}
+        if replacement=="allow":
+            allowed.add(action)
+        guardian.policy=Policy(allowed=frozenset(allowed),
+            approval_required=frozenset({bundle.IMPORT_ACTION,bundle.INSPECT_ACTION}-{action}))
+    if phase=="entry":
+        revoke()
+    else:
+        require=guardian.require
+        def changed(name,**kwargs):
+            require(name,**kwargs)
+            if name==action:
+                revoke()
+        monkeypatch.setattr(guardian,"require",changed)
+    with pytest.raises(PermissionError,match="approval policy changed"):
+        if operation=="import":
+            invoke(controller,input_bundle)
+        else:
+            bundle.inspect_workspace(root,guardian,"imported",input_bundle[3],confirm=lambda *a:True)
+    assert (root/"workspaces/imported").exists()==(operation=="inspect")
+    if operation=="import" and phase=="entry":
+        assert not parser

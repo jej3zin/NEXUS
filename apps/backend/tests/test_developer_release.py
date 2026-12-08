@@ -165,3 +165,49 @@ def test_native_arch_release_with_real_sandbox(profile,tmp_path):
     assert not (dest/"program").stat().st_mode & 0o111
     assert verified["installed"] is False
     print("NATIVE DEVELOPER RELEASE: PASS",flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_release_specific_policy_required(candidate,monkeypatch,replacement,phase):
+    guardian=candidate[2]
+    def revoke():
+        allowed={"developer.execute"}
+        if replacement=="allow":
+            allowed.add(release.ACTION)
+        guardian.policy=Policy(allowed=frozenset(allowed))
+    if phase=="entry":
+        revoke()
+    else:
+        require=guardian.require
+        def changed(name,**kwargs):
+            require(name,**kwargs)
+            if name==release.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian,"require",changed)
+    with pytest.raises(PermissionError,match="approval policy changed"):
+        export(candidate)
+    assert not directory(candidate).exists()
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+def test_cli_release_verify_rejects_revoked_policy(candidate,monkeypatch,capsys,replacement):
+    result=export(candidate)
+    root,_,guardian,*_=candidate
+    guardian.policy=Policy(allowed=frozenset({"developer.execute"}),
+        approval_required=frozenset({release.VERIFY_ACTION}))
+    monkeypatch.setattr(release,"open_managed_controller",lambda actions:(root,guardian))
+    monkeypatch.setattr(release,"confirm",lambda *a:True)
+    require=guardian.require
+    def changed(name,**kwargs):
+        require(name,**kwargs)
+        if name==release.VERIFY_ACTION:
+            allowed={"developer.execute"}
+            if replacement=="allow":
+                allowed.add(name)
+            guardian.policy=Policy(allowed=frozenset(allowed))
+    monkeypatch.setattr(guardian,"require",changed)
+    monkeypatch.setattr(release,"verify_release",lambda *a:pytest.fail("Verification after revocation"))
+    # check before the verification itself is mandatory.
+    assert release.main(["verify","fixture","v1.2.3",result["receipt_sha256"]])==1
+    assert "approval policy changed" in capsys.readouterr().err

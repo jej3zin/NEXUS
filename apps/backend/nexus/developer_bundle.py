@@ -212,7 +212,7 @@ def import_bundle(root,guardian,path,expected,branch,head,target_name,*,confirm)
     if not valid(NAME,target_name) or not valid(NAME,branch) or not valid(OID,head):
         raise ValueError("Invalid bundle import identity")
     root=Path(root)
-    with managed_operation(root,guardian) as check:
+    with managed_operation(root,guardian,approval_action=IMPORT_ACTION) as check:
         data=read_bundle(path,expected)
         refs,count=bundle_header(data,branch,head)
         workspaces=root/"workspaces"
@@ -241,6 +241,7 @@ def import_bundle(root,guardian,path,expected,branch,head,target_name,*,confirm)
                     raise PermissionError("Bundle changed during confirmation")
                 token=guardian.approve(IMPORT_ACTION,scope)
                 guardian.require(IMPORT_ACTION,scope=scope,approval=token)
+                check()
                 epoch=guardian.epoch
                 stage=temp/"workspace"
                 materialize(stage,objects,head,files,dirs,tree,check)
@@ -260,7 +261,7 @@ def inspect_workspace(root,guardian,workspace,head,*,base=None,confirm):
     if not valid(NAME,workspace) or not valid(OID,head) or (base is not None and not valid(OID,base)):
         raise ValueError("Invalid inspection identity")
     root=Path(root)
-    with managed_operation(root,guardian) as check,workspace_lock(root/"workspaces"):
+    with managed_operation(root,guardian,approval_action=INSPECT_ACTION) as check,workspace_lock(root/"workspaces"):
         path=root/"workspaces"/workspace
         objects=loose_objects(path,head,check)
         files,dirs,tree=tree_snapshot(objects,head,check)
@@ -286,6 +287,7 @@ def inspect_workspace(root,guardian,workspace,head,*,base=None,confirm):
         check()
         token=guardian.approve(INSPECT_ACTION,scope)
         guardian.require(INSPECT_ACTION,scope=scope,approval=token)
+        check()
         result={"workspace":workspace,"branch":"main","commit_sha":head,"tree_sha":tree,
                 "history":history,"files":[{"path":p,"sha256":digest(v),"bytes":len(v)}
                                            for p,v in sorted(files.items())],

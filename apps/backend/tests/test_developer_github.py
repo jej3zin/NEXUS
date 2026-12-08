@@ -214,3 +214,35 @@ def test_real_transport_contract_with_mock_http(profile,monkeypatch,case):
             github.operate(root,guardian,REF,online=True,confirm=lambda *a:True)
     assert len(calls)==1 and not guardian.approvals
     assert DeveloperStore(root/"nexus.db").list()==[]
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("action", [github.NETWORK, github.IMPORT, github.EXPORT])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_scoped_github_policy_required(adapter, monkeypatch, action, replacement, phase):
+    root, _, guardian, calls, _ = adapter
+    store = DeveloperStore(root/"nexus.db")
+    key = store.create("issue", "Fixture", "Local only") if action == github.EXPORT else None
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(action)
+        guardian.policy = Policy(allowed=frozenset(allowed),
+            approval_required=frozenset({github.NETWORK,github.IMPORT,github.EXPORT}-{action}))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == action:
+                revoke()
+        monkeypatch.setattr(guardian,"require",changed)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        if action == github.EXPORT:
+            github.export_local(root,guardian,key,lambda *a:True)
+        else:
+            run(adapter,online=True,import_draft=action == github.IMPORT)
+    assert len(store.list()) == int(key is not None)
+    if action == github.EXPORT or phase == "entry":
+        assert not calls

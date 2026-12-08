@@ -11,6 +11,7 @@ import sys
 import httpx
 from nexus.developer import DeveloperStore
 from nexus.developer_access import managed_operation
+from nexus.guardian import Decision
 from nexus.developer_human_review import canonical, identity
 from nexus.developer_patch import digest
 from nexus.developer_task_controller import open_managed_controller
@@ -99,19 +100,26 @@ def normalize(value,payload):
 
 async def fetch(value,guardian,check,confirm):
     endpoint=endpoint_for(value)
-    check()
+    def network_check():
+        check()
+        with guardian.lock:
+            if guardian.policy.evaluate(NETWORK) != Decision.APPROVAL_REQUIRED:
+                raise PermissionError("GitHub network approval policy changed")
+    network_check()
     if confirm("Consulta HTTPS anônima; somente GET",{"endpoint":endpoint}) is not True:
         raise PermissionError("Explicit network confirmation required")
-    check()
+    network_check()
     approval=guardian.approve(NETWORK,endpoint)
     task=asyncio.create_task(ExternalTransport(endpoint).request(guardian,approval))
     try:
         while True:
-            check()
+            network_check()
             done,_=await asyncio.wait({task},timeout=0.1)
             if done:
-                check()
-                return normalize(value,task.result())
+                network_check()
+                result=normalize(value,task.result())
+                network_check()
+                return result
     finally:
         if not task.done():
             task.cancel()
@@ -126,7 +134,7 @@ def operate(root,guardian,value,*,online=False,import_draft=False,confirm):
     if import_draft and kind=="checks":
         raise ValueError("Check observations cannot be imported as approvals")
     root=Path(root)
-    with managed_operation(root,guardian) as check:
+    with managed_operation(root,guardian,approval_action=IMPORT if import_draft else None) as check:
         record=asyncio.run(fetch(value,guardian,check,confirm))
         check()
         if not import_draft:
@@ -138,6 +146,7 @@ def operate(root,guardian,value,*,online=False,import_draft=False,confirm):
         epoch=guardian.epoch
         token=guardian.approve(IMPORT,scope)
         guardian.require(IMPORT,scope=scope,approval=token)
+        check()
         with guardian.authorized_publication(epoch,("developer.execute",)):
             with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=rw",uri=True,timeout=0.15)) as db,db:
                 db.execute("PRAGMA foreign_keys=ON")
@@ -159,7 +168,7 @@ def export_local(root,guardian,key,confirm):
             if row is None:
                 raise ValueError("Unknown record")
             return {"id":key,"kind":row[0],"title":row[1],"body":row[2],"local_state":row[3]}
-    with managed_operation(root,guardian) as check:
+    with managed_operation(root,guardian,approval_action=EXPORT) as check:
         record=snapshot()
         scope="developer-github-export:"+digest(canonical(record))
         if confirm("Exportar metadados ao terminal; nenhuma conexão externa",{"scope":scope,"record":record}) is not True:
@@ -167,6 +176,7 @@ def export_local(root,guardian,key,confirm):
         check()
         token=guardian.approve(EXPORT,scope)
         guardian.require(EXPORT,scope=scope,approval=token)
+        check()
         if snapshot()!=record:
             raise PermissionError("Local record changed")
         check()

@@ -214,7 +214,7 @@ def export_release(root,guardian,key,workspace,head,tag,kind,build,manifest_sha,
         return sqlite3.connect((root/"nexus.db").as_uri()+"?mode=rw",uri=True,timeout=0.15)
     registry=root/"developer-releases"
     target=registry/name
-    with managed_operation(root,guardian) as check, ExitStack() as locks:
+    with managed_operation(root,guardian,approval_action=ACTION) as check, ExitStack() as locks:
         locks.enter_context(workspace_lock(root/"workspaces"))
         locks.enter_context(workspace_lock(root/"developer-builds"))
         if arch is not None:
@@ -264,6 +264,7 @@ def export_release(root,guardian,key,workspace,head,tag,kind,build,manifest_sha,
             epoch=guardian.epoch
             token=guardian.approve(ACTION,scope)
             guardian.require(ACTION,scope=scope,approval=token)
+            check()
             registry.mkdir(mode=0o700,exist_ok=True)
             _canonical(registry,True)
             _sync_directory(root)
@@ -317,13 +318,14 @@ def main(argv=None):
             if not valid(SHA,args.receipt):
                 raise ValueError("Expected independent release receipt digest")
             root,guardian=open_managed_controller({VERIFY_ACTION})
-            with managed_operation(root,guardian) as check:
+            with managed_operation(root,guardian,approval_action=VERIFY_ACTION) as check:
                 scope="developer-release-verify:"+name+":"+args.receipt
                 if confirm(scope,{},"Verify release","Read only") is not True:
                     raise PermissionError("Explicit verification required")
                 check()
                 token=guardian.approve(VERIFY_ACTION,scope)
                 guardian.require(VERIFY_ACTION,scope=scope,approval=token)
+                check()
                 result=verify_release(root/"developer-releases"/name,args.receipt)
                 if (result["workspace"],result["tag"])!=(args.workspace,args.tag):
                     raise PermissionError("Release identity mismatch")
