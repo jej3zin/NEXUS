@@ -443,15 +443,46 @@ def main():
                 By.CSS_SELECTOR, f".topbar button[aria-label='{label}']",
             ))
 
+        if args.project_recovery:
+            try:
+                wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+                print("V101 NATIVE HOME READY", flush=True)
+                project_recovery_smoke(browser, wait, click, navigate, authorization)
+            except Exception:
+                # Preserve the original failure; diagnostics are best effort
+                # and contain only the disposable smoke profile's UI.
+                print("V101 NATIVE DIAGNOSTICS", flush=True)
+                try:
+                    print(json.dumps(browser.execute_script("""
+                        const root = document.getElementById('root');
+                        const orb = document.querySelector('.spectral-orb');
+                        const bounds = orb && orb.getBoundingClientRect();
+                        return {ready:document.readyState, title:document.title,
+                            root:!!root, rootChildren:root?.children.length ?? 0,
+                            orb:!!orb, orbBounds:bounds ? {width:bounds.width,height:bounds.height} : null,
+                            body:(document.body?.innerText ?? '').slice(0,2000),
+                            scripts:Array.from(document.scripts).map(x=>x.getAttribute('src'))};
+                    """), ensure_ascii=False), flush=True)
+                except Exception as error:
+                    print("DOM diagnostic unavailable:", type(error).__name__, flush=True)
+                destination = os.environ.get("NEXUS_SMOKE_DIAGNOSTICS")
+                if destination:
+                    try:
+                        folder = Path(destination)
+                        folder.mkdir(parents=True, exist_ok=True)
+                        image_path = folder / "v101-native-failure.png"
+                        if browser.save_screenshot(str(image_path)):
+                            print("Screenshot:", image_path, flush=True)
+                    except Exception as error:
+                        print("Screenshot unavailable:", type(error).__name__, flush=True)
+                raise
+            return
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         if args.developer_sha:
             opener = build_opener(ProxyHandler({}))
             with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
                 assert json.load(response)["release_sha"] == args.developer_sha
             developer_smoke(browser, wait, click, navigate, authorization, db)
-            return
-        if args.project_recovery:
-            project_recovery_smoke(browser, wait, click, navigate, authorization)
             return
         composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
         wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
