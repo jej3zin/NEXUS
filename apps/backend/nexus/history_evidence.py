@@ -9,9 +9,10 @@ def read_private(fd, name, maximum):
     with os.fdopen(handle, "rb") as stream:
         before = os.fstat(stream.fileno())
         if (not stat.S_ISREG(before.st_mode) or before.st_uid != os.getuid()
-                or before.st_nlink != 1 or before.st_mode & 0o077
-                or before.st_size > maximum):
+                or before.st_nlink != 1 or before.st_mode & 0o077):
             raise PermissionError("Unsafe diagnostic evidence")
+        if before.st_size > maximum:
+            raise ValueError("Diagnostic evidence exceeds size limit")
         raw = stream.read(maximum + 1)
         after = os.fstat(stream.fileno())
         current = os.stat(name, dir_fd=fd, follow_symlinks=False)
