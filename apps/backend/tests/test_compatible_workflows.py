@@ -140,3 +140,49 @@ def test_compatible_project_preview(setup, monkeypatch):
                          model_catalog=catalog,provider=adapter))
     assert result["tasks"] == candidate["tasks"]
     assert store.list(g) == []
+
+
+@pytest.mark.parametrize("provider_id", ["llamacpp", "localai"])
+@pytest.mark.parametrize("mode", ["repair", "invalid_twice", "revoked", "changed_digest", "wrong_model"])
+def test_compatible_preview_bounded_repair(setup, monkeypatch, provider_id, mode):
+    store, _, skills = setup
+    g = RuntimeGuardian(store.path, Policy(allowed=frozenset(ACTIONS | {
+        "models.read","models.configure","resources.read","chat.generate"})))
+    catalog = ModelCatalog(store.path, provider_id)
+    catalog.save(g, profile(), [{"name":"local","digest":"a"*64}], 0, True)
+    mock_budget(monkeypatch)
+    monkeypatch.setattr(project_planning, "admit", lambda root: None)
+    adapter = provider(store.path.parent, provider_id)
+    valid = {"tasks":[task("review")],"plan":{"milestones":["review"],"max_attempts":1}}
+    invalid = {"tasks":[{**task("review"),"kind":"invented-private-marker"}],"plan":{}}
+    calls = []
+    async def request(method, endpoint, payload=None):
+        if endpoint == "/v1/models":
+            return {"data":[{"id":"local","digest":"b"*64 if calls and mode=="changed_digest" else "a"*64}]}
+        assert endpoint == "/v1/chat/completions"
+        assert payload["response_format"] == {"type":"json_object"}
+        assert "tools" not in payload and payload["model"]=="local"
+        calls.append(payload)
+        assert "invented-private-marker" not in json.dumps(payload)
+        if len(calls)==1:
+            if mode=="revoked":
+                old=g.policy
+                g.policy=Policy(old.allowed-{"chat.generate"},old.approval_required)
+            response=completion({"content":json.dumps(invalid)})
+            if mode=="wrong_model":
+                response["model"]="different"
+            return response
+        assert "previous preview was invalid" in payload["messages"][-1]["content"]
+        return completion({"content":json.dumps(invalid if mode=="invalid_twice" else valid)})
+    monkeypatch.setattr(adapter,"_request",request)
+    def run():
+        return asyncio.run(project_planning.preview(g,skills,store.path,"Review",None,
+                           model_catalog=catalog,provider=adapter))
+    if mode=="repair":
+        assert run()["tasks"]==valid["tasks"]
+    else:
+        with pytest.raises(PermissionError if mode=="revoked" else ValueError):
+            run()
+    assert len(calls)==(2 if mode in {"repair","invalid_twice"} else 1)
+    assert store.list(g)==[]
+    assert not project_planning.generation.locked()
