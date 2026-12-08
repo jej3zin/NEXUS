@@ -15,6 +15,7 @@ import subprocess
 import sys
 from threading import Event, Thread
 import time
+from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
 
 APP = "/release/apps/desktop/src-tauri/target/release/nexus-desktop"
@@ -67,8 +68,25 @@ def request(port, path, body=None, *, method=None, timeout=10):
     data = None if body is None else json.dumps(body).encode()
     req = Request(f"http://127.0.0.1:{port}" + path, data=data,
                   headers={"Content-Type": "application/json"}, method=method)
-    with opener.open(req, timeout=timeout) as response:
-        raw = response.read(1024 * 1024 + 1)
+    try:
+        with opener.open(req, timeout=timeout) as response:
+            raw = response.read(1024 * 1024 + 1)
+    except HTTPError as error:
+        # Expose only the bounded protocol error identifier, not an arbitrary
+        # response body or environment data from the guest.
+        identifier = "unknown"
+        with error:
+            raw_error = error.read(16385)
+        if len(raw_error) <= 16384:
+            try:
+                doc = json.loads(raw_error)
+                value = doc.get("value") if isinstance(doc, dict) else None
+                code = value.get("error") if isinstance(value, dict) else None
+                if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9 _-]{1,80}", code):
+                    identifier = code
+            except (ValueError, RecursionError):
+                pass
+        raise RuntimeError(f"WebDriver HTTP {error.code}: {identifier}") from None
     if len(raw) > 1024 * 1024:
         raise RuntimeError("Oversized WebDriver response")
     doc = json.loads(raw)

@@ -50,13 +50,23 @@ def load(name):
     return module
 
 
+def desktop_guest_config(sandbox, directory):
+    """Provide a disposable machine identity, never the host's machine-id."""
+    config = sandbox.write_guest_config(directory)
+    with (config / "machine-id").open("x") as stream:
+        stream.write(uuid.uuid4().hex + "\n")
+    (config / "machine-id").chmod(0o600)
+    return config
+
+
 def desktop_probe_argv(sha):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Exact fixture release required")
     # Match the already validated Xvfb smoke contract: Xvfb opens a real
     # guest file, not the inherited systemd journal socket.
     return ["/bin/sh", "-c", load("validation-plan").XVFB_WRAPPER,
-            "nexus-managed-desktop", "/usr/bin/python3", "-u", "-I", "-B",
+            "nexus-managed-desktop", "/usr/bin/dbus-run-session", "--",
+            "/usr/bin/python3", "-u", "-I", "-B",
             "/desktop-probe.py", sha]
 
 
@@ -209,8 +219,11 @@ def fixture_services(root, security, scratch, *, driver=None):
         desktop_receipt = work / "receipt/ready.json"
         service_log = work / "desktop-service.log"
         service_log.touch(mode=0o600, exist_ok=False)
-        command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=work / "home", config_dir=config) + [
+        desktop_config = desktop_guest_config(sandbox, work / "etc")
+        command = sandbox.sandbox_prefix(shutil.which("bwrap"), run_home=work / "home", config_dir=desktop_config) + [
             "--ro-bind", str(release), "/release",
+            "--dir", "/var/lib/dbus",
+            "--symlink", "/etc/machine-id", "/var/lib/dbus/machine-id",
             "--ro-bind", str(sockets), "/socket",
             "--bind", str(work / "data"), "/desktop-data",
             "--ro-bind", str(state / "nexus/foundation"), "/desktop-data/nexus/foundation",
@@ -261,6 +274,9 @@ def fixture_services(root, security, scratch, *, driver=None):
                 stream.seek(max(0, os.fstat(stream.fileno()).st_size - 16384))
                 print("=== Desktop fixture diagnostics ===", flush=True)
                 print(stream.read(16384).decode("utf-8", errors="replace"), flush=True)
+            subprocess.run(["/usr/bin/systemctl", "--user", "show", desktop,
+                            "--property=Result,ExecMainStatus,TasksCurrent,TasksMax,MemoryCurrent,MemoryPeak"],
+                           check=False, timeout=10, stdin=subprocess.DEVNULL)
             subprocess.run(["/usr/bin/journalctl", "--user-unit", desktop,
                             "--no-pager", "-o", "cat", "-n", "60"],
                            check=False, timeout=15, stdin=subprocess.DEVNULL)

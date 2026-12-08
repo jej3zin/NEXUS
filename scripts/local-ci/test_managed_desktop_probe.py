@@ -73,6 +73,36 @@ def test_lifecycle_reuses_validated_xvfb_wrapper():
     assert command[:3] == ["/bin/sh", "-c", lifecycle.load("validation-plan").XVFB_WRAPPER]
     assert 'xvfb-run -a -e "$log" "$@"' in command[2]
     assert command[-2:] == ["/desktop-probe.py", SHA]
+    assert command[4:6] == ["/usr/bin/dbus-run-session", "--"]
     assert "/dev/stderr" not in command
     with pytest.raises(ValueError):
         lifecycle.desktop_probe_argv("invalid")
+
+
+def test_desktop_guest_machine_identity_is_disposable(tmp_path):
+    import re
+    import os
+    spec = importlib.util.spec_from_file_location("native_lifecycle", HERE / "native-lifecycle-test.py")
+    lifecycle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lifecycle)
+    sandbox = lifecycle.load("sandbox-check")
+    first = lifecycle.desktop_guest_config(sandbox, tmp_path / "one") / "machine-id"
+    second = lifecycle.desktop_guest_config(sandbox, tmp_path / "two") / "machine-id"
+    assert re.fullmatch(r"[0-9a-f]{32}\n", first.read_text())
+    assert first.read_text() != second.read_text()
+    assert first.stat().st_mode & 0o777 == 0o600
+    assert not first.is_symlink()
+
+
+def test_webdriver_http_error_has_bounded_identifier(monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+
+    class Opener:
+        def open(self, req, timeout):
+            raise HTTPError(req.full_url, 500, "Internal Server Error", {},
+                            BytesIO(b'{"value":{"error":"unknown error","message":"private detail"}}'))
+
+    monkeypatch.setattr(probe, "build_opener", lambda *args: Opener())
+    with pytest.raises(RuntimeError, match="^WebDriver HTTP 500: unknown error$"):
+        probe.request(1234, "/session/test/execute/async", {})
