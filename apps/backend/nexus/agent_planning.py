@@ -8,6 +8,7 @@ import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment, background_busy
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
 from nexus.resources import snapshot, admission_ram
+from nexus.guardian import Decision
 
 async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None, conversation=False, history=()):
     if type(conversation) is not bool or len(history)>3 or (history and not conversation):
@@ -15,10 +16,11 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     for turn in history:
         if not isinstance(turn,dict) or set(turn)!={"user","assistant"} or any(not isinstance(v,str) or not v.strip() or len(v)>1000 for v in turn.values()):
             raise ValueError("Invalid consultation turn")
-    guardian.require("agents.run")
-    guardian.require("models.read")
-    guardian.require("chat.generate")
-    epoch = guardian.epoch
+    required = ("agents.run","models.read","chat.generate") + (("resources.read",) if model is None else ())
+    with guardian.lock:
+        for action in required:
+            guardian.require(action)
+        epoch = guardian.epoch
     item=store.get(task)
     if item is None:
         raise ValueError("Unknown task")
@@ -42,6 +44,9 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     started = False
 
     def check():
+        with guardian.lock:
+            if any(guardian.policy.evaluate(action) != Decision.ALLOW for action in required):
+                raise PermissionError("Agent inference permission revoked")
         if store.controls.ticket(agent)!=ticket:
             raise PermissionError("Specialist profile changed")
         store.require_enabled(task)

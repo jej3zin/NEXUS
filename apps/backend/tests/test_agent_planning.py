@@ -368,3 +368,41 @@ def test_ollama_empty_after_tool_has_one_bounded_synthesis(tmp_path,monkeypatch,
     assert dispatched==([] if mode=="initial_empty" else ["memory_search"])
     assert len(requests)==(1 if mode=="initial_empty" else 2 if mode=="no_round_left" else 3)
     assert not planning.generation.locked()
+
+
+@pytest.mark.parametrize("permission", ["agents.run","models.read","chat.generate"])
+@pytest.mark.parametrize("pending", [False,True])
+def test_agent_policy_revocation_without_epoch(tmp_path, monkeypatch, permission, pending):
+    path=tmp_path / "tasks.db"
+    path.touch()
+    store=AgentTasks(path)
+    guardian=RuntimeGuardian(path,Policy(allowed=frozenset({"agents.run","models.read","chat.generate"})))
+    task=store.submit("planner","Review local notes")["id"]
+    epoch=guardian.epoch
+    cancelled=[]
+    calls=[]
+    async def handler(request):
+        assert request.url.path=="/api/chat"
+        calls.append(request)
+        with guardian.lock:
+            guardian.policy=Policy(allowed=guardian.policy.allowed-{permission})
+        assert guardian.epoch==epoch
+        if pending:
+            try:
+                await asyncio.Event().wait()
+            finally:
+                cancelled.append(True)
+        return httpx.Response(200,json={"message":{"content":"Must not be persisted"}})
+    monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
+    monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024**3}})
+    monkeypatch.setattr(planning,"models",AsyncMock(return_value=["local"]))
+    monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
+    async def run():
+        await asyncio.wait_for(planning.execute(store,object(),guardian,task,"local"),3)
+    with pytest.raises(PermissionError,match="Agent inference permission revoked"):
+        asyncio.run(run())
+    assert len(calls)==1
+    assert cancelled==([True] if pending else [])
+    assert store.get(task)["state"]=="failed"
+    assert store.get(task)["result"] is None
+    assert not planning.generation.locked()
