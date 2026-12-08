@@ -178,3 +178,67 @@ def test_native_offline_read_only_workspace(workspace):
     assert git("status", "--porcelain", "--untracked-files=all") == ""
     assert git("rev-parse", "HEAD") == commit
     print("NATIVE DEVELOPER OFFLINE READ-ONLY: PASS", flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+def test_task_specific_policy_revoked_during_run(workspace, monkeypatch, replacement):
+    guardian = workspace[3]
+    def effect():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(sandbox.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    adapter(monkeypatch, effect=effect)
+    with pytest.raises(PermissionError, match="task approval policy changed"):
+        invoke(workspace)
+    row = DeveloperStore(workspace[0] / "nexus.db").runs()[0]
+    assert row["state"] == "interrupted" and row["log_sha256"] is None
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+def test_task_specific_policy_required_at_entry(workspace, monkeypatch, replacement):
+    allowed = {"developer.execute"}
+    if replacement == "allow":
+        allowed.add(sandbox.ACTION)
+    workspace[3].policy = Policy(allowed=frozenset(allowed))
+    calls = adapter(monkeypatch)
+    with pytest.raises(PermissionError, match="task approval policy changed"):
+        invoke(workspace, confirm=lambda scope: pytest.fail("Unexpected confirmation"))
+    assert not calls
+
+
+@pytest.mark.parametrize("fault", ["late_poll", "late_cleanup", "duplicate", "missing", "revoked"])
+def test_executor_rejects_invalid_completion_and_stops_unit(workspace, monkeypatch, fault):
+    from types import SimpleNamespace
+    now = [10.0]
+    stopped = []
+    revoked = [False]
+    monkeypatch.setattr(sandbox.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(sandbox.subprocess, "run", lambda *args, **kwargs: None)
+    def check():
+        if revoked[0]:
+            raise PermissionError("Revoked fixture")
+    def systemctl(*args):
+        if args[0] == "stop":
+            stopped.append(args[1])
+            if fault == "late_cleanup":
+                now[0] = 21.0
+            return
+        assert args[0] == "show"
+        value = "ActiveState=active\nSubState=exited\nResult=success\nExecMainStatus=0\n"
+        if fault == "late_poll":
+            now[0] = 21.0
+        elif fault == "duplicate":
+            value += "Result=success\n"
+        elif fault == "missing":
+            value = value.replace("SubState=exited\n", "")
+        elif fault == "revoked":
+            revoked[0] = True
+        return SimpleNamespace(stdout=value)
+    monkeypatch.setattr(sandbox, "_systemctl", systemctl)
+    command = sandbox.sandbox_command(workspace[1], sandbox.HEAD)
+    error = TimeoutError if fault.startswith("late") else PermissionError if fault == "revoked" else RuntimeError
+    with pytest.raises(error):
+        sandbox._execute_command(command, workspace[1].parent, check, 20.0)
+    assert len(stopped) == 1
+    assert stopped[0].startswith("nexus-developer-") and stopped[0].endswith(".service")

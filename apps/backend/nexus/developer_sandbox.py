@@ -13,6 +13,7 @@ from uuid import uuid4
 from nexus.developer_access import managed_operation
 from nexus.developer import DeveloperStore
 from nexus.guardian_storage import _canonical
+from nexus.guardian import Decision
 
 ACTION = "developer.task.run"
 NAME = re.compile(r"[A-Za-z0-9_-]{1,64}")
@@ -136,7 +137,18 @@ def _execute_command(command, output_parent, check, deadline, *, artifact=False)
                 if output.stat().st_size > MAX_OUTPUT:
                     raise RuntimeError("Developer output limit exceeded")
                 result = _systemctl("show", unit, "--property=ActiveState,SubState,Result,ExecMainStatus")
-                fields = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+                check()
+                if time.monotonic() >= deadline:
+                    raise TimeoutError("Developer deadline exceeded")
+                fields = {}
+                expected_fields = {"ActiveState", "SubState", "Result", "ExecMainStatus"}
+                for line in result.stdout.splitlines():
+                    key, sep, value = line.partition("=")
+                    if not sep or key not in expected_fields or key in fields:
+                        raise RuntimeError("Ambiguous Developer sandbox state")
+                    fields[key] = value
+                if set(fields) != expected_fields:
+                    raise RuntimeError("Incomplete Developer sandbox state")
                 if fields.get("ActiveState") == "active" and fields.get("SubState") == "exited":
                     if fields.get("Result") != "success" or fields.get("ExecMainStatus") != "0":
                         raise RuntimeError("Developer sandbox status inconsistent")
@@ -156,10 +168,15 @@ def _execute_command(command, output_parent, check, deadline, *, artifact=False)
             # Stop the whole cgroup, including surviving descendants.
             _systemctl("stop", unit)
         check()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Developer deadline exceeded")
         with output.open("rb") as stream:
             raw = stream.read(MAX_OUTPUT + 1)
         if len(raw) > MAX_OUTPUT:
             raise RuntimeError("Developer output limit exceeded")
+        check()
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Developer deadline exceeded")
         return {"exit_code": code, "log": raw.decode("utf-8", errors="replace")}
 
 
@@ -185,9 +202,12 @@ def run_task(root, guardian, workspace_name, task, expected_head, *, confirm):
 
         def verify():
             check()
-            info = _canonical(workspace, True)
-            if (info.st_dev, info.st_ino) != identity:
-                raise PermissionError("Developer workspace replaced")
+            with guardian.lock:
+                if guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED:
+                    raise PermissionError("Developer task approval policy changed")
+                info = _canonical(workspace, True)
+                if (info.st_dev, info.st_ino) != identity:
+                    raise PermissionError("Developer workspace replaced")
 
         scope = f"{task}:{workspace_name}:{expected_head}"
         verify()
