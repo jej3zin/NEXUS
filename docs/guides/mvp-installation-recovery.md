@@ -30,6 +30,8 @@ Não misture esta modalidade com a instalação gerenciada descrita abaixo. Amba
 
 Terminal 1, em apps/backend: `uv run uvicorn nexus.main:app --host 127.0.0.1 --port 8765`. Terminal 2, em apps/desktop: iniciar o binário compilado em src-tauri/target/release/nexus-desktop. Inicie Ollama localmente para chat; não exponha portas à rede. O token local é criado pelo backend: nunca copie para logs ou repositório.
 
+Para habilitar apenas o backend de checkout no próximo login, use `bash scripts/install-autostart.sh --enable-standalone` como usuário normal. O instalador recusa instalações gerenciadas e unidades conflitantes, preserva o legado e não inicia serviços. Confira a porta 8765 antes de iniciar manualmente. A inicialização do desktop em conjunto pertence ao controlador gerenciado; não está certificada por este instalador.
+
 ## Backup, atualização e rollback
 Encerre processos NEXUS antes da troca de versão. Mantenha a revisão anterior e um snapshot consistente em diretório privado (modo 0700). O SQLite padrão está em `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation/nexus.db`. Na base Beta atual, a ferramenta `uv run python -m nexus.database_backup ORIGEM DESTINO` cria um snapshot verificado em um arquivo novo, sem sobrescrever existentes. Teste a restauração em um diretório XDG separado antes de promover uma atualização. Preserve também vault e configurações necessários separadamente; não inclua credenciais em artefatos de distribuição. A cópia preserva a versão do snapshot. A migração é executada ao iniciar uma versão compatível do backend.
 

@@ -9,8 +9,9 @@ O código em `app/backend` e `app/frontend` pertence à versão legada.
 | Foundation | `127.0.0.1:8765` | `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation/nexus.db` |
 | Legado | `127.0.0.1:8000` | `data/database/nexus.db` na raiz do repositório |
 
-O script `scripts/install-autostart.sh` instala o serviço legado na porta 8000.
-Para uma instalação nova do Foundation, use as instruções abaixo. Os bancos
+O script `scripts/install-autostart.sh --enable-standalone` habilita apenas o
+backend Foundation independente para a próxima sessão, sem iniciar serviços.
+Não use com uma instalação gerenciada. O legado permanece intacto. Os bancos
 são separados e a inicialização do Foundation não migra dados do legado.
 
 ## Rodar o Foundation no Linux
