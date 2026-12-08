@@ -13,12 +13,20 @@ SHA = "a" * 40
 
 
 def test_ipc_requires_exact_release(monkeypatch):
-    def request(port, path, body):
-        assert path == "/session/test/execute/async"
-        assert "backend_health" in body["script"]
+    calls = []
+    def request(port, path, body, **kwargs):
+        assert path == "/session/test/execute/sync"
+        calls.append(body)
+        if len(calls) == 1:
+            assert "backend_health" in body["script"]
+            return True
+        assert body["args"] == calls[0]["args"]
+        if len(calls) == 2:
+            return {"pending": True}
         return {"health": {"status": "ok", "database": "ok", "release_sha": SHA}}
     monkeypatch.setattr(probe, "request", request)
     assert probe.check_health(1234, "/session/test", SHA)["release_sha"] == SHA
+    assert len(calls) == 3
 
 
 @pytest.mark.parametrize("value", [
@@ -29,8 +37,39 @@ def test_ipc_requires_exact_release(monkeypatch):
     None,
 ])
 def test_ipc_refuses_invalid_evidence(monkeypatch, value):
-    monkeypatch.setattr(probe, "request", lambda *args: value)
+    replies = iter([True, value])
+    monkeypatch.setattr(probe, "request", lambda *args, **kwargs: next(replies))
     with pytest.raises(RuntimeError):
+        probe.check_health(1234, "/session/test", SHA)
+
+
+def test_ipc_does_not_retry_failed_dispatch(monkeypatch):
+    calls = []
+    def request(*args, **kwargs):
+        calls.append(args)
+        raise RuntimeError("WebDriver HTTP 500: unknown error")
+    monkeypatch.setattr(probe, "request", request)
+    with pytest.raises(RuntimeError, match="HTTP 500"):
+        probe.check_health(1234, "/session/test", SHA)
+    assert len(calls) == 1
+
+
+def test_ipc_rejects_unacknowledged_dispatch(monkeypatch):
+    monkeypatch.setattr(probe, "request", lambda *args, **kwargs: False)
+    with pytest.raises(RuntimeError, match="dispatch not acknowledged"):
+        probe.check_health(1234, "/session/test", SHA)
+
+
+def test_ipc_rejects_late_completion(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(probe.time, "monotonic", lambda: now[0])
+    def request(port, path, body, **kwargs):
+        if "backend_health" in body["script"]:
+            return True
+        now[0] = 13.0
+        return {"health": {"status": "ok", "database": "ok", "release_sha": SHA}}
+    monkeypatch.setattr(probe, "request", request)
+    with pytest.raises(TimeoutError):
         probe.check_health(1234, "/session/test", SHA)
 
 
@@ -141,3 +180,15 @@ def test_desktop_bus_disables_service_discovery(tmp_path):
     assert not any(node.tag in {"include", "includedir", "servicedir",
                                 "standard_session_servicedirs", "systemd_activation"}
                    for node in doc.iter())
+
+
+def test_webdriver_crash_diagnostic_classifies_without_raw_message(monkeypatch):
+    from io import BytesIO
+    from urllib.error import HTTPError
+    class Opener:
+        def open(self, req, timeout):
+            raise HTTPError(req.full_url, 500, "Internal Server Error", {},
+                            BytesIO(b'{"value":{"error":"unknown error","message":"Web process crashed; private detail"}}'))
+    monkeypatch.setattr(probe, "build_opener", lambda *args: Opener())
+    with pytest.raises(RuntimeError, match=r"^WebDriver HTTP 500: unknown error \(process_crash\)$"):
+        probe.request(1234, "/session/test/execute/sync", {})

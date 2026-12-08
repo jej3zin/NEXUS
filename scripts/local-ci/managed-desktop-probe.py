@@ -17,6 +17,7 @@ from threading import Event, Thread
 import time
 from urllib.error import HTTPError
 from urllib.request import ProxyHandler, Request, build_opener
+from uuid import uuid4
 
 APP = "/release/apps/desktop/src-tauri/target/release/nexus-desktop"
 SOCKET = "/socket/api.sock"
@@ -75,6 +76,7 @@ def request(port, path, body=None, *, method=None, timeout=10):
         # Expose only the bounded protocol error identifier, not an arbitrary
         # response body or environment data from the guest.
         identifier = "unknown"
+        category = ""
         with error:
             raw_error = error.read(16385)
         if len(raw_error) <= 16384:
@@ -84,9 +86,23 @@ def request(port, path, body=None, *, method=None, timeout=10):
                 code = value.get("error") if isinstance(value, dict) else None
                 if isinstance(code, str) and re.fullmatch(r"[a-zA-Z0-9 _-]{1,80}", code):
                     identifier = code
+                message = value.get("message") if isinstance(value, dict) else None
+                if isinstance(message, str):
+                    # Classify known failures without printing arbitrary text.
+                    message = message.lower()
+                    for needles, label in (
+                        (("crash", "web process terminated", "webprocess terminated"), "process_crash"),
+                        (("no such window", "window not found", "browsing context"), "window_unavailable"),
+                        (("timeout", "timed out"), "timeout"),
+                        (("javascript", "java script"), "javascript_error"),
+                        (("disconnected", "connection closed"), "disconnected"),
+                    ):
+                        if any(needle in message for needle in needles):
+                            category = " (" + label + ")"
+                            break
             except (ValueError, RecursionError):
                 pass
-        raise RuntimeError(f"WebDriver HTTP {error.code}: {identifier}") from None
+        raise RuntimeError(f"WebDriver HTTP {error.code}: {identifier}{category}") from None
     if len(raw) > 1024 * 1024:
         raise RuntimeError("Oversized WebDriver response")
     doc = json.loads(raw)
@@ -112,19 +128,44 @@ def wait_status(port, process):
 
 
 def check_health(port, session, sha):
-    value = request(port, session + "/execute/async", {
-        "script": "const done=arguments[arguments.length-1]; "
+    # Avoid the driver's async-script callback implementation. Start the
+    # actual Tauri IPC promise once, then read its result through synchronous
+    # WebDriver commands. A crashed web process must still fail the probe.
+    key = "__nexus_fixture_" + uuid4().hex
+    endpoint = session + "/execute/sync"
+    deadline = time.monotonic() + 12
+    started = request(port, endpoint, {
+        "script": "const key=arguments[0]; window[key]={pending:true}; "
                   "window.__TAURI_INTERNALS__.invoke('backend_health')"
-                  ".then(v=>done({health:v})).catch(()=>done({failed:true}));",
-        "args": [],
-    })
-    if not isinstance(value, dict):
-        raise RuntimeError("Unexpected native IPC result")
-    health = value.get("health")
-    if (not isinstance(health, dict) or health.get("status") != "ok"
-            or health.get("database") != "ok" or health.get("release_sha") != sha):
-        raise RuntimeError("Desktop IPC release identity or health mismatch")
-    return health
+                  ".then(v=>{window[key]={health:v}})"
+                  ".catch(()=>{window[key]={failed:true}}); return true;",
+        "args": [key],
+    }, timeout=5)
+    if started is not True:
+        raise RuntimeError("Native IPC dispatch not acknowledged")
+    while time.monotonic() < deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        value = request(port, endpoint, {
+            "script": "const key=arguments[0]; const value=window[key]; "
+                      "if(value && value.pending!==true) delete window[key]; "
+                      "return value || null;",
+            "args": [key],
+        }, timeout=min(5, remaining))
+        if time.monotonic() >= deadline:
+            break
+        if isinstance(value, dict) and value == {"pending": True}:
+            time.sleep(0.1)
+            continue
+        if not isinstance(value, dict):
+            raise RuntimeError("Unexpected native IPC result")
+        health = value.get("health")
+        if (not isinstance(health, dict) or health.get("status") != "ok"
+                or health.get("database") != "ok" or health.get("release_sha") != sha):
+            raise RuntimeError("Desktop IPC release identity or health mismatch")
+        return health
+    raise TimeoutError("Native IPC completion deadline exceeded")
 
 
 def main():
