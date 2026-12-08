@@ -549,7 +549,7 @@ def diagnostic_input():
     report={"state":"blocked","head_sha":outcome["head_sha"],"service_unit":unit,
             "results":[{"name":"frontend","argv":["npm","test"],"exit_code":1}]}
     raw=("  \\x1b[31mFAIL\\x1b[0m  src/chatReactions.test.ts > "+bridge.FIXTURE_TEST+
-         "\\n      Tests  1 failed | 90 passed (91)\n").encode().decode("unicode_escape").encode()
+         "\\n      Tests  1 failed | 99 passed (100)\n").encode().decode("unicode_escape").encode()
     return report,outcome,raw
 
 
@@ -567,7 +567,8 @@ def test_diagnostic_context_is_bounded_and_not_raw_log():
 
 
 @pytest.mark.parametrize("mode",["wrong-check","wrong-unit","wrong-head","wrong-exit",
-                                 "missing-test","other-test","extra-failure","wrong-summary","oversized"])
+                                 "missing-test","other-test","extra-failure","wrong-summary",
+                                 "stale-summary","duplicate-summary","skipped-summary","oversized"])
 def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
     report,outcome,raw=diagnostic_input()
     if mode=="wrong-check":
@@ -579,13 +580,19 @@ def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
     elif mode=="wrong-exit":
         outcome["exit_code"]=124
     elif mode=="missing-test":
-        raw=b"Tests 1 failed | 90 passed (91)"
+        raw=b"Tests 1 failed | 99 passed (100)"
     elif mode=="other-test":
         raw=raw.replace(b"chatReactions.test.ts",b"agendaCalendar.test.ts")
     elif mode=="extra-failure":
         raw+=b"FAIL src/other.test.ts > unexpected\n"
     elif mode=="wrong-summary":
         raw=raw.replace(b"1 failed",b"2 failed")
+    elif mode=="stale-summary":
+        raw=raw.replace(b"99 passed (100)",b"90 passed (91)")
+    elif mode=="duplicate-summary":
+        raw+=b"Tests 1 failed | 99 passed (100)\n"
+    elif mode=="skipped-summary":
+        raw=raw.replace(b"99 passed (100)",b"98 passed | 1 skipped (100)")
     elif mode=="oversized":
         raw+=b"x"*262145
     with pytest.raises(ValueError):
