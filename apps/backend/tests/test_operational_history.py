@@ -114,3 +114,35 @@ def test_old_history_preserves_unknown_tree_metrics(tmp_path):
     assert first["metrics"]["rss_bytes"] == [100, 100]
     put(tmp_path)
     assert history.read_history(tmp_path, NOW)[0]["count"] == 2
+
+
+@pytest.mark.parametrize("raw",[
+    b'[{"count":1,"count":2}]',
+    b'[{"metrics":{"fds":[0,NaN]}}]',
+    b'['*9+b'0'+b']'*9,
+    b'[{"hour":1.0}]',
+])
+def test_history_rejects_ambiguous_json(tmp_path,raw):
+    target=tmp_path/history.NAME
+    target.write_bytes(raw)
+    target.chmod(0o600)
+    with pytest.raises(ValueError,match="Invalid diagnostic history JSON"):
+        put(tmp_path)
+    assert target.read_bytes()==raw
+
+
+def test_history_rejects_replaced_snapshot(tmp_path,monkeypatch):
+    from nexus import history_evidence
+    put(tmp_path)
+    target=tmp_path/history.NAME
+    replacement=tmp_path/"replacement"
+    replacement.write_bytes(target.read_bytes())
+    replacement.chmod(0o600)
+    original=history_evidence.os.stat
+    def replace_at_check(path,*args,**kwargs):
+        if path==history.NAME and replacement.exists():
+            replacement.replace(target)
+        return original(path,*args,**kwargs)
+    monkeypatch.setattr(history_evidence.os,"stat",replace_at_check)
+    with pytest.raises(ValueError,match="Diagnostic evidence changed"):
+        history.read_history(tmp_path,NOW)

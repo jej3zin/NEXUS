@@ -190,3 +190,42 @@ def test_history_endpoint_private_and_auth(tmp_path, monkeypatch):
         client.headers["Authorization"] = "Bearer " + app.state.token
         assert client.get(url).json() == {"state": "disabled", "items": []}
         assert not (tmp_path/"nexus/foundation/operational-history.json").exists()
+
+
+def test_overlapping_ticks_do_not_collect_twice():
+    from threading import Event, Thread
+    entered, release=Event(),Event()
+    calls=[]
+    def collect(*args):
+        calls.append(True)
+        entered.set()
+        assert release.wait(5)
+        return sample()
+    monitor=OperationalMonitor(Path("unused"),Guardian(),lambda:[],
+                               collector=collect,clock=lambda:0)
+    thread=Thread(target=monitor.tick)
+    thread.start()
+    try:
+        assert entered.wait(5)
+        monitor.tick()
+        assert len(calls)==1
+    finally:
+        release.set()
+        thread.join(timeout=5)
+    assert not thread.is_alive()
+    assert monitor.report()["samples"]==1
+
+
+def test_collection_lock_released_after_unexpected_exception():
+    calls=[]
+    def collect(*args):
+        calls.append(True)
+        if len(calls)==1:
+            raise RuntimeError("fixture")
+        return sample()
+    monitor=OperationalMonitor(Path("unused"),Guardian(),lambda:[],
+                               collector=collect,clock=lambda:0)
+    with pytest.raises(RuntimeError,match="fixture"):
+        monitor.tick()
+    monitor.tick()
+    assert monitor.report()["samples"]==1

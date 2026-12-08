@@ -180,6 +180,7 @@ class OperationalMonitor:
         self.history_unavailable = False
         self.closed = Event()
         self.lock = Lock()
+        self.collection_lock = Lock()
         self.trends = Trends()
         self.investigation = None
         self.reproduction = {}
@@ -203,6 +204,16 @@ class OperationalMonitor:
         self.history_session = token_hex(16)
 
     def tick(self):
+        # One collection including reproduction and persistence at a time.
+        # Do not queue overlapping work or block the Guardian/reader locks.
+        if not self.collection_lock.acquire(blocking=False):
+            return
+        try:
+            self._tick()
+        finally:
+            self.collection_lock.release()
+
+    def _tick(self):
         # Lock order is always Guardian then monitor. Never hold either during I/O.
         with self.guardian.lock, self.lock:
             if self.closed.is_set() or not self.enabled or not self.permitted():

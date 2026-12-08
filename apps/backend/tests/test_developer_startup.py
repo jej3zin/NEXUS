@@ -216,3 +216,37 @@ def test_revocation_at_final_context_exit_does_not_expose_success(prepared,monke
     # The historical observation was committed before the revocation;
     # it is not current admission or an execution authorization.
     assert len(startup.recent(prepared[0]))==1
+
+
+@pytest.mark.parametrize("raw",[
+    b'[{"session":"a","session":"b"}]',
+    b'['*9+b'0'+b']'*9,
+    b'[{"state":NaN}]',
+    b'[{"state":1e999}]',
+])
+def test_startup_rejects_ambiguous_history(prepared,raw):
+    target=prepared[0]/startup.NAME
+    target.write_bytes(raw)
+    target.chmod(0o600)
+    with pytest.raises(ValueError,match="Invalid diagnostic history JSON"):
+        startup.recent(prepared[0])
+    assert target.read_bytes()==raw
+
+
+def test_late_startup_completion_never_passes(prepared,monkeypatch):
+    ticks=[0.0]
+    monkeypatch.setattr(startup,"monotonic",lambda:ticks[0])
+    def probe(root,sha,checks,check):
+        checks.update({key:"passed" for key in checks})
+        ticks[0]=startup.BUDGET+1
+    monkeypatch.setattr(startup,"probe",probe)
+    row=run(prepared).report()
+    assert row["state"]=="incomplete"
+    assert set(row["result"]["checks"].values())=={"incomplete"}
+
+
+def test_invalid_startup_types_fail_as_value_error(prepared):
+    row=run(prepared).report()["result"]
+    for changes in ({"state":[]},{"timestamp":None},{"checks":{**row["checks"],"database":[]}}):
+        with pytest.raises(ValueError):
+            startup.validate({**row,**changes})

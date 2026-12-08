@@ -7,6 +7,7 @@ import secrets
 import stat
 
 from nexus.local_credentials import private_lock
+from nexus.history_evidence import read_private, parse_history
 
 NAME = "operational-history.json"
 MAX_BYTES = 512 * 1024
@@ -63,18 +64,10 @@ def validate_row(row):
 
 def read_rows(fd):
     try:
-        handle = os.open(NAME, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        raw = read_private(fd, NAME, MAX_BYTES)
     except FileNotFoundError:
         return []
-    with os.fdopen(handle, "rb") as stream:
-        info = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_nlink != 1 or info.st_mode & 0o077):
-            raise PermissionError("Unsafe operational history")
-        raw = stream.read(MAX_BYTES+1)
-    if len(raw) > MAX_BYTES:
-        raise ValueError("Oversized operational history")
-    rows = json.loads(raw)
+    rows = parse_history(raw)
     if not isinstance(rows, list) or len(rows) > MAX_ROWS:
         raise ValueError("Invalid operational history")
     seen = set()

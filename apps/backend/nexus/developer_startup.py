@@ -17,6 +17,7 @@ from time import monotonic
 
 from nexus.developer_access import READ_ACTION, managed_operation
 from nexus.local_credentials import private_lock
+from nexus.history_evidence import read_private, parse_history
 from nexus.maintenance_check import database_report
 from nexus.startup_integrity import verify_release
 
@@ -46,26 +47,18 @@ def directory(root):
 
 
 def read_file(fd,name,maximum):
-    handle=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd)
-    with os.fdopen(handle,"rb") as stream:
-        meta=os.fstat(stream.fileno())
-        if (not stat.S_ISREG(meta.st_mode) or meta.st_uid!=os.getuid()
-                or meta.st_mode & 0o077 or meta.st_nlink!=1 or meta.st_size>maximum):
-            raise PermissionError("Unsafe startup evidence")
-        data=stream.read(maximum+1)
-        after=os.fstat(stream.fileno())
-        if (len(data)!=meta.st_size or (meta.st_mtime_ns,meta.st_ctime_ns)!=(after.st_mtime_ns,after.st_ctime_ns)):
-            raise ValueError("Startup evidence changed")
-        return data
+    return read_private(fd,name,maximum)
 
 
 def validate(row):
     if (not isinstance(row,dict) or set(row)!={"session","release_sha","timestamp","state","checks"}
             or not isinstance(row["session"],str) or not re.fullmatch("[0-9a-f]{32}",row["session"])
             or not isinstance(row["release_sha"],str) or not re.fullmatch("[0-9a-f]{40}",row["release_sha"])
-            or row["state"] not in STATES or not isinstance(row["checks"],dict)
-            or set(row["checks"])!=CHECKS or any(v not in {"passed","failed","incomplete"} for v in row["checks"].values())):
+            or not isinstance(row["state"],str) or row["state"] not in STATES or not isinstance(row["checks"],dict)
+            or set(row["checks"])!=CHECKS or any(not isinstance(v,str) or v not in STATES for v in row["checks"].values())):
         raise ValueError("Invalid startup evidence")
+    if not isinstance(row["timestamp"],str):
+        raise ValueError("Invalid startup timestamp")
     date=datetime.fromisoformat(row["timestamp"])
     if date.tzinfo is None:
         raise ValueError("Invalid startup timestamp")
@@ -78,7 +71,7 @@ def validate(row):
 
 def read_rows(fd):
     try:
-        rows=json.loads(read_file(fd,NAME,MAX_BYTES))
+        rows=parse_history(read_file(fd,NAME,MAX_BYTES))
     except FileNotFoundError:
         return []
     if not isinstance(rows,list) or len(rows)>MAX_ROWS:
@@ -226,8 +219,12 @@ class StartupValidation:
                         last=current
                 try:
                     probe(self.root,self.release_sha,checks,check)
+                    check()
                 except TimeoutError:
-                    pass
+                    # A late completion is not a passing startup diagnostic.
+                    # Retain explicit failures; do not certify late successes.
+                    checks={key: "incomplete" if value=="passed" else value
+                            for key,value in checks.items()}
                 admission()
                 if self.closed.is_set():
                     raise PermissionError("Startup cancelled")
