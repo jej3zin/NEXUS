@@ -263,6 +263,45 @@ def publish(directory,name,record):
     return digest(raw)
 
 
+def validate_attempt(outcome, head, previous):
+    """Check the internal trusted adapter contract before recording a lesson.
+
+    This does not replace independent executor report and artifact verification.
+    """
+    if (not isinstance(outcome,dict) or outcome.get("state") not in
+            {"validated","check_failed","environment_or_export_blocked"}
+            or outcome.get("head_sha")!=head
+            or not isinstance(outcome.get("report_sha256"),str)
+            or not DIGEST.fullmatch(outcome["report_sha256"])
+            or not isinstance(outcome.get("service_unit"),str)
+            or not UNIT.fullmatch(outcome["service_unit"])
+            or any(o["report_sha256"]==outcome["report_sha256"]
+                   or o["service_unit"]==outcome["service_unit"] for o in previous)):
+        raise ValueError("Invalid attempt evidence")
+    expected={"state","head_sha","failed_check","artifact","report_sha256","service_unit"}
+    state=outcome["state"]
+    if state=="check_failed":
+        if (set(outcome)!=expected|{"exit_code"} or outcome["artifact"] is not None
+                or not isinstance(outcome["failed_check"],str)
+                or outcome["failed_check"] not in {"backend","local_ci","frontend","rust","release","native_smoke"}
+                or type(outcome["exit_code"]) is not int
+                or not -255<=outcome["exit_code"]<=255 or outcome["exit_code"]==0):
+            raise ValueError("Invalid attempt evidence")
+    elif state=="environment_or_export_blocked":
+        if set(outcome)!=expected or outcome["failed_check"] is not None or outcome["artifact"] is not None:
+            raise ValueError("Invalid attempt evidence")
+    else:
+        artifact=outcome.get("artifact")
+        if (set(outcome)!=expected or outcome["failed_check"] is not None
+                or not isinstance(artifact,dict)
+                or set(artifact)!={"format","name","sha256","packaged_health"}
+                or artifact["format"]!="nexus-local-release-v1" or artifact["packaged_health"] is not True
+                or not isinstance(artifact["name"],str)
+                or not re.fullmatch(head+r"-[0-9a-f]{32}",artifact["name"])
+                or not isinstance(artifact["sha256"],str) or not DIGEST.fullmatch(artifact["sha256"])):
+            raise ValueError("Invalid attempt evidence")
+
+
 def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,check,repair=None):
     """Each attempt requires fresh authorization; immutable events survive interruption."""
     if (not 1<=len(heads)<=MAX_ATTEMPTS or len(set((base,*heads)))!=len(heads)+1
@@ -280,13 +319,14 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
         cycle["repair_after_failure"]=True
     publish(directory,"cycle.json",cycle)
     outcomes=[]
+    attempt_digests=[]
     state="attempt_budget_exhausted"
     for index,head in enumerate(heads,1):
         check()
         request={"attempt":index,"base_sha":base,"head_sha":head,
                  "previous_attempt":outcomes[-1]["head_sha"] if outcomes else None,
                  "controller_sha256":manifest_sha,"integration_allowed":False}
-        if confirm(request) is not True:
+        if confirm(dict(request)) is not True:
             state="operator_cancelled"
             break
         check()
@@ -294,22 +334,17 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
         try:
             outcome=execute(head)
             check()
-            if (not isinstance(outcome,dict) or outcome.get("state") not in
-                    {"validated","check_failed","environment_or_export_blocked"}
-                    or outcome.get("head_sha")!=head
-                    or set(outcome)-{"state","head_sha","failed_check","exit_code","artifact","report_sha256","service_unit"}
-                    or not isinstance(outcome.get("report_sha256"),str)
-                    or not DIGEST.fullmatch(outcome["report_sha256"])
-                    or ("service_unit" in outcome and
-                        (not isinstance(outcome["service_unit"],str) or not UNIT.fullmatch(outcome["service_unit"])))):
-                raise ValueError("Invalid attempt evidence")
+            validate_attempt(outcome,head,outcomes)
+            # Detach mutable nested adapter objects before storing evidence.
+            outcome=strict_evidence_json(canonical(outcome))
+            validate_attempt(outcome,head,outcomes)
             outcome={**outcome,**request,"finished_at":now(),"integration_allowed":False}
         except Exception as exc:
             # An interrupted service cannot produce a passing result. Do not retry.
             publish(directory,f"attempt-{index}-interrupted.json",
                     {**request,"state":"interrupted","error_type":type(exc).__name__,"finished_at":now()})
             raise
-        publish(directory,f"attempt-{index}-result.json",outcome)
+        attempt_digests.append(publish(directory,f"attempt-{index}-result.json",outcome))
         outcomes.append(outcome)
         if outcome["state"]=="validated":
             state="candidate_validated"
@@ -331,13 +366,20 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
     check()
     lesson=None
     if state=="candidate_validated" and len(outcomes)>1:
+        for index,(outcome,expected_sha) in enumerate(zip(outcomes,attempt_digests),1):
+            check()
+            stored,actual_sha=read_report(directory/f"attempt-{index}-result.json")
+            if actual_sha!=expected_sha or stored!=outcome:
+                raise PermissionError("Attempt evidence changed before learning proposal")
+        check()
         lesson={"state":"pending-human-review","kind":"correction",
                 "failed_attempts":[{"head_sha":o["head_sha"],"failed_check":o["failed_check"],
                                     "report_sha256":o["report_sha256"]} for o in outcomes[:-1]],
                 "validated_head":outcomes[-1]["head_sha"],
                 "validated_report_sha256":outcomes[-1]["report_sha256"],
                 "claim":"A later candidate passed the selected gate; causal correction requires review.",
-                "memory_written":False,"integration_allowed":False}
+                "attempt_result_sha256":list(attempt_digests),
+                "causality_proven":False,"memory_written":False,"integration_allowed":False}
         publish(directory,"learning-proposal.json",lesson)
     result={**cycle,"candidates":list(heads),"state":state,"attempts":outcomes,"learning_proposal":lesson,
             "finished_at":now(),"integration_allowed":False}

@@ -84,8 +84,15 @@ def run(tmp_path,heads,execute,confirm=lambda *a:True,check=lambda:None):
 
 
 def outcome(head,state):
-    return {"head_sha":head,"state":state,"failed_check":"backend" if state=="check_failed" else None,
-            "report_sha256":HASH,"artifact":None}
+    result={"head_sha":head,"state":state,"failed_check":"backend" if state=="check_failed" else None,
+            "report_sha256":cycle.digest(head.encode()),"artifact":None,
+            "service_unit":"nexus-validation-"+head[:32]+".service"}
+    if state=="check_failed":
+        result["exit_code"]=1
+    elif state=="validated":
+        result["artifact"]={"format":"nexus-local-release-v1","name":head+"-"+"2"*32,
+                            "sha256":HASH,"packaged_health":True}
+    return result
 
 
 def test_failure_then_corrected_candidate_generates_pending_lesson(tmp_path):
@@ -99,6 +106,8 @@ def test_failure_then_corrected_candidate_generates_pending_lesson(tmp_path):
     lesson=json.loads((tmp_path/"learning-proposal.json").read_text())
     assert lesson["validated_head"]==SECOND and lesson["failed_attempts"][0]["head_sha"]==FIRST
     assert lesson["state"]=="pending-human-review" and lesson["memory_written"] is False
+    assert lesson["causality_proven"] is False
+    assert lesson["attempt_result_sha256"]==[cycle.read_report(tmp_path/f"attempt-{i}-result.json")[1] for i in (1,2)]
     assert not (tmp_path/"attempt-3-started.json").exists()
     assert json.loads((tmp_path/"attempt-1-result.json").read_text())["state"]=="check_failed"
 
@@ -210,7 +219,7 @@ def test_repair_runs_after_failed_evidence_and_before_second_approval(tmp_path):
     assert result["state"]=="candidate_validated"
     assert result["candidates"]==[FIRST,SECOND]
     assert json.loads((tmp_path/"cycle.json").read_text())["candidates"]==[FIRST]
-    assert json.loads((tmp_path/"repair-result.json").read_text())["failed_report_sha256"]==HASH
+    assert json.loads((tmp_path/"repair-result.json").read_text())["failed_report_sha256"]==outcome(FIRST,"check_failed")["report_sha256"]
 
 
 @pytest.mark.parametrize("state",["validated","environment_or_export_blocked"])
@@ -297,3 +306,63 @@ def test_success_with_export_error_is_refused():
     with pytest.raises(ValueError,match="Incomplete or inconsistent"):
         classify({**report(),"export_error":"RuntimeError"},
                  verify=lambda _:pytest.fail("contradictory success"))
+
+
+@pytest.mark.parametrize("state,extra",[
+    ("validated",{"artifact":None}),
+    ("validated",{"failed_check":"backend"}),
+    ("validated",{"exit_code":0}),
+    ("validated",{"artifact":{"format":"nexus-local-release-v1","name":SECOND+"-"+"2"*32,"sha256":HASH,"packaged_health":True}}),
+    ("check_failed",{"exit_code":False}),
+    ("check_failed",{"exit_code":0}),
+    ("check_failed",{"failed_check":None}),
+    ("check_failed",{"failed_check":"arbitrary"}),
+    ("check_failed",{"artifact":{}}),
+    ("environment_or_export_blocked",{"failed_check":"frontend"}),
+    ("environment_or_export_blocked",{"artifact":{}}),
+    ("validated",{"service_unit":None}),
+])
+def test_contradictory_attempt_never_publishes_result(tmp_path,state,extra):
+    with pytest.raises(ValueError,match="Invalid attempt evidence"):
+        run(tmp_path,[FIRST],lambda head:{**outcome(head,state),**extra})
+    assert (tmp_path/"attempt-1-interrupted.json").exists()
+    assert not (tmp_path/"attempt-1-result.json").exists()
+    assert not (tmp_path/"learning-proposal.json").exists()
+
+
+@pytest.mark.parametrize("field",["report_sha256","service_unit"])
+def test_later_attempt_cannot_reuse_failure_identity(tmp_path,field):
+    def execute(head):
+        if head==FIRST:
+            return outcome(head,"check_failed")
+        return {**outcome(head,"validated"),field:outcome(FIRST,"check_failed")[field]}
+    with pytest.raises(ValueError,match="Invalid attempt evidence"):
+        run(tmp_path,[FIRST,SECOND],execute)
+    assert (tmp_path/"attempt-1-result.json").exists()
+    assert not (tmp_path/"attempt-2-result.json").exists()
+    assert not (tmp_path/"learning-proposal.json").exists()
+
+
+def test_changed_attempt_record_blocks_pending_lesson(tmp_path,monkeypatch):
+    publish=cycle.publish
+    def changed(directory,name,record):
+        digest=publish(directory,name,record)
+        if name=="attempt-2-result.json":
+            path=directory/"attempt-1-result.json"
+            path.write_bytes(path.read_bytes()+b" ")
+        return digest
+    monkeypatch.setattr(cycle,"publish",changed)
+    with pytest.raises(PermissionError,match="Attempt evidence changed"):
+        run(tmp_path,[FIRST,SECOND],lambda head:outcome(head,"check_failed" if head==FIRST else "validated"))
+    assert not (tmp_path/"learning-proposal.json").exists()
+    assert not (tmp_path/"result.json").exists()
+
+
+def test_confirmation_cannot_mutate_attempt_identity(tmp_path):
+    def confirm(request):
+        request["head_sha"]=SECOND
+        request["integration_allowed"]=True
+        return True
+    result=run(tmp_path,[FIRST],lambda head:outcome(head,"validated"),confirm=confirm)
+    assert result["attempts"][0]["head_sha"]==FIRST
+    assert result["attempts"][0]["integration_allowed"] is False
