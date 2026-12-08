@@ -220,3 +220,19 @@ def test_native_source_to_merge_cli(profile, inputs, monkeypatch, capsys):
     assert git(target, "remote") == b""
     assert len(scopes) == 10 and all(not guardian.approvals for guardian in guardians)
     print("NATIVE DEVELOPER SOURCE GIT CLI: PASS", flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+def test_conflict_preview_discards_result_after_policy_revocation(profile, monkeypatch, replacement):
+    root, _, owner, _ = profile
+    guardian = open_guardian(owner.path.parent, Policy(
+        allowed=frozenset({"developer.execute"}), approval_required=frozenset({cli.PREVIEW_ACTION})))
+    def changed(*args):
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(cli.PREVIEW_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+        return {"conflicts": []}
+    monkeypatch.setattr(developer_conflicts, "preview_conflicts", changed)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        cli.conflict_preview(root, guardian, NAMES, RECEIPTS, confirm=lambda s: True)

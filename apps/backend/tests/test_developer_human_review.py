@@ -142,3 +142,29 @@ def test_terminal_escapes_untrusted_diff(monkeypatch,capsys):
 def test_invalid_cli_never_opens_profile(monkeypatch):
     monkeypatch.setattr(human,"open_managed_controller",lambda *a:pytest.fail("invalid profile open"))
     assert human.main(["bad","candidate","review-code","a"*40,"b"*40,"edited","c"*64]) == 1
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_review_requires_specific_approval_policy(candidate, monkeypatch, replacement, phase):
+    _, _, guardian, store, key, *_ = candidate
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(human.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == human.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda *a: pytest.fail("Review confirmation without approval policy")) if phase == "entry" else (lambda *a: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        approve(candidate, confirm=confirm)
+    assert len(store.history(key)) == 2
+    with pytest.raises(PermissionError):
+        store.approved_review(key)

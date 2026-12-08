@@ -256,3 +256,28 @@ def test_divergent_merge_survives_managed_backup(divergent):
     assert git(restored, "show", "HEAD:main.py") == b"combined\n"
     assert (restored / ".git/nexus-merge.json").is_file()
     assert inventory(target) == (files, dirs)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_resolution_requires_specific_approval_policy(drafts, monkeypatch, replacement, phase):
+    root, _, guardian, _ = drafts
+    expected = preview(drafts)["identity"]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(conflicts.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == conflicts.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda *a: pytest.fail("Resolution confirmation without approval policy")) if phase == "entry" else (lambda *a: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        resolve(drafts, {"main.py": "combined\n"}, identity=expected, confirm=confirm)
+    assert not (root / "source-imports/resolved").exists()

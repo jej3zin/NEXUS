@@ -45,7 +45,7 @@ def conflict_preview(root, guardian, names, receipts, *, confirm):
         raise ValueError("Expected three distinct reviewed drafts")
     scope = "source-conflicts-preview:" + developer_conflicts.canonical_digest(
         {"names": names, "receipts": receipts})
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=PREVIEW_ACTION) as check:
         check()
         if confirm(scope) is not True:
             raise PermissionError("Explicit conflict preview confirmation required")

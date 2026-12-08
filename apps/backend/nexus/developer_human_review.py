@@ -80,7 +80,7 @@ def review_record(root, guardian, key, workspace, branch, base, head, source, re
     dbpath = root / "nexus.db"
     def connect():
         return sqlite3.connect(dbpath.as_uri()+"?mode=rw", uri=True, timeout=0.15)
-    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(imports), workspace_lock(workspaces):
         with closing(connect()) as db:
             db.execute("BEGIN")
             initial = record_snapshot(db, key)

@@ -103,9 +103,11 @@ def resolve_conflicts(root, guardian, names, receipts, target_name,
     root = Path(root)
     imports = root / "source-imports"
     target = imports / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports):
+    if not isinstance(names, (tuple, list)) or not isinstance(receipts, (tuple, list)):
+        raise ValueError("Expected three distinct reviewed drafts")
+    names, receipts = tuple(names), tuple(receipts)
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(imports):
         inputs = read_inputs(imports, names, receipts, check)
-        names, receipts = tuple(names), tuple(receipts)
         if target_name in names or os.path.lexists(target):
             raise FileExistsError("Resolution destination already exists")
         result, dirs, conflicts = reconcile(inputs, check)

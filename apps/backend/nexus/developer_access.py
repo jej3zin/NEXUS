@@ -7,6 +7,7 @@ import sqlite3
 
 from nexus.agent_controls import AgentControls
 from nexus.guardian_storage import _canonical
+from nexus.guardian import Decision
 from nexus.managed_guardian import managed_identity
 from nexus.schema import check_schema
 
@@ -16,7 +17,7 @@ RECORD_ACTION = "developer.records.write"
 
 
 @contextmanager
-def managed_operation(root, guardian, *, action=ACTION):
+def managed_operation(root, guardian, *, action=ACTION, approval_action=None):
     """Bind one operation to selected data, independent security and availability.
 
     Execution callers must be trusted controllers; the API uses
@@ -26,6 +27,9 @@ def managed_operation(root, guardian, *, action=ACTION):
     """
     if action not in {ACTION, READ_ACTION, RECORD_ACTION}:
         raise PermissionError("Unknown Developer admission action")
+    if approval_action is not None and (action != ACTION or not isinstance(approval_action, str)
+            or not approval_action.startswith("developer.") or approval_action == ACTION):
+        raise PermissionError("Invalid Developer approval action")
     root = Path(root)
     if not root.is_absolute():
         raise PermissionError("Canonical Foundation data required")
@@ -77,6 +81,9 @@ def managed_operation(root, guardian, *, action=ACTION):
                         or guardian.epoch != epoch or managed_identity(root) != identity):
                     raise PermissionError("Developer authorization changed")
                 guardian.policy.require(action)
+                if (approval_action is not None
+                        and guardian.policy.evaluate(approval_action) != Decision.APPROVAL_REQUIRED):
+                    raise PermissionError("Developer operation approval policy changed")
                 info = _canonical(root, True)
                 if (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino):
                     raise PermissionError("Foundation directory changed")
