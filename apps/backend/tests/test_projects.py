@@ -356,13 +356,16 @@ def test_second_store_does_not_interrupt_live_project(setup, monkeypatch):
     assert result["attempts_used"] == 1 and result["tasks"][0]["state"] == "awaiting_review"
 
 
-def _hold_project_lease(path, ready, release):
+def _hold_project_lease(path, ready):
+    from time import sleep
     from nexus.project_activity import project_activity
-    with project_activity(path) as acquired:
+    with ready, project_activity(path) as acquired:
         if not acquired:
             raise RuntimeError("Lease unavailable")
-        ready.set()
-        release.wait(30)
+        ready.send(True)
+        # No shared Event/Condition: terminating the child must not leave
+        # the parent blocked on a semaphore during test cleanup.
+        sleep(60)
 
 
 def test_live_peer_recovers_abandoned_claim_without_running(setup):
@@ -372,11 +375,13 @@ def test_live_peer_recovers_abandoned_claim_without_running(setup):
     ident = project(setup, [skill_task()])
     owner.transition(guardian, ident, "approve", True, skills)
     ctx = multiprocessing.get_context("spawn")
-    ready, release = ctx.Event(), ctx.Event()
-    worker = ctx.Process(target=_hold_project_lease, args=(owner.path, ready, release))
+    ready, sender = ctx.Pipe(duplex=False)
+    worker = ctx.Process(target=_hold_project_lease, args=(owner.path, sender))
     worker.start()
+    sender.close()
     try:
-        assert ready.wait(10), "Child did not acquire project lease"
+        assert ready.poll(10), "Child did not acquire project lease"
+        assert ready.recv() is True
         with sqlite3.connect(owner.path) as db:
             db.execute("UPDATE strategic_tasks SET state='running',claim='abandoned',attempts=1 WHERE project_id=? AND key='execute'", (ident,))
         peer = ProjectStore(owner.path)
@@ -386,6 +391,7 @@ def test_live_peer_recovers_abandoned_claim_without_running(setup):
         worker.terminate()
         worker.join(10)
         assert not worker.is_alive()
+        assert worker.exitcode is not None and worker.exitcode != 0
         with project_activity(owner.path) as acquired:
             assert acquired
         with pytest.raises(ValueError, match="recovered"):
@@ -396,10 +402,15 @@ def test_live_peer_recovers_abandoned_claim_without_running(setup):
         assert recovered["attempts_used"] == 1
         assert recovered["recovery"]["retry"]["execute"]
     finally:
-        release.set()
+        ready.close()
         if worker.is_alive():
             worker.terminate()
-        worker.join(10)
+        worker.join(5)
+        if worker.is_alive():
+            worker.kill()
+            worker.join(5)
+        assert not worker.is_alive(), "Child process survived cleanup"
+        worker.close()
 
 
 def test_project_lease_alias_and_unsafe_files(tmp_path):
