@@ -90,14 +90,28 @@ class ReminderScheduler:
         self.background = False
         self.pending = 0
 
-    def collect(self):
-        # Called under the Guardian lock. Claims roll back if consent changes.
-        with closing(sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw", uri=True, timeout=1)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            count = claim_due(db, datetime.now(timezone.utc), self.lookback,
-                              allow_projects=self.guardian.policy.evaluate("projects.read") == Decision.ALLOW)
-            check_epoch(self.guardian, self.session.epoch)
-        self.pending += count
+    def collect(self, *, drain=False):
+        # Collection is serialized by the caller. Only the final transaction
+        # commit and delivery publication hold the independent stop lease.
+        epoch = self.session.epoch
+        allow_projects = self.guardian.policy.evaluate("projects.read") == Decision.ALLOW
+        actions = ("agenda.notify", "projects.read") if allow_projects else ("agenda.notify",)
+        try:
+            with closing(sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw", uri=True, timeout=1)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                count = claim_due(db, datetime.now(timezone.utc), self.lookback,
+                                  allow_projects=allow_projects)
+                with self.guardian.authorized_publication(epoch, actions):
+                    db.commit()
+                    self.pending += count
+                    if drain:
+                        result = self.pending
+                        self.pending = 0
+                        return result
+        except PermissionError as error:
+            raise HTTPException(403, "Reminder publication revoked") from error
+        except (OSError, sqlite3.Error, ValueError) as error:
+            raise HTTPException(503, "Reminder collection unavailable") from error
 
     def tick(self):
         with self.guardian.lock:
@@ -144,10 +158,11 @@ def claim(body: Session, request: Request):
     with scheduler.guardian.lock:
         guard(scheduler.guardian, "agenda.notify")
         check_session(scheduler, body)
-        scheduler.collect()
-        count = scheduler.pending
-        scheduler.pending = 0
-        return {"due": count}
+        try:
+            return {"due": scheduler.collect(drain=True)}
+        except HTTPException:
+            scheduler.pause()
+            raise
 
 
 @router.post("/pause")
