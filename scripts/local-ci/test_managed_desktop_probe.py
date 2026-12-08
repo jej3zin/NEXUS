@@ -106,3 +106,18 @@ def test_webdriver_http_error_has_bounded_identifier(monkeypatch):
     monkeypatch.setattr(probe, "build_opener", lambda *args: Opener())
     with pytest.raises(RuntimeError, match="^WebDriver HTTP 500: unknown error$"):
         probe.request(1234, "/session/test/execute/async", {})
+
+
+def test_fixture_review_admits_only_named_generated_state(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location("native_lifecycle", HERE / "native-lifecycle-test.py")
+    lifecycle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lifecycle)
+    files = set(lifecycle.FIXTURE_STATE_FILES)
+    monkeypatch.setattr(lifecycle, "inventory", lambda root: (files, set()))
+    assert lifecycle.reviewed_fixture_paths(tmp_path) == tuple(sorted(files))
+    files.add("nexus/foundation/unreviewed.json")
+    with pytest.raises(ValueError, match="unreviewed.json"):
+        lifecycle.reviewed_fixture_paths(tmp_path)
+    files.clear()
+    with pytest.raises(ValueError, match="Unexpected synthetic fixture inventory"):
+        lifecycle.reviewed_fixture_paths(tmp_path)

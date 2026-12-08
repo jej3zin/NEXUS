@@ -35,12 +35,54 @@ from nexus.local_update_install import Installer, ACTION
 from nexus.local_update_journal import UpdateJournal
 from nexus.local_update_policy import Candidate
 from nexus.local_update_release import selected, switch_release
-from nexus.local_update_state import DATABASE, state_root
+from nexus.local_update_state import DATABASE, inventory, state_root
 from nexus.schema import initialize_schema
 from nexus.memory import MemoryStore
 
 NOTE = "nexus/foundation/Vault/fixture.md"
 MEMORY = "native lifecycle synthetic memory"
+FIXTURE_STATE_FILES = frozenset({
+    NOTE,
+    "nexus/foundation/developer-startup.json",
+    "nexus/foundation/operational-history.json",
+})
+
+
+def reviewed_fixture_paths(state):
+    """Review only the known synthetic fixture files, never production state."""
+    files, _ = inventory(state)
+    unexpected = files - FIXTURE_STATE_FILES
+    if unexpected or NOTE not in files:
+        raise ValueError("Unexpected synthetic fixture inventory: " +
+                         json.dumps(sorted(files), ensure_ascii=True))
+    print("REVIEWED SYNTHETIC STATE:", json.dumps(sorted(files)), flush=True)
+    return tuple(sorted(files))
+
+
+def fixture_resource_sample(unit):
+    """Best-effort read-only counters while the transient cgroup still exists."""
+    try:
+        result = subprocess.run(["/usr/bin/systemctl", "--user", "show", unit,
+                                 "--property=ControlGroup", "--value"],
+                                capture_output=True, text=True, timeout=5)
+        relative = result.stdout.strip()
+        if result.returncode or not relative.startswith("/"):
+            return {}
+        base = Path("/sys/fs/cgroup").resolve(strict=True)
+        group = (base / relative.lstrip("/")).resolve(strict=True)
+        if group == base or not group.is_relative_to(base):
+            return {}
+        sample = {}
+        for name in ("pids.current", "pids.max", "pids.peak", "pids.events",
+                     "memory.current", "memory.peak", "memory.events"):
+            try:
+                sample[name] = (group / name).read_text()[:1024].strip()
+            except OSError:
+                pass
+        return sample
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return {}
+
 
 
 def load(name):
@@ -242,6 +284,7 @@ def fixture_services(root, security, scratch, *, driver=None):
             "--chdir", "/release/apps/desktop", "--",
             *desktop_probe_argv(sha),
         ]
+        resource_sample = {}
         try:
             result = subprocess.run(["/usr/bin/systemd-run", "--user", "--collect",
                 "--unit=" + desktop, "--property=Type=exec", "--property=KillMode=control-group",
@@ -255,6 +298,9 @@ def fixture_services(root, security, scratch, *, driver=None):
                 check=True, timeout=30, stdin=subprocess.DEVNULL)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:
+                sample = fixture_resource_sample(desktop)
+                if sample:
+                    resource_sample.update(sample)
                 if control("is-active", desktop).returncode != 0:
                     raise RuntimeError("Fixture desktop exited")
                 if desktop_receipt.exists():
@@ -269,6 +315,7 @@ def fixture_services(root, security, scratch, *, driver=None):
                 time.sleep(0.25)
             raise TimeoutError("Fixture desktop IPC deadline exceeded")
         except BaseException:
+            print("LAST LIVE DESKTOP CGROUP:", json.dumps(resource_sample, sort_keys=True), flush=True)
             # Read only the bounded tail of this private synthetic fixture log.
             with service_log.open("rb") as stream:
                 stream.seek(max(0, os.fstat(stream.fileno()).st_size - 16384))
@@ -378,7 +425,19 @@ def scenario(base_report, head_report, candidate, *, failure=False, driver=None)
 
         class FaultRuntime(runtime_module.ManagedRuntime):
             def prepare(self, value):
+                # The real base backend can persist its own reviewed metadata
+                # after bootstrap. Inspect it only once both services stopped.
+                for unit in (services.BACKEND, services.DESKTOP):
+                    services.require_inactive(unit)
+                base_state = state_root(root, value.base_sha)
+                self.config_paths = reviewed_fixture_paths(base_state)
+                before = {name: hashlib.sha256((base_state / name).read_bytes()).hexdigest()
+                          for name in self.config_paths}
                 super().prepare(value)
+                candidate_state = state_root(root, value.head_sha)
+                assert all(hashlib.sha256((candidate_state / name).read_bytes()).hexdigest() == digest
+                           for name, digest in before.items()), "Reviewed state bytes changed"
+                print("NATIVE REVIEWED STATE PRESERVATION: PASS", flush=True)
                 if failure:
                     # Historically supported version, incompatible required object.
                     # Canonical backup accepts the historical snapshot; the real
