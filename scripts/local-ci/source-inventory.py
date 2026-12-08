@@ -14,10 +14,12 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import warnings
 
 MAX_FILES = 32
 MAX_FILE = 64 * 1024
 MAX_TOTAL = 512 * 1024
+MAX_FINDINGS = 32
 SHA = re.compile(r"[0-9a-f]{40}")
 PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")
 PREFIXES = ("apps/backend/nexus/", "apps/desktop/src/",
@@ -104,35 +106,106 @@ def blob(repo, commit, path, remaining):
     return oid, data
 
 
-def describe(path, oid, data):
+# Fixed advisory rules. No source excerpts, inferred exploitability, execution
+# or repair authority. Names are syntactic, not resolved through imports.
+RULES = {
+    "PY_SYNTAX": ("error", "Review Python syntax and compile-time scope."),
+    "PY_ENCODING": ("error", "Review UTF-8 encoding."),
+    "PY_NUL": ("error", "Review unexpected NUL bytes."),
+    "PY_ANALYSIS_LIMIT": ("review", "Review source within analysis capacity."),
+    "PY_MUTABLE_DEFAULT": ("review", "Review shared mutable defaults; consider per-call initialization."),
+    "PY_BARE_EXCEPT": ("review", "Review exception scope and explicit interruption handling."),
+    "PY_SILENT_HANDLER": ("review", "Review whether ignoring a broad exception hides a failure."),
+    "PY_LITERAL_SHELL": ("review", "Review shell invocation; prefer fixed argument vectors when possible."),
+}
+
+def finding(rule, line):
+    severity, recommendation = RULES[rule]
+    return {"rule":rule, "severity":severity, "line":line,
+            "recommendation":recommendation}
+
+
+def diagnose_tree(tree):
+    findings = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for default in (*node.args.defaults, *node.args.kw_defaults):
+                if isinstance(default, (ast.List, ast.Dict, ast.Set)):
+                    findings.append(finding("PY_MUTABLE_DEFAULT", default.lineno))
+        elif isinstance(node, ast.ExceptHandler):
+            if node.type is None:
+                findings.append(finding("PY_BARE_EXCEPT", node.lineno))
+            broad = node.type is None or (isinstance(node.type, ast.Name)
+                                          and node.type.id in {"Exception","BaseException"})
+            silent = all(isinstance(n, ast.Pass) or
+                         (isinstance(n, ast.Expr) and isinstance(n.value, ast.Constant)
+                          and n.value.value is Ellipsis) for n in node.body)
+            if broad and silent:
+                findings.append(finding("PY_SILENT_HANDLER", node.lineno))
+        elif isinstance(node, ast.Call):
+            func = node.func
+            if (isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name)
+                    and func.value.id == "subprocess"
+                    and func.attr in {"run","Popen","call","check_call","check_output"}
+                    and any(k.arg=="shell" and isinstance(k.value,ast.Constant)
+                            and k.value.value is True for k in node.keywords)):
+                findings.append(finding("PY_LITERAL_SHELL", node.lineno))
+    # Deterministic, deduplicated locations, bounded publication.
+    unique = {(f["line"],f["rule"]):f for f in findings}
+    ordered = [unique[k] for k in sorted(unique)]
+    return ordered[:MAX_FINDINGS], len(ordered)
+
+
+def describe(path, oid, data, *, diagnose=False):
     result = {"path":path, "git_blob":oid, "sha256":hashlib.sha256(data).hexdigest(),
               "bytes":len(data), "lines":len(data.splitlines()), "status":"text_only"}
+    def attach(findings, count, coverage):
+        if diagnose:
+            result.update(diagnostic_coverage=coverage, findings=findings,
+                          finding_count=count, findings_truncated=count>len(findings))
+        return result
+
     try:
         source = data.decode("utf-8")
     except UnicodeDecodeError:
         result["status"] = "invalid_encoding"
-        return result
+        return attach([finding("PY_ENCODING",None)],1,"text")
     if "\0" in source:
         result["status"] = "invalid_text"
-        return result
-    if path.endswith(".py"):
-        try:
-            tree = ast.parse(source, filename=path)
-        except (SyntaxError, ValueError):
-            result["status"] = "invalid_syntax"
-        except RecursionError:
-            result["status"] = "analysis_limit"
-        else:
-            result.update(status="parsed",
-                          top_level_functions=sum(isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) for n in tree.body),
-                          top_level_classes=sum(isinstance(n,ast.ClassDef) for n in tree.body),
-                          top_level_imports=sum(isinstance(n,(ast.Import,ast.ImportFrom)) for n in tree.body))
+        return attach([finding("PY_NUL",None)],1,"text")
+    if not path.endswith(".py"):
+        return attach([],0,"text_only")
+    try:
+        tree = ast.parse(source, filename=path)
+        if diagnose:
+            # AST parsing alone misses context errors such as top-level return.
+            # Compile and discard; do not execute, import or write bytecode.
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", SyntaxWarning)
+                compile(tree, path, "exec", dont_inherit=True)
+    except SyntaxError as error:
+        result["status"] = "invalid_syntax"
+        return attach([finding("PY_SYNTAX",error.lineno)],1,"python")
+    except ValueError:
+        result["status"] = "invalid_syntax"
+        return attach([finding("PY_SYNTAX",None)],1,"python")
+    except RecursionError:
+        result["status"] = "analysis_limit"
+        return attach([finding("PY_ANALYSIS_LIMIT",None)],1,"python")
+    result.update(status="parsed",
+                  top_level_functions=sum(isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)) for n in tree.body),
+                  top_level_classes=sum(isinstance(n,ast.ClassDef) for n in tree.body),
+                  top_level_imports=sum(isinstance(n,(ast.Import,ast.ImportFrom)) for n in tree.body))
+    if diagnose:
+        findings, count = diagnose_tree(tree)
+        return attach(findings,count,"python")
     return result
 
-
-def inventory(repo, commit, paths, *, confirmed=False):
+def inventory(repo, commit, paths, *, confirmed=False, diagnose=False):
     if confirmed is not True:
         raise PermissionError("Explicit inspection confirmation required")
+    if type(diagnose) is not bool:
+        raise ValueError("Invalid diagnostic option")
     paths = selection(paths)
     if not isinstance(commit,str) or not SHA.fullmatch(commit):
         raise ValueError("Exact commit SHA required")
@@ -146,12 +219,18 @@ def inventory(repo, commit, paths, *, confirmed=False):
     for path in paths:
         oid, data = blob(repo, commit, path, MAX_TOTAL-total)
         total += len(data)
-        records.append(describe(path, oid, data))
-    return {"version":1,"commit":commit,"files":records,"total_bytes":total,
+        records.append(describe(path, oid, data, diagnose=diagnose))
+    report = {"version":1,"commit":commit,"files":records,"total_bytes":total,
             "parsed":sum(r["status"]=="parsed" for r in records),
             "text_only":sum(r["status"]=="text_only" for r in records),
             "requires_review":sum(r["status"] not in {"parsed","text_only"} for r in records),
             "execution_performed":False,"integration_allowed":False}
+    if diagnose:
+        report.update(diagnostic_version=1,
+                      finding_count=sum(r["finding_count"] for r in records),
+                      files_with_findings=sum(r["finding_count"]>0 for r in records),
+                      repair_authorized=False)
+    return report
 
 
 def main():
@@ -160,11 +239,12 @@ def main():
     parser.add_argument("--commit",required=True)
     parser.add_argument("--paths",nargs="+",required=True)
     parser.add_argument("--confirm-inspection",action="store_true")
+    parser.add_argument("--diagnose",action="store_true",help="Fixed advisory Python diagnostics")
     args = parser.parse_args()
     try:
         if os.getuid()==0 or not sys.flags.isolated:
             raise PermissionError("Normal-user isolated Python required")
-        result = inventory(args.repo,args.commit,args.paths,confirmed=args.confirm_inspection)
+        result = inventory(args.repo,args.commit,args.paths,confirmed=args.confirm_inspection,diagnose=args.diagnose)
         print(json.dumps(result,ensure_ascii=True,sort_keys=True))
         return 0
     except (ValueError,PermissionError,OSError,subprocess.SubprocessError) as error:

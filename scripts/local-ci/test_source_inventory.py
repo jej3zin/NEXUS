@@ -128,3 +128,71 @@ def test_blob_identity_mismatch(repo,monkeypatch):
     monkeypatch.setattr(module,"git",tampered)
     with pytest.raises(ValueError,match="blob identity"):
         module.inventory(root,head,[PY],confirmed=True)
+
+
+def test_diagnosis_bound_to_exact_source_and_no_execution(repo):
+    root,git,commit=repo
+    source=(b"import subprocess\n"
+            b"raise RuntimeError('DO_NOT_EXECUTE')\n"
+            b"def f(a=[], *, b={}):\n"
+            b"    try:\n"
+            b"        subprocess.run('SECRET_LITERAL', shell=True)\n"
+            b"    except:\n"
+            b"        pass\n"
+            b"    except Exception:\n"
+            b"        ...\n")
+    # Separate handlers: a bare except must come last.
+    source=source.replace(b"    except:\n        pass\n    except Exception:\n        ...\n",
+                          b"    except Exception:\n        ...\n    except:\n        pass\n")
+    head=commit({PY:source,TS:b"const x = 1;\n"})
+    before=git("status","--porcelain")
+    report=module.inventory(root,head,[TS,PY],confirmed=True,diagnose=True)
+    row=report["files"][0]
+    assert row["sha256"]==hashlib.sha256(source).hexdigest()
+    assert row["status"]=="parsed" and row["diagnostic_coverage"]=="python"
+    assert [(f["line"],f["rule"]) for f in row["findings"]]==[
+        (3,"PY_MUTABLE_DEFAULT"),(5,"PY_LITERAL_SHELL"),
+        (6,"PY_SILENT_HANDLER"),(8,"PY_BARE_EXCEPT"),(8,"PY_SILENT_HANDLER")]
+    assert report["finding_count"]==5 and report["files_with_findings"]==1
+    assert report["repair_authorized"] is report["execution_performed"] is report["integration_allowed"] is False
+    assert report["files"][1]["diagnostic_coverage"]=="text_only"
+    assert report["files"][1]["findings"]==[]
+    assert "SECRET_LITERAL" not in str(report) and "DO_NOT_EXECUTE" not in str(report)
+    assert git("status","--porcelain")==before
+
+
+@pytest.mark.parametrize("source,rule,line",[(b"return 1\n","PY_SYNTAX",1),
+    (b"def f(x,x): pass\n","PY_SYNTAX",1),(b"def f(\n","PY_SYNTAX",1),
+    (b"\xff","PY_ENCODING",None),(b"\0","PY_NUL",None)])
+def test_diagnostic_errors_are_fixed_metadata(repo,source,rule,line):
+    root,_,commit=repo
+    row=module.inventory(root,commit({PY:source}),[PY],confirmed=True,diagnose=True)["files"][0]
+    assert row["findings"][0]["rule"]==rule
+    assert row["findings"][0]["line"]==line
+    assert row["finding_count"]==1 and not row["findings_truncated"]
+
+
+def test_diagnostic_findings_limit_is_explicit(repo):
+    root,_,commit=repo
+    source=b"".join(("def f%d(a=[]): pass\n"%i).encode() for i in range(40))
+    row=module.inventory(root,commit({PY:source}),[PY],confirmed=True,diagnose=True)["files"][0]
+    assert row["finding_count"]==40 and len(row["findings"])==32
+    assert row["findings_truncated"] is True
+    assert [f["line"] for f in row["findings"]]==list(range(1,33))
+
+
+def test_diagnosis_does_not_invent_findings_or_change_default(repo):
+    root,_,commit=repo
+    head=commit({PY:b"def f(a=None):\n    try:\n        return a\n    except ValueError:\n        pass\n"})
+    normal=module.inventory(root,head,[PY],confirmed=True)
+    assert "findings" not in normal["files"][0] and "diagnostic_version" not in normal
+    report=module.inventory(root,head,[PY],confirmed=True,diagnose=True)
+    assert report["finding_count"]==0
+    assert report["files"][0]["findings"]==[]
+
+
+def test_diagnostic_option_requires_boolean_before_read(repo,monkeypatch):
+    root,_,_=repo
+    monkeypatch.setattr(module,"git",lambda *a,**k:pytest.fail("Unexpected Git read"))
+    with pytest.raises(ValueError,match="diagnostic option"):
+        module.inventory(root,"a"*40,[PY],confirmed=True,diagnose="true")
