@@ -1,0 +1,5 @@
+# v104 — recuperação da Agenda legada
+
+Base: candidato central v103 `640cb7b6244d2af7b294a9c6ec354e22bfef6669`. Origem histórica: PR #71 `cfe9b8fa3b3f07f3425daf85c7e97f1752655122`.
+
+Restaurar arquivo inerte de lembretes e histórico, separado de agenda_collection, agenda_deliveries e scheduler. Importação manual de snapshot SQLite explícito; origem somente leitura; destino Foundation existente e compatível; transação única, deduplicação por ID e rejeição de conflito, tabela incompatível, views de origem, triggers inesperados e limites. O arquivo opcional mantém schema_version 13; backups SQLite incluem a tabela. Não ativar notificações nem transformar registros importados em eventos atuais. API autenticada e protegida por agenda.read, paginação por ID. A UI e o IPC serão reconciliados separadamente. Não desligar serviço antigo nem apagar dados/legado nesta etapa. Testes locais pendentes. Limites: 10.000 registros por tipo e 16 KiB por payload; nenhum certificado de migração do banco real.
