@@ -20,8 +20,9 @@ from nexus.local_update_recovery import create_bundle, recover_bundle
 from nexus.local_update_release import selected
 
 DATABASE = "nexus/foundation/nexus.db"
+PROJECT_LEASE = DATABASE + ".project-activity"
 TRANSIENT = frozenset({
-    DATABASE, DATABASE + "-wal", DATABASE + "-shm",
+    DATABASE, DATABASE + "-wal", DATABASE + "-shm", PROJECT_LEASE,
     "nexus/foundation/api-token",
     "nexus/foundation/.backend.lock",
     "nexus/foundation/.operational-history.lock",
@@ -125,6 +126,37 @@ def inventory(root, *, prepared=None):
 
 
 @contextmanager
+def existing_project_lease(source):
+    """Hold an existing project execution lease without creating source files.
+
+    The enclosing Foundation directory lease excludes cooperating backend
+    writers. Standalone legacy writers still require explicit quiescence.
+    """
+    path = source / PROJECT_LEASE
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        yield
+        return
+    except OSError as exc:
+        raise PermissionError("Unsafe project activity lease") from exc
+    try:
+        info = os.fstat(fd)
+        expected = path.lstat()
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1
+                or (info.st_dev, info.st_ino) != (expected.st_dev, expected.st_ino)):
+            raise PermissionError("Unsafe project activity lease")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RuntimeError("Foundation source has an active project execution") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
 def quiesced_source(source):
     """Hold the canonical Foundation directory lease across snapshot/publication.
 
@@ -147,7 +179,8 @@ def quiesced_source(source):
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RuntimeError("Foundation source has an active writer or credential lease") from exc
-        yield
+        with existing_project_lease(source):
+            yield
     finally:
         os.close(fd)
 

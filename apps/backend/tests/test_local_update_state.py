@@ -135,10 +135,10 @@ def test_bootstrap_refuses_existing_selection(managed, tmp_path):
 def test_runtime_leases_are_not_copied(managed):
     root, source, _ = managed
     foundation = source / "nexus/foundation"
-    for name in (".backend.lock", ".operational-history.lock"):
+    for name in (".backend.lock", ".operational-history.lock", ".developer-startup.lock", "nexus.db.project-activity"):
         (foundation / name).touch(mode=0o600)
     result = prepare_state(root, C, config_paths=(CONFIG,))
-    for name in (".backend.lock", ".operational-history.lock"):
+    for name in (".backend.lock", ".operational-history.lock", ".developer-startup.lock", "nexus.db.project-activity"):
         assert (foundation / name).is_file()
         assert not (result["state"] / "nexus/foundation" / name).exists()
 
@@ -248,3 +248,65 @@ def test_prospective_inventory_does_not_mutate_state(managed, tmp_path):
     assert not (source / relative).exists()
     with pytest.raises(ValueError, match="Unsafe prospective"):
         inventory(source, prepared=(stage, "nexus/foundation/empty"))
+
+
+def test_active_project_execution_blocks_snapshot(managed):
+    from nexus.project_activity import project_activity
+    root, source, _ = managed
+    with project_activity(source / DATABASE) as acquired:
+        assert acquired
+        with pytest.raises(RuntimeError, match="active project execution"):
+            prepare_state(root, C, config_paths=(CONFIG,))
+        assert not (root / "backups").exists()
+        assert not (root / "state" / C.head_sha).exists()
+        assert selected(root) == C.base_sha
+    result = prepare_state(root, C, config_paths=(CONFIG,))
+    assert not (result["state"] / (DATABASE + ".project-activity")).exists()
+    assert (source / (DATABASE + ".project-activity")).is_file()
+
+
+def test_snapshot_holds_existing_project_execution_lease(managed, monkeypatch):
+    import nexus.local_update_state as state
+    from nexus.project_activity import project_activity
+    root, source, _ = managed
+    with project_activity(source / DATABASE) as acquired:
+        assert acquired
+    original = state.create_bundle
+    def checked(*args, **kwargs):
+        with project_activity(source / DATABASE) as acquired:
+            assert not acquired
+        return original(*args, **kwargs)
+    monkeypatch.setattr(state, "create_bundle", checked)
+    assert prepare_state(root, C, config_paths=(CONFIG,))["state"].is_dir()
+    with project_activity(source / DATABASE) as acquired:
+        assert acquired
+
+
+@pytest.mark.parametrize("kind", ["symlink", "hardlink", "public", "directory", "fifo"])
+def test_unsafe_project_activity_lease_blocks_snapshot(managed, kind):
+    root, source, _ = managed
+    path = source / (DATABASE + ".project-activity")
+    if kind == "symlink":
+        path.symlink_to("/dev/null")
+    elif kind == "hardlink":
+        path.touch(mode=0o600)
+        os.link(path, path.with_name("other"))
+    elif kind == "public":
+        path.touch(mode=0o600)
+        path.chmod(0o644)
+    elif kind == "directory":
+        path.mkdir(mode=0o700)
+    else:
+        os.mkfifo(path, 0o600)
+    with pytest.raises(PermissionError):
+        prepare_state(root, C, config_paths=(CONFIG,))
+    assert not (root / "backups").exists()
+
+
+def test_absent_project_activity_lease_not_created_by_snapshot(managed):
+    root, source, _ = managed
+    relative = DATABASE + ".project-activity"
+    assert not (source / relative).exists()
+    result = prepare_state(root, C, config_paths=(CONFIG,))
+    assert not (source / relative).exists()
+    assert not (result["state"] / relative).exists()
