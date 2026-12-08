@@ -160,3 +160,23 @@ def test_offline_unit_contract():
     assert "monitor.py" in service["Service"]["ExecStart"]
     assert timer["Timer"]["Unit"] == "nexus-local-ci.service"
     assert timer["Timer"]["OnUnitInactiveSec"] == "5min"
+
+
+@pytest.mark.parametrize("kind", ["view", "trigger"])
+def test_discovery_refuses_incompatible_event_table(checkout, kind):
+    _, _, state, git, base = checkout
+    git("commit", "--allow-empty", "-m", "candidate")
+    git("update-ref", "refs/remotes/origin/master", "HEAD")
+    git("checkout", "--detach", base)
+    path = state / "events.db"
+    with sqlite3.connect(path) as db:
+        if kind == "view":
+            db.execute("CREATE VIEW local_update_events AS SELECT 1 AS id")
+        else:
+            db.execute(monitor.EVENT_TABLE)
+            db.execute("CREATE TRIGGER unexpected AFTER INSERT ON local_update_events BEGIN DELETE FROM local_update_events; END")
+    path.chmod(0o600)
+    before = path.read_bytes()
+    code, report = run(checkout)
+    assert code == 1 and report["state"] == "blocked"
+    assert path.read_bytes() == before

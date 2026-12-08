@@ -110,6 +110,26 @@ def publish(path, result):
             temporary.unlink(missing_ok=True)
 
 
+# Standalone installed monitor has no dependency on the candidate backend.
+# Keep this schema contract identical to nexus.local_update_status.EVENT_TABLE.
+EVENT_TABLE = """CREATE TABLE IF NOT EXISTS local_update_events (
+    id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, actor TEXT NOT NULL,
+    event TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL)"""
+
+
+def check_event_table(db):
+    """Reject views, altered layouts and triggers before reading or appending evidence."""
+    row = db.execute("SELECT type,sql FROM sqlite_schema WHERE name='local_update_events'").fetchone()
+    if row is None or row[0] != "table" or not isinstance(row[1], str):
+        raise sqlite3.DatabaseError("Invalid update journal schema")
+    def normalized(sql):
+        return " ".join(sql.split()).replace(" IF NOT EXISTS ", " ", 1)
+    if normalized(row[1]) != normalized(EVENT_TABLE):
+        raise sqlite3.DatabaseError("Invalid update journal schema")
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='local_update_events'").fetchone():
+        raise sqlite3.DatabaseError("Unexpected update journal trigger")
+
+
 def record_discovery(root, result):
     if result.get("state") != "review_required":
         return
@@ -127,10 +147,10 @@ def record_discovery(root, result):
     private(path)
     # Same schema as UpdateJournal, with serialized deduplication for discovery.
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=2)) as db, db:
+        db.execute("PRAGMA trusted_schema=OFF")
         db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS local_update_events (
-            id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, actor TEXT NOT NULL,
-            event TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL)""")
+        db.execute(EVENT_TABLE)
+        check_event_table(db)
         db.execute("""INSERT INTO local_update_events(timestamp,actor,event,base_sha,head_sha)
             SELECT ?, 'nexus', 'discovered', ?, ? WHERE NOT EXISTS (
             SELECT 1 FROM local_update_events WHERE event='discovered' AND base_sha=? AND head_sha=?)""",

@@ -41,3 +41,17 @@ def test_unsafe_journal_denied(tmp_path, kind):
         journal.record(C, "deployed", "nexus")
     with pytest.raises(PermissionError):
         UpdateJournal(path)
+
+
+def test_existing_writer_refuses_unexpected_trigger(tmp_path):
+    path = tmp_path / "events.db"
+    journal = UpdateJournal(path)
+    journal.record(C, "approved", "user")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TRIGGER unexpected AFTER INSERT ON local_update_events BEGIN DELETE FROM local_update_events; END")
+    before = path.read_bytes()
+    with pytest.raises(sqlite3.DatabaseError):
+        journal.record(C, "deployed", "nexus")
+    with pytest.raises(sqlite3.DatabaseError):
+        UpdateJournal(path)
+    assert path.read_bytes() == before

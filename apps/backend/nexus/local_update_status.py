@@ -14,6 +14,24 @@ EVENTS = frozenset({'discovered', 'approved', 'validation_started', 'validation_
                     'blocked', 'cancelled'})
 
 
+EVENT_TABLE = """CREATE TABLE IF NOT EXISTS local_update_events (
+    id INTEGER PRIMARY KEY, timestamp TEXT NOT NULL, actor TEXT NOT NULL,
+    event TEXT NOT NULL, base_sha TEXT NOT NULL, head_sha TEXT NOT NULL)"""
+
+
+def check_event_table(db):
+    """Reject views, altered layouts and triggers before reading or appending evidence."""
+    row = db.execute("SELECT type,sql FROM sqlite_schema WHERE name='local_update_events'").fetchone()
+    if row is None or row[0] != "table" or not isinstance(row[1], str):
+        raise sqlite3.DatabaseError("Invalid update journal schema")
+    def normalized(sql):
+        return " ".join(sql.split()).replace(" IF NOT EXISTS ", " ", 1)
+    if normalized(row[1]) != normalized(EVENT_TABLE):
+        raise sqlite3.DatabaseError("Invalid update journal schema")
+    if db.execute("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='local_update_events'").fetchone():
+        raise sqlite3.DatabaseError("Unexpected update journal trigger")
+
+
 def state_dir() -> Path:
     # Match the installed systemd units, including installations with custom XDG paths.
     if os.environ.get("NEXUS_SESSION_MODE") and os.environ.get("XDG_STATE_HOME"):
@@ -96,6 +114,8 @@ def monitor_status(root: Path, remote: bool = False) -> dict:
 def recent_events(root: Path, limit: int = 200) -> list[dict]:
     path = root / 'events.db'
     try:
+        if not root.is_absolute() or root.resolve(strict=True) != root:
+            raise PermissionError('Canonical journal directory required')
         _private(root, True)
         _private(path, False)
     except FileNotFoundError:
@@ -103,8 +123,26 @@ def recent_events(root: Path, limit: int = 200) -> list[dict]:
     cutoff = (datetime.now(timezone.utc) - timedelta(days=7)).isoformat()
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
         db.execute('PRAGMA query_only=ON')
+        db.execute('PRAGMA trusted_schema=OFF')
+        db.execute('BEGIN')
+        check_event_table(db)
         db.row_factory = sqlite3.Row
         rows = db.execute('SELECT id,timestamp,actor,event,base_sha,head_sha FROM local_update_events '
                           'WHERE julianday(timestamp) >= julianday(?) AND julianday(timestamp) <= julianday(?) ORDER BY id DESC LIMIT ?', (cutoff, datetime.now(timezone.utc).isoformat(), max(1, min(limit, 1000))))
-        return [dict(row) for row in rows if row['event'] in EVENTS and row['actor'] in {'user', 'nexus'}
-                and _sha(row['base_sha']) and _sha(row['head_sha'])]
+        events = []
+        for row in rows:
+            if (type(row['id']) is not int or row['id'] <= 0
+                    or not isinstance(row['timestamp'], str) or len(row['timestamp']) > 64
+                    or not isinstance(row['event'], str) or row['event'] not in EVENTS
+                    or not isinstance(row['actor'], str) or row['actor'] not in {'user', 'nexus'}
+                    or not _sha(row['base_sha']) or not _sha(row['head_sha'])
+                    or row['base_sha'] == row['head_sha']):
+                continue
+            try:
+                checked = datetime.fromisoformat(row['timestamp'])
+                if checked.tzinfo is None or checked.utcoffset() is None:
+                    continue
+            except (ValueError, OverflowError):
+                continue
+            events.append(dict(row))
+        return events

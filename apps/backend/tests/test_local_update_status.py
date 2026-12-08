@@ -88,3 +88,45 @@ def test_relative_state_rejected(root, monkeypatch):
     monkeypatch.chdir(root.parent)
     report(root)
     assert monitor_status(root.relative_to(root.parent)) == {"state": "invalid"}
+
+
+@pytest.mark.parametrize("kind", ["view", "wrong_schema", "trigger"])
+def test_reader_rejects_invalid_journal_schema(root, kind):
+    from nexus.local_update_status import EVENT_TABLE
+    file = root / "events.db"
+    with sqlite3.connect(file) as db:
+        if kind == "view":
+            db.execute("CREATE VIEW local_update_events AS SELECT 1 AS id")
+        elif kind == "wrong_schema":
+            db.execute("CREATE TABLE local_update_events (id INTEGER)")
+        else:
+            db.execute(EVENT_TABLE)
+            db.execute("CREATE TRIGGER unexpected AFTER INSERT ON local_update_events BEGIN DELETE FROM local_update_events; END")
+    file.chmod(0o600)
+    before = file.read_bytes()
+    with pytest.raises(sqlite3.DatabaseError):
+        recent_events(root)
+    assert file.read_bytes() == before
+
+
+def test_reader_filters_invalid_event_metadata(root):
+    from nexus.local_update_status import EVENT_TABLE
+    file = root / "events.db"
+    stamp = datetime.now(timezone.utc)
+    with sqlite3.connect(file) as db:
+        db.execute(EVENT_TABLE)
+        db.executemany("INSERT INTO local_update_events VALUES (?,?,?,?,?,?)", [
+            (1, stamp.isoformat(), "user", "approved", "a"*40, "b"*40),
+            (2, stamp.replace(tzinfo=None).isoformat(), "user", "approved", "a"*40, "b"*40),
+            (3, stamp.isoformat(), "user", "approved", "a"*40, "a"*40),
+            (4, stamp.isoformat(), "user", b"approved", "a"*40, "b"*40),
+        ])
+    file.chmod(0o600)
+    assert [row["id"] for row in recent_events(root)] == [1]
+
+
+def test_reader_rejects_noncanonical_journal_directory(root):
+    alias = root.parent / "alias"
+    alias.symlink_to(root, target_is_directory=True)
+    with pytest.raises(PermissionError):
+        recent_events(alias)
