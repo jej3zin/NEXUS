@@ -115,7 +115,7 @@ def human_operation(root, guardian, key, operation, *, workspace=None, head=None
     def connect():
         return sqlite3.connect((root/"nexus.db").as_uri()+"?mode=rw", uri=True, timeout=0.15)
     from contextlib import nullcontext
-    with managed_operation(root, guardian) as check, (workspace_lock(root/"workspaces") if operation=="link" else nullcontext()):
+    with managed_operation(root, guardian, approval_action=action) as check, (workspace_lock(root/"workspaces") if operation=="link" else nullcontext()):
         with closing(connect()) as db:
             db.execute("BEGIN")
             initial = issue_snapshot(db,key)
@@ -143,6 +143,7 @@ def human_operation(root, guardian, key, operation, *, workspace=None, head=None
         epoch = guardian.epoch
         token = guardian.approve(action,scope)
         guardian.require(action,scope=scope,approval=token)
+        check()
         with guardian.authorized_publication(epoch,("developer.execute",)):
             with closing(connect()) as db, db:
                 db.execute("PRAGMA foreign_keys=ON")

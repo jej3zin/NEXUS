@@ -162,3 +162,37 @@ def test_http_close_denied_and_reopen_supported(api):
 def test_invalid_cli_never_opens_managed_state(monkeypatch):
     monkeypatch.setattr(issues,"open_managed_controller",lambda *a:pytest.fail("opened profile"))
     assert issues.main(["link","bad","fixture","a"*40]) == 1
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+@pytest.mark.parametrize("operation", ["link", "close"])
+def test_issue_specific_policy_required(linked_issue, monkeypatch, replacement, phase, operation):
+    root, _, guardian, store, key, _ = linked_issue
+    action = issues.LINK_ACTION if operation == "link" else issues.CLOSE_ACTION
+    before = store.history(key)
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(action)
+        guardian.policy = Policy(allowed=frozenset(allowed),
+            approval_required=frozenset({issues.LINK_ACTION, issues.CLOSE_ACTION} - {action}))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == action:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda *a: pytest.fail("Unauthorized confirmation")) if phase == "entry" else (lambda *a: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        if operation == "link":
+            link(linked_issue, confirm=confirm)
+        else:
+            close_issue(linked_issue, confirm=confirm)
+    assert store.history(key) == before
+    assert store.list()[0]["state"] == "open"
+    with closing(sqlite3.connect(root/"nexus.db")) as db:
+        assert issues.issue_metadata(db,key)["commit_links"] == []

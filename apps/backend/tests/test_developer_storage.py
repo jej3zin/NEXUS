@@ -163,3 +163,27 @@ def test_native_host_storage_diagnostic(worker):
     assert result["authorization_to_execute"] is False
     # Do not disclose host mount names or filesystem paths in test logs.
     print("NATIVE DEVELOPER STORAGE DIAGNOSTIC: PASS", flush=True)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_storage_specific_policy_required(worker, monkeypatch, replacement, phase):
+    guardian = worker[2]
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(storage.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(action, **kwargs):
+            require(action, **kwargs)
+            if action == storage.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    monkeypatch.setattr(storage, "mountinfo", lambda: pytest.fail("Unauthorized mount read"))
+    confirm = (lambda scope: pytest.fail("Unauthorized confirmation")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(worker, confirm)

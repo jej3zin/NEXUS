@@ -143,7 +143,7 @@ def summarize(storage, tools):
 def inspect_storage(root, guardian, *, confirm):
     """A trusted controller admits a single bounded local diagnostic."""
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=ACTION) as check:
         scope = "apps-storage:mountinfo:fixed-system-paths:read-only"
         check()
         if confirm(scope) is not True:
