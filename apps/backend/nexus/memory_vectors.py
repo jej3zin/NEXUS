@@ -7,6 +7,7 @@ import re
 from nexus.advanced_memory import digest, text
 from nexus.intelligence import client, generation, local_model_info, background_busy
 from nexus.resources import admit
+from nexus.guardian import Decision
 
 WINDOW=64
 DIMENSIONS=2048
@@ -67,18 +68,18 @@ async def run_bounded(g,store,model,confirmed,operation,write=False):
     text(model,200)
     if confirmed is not True:
         raise PermissionError("Explicit local model request required")
+    required = ("memory.read","models.read","chat.generate") + (("memory.write",) if write else ())
     with g.lock:
-        for action in ("memory.read","models.read","chat.generate"):
+        for action in required:
             g.require(action)
-        if write:
-            g.require("memory.write")
         epoch=g.epoch
     admit(store.path.parent)
     if background_busy(generation):
         raise ValueError("Local generation busy")
 
     def check():
-        if g.epoch!=epoch or g.status()["stopped"]:
+        if (g.epoch!=epoch or g.status()["stopped"]
+                or any(g.policy.evaluate(action) != Decision.ALLOW for action in required)):
             raise PermissionError("Embedding revoked")
 
     async def work():
@@ -114,6 +115,12 @@ async def rebuild(g,store,model,confirmed):
         vectors=[]
         for i in range(0,len(rows),8):
             check()
+            if i and await model_identity(c,model)!=identity:
+                raise ValueError("Model changed")
+            with g.lock,closing(store.connect()) as db:
+                check()
+                if snapshot(store,db)!=rows:
+                    raise ValueError("Memory changed; rebuild again")
             vectors.extend(await embed(c,model,[r["content"][:PREFIX] for r in rows[i:i+8]]))
         if len({len(v) for v in vectors})>1:
             raise ValueError("Incompatible dimensions")

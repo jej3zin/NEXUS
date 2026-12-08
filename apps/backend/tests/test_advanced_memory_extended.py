@@ -202,3 +202,42 @@ def test_additive_upgrade_preserves_existing_rows(tmp_path):
     store.classify(g,original["id"],"semantic",False,None,0,True)
     assert AdvancedMemory(path).get(g,original["id"])["revision"]==1
     assert memory.export()==[original]
+
+
+@pytest.mark.parametrize("operation", ["semantic", "rebuild"])
+@pytest.mark.parametrize("change", ["remote", "digest", "memory", "permission"])
+def test_embedding_stops_before_next_batch(setup, monkeypatch, operation, change):
+    from nexus.semantic import semantic_search
+
+    memory, store, g = setup
+    for i in range(9):
+        memory.add(f"Local memory {i}")
+    batches = []
+
+    def handler(request):
+        if request.url.path == "/api/tags":
+            digest = "b" if batches and change == "digest" else "a"
+            return httpx.Response(200, json={"models": [{"name": "local", "digest": digest * 64}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={"remote_model": "external"} if batches and change == "remote" else {})
+        assert request.url.path == "/api/embed"
+        inputs = json.loads(request.content)["input"]
+        batches.append(inputs)
+        if change == "memory":
+            memory.add("New record")
+        elif change == "permission":
+            old = g.policy
+            monkeypatch.setattr(g, "policy", Policy(old.allowed - {"models.read"}, old.approval_required))
+        return httpx.Response(200, json={"embeddings": [[1, 0] for _ in inputs]})
+
+    monkeypatch.setattr(vectors, "admit", lambda _: None)
+    monkeypatch.setattr(vectors, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(handler)))
+    error = PermissionError if change in {"remote", "permission"} else ValueError
+    with pytest.raises(error):
+        if operation == "semantic":
+            asyncio.run(semantic_search(memory, "query", "local", 5, g))
+        else:
+            asyncio.run(vectors.rebuild(g, store, "local", True))
+    assert len(batches) == 1
+    assert count(store, "memory_vectors") == 0

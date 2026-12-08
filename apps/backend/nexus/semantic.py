@@ -11,6 +11,9 @@ async def semantic_search(store, query, model, limit, guardian):
         vectors = []
         for offset in range(0, len(texts), 4):
             check()
+            if offset and await model_identity(provider, model) != identity:
+                raise ValueError("Embedding model changed")
+            check()
             if store.export(100, active_only=True) != items:
                 raise ValueError("Active memory changed during search")
             vectors.extend(await embed(provider, model, texts[offset:offset + 4],
