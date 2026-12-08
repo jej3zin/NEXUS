@@ -405,3 +405,35 @@ def test_targeted_developer_schema_accepts_only_replacement_body(monkeypatch):
     assert body["format"]=={"type":"object","additionalProperties":False,
                              "required":["new"],"properties":{"new":{"type":"string"}}}
     assert body["think"] is False and body["keep_alive"]==0 and "tools" not in body
+
+
+@pytest.mark.parametrize("action,permission", [
+    ("chat.generate", "models.read"),
+    ("chat.generate", "resources.read"),
+    ("chat.generate", "chat.generate"),
+    ("models.embed", "models.read"),
+    ("models.embed", "resources.read"),
+    ("models.embed", "models.embed"),
+])
+def test_pending_inference_cancels_on_policy_change_without_epoch(tmp_path, action, permission):
+    from nexus.guardian import Policy, RuntimeGuardian
+    g = RuntimeGuardian(tmp_path / "guardian.db", Policy(
+        allowed=frozenset({"models.read", "resources.read", action})))
+    epoch = g.epoch
+    cancelled = []
+
+    async def operation():
+        try:
+            old = g.policy
+            g.policy = Policy(old.allowed - {permission}, old.approval_required)
+            assert g.epoch == epoch
+            await asyncio.Event().wait()
+        finally:
+            cancelled.append(True)
+
+    async def scenario():
+        with pytest.raises(PermissionError):
+            await asyncio.wait_for(runtime.guarded(g, epoch, action, operation), timeout=3)
+        assert cancelled == [True]
+
+    asyncio.run(scenario())

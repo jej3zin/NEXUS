@@ -12,6 +12,7 @@ from nexus.model_providers import OllamaCatalog
 from nexus.ollama_metrics import record
 from nexus.model_router import hardware_budget, identity, route
 from nexus.resources import snapshot, gpu_snapshot
+from nexus.guardian import Decision
 
 
 class Provider(Protocol):
@@ -166,6 +167,16 @@ async def guarded(g, epoch, action, operation):
             await asyncio.wait({pending}, timeout=0.1)
             if g.epoch != epoch or g.status()["stopped"]:
                 raise PermissionError("Inference revoked")
+            # Policy changes need not advance the stop/resume epoch. Check
+            # the current policy without writing successful audit rows at 10 Hz.
+            with g.lock:
+                policy = getattr(g, "policy", None)
+                if policy is None:
+                    check(g, epoch, action)
+                elif any(policy.evaluate(permission) != Decision.ALLOW
+                         for permission in ("models.read", "resources.read", action)):
+                    check(g, epoch, action)
+                    raise PermissionError("Inference policy revoked")
         check(g, epoch, action)
         return pending.result()
     finally:
