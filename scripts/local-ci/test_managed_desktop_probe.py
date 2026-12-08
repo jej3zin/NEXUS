@@ -73,7 +73,7 @@ def test_lifecycle_reuses_validated_xvfb_wrapper():
     assert command[:3] == ["/bin/sh", "-c", lifecycle.load("validation-plan").XVFB_WRAPPER]
     assert 'xvfb-run -a -e "$log" "$@"' in command[2]
     assert command[-2:] == ["/desktop-probe.py", SHA]
-    assert command[4:6] == ["/usr/bin/dbus-run-session", "--"]
+    assert command[4:7] == ["/usr/bin/dbus-run-session", "--config-file=/etc/nexus-session.conf", "--"]
     assert "/dev/stderr" not in command
     with pytest.raises(ValueError):
         lifecycle.desktop_probe_argv("invalid")
@@ -121,3 +121,23 @@ def test_fixture_review_admits_only_named_generated_state(tmp_path, monkeypatch)
     files.clear()
     with pytest.raises(ValueError, match="Unexpected synthetic fixture inventory"):
         lifecycle.reviewed_fixture_paths(tmp_path)
+
+
+def test_desktop_bus_disables_service_discovery(tmp_path):
+    import xml.etree.ElementTree as ET
+    spec = importlib.util.spec_from_file_location("native_lifecycle", HERE / "native-lifecycle-test.py")
+    lifecycle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lifecycle)
+    config = lifecycle.desktop_guest_config(lifecycle.load("sandbox-check"), tmp_path / "etc")
+    path = config / "nexus-session.conf"
+    assert path.stat().st_mode & 0o777 == 0o600
+    doc = ET.parse(path).getroot()
+    assert doc.tag == "busconfig"
+    assert [node.tag for node in doc] == ["type", "listen", "auth", "policy"]
+    assert doc.findtext("type") == "session"
+    assert doc.findtext("listen") == "unix:tmpdir=/tmp"
+    assert doc.findtext("auth") == "EXTERNAL"
+    # No includes, service directories, systemd activation or host addresses.
+    assert not any(node.tag in {"include", "includedir", "servicedir",
+                                "standard_session_servicedirs", "systemd_activation"}
+                   for node in doc.iter())

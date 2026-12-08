@@ -92,12 +92,32 @@ def load(name):
     return module
 
 
+# A real private session bus, without discovery or automatic activation of
+# installed desktop services. This headless IPC fixture needs neither portals
+# nor accessibility daemons, and cannot use host FUSE/PipeWire.
+DESKTOP_BUS_CONFIG = """<busconfig>
+  <type>session</type>
+  <listen>unix:tmpdir=/tmp</listen>
+  <auth>EXTERNAL</auth>
+  <policy context="default">
+    <allow send_destination="*"/>
+    <allow receive_sender="*"/>
+    <allow own="*"/>
+  </policy>
+</busconfig>
+"""
+DESKTOP_BUS_ARG = "--config-file=/etc/nexus-session.conf"
+
+
 def desktop_guest_config(sandbox, directory):
-    """Provide a disposable machine identity, never the host's machine-id."""
+    """Provide a disposable machine identity and non-activating private bus."""
     config = sandbox.write_guest_config(directory)
     with (config / "machine-id").open("x") as stream:
         stream.write(uuid.uuid4().hex + "\n")
     (config / "machine-id").chmod(0o600)
+    with (config / "nexus-session.conf").open("x") as stream:
+        stream.write(DESKTOP_BUS_CONFIG)
+    (config / "nexus-session.conf").chmod(0o600)
     return config
 
 
@@ -107,7 +127,7 @@ def desktop_probe_argv(sha):
     # Match the already validated Xvfb smoke contract: Xvfb opens a real
     # guest file, not the inherited systemd journal socket.
     return ["/bin/sh", "-c", load("validation-plan").XVFB_WRAPPER,
-            "nexus-managed-desktop", "/usr/bin/dbus-run-session", "--",
+            "nexus-managed-desktop", "/usr/bin/dbus-run-session", DESKTOP_BUS_ARG, "--",
             "/usr/bin/python3", "-u", "-I", "-B",
             "/desktop-probe.py", sha]
 
@@ -278,6 +298,9 @@ def fixture_services(root, security, scratch, *, driver=None):
             "--setenv", "XDG_CACHE_HOME", "/home/.cache",
             "--setenv", "XDG_CONFIG_HOME", "/home/.config",
             "--setenv", "GDK_BACKEND", "x11",
+            "--setenv", "NO_AT_BRIDGE", "1",
+            "--setenv", "GIO_USE_VFS", "local",
+            "--setenv", "GTK_USE_PORTAL", "0",
             "--setenv", "NEXUS_WEBKIT_SOFTWARE", "1",
             "--setenv", "WEBKIT_DISABLE_DMABUF_RENDERER", "1",
             "--setenv", "NEXUS_SESSION_MODE", "offline",
@@ -310,6 +333,7 @@ def fixture_services(root, security, scratch, *, driver=None):
                             or health.get("release_sha") != sha or health.get("status") != "ok"
                             or health.get("database") != "ok"):
                         raise RuntimeError("Invalid desktop IPC evidence")
+                    print("LIVE DESKTOP CGROUP AT IPC:", json.dumps(resource_sample, sort_keys=True), flush=True)
                     print("MANAGED DESKTOP IPC: PASS", sha, flush=True)
                     return result
                 time.sleep(0.25)
