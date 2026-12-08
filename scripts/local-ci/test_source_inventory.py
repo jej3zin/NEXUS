@@ -273,3 +273,81 @@ def test_proposals_not_generated_by_default_or_for_text_only(repo):
     assert "proposals" not in report["files"][0]
     report=module.inventory(root,head,[TS],confirmed=True,diagnose=True,propose=True)
     assert report["proposal_count"]==report["manual_review_count"]==0
+
+
+# This intentionally synthetic, reviewed fixture is the only source executed
+# by the functional test. The production verifier never executes source.
+FIXTURE = b"def f(fail):\n    try:\n        return fail()\n    except Exception:\n        pass\n"
+CORRECTED = b"def f(fail):\n    try:\n        return fail()\n    except Exception:\n        raise\n"
+
+
+def candidate_fixture(repo):
+    root,git,commit=repo
+    base=commit({PY:FIXTURE})
+    proposal=module.inventory(root,base,[PY],confirmed=True,diagnose=True,propose=True)["files"][0]["proposals"][0]
+    return root,git,commit,base,proposal
+
+
+def test_verify_exact_candidate_and_controlled_behavior(repo):
+    root,git,commit,base,proposal=candidate_fixture(repo)
+    head=commit({PY:CORRECTED})
+    (root/PY).write_text("not the candidate")
+    before=git("status","--porcelain")
+    result=module.verify_candidate(root,base,head,PY,proposal["proposal_sha256"],confirmed=True)
+    assert result["state"]=="exact_candidate_verified"
+    assert result["candidate_sha256"]==hashlib.sha256(CORRECTED).hexdigest()
+    assert result["functional_validation"]=="not_performed"
+    assert result["execution_performed"] is result["repair_authorized"] is result["integration_allowed"] is result["candidate_written"] is False
+    assert git("status","--porcelain")==before
+    assert git("rev-parse","HEAD").decode().strip()==head
+    # Independently check the known fixture's behavior, not arbitrary Git code.
+    original,corrected={},{}
+    exec(compile(FIXTURE,"trusted-fixture","exec"),original)
+    exec(compile(CORRECTED,"trusted-fixture","exec"),corrected)
+    sentinel=RuntimeError("fixture exception")
+    def fail():
+        raise sentinel
+    assert original["f"](lambda: 42)==corrected["f"](lambda: 42)==42
+    assert original["f"](fail) is None
+    with pytest.raises(RuntimeError) as error:
+        corrected["f"](fail)
+    assert error.value is sentinel
+
+
+@pytest.mark.parametrize("kind",["extra-path","extra-bytes","wrong-parent","mode","wrong-digest","noncommit"])
+def test_verify_candidate_refuses_unbound_changes(repo,kind):
+    root,git,commit,base,proposal=candidate_fixture(repo)
+    digest=proposal["proposal_sha256"]
+    if kind=="wrong-parent":
+        commit({TS:b"const x = 1;\n"})
+    files={PY:CORRECTED}
+    if kind=="extra-path":
+        files[TS]=b"const x = 1;\n"
+    if kind=="extra-bytes":
+        files[PY]+=b"\n"
+    head=commit(files)
+    if kind=="mode":
+        git("update-index","--chmod=+x",PY)
+        git("commit","--quiet","--amend","--no-edit")
+        head=git("rev-parse","HEAD").decode().strip()
+    if kind=="wrong-digest":
+        digest="0"*64
+    if kind=="noncommit":
+        head=git("rev-parse",head+":"+PY).decode().strip()
+    before=git("status","--porcelain")
+    with pytest.raises(ValueError):
+        module.verify_candidate(root,base,head,PY,digest,confirmed=True)
+    assert git("status","--porcelain")==before
+
+
+@pytest.mark.parametrize("confirmed,candidate,digest,error",[
+    (False,"b"*40,"c"*64,PermissionError),
+    (True,"HEAD","c"*64,ValueError),
+    (True,"a"*40,"c"*64,ValueError),
+    (True,"b"*40,"invalid",ValueError),
+])
+def test_candidate_confirmation_and_identities_precede_git(repo,monkeypatch,confirmed,candidate,digest,error):
+    root,_,_=repo
+    monkeypatch.setattr(module,"git",lambda *a,**k:pytest.fail("Unexpected Git read"))
+    with pytest.raises(error):
+        module.verify_candidate(root,"a"*40,candidate,PY,digest,confirmed=confirmed)

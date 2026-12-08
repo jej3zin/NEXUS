@@ -306,6 +306,63 @@ def inventory(repo, commit, paths, *, confirmed=False, diagnose=False, propose=F
     return report
 
 
+
+def verify_candidate(repo, commit, candidate, path, proposal_sha256, *, confirmed=False):
+    """Verify one externally prepared candidate, not its functional correctness.
+
+    No source execution, checkout, commit creation, or authority transfer.
+    """
+    if confirmed is not True:
+        raise PermissionError("Explicit candidate inspection confirmation required")
+    if (not isinstance(candidate, str) or not SHA.fullmatch(candidate)
+            or candidate == commit or not isinstance(proposal_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", proposal_sha256)):
+        raise ValueError("Exact candidate and proposal identities required")
+    report = inventory(repo, commit, [path], confirmed=True, diagnose=True, propose=True)
+    row = report["files"][0]
+    matches = [p for p in row["proposals"] if p["proposal_sha256"] == proposal_sha256]
+    if len(matches) != 1:
+        raise ValueError("Proposal not reproduced from exact base")
+    proposal = matches[0]
+    repo = Path(repo)
+    if git(repo, "cat-file", "-t", candidate) != b"commit\n":
+        raise ValueError("Expected exact candidate commit")
+    # Read the actual commit header, not ancestry rewritten by a graft or
+    # a shallow boundary. Only a single direct parent is accepted.
+    raw = git(repo, "cat-file", "commit", candidate, maximum=64*1024)
+    header, separator, _ = raw.partition(b"\n\n")
+    if not separator or [line for line in header.split(b"\n") if line.startswith(b"parent ")] != [b"parent "+commit.encode("ascii")]:
+        raise ValueError("Candidate must have exactly the approved base as parent")
+    # Compare complete trees, including modes and paths outside the selected
+    # scope. No rename detection, external diff or working-tree influence.
+    changed = git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r",
+                  "-z", "--no-renames", "--no-ext-diff", commit, candidate, "--",
+                  maximum=4096)
+    if changed != path.encode("ascii")+b"\0":
+        raise ValueError("Candidate changes outside the single proposed path")
+    oid, data = blob(repo, commit, path, MAX_FILE)
+    if oid != proposal["base_git_blob"] or hashlib.sha256(data).hexdigest() != proposal["base_sha256"]:
+        raise ValueError("Base source identity changed")
+    edit = proposal["edit"]
+    lines = data.split(b"\n")
+    line = lines[edit["line"]-1]
+    column = edit["byte_column"]
+    if line[column:column+4] != b"pass":
+        raise ValueError("Base token changed")
+    lines[edit["line"]-1] = line[:column]+b"raise"+line[column+4:]
+    expected = b"\n".join(lines)
+    candidate_oid, actual = blob(repo, candidate, path, MAX_FILE)
+    if actual != expected or hashlib.sha256(actual).hexdigest() != proposal["candidate_sha256"]:
+        raise ValueError("Candidate bytes do not match the proposed edit")
+    return {"version":1, "state":"exact_candidate_verified",
+            "base_commit":commit, "candidate_commit":candidate, "path":path,
+            "proposal_sha256":proposal_sha256, "candidate_git_blob":candidate_oid,
+            "candidate_sha256":proposal["candidate_sha256"],
+            "functional_validation":"not_performed",
+            "execution_performed":False, "repair_authorized":False,
+            "integration_allowed":False, "candidate_written":False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,allow_abbrev=False)
     parser.add_argument("--repo",type=Path,required=True)
@@ -314,11 +371,19 @@ def main():
     parser.add_argument("--confirm-inspection",action="store_true")
     parser.add_argument("--diagnose",action="store_true",help="Fixed advisory Python diagnostics")
     parser.add_argument("--propose",action="store_true",help="Review-only independent edit proposals")
+    parser.add_argument("--verify-candidate",help="Exact externally prepared single-parent candidate commit")
+    parser.add_argument("--proposal-sha256",help="Exact reproduced proposal digest")
     args = parser.parse_args()
     try:
         if os.getuid()==0 or not sys.flags.isolated:
             raise PermissionError("Normal-user isolated Python required")
-        result = inventory(args.repo,args.commit,args.paths,confirmed=args.confirm_inspection,diagnose=args.diagnose,propose=args.propose)
+        if args.verify_candidate is not None or args.proposal_sha256 is not None:
+            if len(args.paths) != 1 or args.diagnose or args.propose:
+                raise ValueError("Candidate verification requires one path and no diagnostic flags")
+            result = verify_candidate(args.repo,args.commit,args.verify_candidate,args.paths[0],
+                                      args.proposal_sha256,confirmed=args.confirm_inspection)
+        else:
+            result = inventory(args.repo,args.commit,args.paths,confirmed=args.confirm_inspection,diagnose=args.diagnose,propose=args.propose)
         print(json.dumps(result,ensure_ascii=True,sort_keys=True))
         return 0
     except (ValueError,PermissionError,OSError,subprocess.SubprocessError) as error:
