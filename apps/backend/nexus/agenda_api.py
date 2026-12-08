@@ -22,26 +22,33 @@ def list_imported(
     guardian = request.app.state.core.guardian
     uri = request.app.state.db.absolute().as_uri() + "?mode=ro"
     try:
-        with guardian.lock, closing(sqlite3.connect(uri, uri=True)) as db:
+        with guardian.lock:
             authorize(request, "agenda.read")
-            db.execute("PRAGMA trusted_schema=OFF")
-            db.execute("BEGIN")
-            if not check_archive(db):
-                return {"items": [], "next": None}
-            rows = db.execute(
-                """SELECT legacy_id, payload FROM agenda_legacy_import
-                WHERE kind=? AND legacy_id>? ORDER BY legacy_id LIMIT 51""",
-                (kind, after),
-            ).fetchall()
-            items = []
-            for ident, payload in rows[:50]:
-                if not isinstance(payload, str) or len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
-                    raise ValueError("Invalid archived payload")
-                item = json.loads(payload)
-                if not isinstance(item, dict) or item.get("id") != ident:
-                    raise ValueError("Invalid archived identity")
-                items.append(item)
+            epoch = guardian.epoch
+            with closing(sqlite3.connect(uri, uri=True)) as db:
+                db.execute("PRAGMA trusted_schema=OFF")
+                db.execute("BEGIN")
+                rows = []
+                if check_archive(db):
+                    rows = db.execute(
+                        """SELECT legacy_id, payload FROM agenda_legacy_import
+                        WHERE kind=? AND legacy_id>? ORDER BY legacy_id LIMIT 51""",
+                        (kind, after),
+                    ).fetchall()
+                items = []
+                for ident, payload in rows[:50]:
+                    if not isinstance(payload, str) or len(payload.encode("utf-8")) > MAX_PAYLOAD_BYTES:
+                        raise ValueError("Invalid archived payload")
+                    item = json.loads(payload)
+                    if not isinstance(item, dict) or item.get("id") != ident:
+                        raise ValueError("Invalid archived identity")
+                    items.append(item)
+            # Guardian.require writes an audit row, including in unmanaged mode
+            # where Guardian and the archive use the same SQLite database.
+            # Release the read transaction before that write.
             authorize(request, "agenda.read")
+            if guardian.epoch != epoch:
+                raise HTTPException(403, "Forbidden")
             return {
                 "items": items,
                 "next": rows[49][0] if len(rows) > 50 else None,

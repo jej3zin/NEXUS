@@ -82,7 +82,11 @@ def test_desktop_api_requires_authorization_and_paginates(databases, tmp_path, m
         client.headers["Authorization"] = "Bearer " + app.state.token
         assert client.get(f"{base}/scheduled_jobs").json() == {"items": [], "next": None}
         import_agenda(source, app.state.db)
-        assert client.get(f"{base}/scheduled_jobs").json()["items"][0]["paused"] == 1
+        response = client.get(f"{base}/scheduled_jobs")
+        assert response.status_code == 200, response.text
+        assert response.json()["items"][0]["paused"] == 1
+        assert any(row["action"] == "agenda.read" and row["decision"] == "allow"
+                   for row in app.state.core.guardian.audit())
         first = client.get(f"{base}/notifications").json()
         assert len(first["items"]) == 50
         second = client.get(f"{base}/notifications", params={"after": first["next"]}).json()
@@ -133,3 +137,28 @@ def test_unsafe_archive_inputs_fail_closed(databases,monkeypatch,mode):
         assert db.execute("SELECT count(*) FROM agenda_collection").fetchone()[0]==0
         if mode!="trigger":
             assert not db.execute("SELECT 1 FROM sqlite_schema WHERE name='agenda_legacy_import'").fetchone()
+
+
+def test_archive_api_rechecks_policy_after_read(databases,tmp_path,monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+    from nexus import agenda_api
+    from nexus.guardian import Policy
+    monkeypatch.setenv("XDG_DATA_HOME",str(tmp_path/"revoked-profile"))
+    source,_=databases
+    with TestClient(app,base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"]="Bearer "+app.state.token
+        import_agenda(source,app.state.db)
+        guardian=app.state.core.guardian
+        original=agenda_api.check_archive
+        def revoke(db):
+            present=original(db)
+            guardian.policy=Policy(allowed=guardian.policy.allowed-{"agenda.read"},
+                                   approval_required=guardian.policy.approval_required)
+            return present
+        monkeypatch.setattr(agenda_api,"check_archive",revoke)
+        response=client.get("/api/v1/agenda/imported/scheduled_jobs")
+        assert response.status_code==403,response.text
+        assert "Reunião" not in response.text
+        assert any(row["action"]=="agenda.read" and row["decision"]=="deny"
+                   for row in guardian.audit())
