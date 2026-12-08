@@ -98,3 +98,40 @@ def test_developer_admission_revocation_kills_validation(tmp_path,monkeypatch,wh
         assert len(calls)==2
         assert calls[0][0]=="/usr/bin/systemd-run"
         assert calls[1][:3]==["/usr/bin/systemctl","--user","stop"]
+
+
+@pytest.mark.parametrize("change", ["deny", "allow", "late", "ambiguous"])
+def test_supervisor_refuses_invalid_completion(tmp_path, monkeypatch, change):
+    policy = Policy(approval_required=frozenset({ACTION}))
+    path = tmp_path / "db"
+    RuntimeGuardian(path, policy)
+    path.chmod(0o600)
+    guardian = RuntimeGuardian(path, policy, shared_control=True)
+    candidate = Candidate("a"*40, "b"*40)
+    token = guardian.approve(ACTION, scope(candidate), consumer=CONSUMER)
+    epoch = guardian.epoch
+    clock = [100.0]
+    monkeypatch.setattr(supervisor.time, "monotonic", lambda: clock[0])
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        status = "ActiveState=active\nSubState=exited\nResult=success\nExecMainStatus=0\n"
+        if argv[0] == "/usr/bin/systemctl" and "show" in argv:
+            if change in {"deny", "allow"}:
+                with guardian.lock:
+                    guardian.policy = Policy(allowed=frozenset({ACTION}) if change == "allow" else frozenset())
+                assert guardian.epoch == epoch
+            elif change == "late":
+                clock[0] += 11
+            else:
+                status += "Result=success\n"
+        return subprocess.CompletedProcess(argv, 0, stdout=status, stderr="")
+
+    monkeypatch.setattr(supervisor.subprocess, "run", run)
+    error = TimeoutError if change == "late" else RuntimeError if change == "ambiguous" else PermissionError
+    with pytest.raises(error):
+        supervise_unit(guardian, candidate, token, ("/trusted/executor",), timeout=10)
+    assert len(calls) == 3
+    assert calls[-1][:3] == ["/usr/bin/systemctl", "--user", "stop"]
+    assert calls[0][0] == "/usr/bin/systemd-run"

@@ -5,7 +5,8 @@ import signal
 import subprocess
 import time
 
-from nexus.local_update_guardian import require_validation, require_running
+from nexus.guardian import Decision
+from nexus.local_update_guardian import ACTION, require_validation, require_running
 from nexus.local_update_policy import Candidate
 
 
@@ -27,9 +28,11 @@ def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[st
     def check():
         if check_admission is not None:
             check_admission()
-        require_running(guardian)
-        if guardian.stop_generation() != generation or guardian.epoch != epoch:
-            raise PermissionError("Guardian authorization revoked")
+        with guardian.lock:
+            require_running(guardian)
+            if (guardian.stop_generation() != generation or guardian.epoch != epoch
+                    or guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED):
+                raise PermissionError("Guardian authorization revoked")
 
     unit = f"nexus-validation-{uuid4().hex}.service"
     if on_unit is not None:
@@ -57,7 +60,17 @@ def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[st
                 "/usr/bin/systemctl", "--user", "show", unit,
                 "--property=ActiveState,SubState,Result,ExecMainStatus",
             ], check=True, capture_output=True, text=True, timeout=10)
-            fields = dict(line.split("=", 1) for line in status.stdout.splitlines() if "=" in line)
+            # A blocking systemctl poll may outlive the permission or deadline.
+            check()
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Validation deadline exceeded")
+            fields = {}
+            for line in status.stdout.splitlines():
+                if "=" in line:
+                    key, value = line.split("=", 1)
+                    if key in fields:
+                        raise RuntimeError("Ambiguous validation service state")
+                    fields[key] = value
             if fields.get("ActiveState") in {"failed", "inactive"}:
                 return 1
             if fields.get("ActiveState") == "active" and fields.get("SubState") == "exited":

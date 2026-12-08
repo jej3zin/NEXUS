@@ -42,3 +42,12 @@ def test_stop_revokes_grant(guardian):
 def test_missing_approval_denied(guardian):
     with pytest.raises(PermissionError):
         require_validation(guardian, Candidate("a" * 40, "b" * 40), "")
+
+
+@pytest.mark.parametrize("approval", ["arbitrary", "issued"])
+def test_validation_never_bypasses_single_use_grant(guardian, approval):
+    candidate = Candidate("a"*40, "b"*40)
+    token = guardian.approve(ACTION, scope(candidate), consumer=CONSUMER) if approval == "issued" else "arbitrary"
+    guardian.policy = Policy(allowed=frozenset({ACTION}))
+    with pytest.raises(PermissionError):
+        require_validation(guardian, candidate, token)

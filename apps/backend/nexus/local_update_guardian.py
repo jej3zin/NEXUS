@@ -1,5 +1,5 @@
 """Trusted in-process authorization adapter; not an HTTP or CLI grant issuer."""
-from nexus.guardian import RuntimeGuardian
+from nexus.guardian import Decision, RuntimeGuardian
 from nexus.local_update_policy import Candidate
 
 ACTION = "local_update.validate"
@@ -12,9 +12,11 @@ def scope(candidate: Candidate) -> str:
 
 def require_validation(guardian: RuntimeGuardian, candidate: Candidate,
                        approval: str) -> None:
-    if not approval:
-        raise PermissionError(ACTION)
-    guardian.require(ACTION, scope=scope(candidate), approval=approval, consumer=CONSUMER)
+    # Even an accidentally broadened policy must not bypass the one-use grant.
+    with guardian.lock:
+        if not approval or guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED:
+            raise PermissionError(ACTION)
+        guardian.require(ACTION, scope=scope(candidate), approval=approval, consumer=CONSUMER)
 
 
 def require_running(guardian: RuntimeGuardian) -> None:
