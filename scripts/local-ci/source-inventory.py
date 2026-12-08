@@ -20,6 +20,7 @@ MAX_FILES = 32
 MAX_FILE = 64 * 1024
 MAX_TOTAL = 512 * 1024
 MAX_FINDINGS = 32
+MAX_PROPOSALS = 8
 SHA = re.compile(r"[0-9a-f]{40}")
 PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_][A-Za-z0-9_.-]*)*")
 PREFIXES = ("apps/backend/nexus/", "apps/desktop/src/",
@@ -201,11 +202,73 @@ def describe(path, oid, data, *, diagnose=False):
         return attach(findings,count,"python")
     return result
 
-def inventory(repo, commit, paths, *, confirmed=False, diagnose=False):
+def review_proposals(path, data, row):
+    """Review-only independent edits; never write, execute or combine them."""
+    proposals = []
+    if row["status"] != "parsed" or row["diagnostic_coverage"] != "python":
+        return proposals
+    # Restrict the concrete edit to a standalone ASCII pass statement in a
+    # single-statement explicitly named Exception handler. No guessed fix
+    # for syntax errors, shell calls, defaults, or bare handlers.
+    if b"\r" in data:
+        return proposals
+    tree = ast.parse(data.decode("utf-8"), filename=path)
+    lines = data.split(b"\n")
+    targets = {f["line"] for f in row["findings"] if f["rule"] == "PY_SILENT_HANDLER"}
+    for node in sorted((n for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler)),
+                       key=lambda n: (n.lineno,n.col_offset)):
+        if (node.lineno not in targets or not isinstance(node.type,ast.Name)
+                or node.type.id != "Exception" or len(node.body) != 1
+                or not isinstance(node.body[0],ast.Pass)):
+            continue
+        stmt = node.body[0]
+        if stmt.lineno <= node.lineno or stmt.end_lineno != stmt.lineno:
+            continue
+        old_line = lines[stmt.lineno-1]
+        if not re.fullmatch(rb"[ \t]+pass[ \t]*",old_line):
+            continue
+        start, end = stmt.col_offset, stmt.end_col_offset
+        if old_line[start:end] != b"pass" or end-start != 4:
+            continue
+        changed = list(lines)
+        changed[stmt.lineno-1] = old_line[:start]+b"raise"+old_line[end:]
+        candidate = b"\n".join(changed)
+        # Validate the exact proposed bytes, not a reconstructed patch.
+        # Compilation alone is not behavioral validation.
+        checked = describe(path,row["git_blob"],candidate,diagnose=True)
+        if (checked["status"] != "parsed" or checked["findings_truncated"]
+                or row["findings_truncated"]
+                or {(f["line"],f["rule"]) for f in checked["findings"]}
+                   != {(f["line"],f["rule"]) for f in row["findings"]}
+                       - {(node.lineno,"PY_SILENT_HANDLER")}):
+            continue
+        proposal = {
+            "rule":"PY_SILENT_HANDLER", "finding_line":node.lineno,
+            "path":path, "base_git_blob":row["git_blob"],
+            "base_sha256":row["sha256"],
+            "candidate_sha256":hashlib.sha256(candidate).hexdigest(),
+            "edit":{"line":stmt.lineno,"byte_column":start,"old":"pass","new":"raise"},
+            "validation":"compiled_and_target_rule_removed",
+            "behavior_change":True,
+            "review":"Propagates the caught exception instead of ignoring it. Confirm the intended caller and recovery behavior.",
+            "approval_required":True,"execution_allowed":False,
+        }
+        proposal["proposal_sha256"] = hashlib.sha256(
+            json.dumps(proposal,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")
+        ).hexdigest()
+        proposals.append(proposal)
+        if len(proposals) >= MAX_PROPOSALS:
+            break
+    return proposals
+
+
+def inventory(repo, commit, paths, *, confirmed=False, diagnose=False, propose=False):
     if confirmed is not True:
         raise PermissionError("Explicit inspection confirmation required")
-    if type(diagnose) is not bool:
+    if type(diagnose) is not bool or type(propose) is not bool:
         raise ValueError("Invalid diagnostic option")
+    if propose and not diagnose:
+        raise ValueError("Proposals require diagnostics")
     paths = selection(paths)
     if not isinstance(commit,str) or not SHA.fullmatch(commit):
         raise ValueError("Exact commit SHA required")
@@ -219,7 +282,12 @@ def inventory(repo, commit, paths, *, confirmed=False, diagnose=False):
     for path in paths:
         oid, data = blob(repo, commit, path, MAX_TOTAL-total)
         total += len(data)
-        records.append(describe(path, oid, data, diagnose=diagnose))
+        row = describe(path, oid, data, diagnose=diagnose)
+        if propose:
+            row["proposals"] = review_proposals(path,data,row)
+            covered = {(p["finding_line"],p["rule"]) for p in row["proposals"]}
+            row["manual_review_count"] = row["finding_count"] - len(covered)
+        records.append(row)
     report = {"version":1,"commit":commit,"files":records,"total_bytes":total,
             "parsed":sum(r["status"]=="parsed" for r in records),
             "text_only":sum(r["status"]=="text_only" for r in records),
@@ -230,6 +298,11 @@ def inventory(repo, commit, paths, *, confirmed=False, diagnose=False):
                       finding_count=sum(r["finding_count"] for r in records),
                       files_with_findings=sum(r["finding_count"]>0 for r in records),
                       repair_authorized=False)
+    if propose:
+        report.update(proposal_version=1,
+                      proposal_count=sum(len(r["proposals"]) for r in records),
+                      manual_review_count=sum(r["manual_review_count"] for r in records),
+                      proposals_independent=True, candidate_written=False)
     return report
 
 
@@ -240,11 +313,12 @@ def main():
     parser.add_argument("--paths",nargs="+",required=True)
     parser.add_argument("--confirm-inspection",action="store_true")
     parser.add_argument("--diagnose",action="store_true",help="Fixed advisory Python diagnostics")
+    parser.add_argument("--propose",action="store_true",help="Review-only independent edit proposals")
     args = parser.parse_args()
     try:
         if os.getuid()==0 or not sys.flags.isolated:
             raise PermissionError("Normal-user isolated Python required")
-        result = inventory(args.repo,args.commit,args.paths,confirmed=args.confirm_inspection,diagnose=args.diagnose)
+        result = inventory(args.repo,args.commit,args.paths,confirmed=args.confirm_inspection,diagnose=args.diagnose,propose=args.propose)
         print(json.dumps(result,ensure_ascii=True,sort_keys=True))
         return 0
     except (ValueError,PermissionError,OSError,subprocess.SubprocessError) as error:

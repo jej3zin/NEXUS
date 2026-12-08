@@ -196,3 +196,80 @@ def test_diagnostic_option_requires_boolean_before_read(repo,monkeypatch):
     monkeypatch.setattr(module,"git",lambda *a,**k:pytest.fail("Unexpected Git read"))
     with pytest.raises(ValueError,match="diagnostic option"):
         module.inventory(root,"a"*40,[PY],confirmed=True,diagnose="true")
+
+
+def test_proposal_exact_independent_candidate_and_no_source_write(repo):
+    import json
+    root,git,commit=repo
+    source=b"def f():\n    try:\n        fail()\n    except Exception:\n        pass\n"
+    head=commit({PY:source})
+    (root/PY).write_text("uncommitted changes")
+    before=git("status","--porcelain")
+    report=module.inventory(root,head,[PY],confirmed=True,diagnose=True,propose=True)
+    row=report["files"][0]
+    p=row["proposals"][0]
+    assert p["edit"]=={"line":5,"byte_column":8,"old":"pass","new":"raise"}
+    assert p["base_sha256"]==hashlib.sha256(source).hexdigest()
+    assert p["base_git_blob"]==git("rev-parse",head+":"+PY).decode().strip()
+    assert p["candidate_sha256"]==hashlib.sha256(source.replace(b"pass",b"raise")).hexdigest()
+    identity=p.copy()
+    digest=identity.pop("proposal_sha256")
+    assert digest==hashlib.sha256(json.dumps(identity,sort_keys=True,separators=(",",":"),ensure_ascii=True).encode("ascii")).hexdigest()
+    assert p["approval_required"] is p["behavior_change"] is True
+    assert p["execution_allowed"] is report["execution_performed"] is report["candidate_written"] is report["repair_authorized"] is report["integration_allowed"] is False
+    assert report["proposal_count"]==1 and report["manual_review_count"]==0
+    assert (root/PY).read_text()=="uncommitted changes" and git("status","--porcelain")==before
+
+
+@pytest.mark.parametrize("source",[
+    b"def f(a=[]): pass\n",
+    b"try:\n    fail()\nexcept:\n    pass\n",
+    b"try:\n    fail()\nexcept BaseException:\n    pass\n",
+    b"try:\n    fail()\nexcept Exception: pass\n",
+    b"try:\n    fail()\nexcept Exception:\n    pass # intentional\n",
+    b"try:\r\n    fail()\r\nexcept Exception:\r\n    pass\r\n",
+    b"try:\n    fail()\nexcept Exception:\n    ...\n",
+    b"return 1\n",
+    b"\xff",
+])
+def test_ambiguous_or_other_findings_remain_manual(repo,source):
+    root,_,commit=repo
+    report=module.inventory(root,commit({PY:source}),[PY],confirmed=True,diagnose=True,propose=True)
+    assert report["proposal_count"]==0
+    assert report["manual_review_count"]==report["finding_count"]>0
+
+
+def test_proposal_cap_and_independence(repo):
+    root,_,commit=repo
+    source=b"".join(("def f%d():\n    try:\n        fail()\n    except Exception:\n        pass\n"%i).encode() for i in range(10))
+    report=module.inventory(root,commit({PY:source}),[PY],confirmed=True,diagnose=True,propose=True)
+    rows=report["files"][0]["proposals"]
+    assert len(rows)==8 and report["manual_review_count"]==2
+    assert report["proposals_independent"] is True
+    assert len({p["base_sha256"] for p in rows})==1
+    assert len({p["candidate_sha256"] for p in rows})==8
+
+
+def test_truncated_findings_never_generate_candidate(repo):
+    root,_,commit=repo
+    source=b"".join(("def f%d():\n    try:\n        fail()\n    except Exception:\n        pass\n"%i).encode() for i in range(33))
+    report=module.inventory(root,commit({PY:source}),[PY],confirmed=True,diagnose=True,propose=True)
+    assert report["proposal_count"]==0 and report["manual_review_count"]==33
+
+
+def test_proposal_scope_required_before_git(repo,monkeypatch):
+    root,_,_=repo
+    monkeypatch.setattr(module,"git",lambda *a,**k:pytest.fail("Unexpected Git read"))
+    with pytest.raises(ValueError,match="require diagnostics"):
+        module.inventory(root,"a"*40,[PY],confirmed=True,propose=True)
+    with pytest.raises(ValueError,match="diagnostic option"):
+        module.inventory(root,"a"*40,[PY],confirmed=True,diagnose=True,propose=1)
+
+
+def test_proposals_not_generated_by_default_or_for_text_only(repo):
+    root,_,commit=repo
+    head=commit({PY:b"try:\n    fail()\nexcept Exception:\n    pass\n",TS:b"const x = 1;\n"})
+    report=module.inventory(root,head,[PY],confirmed=True,diagnose=True)
+    assert "proposals" not in report["files"][0]
+    report=module.inventory(root,head,[TS],confirmed=True,diagnose=True,propose=True)
+    assert report["proposal_count"]==report["manual_review_count"]==0
