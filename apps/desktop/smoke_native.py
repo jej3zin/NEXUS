@@ -866,6 +866,35 @@ def main():
         wait.until(conditions.visibility_of_element_located((By.XPATH, agenda + "//p[.='Nenhum disparo registrado.']")))
         print("Native Tauri Agenda persistence, reminder controls and history passed")
 
+        # Seed only the disposable database with inert, synthetic archive rows.
+        archive = agenda + "//section[@aria-label='Agenda importada']"
+        load_archive = (By.XPATH, archive + "//button[.='Carregar agenda importada']")
+        click(load_archive)
+        wait.until(conditions.visibility_of_element_located((By.XPATH, archive+"//p[.='Nenhum registro importado.']")))
+        before_agenda = workspace_snapshot("agenda")
+        subprocess.run([sys.executable, "-c", """
+import json, sqlite3, sys
+from nexus.agenda_import import ARCHIVE_SQL
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute(ARCHIVE_SQL)
+    db.executemany("INSERT INTO agenda_legacy_import VALUES (?,?,?)",
+        [("scheduled_jobs", f"legacy-{i:02}", json.dumps({"id":f"legacy-{i:02}","title":f"Arquivo legado {i:02}","paused":1,"enabled":1,"priority":3})) for i in range(51)])
+    db.execute("INSERT INTO agenda_legacy_import VALUES (?,?,?)",
+        ("notifications","notice-1",json.dumps({"id":"notice-1","title":"Aviso histórico","message":"Somente arquivo"})))
+""", str(Path(environment["XDG_DATA_HOME"])/"nexus/foundation/nexus.db")], cwd=backend, env=environment, check=True, timeout=10)
+        click(load_archive)
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, archive), "Arquivo legado 00"))
+        click((By.XPATH, archive+"//button[.='Próxima página']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, archive), "Arquivo legado 50"))
+        assert "Arquivo legado 00" not in browser.find_element(By.XPATH, archive).text
+        select_by_keyboard((By.XPATH, archive+"//select"), "notifications")
+        click(load_archive)
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, archive), "Aviso histórico"))
+        assert workspace_snapshot("agenda") == before_agenda
+        click((By.XPATH, archive+"//button[.='Limpar consulta']"))
+        assert "Aviso histórico" not in browser.find_element(By.XPATH, archive).text
+        print("V104 NATIVE LEGACY AGENDA ARCHIVE PASS (synthetic inert records, pagination, isolation)")
+
         navigate("Pulso Vital")
         report = "//section[@aria-label='Relatório de manutenção']"
         click((By.XPATH, report + "//button[.='Gerar relatório']"))

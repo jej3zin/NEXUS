@@ -3,6 +3,7 @@ import { AgendaSessionReminders, type useAgendaReminders } from "./AgendaSession
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
 import { getWorkspaceProject, listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
 import { useWorkspaceCollection } from "./workspaceCollection";
+import { ImportedAgenda } from "./ImportedAgenda";
 
 const firstDate = "2000-01-01";
 const lastDate = "2099-12-31";
@@ -303,6 +304,7 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
     <h2>Agenda local</h2>
     <p>Eventos de dia inteiro</p>
     <AgendaSessionReminders events={items} controls={remindersControl}/>
+    {visible && <ImportedAgenda/>}
     {loading && <p role="status">Carregando a Agenda…</p>}
     {migrationCount > 0 && <div><p>{migrationCount} eventos encontrados nesta janela.</p>
       <button disabled={saving || loading || conflict} onClick={() => void migrate()}>Importar eventos para SQLite</button>

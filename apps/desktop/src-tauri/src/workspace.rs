@@ -119,3 +119,28 @@ pub(crate) async fn backend_agenda_reminders(
     }
     response.json().await.map_err(|_| "Resposta inválida.".into())
 }
+
+
+#[tauri::command]
+pub(crate) async fn backend_agenda_import(kind: String, after: String) -> Result<serde_json::Value, String> {
+    if !matches!(kind.as_str(), "scheduled_jobs" | "notifications") || after.chars().count() > 200 || after.contains('\0') {
+        return Err("Consulta de arquivo inválida.".into());
+    }
+    let mut response = intelligence_client()?
+        .get(format!("http://127.0.0.1:8765/api/v1/agenda/imported/{kind}"))
+        .query(&[("after", after)])
+        .bearer_auth(local_token()?).timeout(Duration::from_secs(8))
+        .send().await.map_err(|_| "Arquivo da Agenda indisponível.")?;
+    if !response.status().is_success() {
+        return Err(format!("Consulta do arquivo recusada (HTTP {}).", response.status().as_u16()));
+    }
+    // 50 records of 16 KiB each, with bounded JSON envelope overhead.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| "Consulta interrompida.")? {
+        if bytes.len().saturating_add(chunk.len()) > 1_048_576 {
+            return Err("Resposta do arquivo excede o limite.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| "Resposta inválida.".into())
+}
