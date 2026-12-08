@@ -7,7 +7,7 @@ import sqlite3
 import pytest
 
 from nexus.agent_controls import AgentControls
-from nexus.developer_access import managed_operation, ACTION
+from nexus.developer_access import managed_operation, ACTION, READ_ACTION, RECORD_ACTION
 from nexus.developer import DeveloperStore
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus.guardian_storage import provision_guardian, open_guardian
@@ -131,3 +131,24 @@ def test_managed_operation_refuses_disabled_agent_at_entry(profile):
     with pytest.raises(PermissionError):
         with managed_operation(root, worker):
             pytest.fail("Disabled Developer accepted")
+
+
+@pytest.mark.parametrize("action", [ACTION, READ_ACTION, RECORD_ACTION])
+@pytest.mark.parametrize("replacement", ["deny", "approval_required"])
+def test_managed_operation_rechecks_policy_after_availability_read(profile, monkeypatch,
+                                                                  action, replacement):
+    root, _, _, worker = profile
+    worker.policy = Policy(allowed=frozenset({action}))
+    original = AgentControls.ticket
+    epoch = worker.epoch
+    with pytest.raises(PermissionError):
+        with managed_operation(root, worker, action=action) as check:
+            def changed(self, agent, db=None):
+                result = original(self, agent, db)
+                worker.policy = (Policy() if replacement == "deny" else
+                                 Policy(approval_required=frozenset({action})))
+                assert worker.epoch == epoch
+                return result
+            monkeypatch.setattr(AgentControls, "ticket", changed)
+            check()
+            pytest.fail("Revoked Developer policy accepted after availability read")

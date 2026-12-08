@@ -68,10 +68,22 @@ def managed_operation(root, guardian, *, action=ACTION):
                 availability = controls.ticket("developer", db)
             if type(availability) is not int or availability < 0:
                 raise PermissionError("Invalid Developer availability revision")
-            if (guardian.status()["stopped"] or guardian.stop_generation() != generation
-                    or guardian.epoch != epoch or managed_identity(root) != identity):
-                raise PermissionError("Developer authorization changed")
-            return generation, epoch, availability
+            # Availability is a separate SQLite read; the policy may have
+            # changed while it was in progress without advancing the epoch.
+            # Recheck authorization and file identity after that read, without
+            # holding the Guardian lock across the application DB transaction.
+            with guardian.lock:
+                if (guardian.status()["stopped"] or guardian.stop_generation() != generation
+                        or guardian.epoch != epoch or managed_identity(root) != identity):
+                    raise PermissionError("Developer authorization changed")
+                guardian.policy.require(action)
+                info = _canonical(root, True)
+                if (info.st_dev, info.st_ino) != (current.st_dev, current.st_ino):
+                    raise PermissionError("Foundation directory changed")
+                info = _canonical(db_path)
+                if (info.st_dev, info.st_ino) != db_identity:
+                    raise PermissionError("Foundation database changed")
+                return generation, epoch, availability
 
         original = ticket()
         guardian.require(action)
