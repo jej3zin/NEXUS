@@ -173,3 +173,30 @@ def test_private_evidence_replaced_during_read(tmp_path, monkeypatch):
     monkeypatch.setattr(pathlib.Path, "lstat", replace_on_check)
     with pytest.raises(ValueError, match="changed during read"):
         stage._read_private(path, 128)
+
+
+def test_evidence_depth_contract_is_independent_of_runtime():
+    limit = stage.MAX_EVIDENCE_DEPTH
+    assert stage.strict_evidence_json(b"["*limit + b"0" + b"]"*limit) is not None
+    for depth in (limit+1, 2000):
+        with pytest.raises(ValueError, match="evidence JSON"):
+            stage.strict_evidence_json(b"["*depth + b"0" + b"]"*depth)
+
+
+def test_evidence_depth_counts_objects_and_arrays_together():
+    limit = stage.MAX_EVIDENCE_DEPTH
+    raw = '{"key":[' * (limit//2) + '0' + ']}' * (limit//2)
+    assert isinstance(stage.strict_evidence_json(raw), dict)
+    with pytest.raises(ValueError, match="evidence JSON"):
+        stage.strict_evidence_json("[" + raw + "]")
+
+
+def test_evidence_brackets_inside_strings_do_not_count():
+    value = {"message": '[{"' * 2000 + '\\' + '"' + ']}'*2000}
+    assert stage.strict_evidence_json(json.dumps(value).encode()) == value
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999", "Infinity", "-Infinity"])
+def test_evidence_numeric_overflow_rejected(number):
+    with pytest.raises(ValueError, match="evidence JSON"):
+        stage.strict_evidence_json('{"number":' + number + '}')

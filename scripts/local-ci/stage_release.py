@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -21,6 +22,7 @@ from managed_services import lifecycle_lock, private
 from release_integrity import tree_digest, verify_release
 
 MAX_REPORT = 128 * 1024
+MAX_EVIDENCE_DEPTH = 32
 COMPONENTS = (
     "runtime/python/bin/python3.12",
     "apps/desktop/src-tauri/target/release/nexus-desktop",
@@ -47,7 +49,38 @@ def strict_evidence_json(raw):
         raise ValueError("Nonfinite evidence value")
 
     try:
-        return json.loads(raw, object_pairs_hook=unique, parse_constant=nonfinite)
+        # A runtime recursion limit is not a data contract. Bound nesting
+        # before decoding, without counting brackets in JSON strings.
+        source = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        depth = 0
+        quoted = False
+        escaped = False
+        for char in source:
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+            elif char == '"':
+                quoted = True
+            elif char in "[{":
+                depth += 1
+                if depth > MAX_EVIDENCE_DEPTH:
+                    raise ValueError("Evidence nesting exceeds limit")
+            elif char in "]}":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("Invalid evidence structure")
+        def finite_float(value):
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError("Nonfinite evidence value")
+            return number
+
+        return json.loads(source, object_pairs_hook=unique,
+                          parse_constant=nonfinite, parse_float=finite_float)
     except (ValueError, RecursionError) as error:
         raise ValueError("Invalid or ambiguous evidence JSON") from error
 
