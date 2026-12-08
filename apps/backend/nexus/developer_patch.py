@@ -193,7 +193,7 @@ def stage_patch(root, guardian, source_name, target_name, patch, expected_receip
     imports = root / "source-imports"
     original = imports / source_name
     target = imports / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(imports):
         if os.path.lexists(target):
             raise FileExistsError("Source draft already exists")
         files, dirs = snapshot(original, expected_receipt, check)

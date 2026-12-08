@@ -126,7 +126,7 @@ def stage_import(root, guardian, name, archive, expected_sha256, *, confirm):
             or not isinstance(expected_sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", expected_sha256)):
         raise ValueError("Invalid import identity")
     root = Path(root)
-    with managed_operation(root, guardian) as check:
+    with managed_operation(root, guardian, approval_action=IMPORT_ACTION) as check:
         data, digest = read_source_archive(archive)
         if digest != expected_sha256:
             raise PermissionError("Source archive digest mismatch")

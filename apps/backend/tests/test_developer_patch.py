@@ -211,3 +211,28 @@ def test_create_delete_recovered_without_losing_original(draft):
     assert not (imports / "edited/source/other.txt").exists()
     assert (imports / "edited/source/src/new.py").read_bytes() == b"first\nsecond\n"
     assert inventory(target) == (files, dirs)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_patch_specific_policy_required(draft, monkeypatch, replacement, phase):
+    root, _, guardian, *_ = draft
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(patch.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == patch.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(draft, confirm=confirm)
+    assert not (root / "source-imports/edited").exists()
+    assert (draft[3] / "source/main.py").read_bytes() == b"old\nkeep\n"

@@ -281,3 +281,30 @@ def test_resolution_requires_specific_approval_policy(drafts, monkeypatch, repla
     with pytest.raises(PermissionError, match="approval policy changed"):
         resolve(drafts, {"main.py": "combined\n"}, identity=expected, confirm=confirm)
     assert not (root / "source-imports/resolved").exists()
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_divergent_merge_specific_policy_required(divergent, monkeypatch, replacement, phase):
+    root, _, guardian, *_ = divergent
+    from nexus import developer_workspace as ws
+    from test_developer_workspace import git
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(ws.DIVERGENT_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == ws.DIVERGENT_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        merge_divergent(divergent, confirm=confirm)
+    assert not (root / "workspaces/combined").exists()
+    assert git(root / "workspaces/origin", "rev-parse", "HEAD").strip().decode() == divergent[3]

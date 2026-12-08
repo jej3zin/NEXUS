@@ -201,7 +201,7 @@ def promote_draft(root, guardian, source_name, workspace_name, expected_receipt,
     original = imports / source_name
     workspaces = root / "workspaces"
     target = workspaces / workspace_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports):
+    with managed_operation(root, guardian, approval_action=ACTION) as check, workspace_lock(imports):
         files, dirs = snapshot(original, expected_receipt, check)
         directory_sha = digest(json.dumps(dirs, separators=(",", ":")).encode())
         scope = f"workspace-create:{source_name}:{workspace_name}:{expected_receipt}:{directory_sha}"
@@ -318,7 +318,7 @@ def prepare_review(root, guardian, origin_name, source_name, target_name, review
     original = imports / source_name
     origin = workspaces / origin_name
     target = workspaces / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+    with managed_operation(root, guardian, approval_action=REVIEW_ACTION) as check, workspace_lock(imports), workspace_lock(workspaces):
         if os.path.lexists(target):
             raise FileExistsError("Developer review workspace already exists")
         files, dirs = snapshot(original, expected_receipt, check)
@@ -375,7 +375,7 @@ def merge_review(root, guardian, review_name, source_name, target_name, review_b
     imports = root / "source-imports"
     workspaces = root / "workspaces"
     draft, review, target = imports / source_name, workspaces / review_name, workspaces / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+    with managed_operation(root, guardian, approval_action=MERGE_ACTION) as check, workspace_lock(imports), workspace_lock(workspaces):
         if os.path.lexists(target):
             raise FileExistsError("Merge destination already exists")
         files, dirs = snapshot(draft, expected_receipt, check)
@@ -476,7 +476,7 @@ def merge_divergent(root, guardian, review_names, review_branches, base, heads,
     root = Path(root)
     imports, workspaces = root / "source-imports", root / "workspaces"
     resolved, target = imports / resolved_name, workspaces / target_name
-    with managed_operation(root, guardian) as check, workspace_lock(imports), workspace_lock(workspaces):
+    with managed_operation(root, guardian, approval_action=DIVERGENT_ACTION) as check, workspace_lock(imports), workspace_lock(workspaces):
         if os.path.lexists(target):
             raise FileExistsError("Merge destination already exists")
         inputs, files, dirs = resolved_inputs(imports, source_names, source_receipts,

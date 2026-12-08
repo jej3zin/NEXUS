@@ -368,3 +368,78 @@ def test_merge_survives_managed_backup(approved_candidate):
     assert git(workspaces / "fixture", "rev-parse", "HEAD").strip().decode() == base
     assert (workspaces / "merged/.git/nexus-merge.json").is_file()
     assert inventory(target) == (files, dirs)
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_workspace_specific_policy_required(draft, monkeypatch, replacement, phase):
+    root, _, guardian, *_ = draft
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(workspace.ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == workspace.ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(draft, confirm=confirm)
+    assert not (root / "workspaces/fixture").exists()
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_review_branch_specific_policy_required(review, monkeypatch, replacement, phase):
+    root, _, guardian, *_ = review
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(workspace.REVIEW_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == workspace.REVIEW_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        prepare(review, confirm=confirm)
+    assert not (root / "workspaces/candidate").exists()
+    assert git(root / "workspaces/fixture", "rev-parse", "HEAD").strip().decode() == review[3]
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_merge_specific_policy_required(approved_candidate, monkeypatch, replacement, phase):
+    root, _, guardian, *_ = approved_candidate
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(workspace.MERGE_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == workspace.MERGE_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        merge(approved_candidate, confirm=confirm)
+    assert not (root / "workspaces/merged").exists()
+    assert git(root / "workspaces/fixture", "rev-parse", "HEAD").strip().decode() == approved_candidate[3]
+    assert git(root / "workspaces/candidate", "rev-parse", "HEAD").strip().decode() == approved_candidate[5]

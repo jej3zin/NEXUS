@@ -225,3 +225,28 @@ def test_private_parents_rejects_existing_unsafe_directory(tmp_path):
         private_parents(root,("unsafe","child"),lambda:None)
     assert not (unsafe/"child").exists()
     assert unsafe.stat().st_mode & 0o777 == 0o755
+
+
+@pytest.mark.parametrize("replacement", ["deny", "allow"])
+@pytest.mark.parametrize("phase", ["entry", "after_grant"])
+def test_import_specific_policy_required(importer, monkeypatch, replacement, phase):
+    root, _, guardian, *_ = importer
+    sha = archive(importer[3], [("main.py", tarfile.REGTYPE, b"fixture\n")])
+    def revoke():
+        allowed = {"developer.execute"}
+        if replacement == "allow":
+            allowed.add(IMPORT_ACTION)
+        guardian.policy = Policy(allowed=frozenset(allowed))
+    if phase == "entry":
+        revoke()
+    else:
+        require = guardian.require
+        def changed(name, **kwargs):
+            require(name, **kwargs)
+            if name == IMPORT_ACTION:
+                revoke()
+        monkeypatch.setattr(guardian, "require", changed)
+    confirm = (lambda scope: pytest.fail("Confirmation without required policy")) if phase == "entry" else (lambda scope: True)
+    with pytest.raises(PermissionError, match="approval policy changed"):
+        invoke(importer, sha, confirm=confirm)
+    assert not (root / "source-imports/fixture").exists()
