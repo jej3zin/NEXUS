@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -25,6 +26,7 @@ DIGEST=re.compile(r"[0-9a-f]{64}")
 UNIT=re.compile(r"nexus-validation-[0-9a-f]{32}\.service")
 MAX_ATTEMPTS=3
 MAX_REPORT=262144
+MAX_EVIDENCE_DEPTH=32
 PROTECTED=(
     "scripts/local-ci/development-cycle.py",
     "scripts/local-ci/cognitive-cycle.py",
@@ -55,7 +57,7 @@ def digest(raw):
 
 
 def canonical(value):
-    return (json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"))+"\n").encode()
+    return (json.dumps(value,ensure_ascii=True,sort_keys=True,separators=(",",":"),allow_nan=False)+"\n").encode()
 
 
 def unique(pairs):
@@ -65,6 +67,56 @@ def unique(pairs):
             raise ValueError("Duplicate report field")
         result[key]=value
     return result
+
+
+def strict_evidence_json(raw):
+    """Reject ambiguous evidence even when its raw bytes are explicitly pinned."""
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("Duplicate evidence key")
+            result[key] = value
+        return result
+
+    def nonfinite(_):
+        raise ValueError("Nonfinite evidence value")
+
+    try:
+        # A runtime recursion limit is not a data contract. Bound nesting
+        # before decoding, without counting brackets in JSON strings.
+        source = raw.decode("utf-8") if isinstance(raw, bytes) else raw
+        depth = 0
+        quoted = False
+        escaped = False
+        for char in source:
+            if quoted:
+                if escaped:
+                    escaped = False
+                elif char == "\\":
+                    escaped = True
+                elif char == '"':
+                    quoted = False
+            elif char == '"':
+                quoted = True
+            elif char in "[{":
+                depth += 1
+                if depth > MAX_EVIDENCE_DEPTH:
+                    raise ValueError("Evidence nesting exceeds limit")
+            elif char in "]}":
+                depth -= 1
+                if depth < 0:
+                    raise ValueError("Invalid evidence structure")
+        def finite_float(value):
+            number = float(value)
+            if not math.isfinite(number):
+                raise ValueError("Nonfinite evidence value")
+            return number
+
+        return json.loads(source, object_pairs_hook=unique,
+                          parse_constant=nonfinite, parse_float=finite_float)
+    except (ValueError, RecursionError) as error:
+        raise ValueError("Invalid or ambiguous evidence JSON") from error
 
 
 def git(repo,*args):
@@ -96,10 +148,13 @@ def read_report(path):
             raise PermissionError("Unsafe validation report")
         raw=stream.read(MAX_REPORT+1)
         after=os.fstat(stream.fileno())
-        if (len(raw)!=before.st_size or
-                (before.st_mtime_ns,before.st_ctime_ns)!=(after.st_mtime_ns,after.st_ctime_ns)):
+        current=Path(path).lstat()
+        if (len(raw)!=before.st_size or len(raw)>MAX_REPORT or
+                (before.st_mtime_ns,before.st_ctime_ns)!=(after.st_mtime_ns,after.st_ctime_ns) or
+                (after.st_dev,after.st_ino,after.st_mtime_ns,after.st_ctime_ns)!=
+                (current.st_dev,current.st_ino,current.st_mtime_ns,current.st_ctime_ns)):
             raise PermissionError("Validation report changed")
-    result=json.loads(raw,object_pairs_hook=unique)
+    result=strict_evidence_json(raw)
     if not isinstance(result,dict):
         raise ValueError("Invalid validation report")
     return result,digest(raw)
@@ -159,7 +214,8 @@ def classify(report,*,base,head,unit,executor_sha,checks,exit_code,verify_artifa
     ready=isinstance(preflight,dict) and preflight.get("ready") is True
     if exit_code==0:
         artifact=report.get("artifact")
-        if (report.get("state")!="checks_completed" or not ready or len(rows)!=len(checks)
+        if (report.get("state")!="checks_completed" or report.get("export_error") is not None
+                or not ready or len(rows)!=len(checks)
                 or any(r["exit_code"]!=0 for r in rows) or not isinstance(artifact,dict)
                 or artifact.get("format")!="nexus-local-release-v1"
                 or artifact.get("packaged_health") is not True

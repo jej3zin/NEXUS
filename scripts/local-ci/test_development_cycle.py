@@ -239,3 +239,61 @@ def test_diagnostic_repair_requires_single_initial_head(tmp_path):
         cycle.run_cycle(tmp_path,BASE,[FIRST,SECOND],trusted_sha=TRUSTED,manifest_sha=HASH,
             execute=lambda _:pytest.fail("Unexpected execution"),
             confirm=lambda _:True,check=lambda:None,repair=lambda _:SECOND)
+
+
+@pytest.mark.parametrize("raw", [
+    b'{"extra":NaN}', b'{"extra":Infinity}', b'{"extra":-Infinity}',
+    b'{"extra":1e999}', b'{"extra":-1e999}',
+    b'{"nested":{"x":1,"x":2}}',
+    b'{"extra":' + b'['*32 + b'0' + b']'*32 + b'}',
+    b'{"extra":' + b'['*2000 + b'0' + b']'*2000 + b'}',
+])
+def test_cycle_rejects_ambiguous_evidence(tmp_path, raw):
+    path=tmp_path/"report.json"
+    path.write_bytes(raw)
+    path.chmod(0o600)
+    with pytest.raises(ValueError,match="evidence JSON"):
+        cycle.read_report(path)
+
+
+def test_cycle_evidence_depth_and_string_escaping(tmp_path):
+    value={"text": '[{"' * 2000 + ']}' * 2000}
+    raw=json.dumps(value).encode()
+    path=tmp_path/"report.json"
+    path.write_bytes(raw)
+    path.chmod(0o600)
+    assert cycle.read_report(path)==(value,cycle.digest(raw))
+    raw=b'{"extra":'+b'['*31+b'0'+b']'*31+b'}'
+    path.write_bytes(raw)
+    assert cycle.read_report(path)[1]==cycle.digest(raw)
+
+
+def test_cycle_rejects_replaced_report(tmp_path, monkeypatch):
+    import os
+    path=tmp_path/"report.json"
+    replacement=tmp_path/"replacement"
+    for file in (path,replacement):
+        file.write_text('{"ok":true}')
+        file.chmod(0o600)
+    real_lstat=Path.lstat
+    def replace_on_check(self,*args,**kwargs):
+        if self==path and replacement.exists():
+            os.replace(replacement,path)
+        return real_lstat(self,*args,**kwargs)
+    monkeypatch.setattr(Path,"lstat",replace_on_check)
+    with pytest.raises(PermissionError,match="report changed"):
+        cycle.read_report(path)
+
+
+@pytest.mark.parametrize("number",[float("nan"),float("inf"),float("-inf")])
+def test_cycle_never_publishes_nonfinite_evidence(tmp_path, number):
+    tmp_path.chmod(0o700)
+    with pytest.raises(ValueError):
+        cycle.publish(tmp_path,"result.json",{"number":number})
+    assert list(tmp_path.iterdir())==[]
+
+
+def test_success_with_export_error_is_refused():
+    with pytest.raises(ValueError,match="Incomplete or inconsistent"):
+        classify({**report(),"export_error":"RuntimeError"},
+                 verify=lambda _:pytest.fail("contradictory success"))
