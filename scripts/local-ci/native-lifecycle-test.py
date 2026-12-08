@@ -121,6 +121,21 @@ def desktop_guest_config(sandbox, directory):
     return config
 
 
+def desktop_unit_properties(service_log):
+    # RLIMIT_FSIZE is inherited by WebKit subprocesses, not only log writes.
+    # Match the previously successful isolated CI supervisor's 1 GiB limit.
+    return [
+        "--property=Type=exec", "--property=KillMode=control-group",
+        "--property=StandardOutput=append:" + str(service_log),
+        "--property=StandardError=append:" + str(service_log),
+        "--property=LimitFSIZE=1G",
+        "--property=RuntimeMaxSec=180", "--property=TimeoutStopSec=5s",
+        "--property=MemoryMax=4G", "--property=CPUQuota=200%",
+        "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
+        "--property=LimitCORE=0", "--property=UMask=0077",
+    ]
+
+
 def desktop_probe_argv(sha):
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ValueError("Exact fixture release required")
@@ -310,14 +325,8 @@ def fixture_services(root, security, scratch, *, driver=None):
         resource_sample = {}
         try:
             result = subprocess.run(["/usr/bin/systemd-run", "--user", "--collect",
-                "--unit=" + desktop, "--property=Type=exec", "--property=KillMode=control-group",
-                "--property=StandardOutput=append:" + str(service_log),
-                "--property=StandardError=append:" + str(service_log),
-                "--property=LimitFSIZE=16M",
-                "--property=RuntimeMaxSec=180", "--property=TimeoutStopSec=5s",
-                "--property=MemoryMax=4G", "--property=CPUQuota=200%",
-                "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
-                "--property=LimitCORE=0", "--property=UMask=0077", "--", *command],
+                "--unit=" + desktop, *desktop_unit_properties(service_log),
+                "--", *command],
                 check=True, timeout=30, stdin=subprocess.DEVNULL)
             deadline = time.monotonic() + 90
             while time.monotonic() < deadline:

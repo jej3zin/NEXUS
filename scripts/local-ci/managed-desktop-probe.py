@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import socket
 import subprocess
 import sys
@@ -172,6 +173,10 @@ def main():
     if len(sys.argv) != 2 or not re.fullmatch(r"[0-9a-f]{40}", sys.argv[1]):
         raise ValueError("Exact fixture release required")
     sha = sys.argv[1]
+    limits = resource.getrlimit(resource.RLIMIT_FSIZE)
+    print("DESKTOP FILE SIZE LIMIT:", limits, flush=True)
+    if limits != (1024**3, 1024**3):
+        raise RuntimeError("Unexpected desktop fixture file size limit")
     if not Path(SOCKET).is_socket() or not RECEIPT.parent.is_dir():
         raise RuntimeError("Fixture mounts required")
     ready = Event()

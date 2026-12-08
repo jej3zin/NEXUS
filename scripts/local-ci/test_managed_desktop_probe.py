@@ -192,3 +192,22 @@ def test_webdriver_crash_diagnostic_classifies_without_raw_message(monkeypatch):
     monkeypatch.setattr(probe, "build_opener", lambda *args: Opener())
     with pytest.raises(RuntimeError, match=r"^WebDriver HTTP 500: unknown error \(process_crash\)$"):
         probe.request(1234, "/session/test/execute/sync", {})
+
+
+def test_desktop_unit_preserves_resource_limits(tmp_path):
+    spec = importlib.util.spec_from_file_location("native_lifecycle", HERE / "native-lifecycle-test.py")
+    lifecycle = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(lifecycle)
+    log = tmp_path / "desktop-service.log"
+    properties = lifecycle.desktop_unit_properties(log)
+    assert set(properties) == {
+        "--property=Type=exec", "--property=KillMode=control-group",
+        "--property=StandardOutput=append:" + str(log),
+        "--property=StandardError=append:" + str(log),
+        "--property=LimitFSIZE=1G",
+        "--property=RuntimeMaxSec=180", "--property=TimeoutStopSec=5s",
+        "--property=MemoryMax=4G", "--property=CPUQuota=200%",
+        "--property=TasksMax=128", "--property=NoNewPrivileges=yes",
+        "--property=LimitCORE=0", "--property=UMask=0077",
+    }
+    assert len(properties) == len(set(properties))
