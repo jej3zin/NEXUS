@@ -178,15 +178,52 @@ def record_terminal(managed, run_id, *, state, evidence_sha256=None):
         return row
 
 
+def _read_run(fd, run_id):
+    intent, plan, digest = _intent(fd, run_id)
+    try:
+        raw = read_private(fd, run_id+".terminal.json", MAX_RECORD)
+    except FileNotFoundError:
+        terminal = None
+    else:
+        terminal = parse_history(raw)
+        _validate_terminal(terminal, run_id, digest, plan)
+    return {"intent": intent, "terminal": terminal, "integration_allowed": False}
+
+
 def read_run(managed, run_id):
     """Read one exact run, with no side effects or authority."""
     with _directory(managed) as fd:
-        intent, plan, digest = _intent(fd, run_id)
-        try:
-            raw = read_private(fd, run_id+".terminal.json", MAX_RECORD)
-        except FileNotFoundError:
-            terminal = None
-        else:
-            terminal = parse_history(raw)
-            _validate_terminal(terminal, run_id, digest, plan)
-        return {"intent": intent, "terminal": terminal, "integration_allowed": False}
+        return _read_run(fd, run_id)
+
+
+MAX_LEDGER_ENTRIES = 2048
+RECENT_LIMIT = 20
+
+
+def recent_runs(managed, *, check=lambda: None):
+    """Bound discovery and return latest intents, not a live service snapshot.
+
+    Enumerate private ledger names only. Missing, malformed or oversized
+    ledgers are unavailable, never silently reported as empty. A concurrent
+    publication may appear on the next poll; no global snapshot is claimed.
+    """
+    with _directory(managed) as fd:
+        candidates = []
+        with os.scandir(fd) as entries:
+            for count, entry in enumerate(entries, 1):
+                if count > MAX_LEDGER_ENTRIES:
+                    raise ValueError("G6 ledger discovery capacity exceeded")
+                check()
+                match = re.fullmatch(r"([0-9a-f]{32})\.intent\.json", entry.name)
+                if match is None:
+                    continue
+                run_id = match[1]
+                intent, _, _ = _intent(fd, run_id)
+                candidates.append((intent["created_ns"], run_id))
+        candidates.sort(reverse=True)
+        records = []
+        for _, run_id in candidates[:RECENT_LIMIT]:
+            check()
+            records.append(_read_run(fd, run_id))
+        check()
+        return {"records": records, "has_more": len(candidates) > RECENT_LIMIT}
