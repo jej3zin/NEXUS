@@ -113,3 +113,20 @@ def test_comparison_api_guardian_boundary(tmp_path, monkeypatch, mode):
         result = api.post(url, json=body)
         assert result.status_code == (200 if mode == "balanced" else 403)
         assert len(calls) == (2 if mode == "balanced" else 0)
+
+
+def test_quality_flags_dates_and_possible_shared_origin():
+    shared = "Uma descrição de exemplo suficientemente longa para sinalizar reprodução do mesmo trecho."
+    batches = [
+        {"provider": "github", "status": "ok", "results": [
+            {"title": "Ollama", "excerpt": shared, "reported_at": "2025-01-01T00:00:00Z"}]},
+        {"provider": "wikipedia", "status": "ok", "results": [
+            {"title": "Ollama", "excerpt": shared}]},
+    ]
+    report = comparison_hints("Ollama", batches)
+    quality = report["evidence_quality"]
+    assert quality["candidate_count"] == 2
+    assert quality["missing_or_invalid_reported_dates"] == 1
+    assert quality["identical_excerpt_source_groups"] == [["github", "wikipedia"]]
+    assert report["independence_established"] is False
+    assert report["verification_status"] == "unverified"
