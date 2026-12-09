@@ -49,44 +49,34 @@ class LearningStore:
 
     def search_approved_knowledge(self, query):
         """Small lexical retrieval over reviewed, active knowledge; no network or writes."""
-        import re
         from time import monotonic
-        ignored = {"about", "what", "when", "where", "which", "with", "this", "that",
-                   "como", "qual", "quais", "quando", "onde", "sobre", "para", "isso",
-                   "essa", "esse", "estamos", "hoje", "atual", "atualmente"}
-        terms = list(dict.fromkeys(
-            word for word in re.findall(r"[^\W_]+", query[:500].lower())
-            if len(word) >= 4 and word not in ignored
-        ))[:8]
+        from nexus.knowledge_retrieval import terms_for, match_score, excerpt
+        terms = terms_for(query)
         if not terms:
             return []
         # Only match the approved record AND its still-active memory copy.
-        # Bound result count and text; SQL values are always parameterized.
-        score = " + ".join("CASE WHEN instr(lower(p.content),?)>0 THEN 1 ELSE 0 END" for _ in terms)
+        score = "nexus_knowledge_score(p.content,p.source)"
         with closing(self.connect()) as db:
-            # Optional chat retrieval must not stall on a busy database or a
-            # large corpus. An interrupted query is handled by the caller.
             db.execute("PRAGMA busy_timeout=100")
             deadline = monotonic() + 0.15
             db.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
+            def bounded_score(content, source):
+                if monotonic() >= deadline:
+                    raise sqlite3.OperationalError("Knowledge retrieval deadline")
+                return match_score(content, source, terms)
+            db.create_function("nexus_knowledge_score", 2, bounded_score)
             rows = db.execute(
-                "SELECT p.id,p.content,substr(p.source,1,180) AS source,"
+                "SELECT p.id,p.content,p.source,"
                 "p.reviewed_at,(" + score + ") AS score "
                 "FROM learning_proposals p JOIN memories ON memories.id=p.id "
                 "AND memories.source='learning:'||p.id AND memories.content=p.content "
                 "WHERE p.kind='knowledge' AND p.state='approved' AND p.reviewed_at IS NOT NULL "
                 "AND " + active_clause(db) + " AND (" + score + ")>0 "
-                "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 2", terms + terms)
+                "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 2")
             results = []
             for row in rows:
                 item = dict(row)
-                text = item.pop("content")
-                lowered = text.lower()
-                positions = [lowered.find(term) for term in terms if term in lowered]
-                start = max(0, min(positions, default=0) - 80)
-                item["text"] = ("…" if start else "") + text[start:start+318]
-                if start+318 < len(text):
-                    item["text"] += "…"
+                item["text"] = excerpt(item.pop("content"), item["source"], terms)
                 results.append(item)
             return results
 
