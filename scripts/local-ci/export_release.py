@@ -127,15 +127,15 @@ def _python_source(source, seed_home):
     return _ordinary_dir(python)
 
 
-def _copy_executable(source, target):
+def _copy_executable(source, target, *, script=False):
     # Reuse bounded regular-tree copy for the one binary without copying
     # the entire Rust target directory.
     if source.resolve(strict=True) != source:
         raise ValueError("Unexpected desktop executable link")
     meta = source.lstat()
     if (not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.getuid()
-            or meta.st_mode & 0o7000 or not meta.st_mode & 0o100
-            or not 0 < meta.st_size <= 1024**3):
+            or meta.st_mode & 0o7000 or (not script and not meta.st_mode & 0o100)
+            or not 0 < meta.st_size <= (1024**2 if script else 1024**3)):
         raise ValueError("Invalid desktop executable")
     target.parent.mkdir(mode=0o700, parents=True)
     with source.open("rb") as src, target.open("xb") as dst:
@@ -179,6 +179,9 @@ def assemble(source, seed_home, destination):
     _copy_tree(source / "apps/backend/nexus", backend / "nexus",
                exclude=("__pycache__", ".pytest_cache"))
     _copy_executable(source / DESKTOP, destination / DESKTOP)
+    # Only the two fixed G6 entry points; no arbitrary source scripts or tools.
+    for relative in ("scripts/start-profile.py", "scripts/consolidation/endurance_pilot.py"):
+        _copy_executable(source / relative, destination / relative, script=True)
     if not (destination / PYTHON).is_file() or not os.access(destination / PYTHON, os.X_OK):
         raise ValueError("Missing packaged Python")
     marker = destination / "release-format"
