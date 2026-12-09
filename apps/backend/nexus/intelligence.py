@@ -1,5 +1,6 @@
 import json
 import asyncio
+from datetime import datetime
 from contextlib import AsyncExitStack
 import sqlite3
 import httpx
@@ -27,6 +28,19 @@ STOPPED_CHUNK = json.dumps({"error": "Generation stopped", "reason": "guardian_s
 CANCELED_CHUNK = json.dumps({"error": "Generation canceled", "reason": "user_cancel", "done": True}) + "\n"
 active_generations: dict[UUID, Event] = {}
 MAX_CHAT_REQUESTS = 4
+
+
+def temporal_context():
+    """Read the host clock per request, never infer today's date from model training."""
+    local = datetime.now().astimezone()
+    return (
+        f"Current local system date and time: {local.isoformat(timespec='seconds')}. "
+        f"Local timezone: {local.tzname() or 'unknown'}. "
+        "Use this clock for current and relative dates, not dates from conversation history "
+        "or your training. Knowing the date does not update your factual knowledge. "
+        "For recent events without reliable evidence, acknowledge uncertainty and do not invent facts. "
+        "Do not claim an exact training cutoff unless verified."
+    )
 
 
 def background_busy(slot=None):
@@ -361,7 +375,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
-    instructions = []
+    instructions = [temporal_context()]
     if body.style in STYLE_GUIDANCE:
         instructions.append(
             "You are NEXUS. Be respectful and do not claim to have emotions or consciousness. "
