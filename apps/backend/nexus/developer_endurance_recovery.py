@@ -58,7 +58,7 @@ def _unit_quiescent(unit):
     return parse_quiescent(unit, result.stdout)
 
 
-def _groups_quiescent(names):
+def _groups_quiescent(names, *, check=lambda: None):
     # Verify cgroup v2 and inspect the complete user manager subtree without
     # following links. Missing or unreadable hierarchy is not positive proof.
     if not (CGROUP_ROOT/"cgroup.controllers").is_file():
@@ -70,6 +70,7 @@ def _groups_quiescent(names):
     pending = [base]
     count = 0
     while pending:
+        check()
         directory = pending.pop()
         count += 1
         if count > MAX_GROUPS:
@@ -87,16 +88,22 @@ def _groups_quiescent(names):
     return True
 
 
-def verify_quiescent(run_id):
+def verify_quiescent(run_id, *, check=lambda: None):
     names = units(run_id)
     # Observe both before and after the cgroup walk. There must be no
     # active supervisor able to dispatch a new workload under this run.
-    return (all(_unit_quiescent(name) for name in names)
-            and _groups_quiescent(names)
-            and all(_unit_quiescent(name) for name in names))
+    def observe(name):
+        check()
+        result = _unit_quiescent(name)
+        check()
+        return result
+
+    return (all(observe(name) for name in names)
+            and _groups_quiescent(names, check=check)
+            and all(observe(name) for name in names))
 
 
-def reconcile_interrupted(managed, run_id):
+def reconcile_interrupted(managed, run_id, *, check=lambda: None):
     """Clear a durable reservation only after independent cleanup evidence.
 
     Recovery preserves an existing terminal outcome. Otherwise it records
@@ -105,12 +112,17 @@ def reconcile_interrupted(managed, run_id):
     managed = Path(managed)
 
     def reconcile(exact_id):
+        check()
         row = read_run(managed, exact_id)
-        if not verify_quiescent(exact_id):
+        if not verify_quiescent(exact_id, check=check):
             return False
+        check()
         if row["terminal"] is None:
             record_terminal(managed, exact_id, state="interrupted")
-        return verify_quiescent(exact_id)
+        result = verify_quiescent(exact_id, check=check)
+        check()
+        return result
 
-    recover_reservation(managed, run_id, verify_quiescent=reconcile)
+    check()
+    recover_reservation(managed, run_id, verify_quiescent=reconcile, check_admission=check)
     return read_run(managed, run_id)
