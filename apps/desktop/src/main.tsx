@@ -204,6 +204,7 @@ function App() {
   const [status, setStatus] = useState("Não verificado");
   const [busy, setBusy] = useState(false);
   const [windowError, setWindowError] = useState("");
+  useEffect(()=>{let alive=true;const sub=listen<string>("nexus-managed-close-error",e=>{if(alive)setWindowError(e.payload);});return()=>{alive=false;void sub.then(fn=>fn()).catch(()=>{});};},[]);
   const [scale, setScale] = useState(readScale);
   const [desktopMotion, setDesktopMotion] = useState(readDesktopMotion);
   const [motionStatus, setMotionStatus] = useState("");
