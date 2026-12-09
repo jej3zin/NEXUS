@@ -266,6 +266,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     and the independent supervisor startup/recovery flow is homologated.
     Failure retains the durable marker for exact-run recovery.
     """
+    from nexus.developer_access import ACTION as DEVELOPER_ACTION
     from nexus.developer_endurance_supervisor import authorized_run, _supervise_admitted
     from nexus.developer_endurance_ledger import record_intent, record_completion, require_pretest
     from nexus.inference_reservation import endurance_reservation
@@ -283,6 +284,8 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     # Consume the exact one-use approval before writing intent or reserving
     # inference. Keep admission alive through result publication.
     with authorized_run(root, guardian, spec.plan, approval) as admission:
+        epoch = guardian.epoch
+
         def check_admission():
             if cancelled():
                 raise PermissionError("G6 cancelled")
@@ -301,9 +304,14 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
                                          admission, cancelled=cancelled)
             if not driver.quiescent(spec.run_id):
                 raise PermissionError("G6 cleanup unverified")
-            check_admission()
-            check()
-            record_completion(managed, spec.run_id, result)
-            check_admission()
-            finish(cleanup_verified=driver.quiescent(spec.run_id))
+            # Only the short durable publication holds Guardian control.
+            # The one-use G6 approval and original admission remain required.
+            with guardian.authorized_publication(epoch, (DEVELOPER_ACTION,)):
+                check_admission()
+                check()
+                if not driver.quiescent(spec.run_id):
+                    raise PermissionError("G6 cleanup unverified at publication")
+                record_completion(managed, spec.run_id, result)
+                check_admission()
+                finish(cleanup_verified=driver.quiescent(spec.run_id))
             return result
