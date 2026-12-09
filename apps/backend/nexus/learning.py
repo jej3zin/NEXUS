@@ -85,7 +85,8 @@ class LearningStore:
     def knowledge_review_plan(self, *, offset=0, limit=25):
         """Return a bounded offline review page; never rewrite or approve knowledge."""
         from time import monotonic
-        from nexus.knowledge_review import REVIEW_INTERVAL_DAYS, review_hint, source_overlap
+        from nexus.knowledge_review import REVIEW_INTERVAL_DAYS, review_hint, source_overlap, release_conflicts
+        from nexus.knowledge_retrieval import reported_metadata
         if not 0 <= offset <= 100000 or not 1 <= limit <= 50:
             raise ValueError("Invalid review page")
         with closing(self.connect()) as db:
@@ -93,17 +94,22 @@ class LearningStore:
             deadline = monotonic() + 0.15
             db.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
             rows = db.execute(
-                "SELECT p.id,p.source,p.reviewed_at FROM learning_proposals p "
+                "SELECT p.id,p.source,p.reviewed_at,p.content FROM learning_proposals p "
                 "JOIN memories ON memories.id=p.id AND memories.source='learning:'||p.id "
                 "AND memories.content=p.content "
                 "WHERE p.kind='knowledge' AND p.state='approved' AND " + active_clause(db) +
                 " ORDER BY p.reviewed_at,p.id LIMIT ? OFFSET ?", (limit+1, offset)
             ).fetchall()
         current = datetime.now(timezone.utc)
-        items = [dict(row, **review_hint(row["reviewed_at"], now=current)) for row in rows[:limit]]
+        items = []
+        for row in rows[:limit]:
+            item = dict(row, **review_hint(row["reviewed_at"], now=current))
+            item["reported_metadata"] = reported_metadata(item.pop("content"), item["source"])
+            items.append(item)
         return {"items": items, "review_interval_days": REVIEW_INTERVAL_DAYS,
                 "next_offset": offset+limit if len(rows)>limit else None,
                 "release_families_to_compare_on_page": source_overlap(items),
+                "metadata_conflicts_on_page": release_conflicts(items),
                 "generated_at": current.isoformat(), "network_used": False,
                 "requires_human_review": True}
 
