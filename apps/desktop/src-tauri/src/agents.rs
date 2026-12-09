@@ -29,6 +29,10 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
  let base = "http://127.0.0.1:8765/api/v1/learning/proposals";
  let req = match action.as_str() {
   "list" => client.get(base),
+  "review-plan" => {
+   let offset = payload.get("offset").and_then(|v| v.as_u64()).filter(|v| *v <= 100000).ok_or("Invalid review offset")?;
+   client.get(format!("http://127.0.0.1:8765/api/v1/learning/knowledge/review-plan?offset={offset}&limit=25"))
+  },
   "propose" => client.post(base).json(&payload),
   "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
   _ => return Err("Invalid learning action".into())
