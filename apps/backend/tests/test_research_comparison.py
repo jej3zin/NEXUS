@@ -130,3 +130,17 @@ def test_quality_flags_dates_and_possible_shared_origin():
     assert quality["identical_excerpt_source_groups"] == [["github", "wikipedia"]]
     assert report["independence_established"] is False
     assert report["verification_status"] == "unverified"
+
+
+def test_permission_error_is_not_partial_provider_failure(engine, monkeypatch):
+    service, guardian, _ = engine
+    calls = []
+    async def denied(self, guardian, approval, **kwargs):
+        calls.append(self.endpoint)
+        raise PermissionError("approval denied without epoch change")
+    monkeypatch.setattr(ExternalTransport, "request", denied)
+    with pytest.raises(PermissionError):
+        asyncio.run(compare_sources(service, guardian, "pt", "Ollama",
+                                    ["wikipedia", "github"], confirmed=True))
+    assert len(calls) == 1
+    assert service.store.list() == []
