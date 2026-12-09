@@ -11,6 +11,7 @@ pub(crate) async fn backend_research(action: String, item: String, payload: serd
   "get" if valid_id => client.get(format!("{base}/{item}")),
   "analysis" if valid_id => client.get(format!("{base}/{item}/analysis")),
   "sources" => client.get("http://127.0.0.1:8765/api/v1/research/sources"),
+  "compare" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/compare").json(&payload),
   "discover" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/discover").json(&payload),
   "releases" => client.get("http://127.0.0.1:8765/api/v1/research/releases"),
   "release" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/releases").json(&payload),
