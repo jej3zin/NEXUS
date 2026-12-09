@@ -169,3 +169,34 @@ def test_packaged_mode_refuses_host_interpreter(tmp_path, monkeypatch):
     monkeypatch.setattr(pilot, "REPO", tmp_path)
     with pytest.raises(RuntimeError, match="Packaged interpreter"):
         pilot.verify_candidate("a"*40, "b"*64)
+
+
+def test_packaged_candidate_uses_real_tree_integrity(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    # Load the production integrity implementation without importing the
+    # packaged fixture's fake executable or touching the installed release.
+    spec = importlib.util.spec_from_file_location(
+        "nexus.startup_integrity", pilot.BACKEND / "nexus/startup_integrity.py")
+    integrity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(integrity)
+    monkeypatch.setitem(sys.modules, "nexus", types.ModuleType("nexus"))
+    monkeypatch.setitem(sys.modules, "nexus.startup_integrity", integrity)
+
+    sha = "a"*40
+    python = tmp_path / "runtime/python/bin/python3.12"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"synthetic interpreter")
+    (tmp_path / "approved-release").write_text(sha+"\n")
+    script = tmp_path / "runner.py"
+    script.write_text("fixture")
+    monkeypatch.setattr(pilot, "REPO", tmp_path)
+    monkeypatch.setattr(pilot.sys, "executable", str(python))
+    digest = integrity.tree_digest(tmp_path)
+    pilot.verify_candidate(sha, digest)
+    with pytest.raises(RuntimeError, match="SHA mismatch"):
+        pilot.verify_candidate("b"*40, digest)
+    script.write_text("changed")
+    with pytest.raises(PermissionError, match="integrity mismatch"):
+        pilot.verify_candidate(sha, digest)
