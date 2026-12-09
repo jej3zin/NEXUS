@@ -187,3 +187,49 @@ def test_local_compute_releases_generation_slot_on_channel_failure(tmp_path, mon
         assert not intelligence.generation.locked()
         assert not app.state.compute_jobs
         assert client.post("/api/v1/compute/jobs",json=body).status_code==200
+
+def test_real_local_worker_does_not_write_bytecode_into_release(tmp_path, monkeypatch):
+    import json
+    import os
+    import select
+    import shutil
+    import subprocess
+    from pathlib import Path
+    from nexus import compute_api
+
+    # Simulate a clean, writable exported source tree, not a read-only
+    # sandbox that would conceal a missing interpreter flag.
+    release = tmp_path / "release"
+    package = release / "nexus"
+    package.mkdir(parents=True)
+    source = Path(compute_api.__file__).parent
+    for name in ("__init__.py", "compute_worker.py", "local_credentials.py"):
+        shutil.copyfile(source / name, package / name)
+    before = {p.relative_to(release): p.read_bytes() if p.is_file() else None
+              for p in release.rglob("*")}
+    for name in ("PYTHONPATH", "PYTHONHOME", "PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
+    job = str(uuid4())
+    argv = compute_api.command(tmp_path, "local", {})
+    assert "-B" in argv[1:argv.index("-m")]
+    with subprocess.Popen(argv, cwd=release, env=dict(os.environ),
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as worker:
+        try:
+            worker.stdin.write((json.dumps({"protocol": "sha256-v1", "id": job}) + "\n").encode())
+            worker.stdin.flush()
+            assert select.select([worker.stdout], [], [], 10)[0]
+            result = json.loads(worker.stdout.readline())
+            assert result["id"] == job
+            assert result["elapsed_ns"] > 0
+            assert worker.wait(timeout=5) == 0
+        finally:
+            if worker.poll() is None:
+                worker.kill()
+                worker.wait(timeout=5)
+    after = {p.relative_to(release): p.read_bytes() if p.is_file() else None
+             for p in release.rglob("*")}
+    assert after == before
+    assert (tmp_path / "data/nexus/foundation/compute-receipts.sqlite3").is_file()
+

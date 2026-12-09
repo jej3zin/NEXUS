@@ -59,7 +59,9 @@ def peers(root):
 
 def command(root, peer, config):
     if peer == "local":
-        return [sys.executable, "-m", "nexus.compute_worker"]
+        # A new interpreter does not inherit the parent's -B flag.
+        # Keep the approved release immutable, including its Python runtime.
+        return [sys.executable, "-B", "-m", "nexus.compute_worker"]
     entry = config[peer]
     # OpenSSH can try its default identities when an explicitly named key is missing.
     with config_file(root / f"compute-key-{peer}", secret=True), config_file(root / "compute-known-hosts"):
