@@ -52,3 +52,28 @@ export const enduranceLabels:Record<EnduranceRecord["state"],string>={
  interrupted:"Interrupção registrada",
  cancelled:"Cancelamento registrado",
 };
+
+
+export type EndurancePage = {items:EnduranceRecord[];has_more:boolean};
+export function parseEndurancePage(value:unknown):EndurancePage {
+ const page=envelope(value);
+ if(page.integration_allowed!==false||page.live_status_verified!==false||
+    typeof page.has_more!=="boolean"||!Array.isArray(page.items)||page.items.length>20||
+    (page.has_more&&page.items.length!==20))throw Error("Invalid G6 discovery");
+ const seen=new Set<string>();
+ const items=page.items.map(value=>{
+  const row=envelope(value);
+  if(!hex(row.run_id,32)||seen.has(row.run_id))throw Error("Invalid G6 list identity");
+  seen.add(row.run_id);
+  const id=normalizeRunId(row.run_id);
+  if(id===null)throw Error("Invalid G6 list identity");
+  return parseEnduranceRecord(row,id);
+ });
+ return {items,has_more:page.has_more};
+}
+
+// A historical interruption or failure deserves review, but does not by
+// itself prove that an intervention is required or a service is still live.
+export function reviewRecords(page:EndurancePage):EnduranceRecord[]{
+ return page.items.filter(item=>item.state==="failed"||item.state==="interrupted");
+}
