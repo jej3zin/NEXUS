@@ -66,3 +66,22 @@ def test_uncertain_native_cleanup_retains_marker(abandoned, monkeypatch):
         recovery.reconcile_pending(root, worker, cancelled=lambda: False)
     assert (managed/MARKER).exists()
     assert read_run(managed, RUN)["terminal"] is None
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_stop_before_publication_preserves_reservation(abandoned, monkeypatch, resume):
+    root, managed, owner, worker = abandoned
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda *a, **kw: True)
+    original = worker.authorized_publication
+
+    def stopped_publication(epoch, actions):
+        owner.set_stopped(True)
+        if resume:
+            owner.set_stopped(False)
+        return original(epoch, actions)
+
+    monkeypatch.setattr(worker, "authorized_publication", stopped_publication)
+    with pytest.raises(PermissionError):
+        recovery.reconcile_pending(root, worker, cancelled=lambda: False)
+    assert (managed/MARKER).exists()
+    assert read_run(managed, RUN)["terminal"] is None
