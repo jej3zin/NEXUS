@@ -50,6 +50,7 @@ class LearningStore:
     def search_approved_knowledge(self, query):
         """Small lexical retrieval over reviewed, active knowledge; no network or writes."""
         import re
+        from time import monotonic
         ignored = {"about", "what", "when", "where", "which", "with", "this", "that",
                    "como", "qual", "quais", "quando", "onde", "sobre", "para", "isso",
                    "essa", "esse", "estamos", "hoje", "atual", "atualmente"}
@@ -63,6 +64,11 @@ class LearningStore:
         # Bound result count and text; SQL values are always parameterized.
         score = " + ".join("CASE WHEN instr(lower(p.content),?)>0 THEN 1 ELSE 0 END" for _ in terms)
         with closing(self.connect()) as db:
+            # Optional chat retrieval must not stall on a busy database or a
+            # large corpus. An interrupted query is handled by the caller.
+            db.execute("PRAGMA busy_timeout=100")
+            deadline = monotonic() + 0.15
+            db.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
             rows = db.execute(
                 "SELECT p.id,p.content,substr(p.source,1,180) AS source,"
                 "p.reviewed_at,(" + score + ") AS score "
