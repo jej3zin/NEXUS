@@ -1,9 +1,32 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
-import {enduranceLabels,normalizeRunId,parseEnduranceRecord,type EnduranceRecord} from "./developerEndurance";
+import {enduranceLabels,normalizeRunId,parseEnduranceRecord,parseEndurancePage,reviewRecords,type EndurancePage,type EnduranceRecord} from "./developerEndurance";
 
 export function DeveloperEndurance(){
  const [input,setInput]=useState("");
+ const [page,setPage]=useState<EndurancePage|null>(null),[listError,setListError]=useState("");
+ useEffect(()=>{
+  let active=true, pending=false, revision=0;
+  async function poll(){
+   if(!active||pending||document.hidden)return;
+   pending=true;const seq=++revision;
+   try{
+    const result=parseEndurancePage(await invoke<unknown>("backend_developer",{
+     action:"endurance-list",id:null,limit:null,offset:null,payload:null
+    }));
+    if(active&&revision===seq&&!document.hidden){setPage(result);setListError("");}
+   }catch{
+    if(active&&revision===seq&&!document.hidden){sequence.current++;setBusy(false);setPage(null);setRecord(null);setListError("Histórico G6 indisponível ou acesso revogado.");}
+   }finally{pending=false;}
+  }
+  function visibility(){
+   if(document.hidden){revision++;setPage(null);setListError("");}
+   else void poll();
+  }
+  void poll();const timer=window.setInterval(()=>void poll(),15000);
+  document.addEventListener("visibilitychange",visibility);
+  return()=>{active=false;revision++;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
+ },[]);
  const [record,setRecord]=useState<EnduranceRecord|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const sequence=useRef(0),pending=useRef(false);
@@ -27,7 +50,17 @@ export function DeveloperEndurance(){
  }
  return <article className="timeline-record" aria-label="Resistência G6">
   <h3>Resistência G6 — evidências registradas</h3>
-  <p>Consulta histórica por identificador. Não comprova execução atual nem autoriza iniciar, recuperar ou certificar ensaios.</p>
+  <p>Últimos 20 registros, atualizados a cada 15 segundos enquanto esta área estiver visível. Histórico não comprova execução atual nem autoriza iniciar, recuperar ou certificar ensaios.</p>
+  {listError&&<p role="alert">{listError}</p>}
+  {page&&<>
+   {reviewRecords(page).length>0&&<p role="status">{reviewRecords(page).length} registro(s) de falha ou interrupção para revisão. A necessidade de intervenção não foi verificada.</p>}
+   {page.items.length===0?<p>Nenhum ensaio registrado.</p>:<ul className="task-list">
+    {page.items.map(item=><li key={item.run_id}><button type="button" disabled={busy} onClick={()=>{
+     sequence.current++;setInput(normalizeRunId(item.run_id)??"");setRecord(null);setError("");
+    }}>{item.mode==="pilot"?"Piloto":item.mode} · {enduranceLabels[item.state]} · {item.release_sha.slice(0,12)}</button></li>)}
+   </ul>}
+   {page.has_more&&<p>Há registros anteriores. Consulte-os pelo identificador.</p>}
+  </>}
   <form onSubmit={e=>{e.preventDefault();void lookup();}}>
    <label>Identificador do ensaio <input value={input} maxLength={36} disabled={busy} onChange={e=>{sequence.current++;setInput(e.target.value);setRecord(null);setError("");}} placeholder="UUID do ensaio"/></label>
    <button type="submit" disabled={busy||normalizeRunId(input)===null}>Consultar evidência</button>
