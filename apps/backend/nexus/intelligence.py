@@ -447,6 +447,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             "and acknowledge conflicts or uncertain freshness. Review date is not publication date. "
             "A review_due or unknown review_status means revalidation is advisable, not that "
             "the fact is false; recently_reviewed does not guarantee current accuracy. "
+            "Reported metadata comes from the stored proposal, not a live verification. "
             "Do not imply a live search was performed."
         )
     if excerpts or knowledge:
@@ -455,7 +456,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             context["memory_excerpts"] = excerpts
         if knowledge:
             context["knowledge_excerpts"] = [
-                {key: item[key] for key in ("id", "text", "source", "reviewed_at", "review_age_days", "review_status")}
+                {key: item[key] for key in ("id", "text", "source", "reviewed_at", "review_age_days", "review_status", "reported_metadata")}
                 for item in knowledge
             ]
         content = json.dumps(context, ensure_ascii=False)
