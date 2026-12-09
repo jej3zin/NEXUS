@@ -76,3 +76,21 @@ def test_revocation_during_verification_prevents_admission(candidate):
     with pytest.raises(PermissionError, match="Revoked"):
         worker.verify(plan, RUN, revoke)
     assert not worker.verified and not worker.attempted
+
+
+@pytest.mark.parametrize("failure", ["mutation", "revocation"])
+def test_failed_reverification_invalidates_previous_success(candidate, failure):
+    worker, plan, release, _, _, _ = candidate
+    assert worker.verify(plan, RUN, lambda: None) is True
+
+    def check():
+        if failure == "revocation":
+            raise PermissionError("Revoked")
+
+    if failure == "mutation":
+        (release / "fixture.py").write_bytes(b"changed after verification")
+    with pytest.raises(PermissionError):
+        worker.verify(plan, RUN, check)
+    assert not worker.verified and not worker.attempted
+    with pytest.raises(PermissionError, match="start not permitted"):
+        worker.start(plan, RUN, lambda: None)
