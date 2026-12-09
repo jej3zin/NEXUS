@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from "react";
 import {Music2,X} from "lucide-react";
 import {frequencyBands} from "./audioSpectrum";
 
-type Repeat="off"|"all"|"one";
+import {nextMusicIndex,shuffleMusicRemaining,type Repeat} from "./musicQueue";
 const maxTracks=100;
 function audioFile(file:File){return file.type.startsWith("audio/")||/\.(mp3|ogg|opus|wav|flac|m4a|aac|webm)$/i.test(file.name);}
 export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>void;onActivity:(playing:boolean,bands:readonly number[])=>void}){
@@ -77,18 +77,12 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
   if(valid.length!==files.length||previous.length+valid.length>maxTracks)setError("Alguns arquivos foram ignorados: formato não reconhecido ou limite de 100 faixas.");
  }
  function step(direction:number,automatic=false){
-  const size=tracks.current.length,position=current.current;
-  if(!size||position<0)return;
-  if(automatic&&repeat==="one"){void playAt(position);return;}
-  const next=position+direction;
-  if(next>=0&&next<size)void playAt(next);
-  else if(repeat==="all")void playAt((next+size)%size);
+  const next=nextMusicIndex(tracks.current.length,current.current,direction,repeat,automatic);
+  if(next!==null)void playAt(next);
   else if(automatic)setPlaying(false);
  }
  function shuffleRemaining(){
-  const next=[...tracks.current],start=current.current+1;
-  for(let i=next.length-1;i>start;i--){const j=start+Math.floor(Math.random()*(i-start+1));[next[i],next[j]]=[next[j],next[i]];}
-  updateQueue(next);
+  updateQueue(shuffleMusicRemaining(tracks.current,current.current));
  }
  return <section className="local-music" hidden={!open&&!name} aria-label="Música local">
   <audio key={playerKey} ref={audio} controls={!!name} preload="metadata"

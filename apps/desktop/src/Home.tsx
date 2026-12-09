@@ -5,13 +5,17 @@ import "./spectral.css";
 import {readSpectrum,subscribeSpectrum,readVoiceLevel,subscribeVoiceLevel} from "./audioSpectrum";
 
 const key="nexus.spectral.preferences.v1";
+const emptyBands:readonly number[]=[];
+const readEmptyBands=()=>emptyBands;
+const readSilence=()=>0;
+const noSubscription=()=>()=>{};
 function readPreferences(){try{return parsePreferences(localStorage.getItem(key));}catch{return {...defaults};}}
 const stars=Array.from({length:64},(_,i)=>({x:((i*73+13)%997)/9.97,y:((i*137+53)%991)/9.91,r:.08+(i%4)*.045}));
 type Props={active:boolean;settingsTarget:HTMLElement|null;api:boolean|null;activity?:Activity;conversation?:boolean;updatePhase?:UpdatePhase;updateAvailable?:boolean;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
 export function Home({active,settingsTarget,api,activity="active",conversation=false,updatePhase="idle",updateAvailable=false,audioBands:providedBands,resourceScale=1,voiceLevel:providedVoiceLevel}:Props){
- const liveBands=useSyncExternalStore(subscribeSpectrum,readSpectrum,readSpectrum);
+ const liveBands=useSyncExternalStore(active?subscribeSpectrum:noSubscription,active?readSpectrum:readEmptyBands,readEmptyBands);
  const audioBands=providedBands??liveBands;
- const liveVoiceLevel=useSyncExternalStore(subscribeVoiceLevel,readVoiceLevel,readVoiceLevel);
+ const liveVoiceLevel=useSyncExternalStore(active?subscribeVoiceLevel:noSubscription,active?readVoiceLevel:readSilence,readSilence);
  const voiceLevel=providedVoiceLevel??liveVoiceLevel;
  const [prefs,setPrefs]=useState(readPreferences);
  const [background,setBackground]=useState(()=>{try{const data=localStorage.getItem("nexus.spectral.background.v1")??"";return /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(data)?data:"";}catch{return "";}});
