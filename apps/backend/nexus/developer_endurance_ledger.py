@@ -14,7 +14,7 @@ import re
 import secrets
 import time
 
-from nexus.developer_endurance import EndurancePlan
+from nexus.developer_endurance import EndurancePlan, validate_completion
 from nexus.guardian_storage import _canonical
 from nexus.history_evidence import read_private, parse_history
 
@@ -97,10 +97,30 @@ def record_intent(managed, run_id, plan):
         })
 
 
+def _validate_evidence(row, plan, run_id):
+    if (type(row) is not dict or set(row) != {
+            "protocol", "run_id", "scope", "release_sha", "mode",
+            "elapsed_ms", "rounds", "samples", "exact_matches", "state",
+            "integration_allowed"}
+            or row["protocol"] != "g6-v1" or row["run_id"] != run_id
+            or row["release_sha"] != plan.release_sha or row["mode"] != plan.mode
+            or row["state"] != "observations_validated"
+            or row["integration_allowed"] is not False
+            or type(row["elapsed_ms"]) is not int
+            or not 0 <= row["elapsed_ms"] <= plan.timeout_seconds * 1000):
+        raise ValueError("Invalid G6 evidence summary")
+    validate_completion(plan, run_id=run_id, observed_scope=row["scope"],
+                        elapsed_seconds=row["elapsed_ms"]/1000,
+                        rounds=row["rounds"], samples=row["samples"],
+                        exact_matches=row["exact_matches"], pass_event=plan.pass_event,
+                        exit_code=0, continuous=True, cleanup_verified=True,
+                        integrity_verified=True)
+
+
 def _validate_terminal(row, run_id, intent_digest, plan):
     if (not isinstance(row, dict) or set(row) != {
             "version", "run_id", "intent_sha256", "state", "finished_ns",
-            "evidence_sha256", "integration_allowed"}
+            "evidence_sha256", "evidence", "integration_allowed"}
             or type(row["version"]) is not int or row["version"] != 1
             or row["run_id"] != run_id or row["intent_sha256"] != intent_digest
             or type(row["state"]) is not str or row["state"] not in TERMINAL
@@ -109,8 +129,35 @@ def _validate_terminal(row, run_id, intent_digest, plan):
         raise ValueError("Invalid G6 terminal outcome")
     if row["state"] == "completed":
         _hex(row["evidence_sha256"], 64)
-    elif row["evidence_sha256"] is not None:
+        _validate_evidence(row["evidence"], plan, run_id)
+        raw = json.dumps(row["evidence"], sort_keys=True, separators=(",", ":")).encode("ascii")
+        if hashlib.sha256(raw).hexdigest() != row["evidence_sha256"]:
+            raise PermissionError("G6 evidence digest mismatch")
+    elif row["evidence_sha256"] is not None or row["evidence"] is not None:
         raise ValueError("Noncompleted G6 run cannot claim success evidence")
+
+
+def record_completion(managed, run_id, result):
+    """Persist trusted supervisor summary atomically with its terminal receipt."""
+    with _directory(managed) as fd:
+        _, plan, digest = _intent(fd, run_id)
+        if type(result) is not dict:
+            raise ValueError("Expected supervisor result")
+        evidence = dict(result)
+        elapsed = evidence.pop("elapsed_seconds", None)
+        if (type(elapsed) not in (int, float)
+                or not plan.minimum_seconds <= elapsed <= plan.timeout_seconds):
+            raise ValueError("Invalid G6 elapsed duration")
+        evidence["elapsed_ms"] = round(elapsed * 1000)
+        _validate_evidence(evidence, plan, run_id)
+        raw = json.dumps(evidence, sort_keys=True, separators=(",", ":")).encode("ascii")
+        row = {"version": 1, "run_id": run_id, "intent_sha256": digest,
+               "state": "completed", "finished_ns": time.time_ns(),
+               "evidence": evidence, "evidence_sha256": hashlib.sha256(raw).hexdigest(),
+               "integration_allowed": False}
+        _validate_terminal(row, run_id, digest, plan)
+        _publish(fd, run_id+".terminal.json", row)
+        return row
 
 
 def record_terminal(managed, run_id, *, state, evidence_sha256=None):
@@ -119,11 +166,13 @@ def record_terminal(managed, run_id, *, state, evidence_sha256=None):
     Completed requires a digest of supervisor-validated evidence, never a
     user-supplied success assertion. An outcome is not release certification.
     """
+    if state == "completed" or evidence_sha256 is not None:
+        raise ValueError("Completion requires persisted supervisor evidence")
     with _directory(managed) as fd:
         _, plan, digest = _intent(fd, run_id)
         row = {"version": 1, "run_id": run_id, "intent_sha256": digest,
                "state": state, "finished_ns": time.time_ns(),
-               "evidence_sha256": evidence_sha256, "integration_allowed": False}
+               "evidence_sha256": None, "evidence": None, "integration_allowed": False}
         _validate_terminal(row, run_id, digest, plan)
         _publish(fd, run_id+".terminal.json", row)
         return row
