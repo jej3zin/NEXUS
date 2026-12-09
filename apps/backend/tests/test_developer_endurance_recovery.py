@@ -122,3 +122,49 @@ def test_recovery_observes_both_units_twice(monkeypatch):
     monkeypatch.setattr(recovery, "_groups_quiescent", lambda names: names == recovery.units(RUN))
     assert recovery.verify_quiescent(RUN)
     assert seen == list(recovery.units(RUN))*2
+
+
+def test_recent_runs_order_and_limit(managed, monkeypatch):
+    from nexus import developer_endurance_ledger as ledger
+    monkeypatch.setattr(ledger, "RECENT_LIMIT", 2)
+    ticks = iter([100, 300, 200])
+    monkeypatch.setattr(ledger.time, "time_ns", lambda: next(ticks))
+    for run in ("a"*32, "b"*32, "c"*32):
+        ledger.record_intent(managed, run, PLAN)
+    checks = []
+    page = ledger.recent_runs(managed, check=lambda: checks.append(True))
+    assert [r["intent"]["run_id"] for r in page["records"]] == ["b"*32, "c"*32]
+    assert page["has_more"] is True
+    assert all(r["terminal"] is None for r in page["records"])
+    assert checks
+
+
+def test_recent_runs_missing_and_empty_distinct(managed):
+    from nexus.developer_endurance_ledger import recent_runs
+    assert recent_runs(managed) == {"records": [], "has_more": False}
+    (managed/"endurance/ledger").rmdir()
+    with pytest.raises(FileNotFoundError):
+        recent_runs(managed)
+
+
+def test_recent_runs_capacity_and_revocation(managed, monkeypatch):
+    from nexus import developer_endurance_ledger as ledger
+    ledger.record_intent(managed, RUN, PLAN)
+    def revoke():
+        raise PermissionError("Revoked")
+    with pytest.raises(PermissionError):
+        ledger.recent_runs(managed, check=revoke)
+    monkeypatch.setattr(ledger, "MAX_LEDGER_ENTRIES", 0)
+    with pytest.raises(ValueError, match="capacity"):
+        ledger.recent_runs(managed)
+
+
+def test_recent_runs_rejects_malformed_intent(managed):
+    from nexus.developer_endurance_ledger import recent_runs
+    record_intent(managed, RUN, PLAN)
+    path = managed/"endurance/ledger"/(RUN+".intent.json")
+    row = json.loads(path.read_text())
+    row["scope"] = "wrong"
+    path.write_text(json.dumps(row))
+    with pytest.raises(ValueError, match="scope"):
+        recent_runs(managed)
