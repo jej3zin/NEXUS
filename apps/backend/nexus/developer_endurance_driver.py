@@ -267,6 +267,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     Failure retains the durable marker for exact-run recovery.
     """
     from nexus.developer_endurance_supervisor import supervise
+    from nexus.developer_endurance_ledger import record_intent, record_completion
     from nexus.inference_reservation import endurance_reservation
     from nexus.managed_guardian import managed_identity
 
@@ -279,9 +280,15 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     managed = root.parents[3]
     # The workload must bind to this process's dedicated supervisor unit.
     _supervisor(spec)
+    # Write durable intent before any workload service can exist.
+    record_intent(managed, spec.run_id, spec.plan)
     with endurance_reservation(managed, spec.run_id) as (check, finish):
         driver = SystemdDriver(managed, spec, check_exclusive=check)
         result = supervise(root, guardian, spec.plan, approval, driver,
                            cancelled=cancelled, run_id=spec.run_id)
+        if not driver.quiescent(spec.run_id):
+            raise PermissionError("G6 cleanup unverified")
+        check()
+        record_completion(managed, spec.run_id, result)
         finish(cleanup_verified=driver.quiescent(spec.run_id))
         return result
