@@ -155,3 +155,44 @@ def recover_reservation(managed, run_id, *, verify_quiescent):
             raise PermissionError("G6 recovery marker changed")
         os.unlink(MARKER, dir_fd=directory)
         os.fsync(directory)
+
+
+def reservation_status(managed):
+    """Read-only observation, not an assertion about live service state.
+
+    A marker observed while holding the shared lock proves no cooperating
+    exclusive holder exists at that instant. Recovery still needs independent
+    systemd/cgroup evidence. Do not create, remove or repair any files here.
+    """
+    managed = Path(managed)
+    expected = _canonical(managed, True)
+    directory = os.open(managed, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    fd = None
+    try:
+        if _identity(os.fstat(directory)) != _identity(expected):
+            raise PermissionError("Managed inference directory replaced")
+        try:
+            fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                         dir_fd=directory)
+        except FileNotFoundError:
+            if _read_marker(directory) is not None:
+                raise PermissionError("G6 marker without reservation lock")
+            return {"state": "no_marker_observed", "run_id": None}
+        meta = os.fstat(fd)
+        _private_regular(meta)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"state": "lease_busy", "run_id": None}
+        run_id = _read_marker(directory)
+        current = os.stat(LOCK, dir_fd=directory, follow_symlinks=False)
+        _private_regular(current)
+        if (_identity(current) != _identity(meta)
+                or _identity(_canonical(managed, True)) != _identity(expected)):
+            raise PermissionError("Inference reservation replaced")
+        return {"state": "recovery_pending" if run_id is not None else "no_marker_observed",
+                "run_id": run_id}
+    finally:
+        if fd is not None:
+            os.close(fd)
+        os.close(directory)
