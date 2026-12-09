@@ -491,8 +491,26 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//label[contains(., 'Volume da próxima reprodução')]/input",
         )))
-        assert not browser.find_element(By.XPATH, "//label[contains(., 'Visualizador musical')]/input").is_enabled()
+        # WebKitWebDriver's enabled-state query can precede the committed
+        # React control state. Require the actual DOM properties together,
+        # rather than relaxing the disabled-control assertion.
+        def native_music_state(driver, selected):
+            return driver.execute_script("""
+                const native = [...document.querySelectorAll('.music-queue label')]
+                    .find(label => label.textContent.includes('Motor nativo GStreamer'))
+                    ?.querySelector('input[type=checkbox]');
+                const spectrum = [...document.querySelectorAll('.music-queue label')]
+                    .find(label => label.textContent.includes('Visualizador musical'))
+                    ?.querySelector('input[type=checkbox]');
+                return !!native && !!spectrum && native.checked === arguments[0]
+                    && spectrum.disabled === arguments[0] && !spectrum.checked;
+            """, selected)
+
+        wait.until(lambda driver: native_music_state(driver, True),
+                   "Native mode must disable and clear the visualizer")
         native_music.click()
+        wait.until(lambda driver: native_music_state(driver, False),
+                   "Leaving native mode must re-enable the visualizer on an empty queue")
         click((By.CSS_SELECTOR, "button[aria-label='Fechar música local']"))
         print("Native Tauri composer memory blocker, recovery and local command submit passed; optional native music controls verified without playing audio")
         navigate("Configurações")
