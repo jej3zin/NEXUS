@@ -1,4 +1,4 @@
-import {useEffect, useState} from "react";
+import {useEffect, useRef, useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {notify} from "./notifications";
 
@@ -7,14 +7,16 @@ export type ReviewSchedule = {available:boolean;active:boolean;interval_seconds:
 
 export function useKnowledgeSchedule(){
   const [status,setStatus]=useState<ReviewSchedule|null>(null);
+  const revision=useRef(0);
+  function accept(next:ReviewSchedule|null){revision.current++;setStatus(next);}
   useEffect(()=>{
     let alive=true,busy=false,lastNotice="";
     async function poll(){
       if(!alive||busy||document.hidden)return;
-      busy=true;
+      busy=true;const observed=revision.current;
       try{
         const next=await invoke<ReviewSchedule>("backend_learning",{action:"review-schedule",item:"",payload:{}});
-        if(!alive)return;
+        if(!alive||observed!==revision.current)return;
         setStatus(next);
         const r=next.report;
         if(!next.active){lastNotice="";return;}
@@ -27,7 +29,7 @@ export function useKnowledgeSchedule(){
             `Na amostra de ${r.checked} registros: ${r.review_due} revisões vencidas, ${r.unknown_date} datas incertas e ${r.metadata_conflicts} inconsistências de metadados.${r.partial?" Consulta parcial.":""} Abra Conhecimento.`,
             {source:"knowledge-review"});
         }
-      }catch{if(alive)setStatus(null);}
+      }catch{if(alive&&observed===revision.current)setStatus(null);}
       finally{busy=false;}
     }
     void poll();
@@ -35,5 +37,5 @@ export function useKnowledgeSchedule(){
     document.addEventListener("visibilitychange",poll);
     return()=>{alive=false;window.clearInterval(timer);document.removeEventListener("visibilitychange",poll);};
   },[]);
-  return status;
+  return {status,accept};
 }
