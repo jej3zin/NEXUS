@@ -47,6 +47,33 @@ class LearningStore:
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute('SELECT id,content,source FROM memories WHERE ('+conditions+') AND '+active_clause(db)+' ORDER BY created_at DESC,id LIMIT 5',words)]
 
+    def search_approved_knowledge(self, query):
+        """Small lexical retrieval over reviewed, active knowledge; no network or writes."""
+        import re
+        ignored = {"about", "what", "when", "where", "which", "with", "this", "that",
+                   "como", "qual", "quais", "quando", "onde", "sobre", "para", "isso",
+                   "essa", "esse", "estamos", "hoje", "atual", "atualmente"}
+        terms = list(dict.fromkeys(
+            word for word in re.findall(r"[^\W_]+", query[:500].lower())
+            if len(word) >= 4 and word not in ignored
+        ))[:8]
+        if not terms:
+            return []
+        # Only match the approved record AND its still-active memory copy.
+        # Bound result count and text; SQL values are always parameterized.
+        score = " + ".join("CASE WHEN instr(lower(p.content),?)>0 THEN 1 ELSE 0 END" for _ in terms)
+        with closing(self.connect()) as db:
+            rows = db.execute(
+                "SELECT p.id,substr(p.content,1,320) AS text,substr(p.source,1,180) AS source,"
+                "p.reviewed_at,(" + score + ") AS score "
+                "FROM learning_proposals p JOIN memories ON memories.id=p.id "
+                "AND memories.source='learning:'||p.id AND memories.content=p.content "
+                "WHERE p.kind='knowledge' AND p.state='approved' AND p.reviewed_at IS NOT NULL "
+                "AND " + active_clause(db) + " AND (" + score + ")>0 "
+                "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 2", terms + terms)
+            return [dict(row) for row in rows]
+
+
     def list(self):
         with closing(self.connect()) as db:
             items = [dict(row) for row in db.execute("SELECT * FROM learning_proposals ORDER BY created_at DESC,id LIMIT 100")]
