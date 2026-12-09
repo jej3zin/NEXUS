@@ -176,9 +176,17 @@ def analyze_evidence(item: UUID, request: Request):
 
 class Discovery(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    provider: str = Field(default="wikipedia", pattern=r"^(wikipedia|github|x|youtube)$")
     language: str = Field(pattern=r"^(pt|en|es|fr|de|ja)$")
     query: str = Field(min_length=1, max_length=160)
     confirmed: StrictBool
+
+
+@router.get("/sources")
+def discovery_sources(request: Request):
+    authorize(request, "research.read")
+    from nexus.research_discovery import provider_catalog
+    return provider_catalog()
 
 
 @router.post("/discover")
