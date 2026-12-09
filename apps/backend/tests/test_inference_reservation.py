@@ -110,3 +110,40 @@ def test_replaced_lock_detected(managed):
         with pytest.raises(PermissionError):
             finish(cleanup_verified=True)
     assert (managed/MARKER).exists()
+
+
+def test_reservation_observation_does_not_create_lock(managed):
+    from nexus.inference_reservation import reservation_status
+    assert reservation_status(managed) == {"state": "no_marker_observed", "run_id": None}
+    assert not list(managed.iterdir())
+
+
+def test_reservation_observation_distinguishes_busy_and_orphan(managed):
+    from nexus.inference_reservation import reservation_status
+    with endurance_reservation(managed, RUN):
+        assert reservation_status(managed) == {"state": "lease_busy", "run_id": None}
+    marker = managed/MARKER
+    before = marker.read_bytes()
+    assert reservation_status(managed) == {"state": "recovery_pending", "run_id": RUN}
+    assert marker.read_bytes() == before
+    recover_reservation(managed, RUN, verify_quiescent=lambda run: run == RUN)
+    assert reservation_status(managed) == {"state": "no_marker_observed", "run_id": None}
+
+
+def test_reservation_observation_refuses_marker_without_lock(managed):
+    from nexus.inference_reservation import reservation_status
+    (managed/MARKER).write_text(RUN+"\n")
+    (managed/MARKER).chmod(0o600)
+    with pytest.raises(PermissionError):
+        reservation_status(managed)
+    assert not (managed/LOCK).exists()
+
+
+def test_reservation_observation_refuses_corruption(managed):
+    from nexus.inference_reservation import reservation_status
+    with endurance_reservation(managed, RUN):
+        pass
+    (managed/MARKER).write_text("invalid")
+    with pytest.raises(PermissionError):
+        reservation_status(managed)
+    assert (managed/MARKER).read_text() == "invalid"
