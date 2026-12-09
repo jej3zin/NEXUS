@@ -388,6 +388,25 @@ def worker_evidence(path, number):
     return events
 
 
+def launcher_environment(env, *, packaged):
+    """Keep packaged software rendering scoped to the desktop/backend pair.
+
+    The Ollama server keeps its own environment. Use fixed reviewed values
+    rather than inheriting arbitrary host graphics overrides.
+    """
+    result = dict(env)
+    if packaged:
+        result.update(
+            GDK_BACKEND="x11",
+            __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+            __GLX_VENDOR_LIBRARY_NAME="mesa",
+            LIBGL_ALWAYS_SOFTWARE="1",
+            GALLIUM_DRIVER="llvmpipe",
+            LP_NUM_THREADS="2",
+        )
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--expected-commit", required=True)
@@ -436,9 +455,9 @@ def main():
     samples = 0
     last_summary_hour = 0
 
-    def launch(label, argv, cwd=REPO):
+    def launch(label, argv, cwd=REPO, *, environment=None):
         with (root / (label + ".log")).open("xb") as out:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out,
+            proc = subprocess.Popen(argv, cwd=cwd, env=env if environment is None else environment, stdout=out,
                                     stderr=subprocess.STDOUT, start_new_session=True)
         processes.append(proc)
         return proc
@@ -502,7 +521,8 @@ def main():
                 raise RuntimeError("Ollama readiness timeout")
         launcher = launch("launcher", [sys.executable, "-I", "-B", str(REPO / "scripts/start-profile.py"),
                                       "endurance", "--mode", "offline",
-                                      *(["--packaged"] if args.release_digest is not None else [])])
+                                      *(["--packaged"] if args.release_digest is not None else [])],
+                          environment=launcher_environment(env, packaged=args.release_digest is not None))
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             require(launcher.poll() is None, "Launcher exited")
