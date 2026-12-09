@@ -64,15 +64,25 @@ class LearningStore:
         score = " + ".join("CASE WHEN instr(lower(p.content),?)>0 THEN 1 ELSE 0 END" for _ in terms)
         with closing(self.connect()) as db:
             rows = db.execute(
-                "SELECT p.id,substr(p.content,1,320) AS text,substr(p.source,1,180) AS source,"
+                "SELECT p.id,p.content,substr(p.source,1,180) AS source,"
                 "p.reviewed_at,(" + score + ") AS score "
                 "FROM learning_proposals p JOIN memories ON memories.id=p.id "
                 "AND memories.source='learning:'||p.id AND memories.content=p.content "
                 "WHERE p.kind='knowledge' AND p.state='approved' AND p.reviewed_at IS NOT NULL "
                 "AND " + active_clause(db) + " AND (" + score + ")>0 "
                 "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 2", terms + terms)
-            return [dict(row) for row in rows]
-
+            results = []
+            for row in rows:
+                item = dict(row)
+                text = item.pop("content")
+                lowered = text.lower()
+                positions = [lowered.find(term) for term in terms if term in lowered]
+                start = max(0, min(positions, default=0) - 80)
+                item["text"] = ("…" if start else "") + text[start:start+318]
+                if start+318 < len(text):
+                    item["text"] += "…"
+                results.append(item)
+            return results
 
     def list(self):
         with closing(self.connect()) as db:
