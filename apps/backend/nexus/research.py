@@ -199,7 +199,85 @@ DOCUMENTS = {
 }
 
 
+# Fixed public sources. No arbitrary URL, user query or downloaded executable.
+RELEASE_SOURCES = {
+    "ollama": "ollama/ollama",
+    "llama-cpp": "ggml-org/llama.cpp",
+}
+
+
+def release_snapshot(repository, value):
+    import json
+    if not isinstance(value, dict) or value.get("draft") is not False or value.get("prerelease") is not False:
+        raise ValueError("Expected a published stable release")
+    release_id = value.get("id")
+    if type(release_id) is not int or not 0 < release_id < 2**63:
+        raise ValueError("Invalid release identifier")
+    tag = value.get("tag_name")
+    if not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}", tag):
+        raise ValueError("Invalid release tag")
+    published = value.get("published_at")
+    if not isinstance(published, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", published):
+        raise ValueError("Missing publication date")
+    timestamp = datetime.fromisoformat(published.replace("Z", "+00:00"))
+    if timestamp > datetime.now(timezone.utc):
+        raise ValueError("Publication date is in the future")
+    endpoint = f"{ORIGIN}/repos/{repository}/releases/{release_id}"
+    if value.get("url") != endpoint:
+        raise ValueError("Release source mismatch")
+    notes = value.get("body")
+    if notes is None:
+        notes = ""
+    if not isinstance(notes, str):
+        raise ValueError("Invalid release notes")
+    # Keep a bounded excerpt, not assets, credentials, HTML or executable files.
+    excerpt = notes.encode("utf-8")[:12000].decode("utf-8", errors="ignore")
+    snapshot = {"repository": repository, "release_id": release_id, "tag": tag,
+                "published_at": published, "source": endpoint,
+                "notes_excerpt": excerpt, "notes_truncated": excerpt != notes}
+    content = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, indent=2)
+    raw = content.encode("utf-8")
+    if len(raw) > MAX_BYTES:
+        raise ValueError("Release evidence size limit")
+    return release_id, content, hashlib.sha256(raw).hexdigest()
+
+
+async def capture_latest_release(engine, guardian, key, *, confirmed):
+    if key not in RELEASE_SOURCES:
+        raise ValueError("Unknown release source")
+    if confirmed is not True:
+        raise PermissionError("Explicit confirmation required")
+    if engine.busy.locked():
+        raise ValueError("Research already running")
+    repository = RELEASE_SOURCES[key]
+    endpoint = f"{ORIGIN}/repos/{repository}/releases/latest"
+    async with engine.busy:
+        engine.store.check_capacity()
+        with guardian.lock:
+            guardian.require("research.capture")
+            epoch = guardian.epoch
+            approval = guardian.approve("network.external", endpoint, consumer="research.release")
+        value = await ExternalTransport(endpoint).request(guardian, approval, consumer="research.release")
+        release_id, content, digest = release_snapshot(repository, value)
+        filename = f"release-{release_id}.json"
+        with guardian.lock:
+            guardian.require("research.capture")
+            if guardian.epoch != epoch:
+                raise PermissionError("Research revoked")
+            # Repeated captures of identical evidence are idempotent.
+            for row in engine.store.list():
+                if row["repository"] == repository and row["filename"] == filename and row["digest"] == digest:
+                    existing = engine.store.get(row["id"])
+                    if existing is not None and existing["content"] == content:
+                        return existing
+            return engine.store.save(repository, digest, filename, "", digest, "UNKNOWN", content)
+
+
 def evidence_source(evidence):
+    if evidence["repository"] in RELEASE_SOURCES.values():
+        match = re.fullmatch(r"release-([1-9][0-9]{0,18})\.json", evidence["filename"])
+        if match and not evidence["blob_sha"] and evidence["revision"] == evidence["digest"]:
+            return f"{ORIGIN}/repos/{evidence['repository']}/releases/{match.group(1)}"
     if evidence["repository"] in {url for url, _ in DOCUMENTS.values()}:
         return evidence["repository"]
     return f"https://github.com/{evidence['repository']}/blob/{evidence['revision']}/{evidence['filename']}"
