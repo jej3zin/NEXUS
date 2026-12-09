@@ -21,10 +21,24 @@ SOURCE_ROLES = {
 def comparison_hints(query, batches):
     terms = terms_for(query)
     shared = defaultdict(set)
+    repeated_excerpts = defaultdict(set)
+    missing_or_invalid_dates = 0
+    candidates_count = 0
     for batch in batches:
         if batch["status"] != "ok":
             continue
         for item in batch["results"]:
+            candidates_count += 1
+            date = item.get("reported_at")
+            try:
+                parsed = datetime.fromisoformat(date.replace("Z", "+00:00")) if isinstance(date, str) else None
+                if parsed is None or parsed.tzinfo is None or parsed > datetime.now(timezone.utc):
+                    raise ValueError("Missing or unreliable date")
+            except (ValueError, OverflowError):
+                missing_or_invalid_dates += 1
+            normalized_excerpt = " ".join(normalize(item["excerpt"]).split())
+            if len(normalized_excerpt) >= 60:
+                repeated_excerpts[normalized_excerpt].add(batch["provider"])
             # Ignore generic provider descriptions added by the adapter.
             tokens = set(re.findall(r"[^\W_]+", normalize(item["title"]+" "+item["excerpt"])))
             for term in terms:
@@ -35,6 +49,14 @@ def comparison_hints(query, batches):
                          for term, providers in shared.items() if len(providers) >= 2],
         "successful_sources": sum(batch["status"] == "ok" for batch in batches),
         "sources_with_results": sum(batch["status"] == "ok" and bool(batch["results"]) for batch in batches),
+        "evidence_quality": {
+            "candidate_count": candidates_count,
+            "missing_or_invalid_reported_dates": missing_or_invalid_dates,
+            "identical_excerpt_source_groups": sorted(
+                sorted(providers) for providers in repeated_excerpts.values() if len(providers) >= 2
+            ),
+            "interpretation": "Sinais de revisão, não pontuação de confiabilidade."
+        },
         "verification_status": "unverified",
         "independence_established": False,
         "contradiction_status": "not_assessed",
