@@ -37,7 +37,8 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
   "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
   _ => return Err("Invalid learning action".into())
  };
- let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Backend unavailable")?;
+ let req = if action == "review-plan" { req.timeout(std::time::Duration::from_secs(20)) } else { req };
+ let mut response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err("Learning operation failed".into()); }
  if action != "review-plan" {
   return response.json().await.map_err(|_| "Invalid response".into());
