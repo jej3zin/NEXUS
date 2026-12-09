@@ -150,3 +150,22 @@ def test_range_and_growth_summary():
     assert pilot.process_growth(warm, latest) == [{"pid": 10, "rss_delta_kib": 20, "fds_delta": -1}]
     with pytest.raises(RuntimeError):
         pilot.process_growth(warm, {})
+
+
+def test_checkout_verification_preserved(monkeypatch):
+    seen = []
+    monkeypatch.setattr(pilot, "verify_head", seen.append)
+    pilot.verify_candidate("a"*40)
+    assert seen == ["a"*40]
+
+
+@pytest.mark.parametrize("sha,digest", [("bad", "b"*64), ("a"*40, "bad")])
+def test_packaged_identity_must_be_valid(sha, digest):
+    with pytest.raises(RuntimeError, match="Invalid release"):
+        pilot.verify_candidate(sha, digest)
+
+
+def test_packaged_mode_refuses_host_interpreter(tmp_path, monkeypatch):
+    monkeypatch.setattr(pilot, "REPO", tmp_path)
+    with pytest.raises(RuntimeError, match="Packaged interpreter"):
+        pilot.verify_candidate("a"*40, "b"*64)
