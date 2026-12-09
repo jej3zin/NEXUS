@@ -4,6 +4,7 @@ Never start, resume or certify a run. No broad kill or production service
 operation. If either exact unit remains live or its cleanup is uncertain,
 retain the reservation and require investigation.
 """
+from contextlib import contextmanager, nullcontext
 import os
 from pathlib import Path
 import re
@@ -104,7 +105,7 @@ def verify_quiescent(run_id, *, check=lambda: None):
             and all(observe(name) for name in names))
 
 
-def reconcile_interrupted(managed, run_id, *, check=lambda: None):
+def reconcile_interrupted(managed, run_id, *, check=lambda: None, publication=nullcontext):
     """Clear a durable reservation only after independent cleanup evidence.
 
     Recovery preserves an existing terminal outcome. Otherwise it records
@@ -114,18 +115,21 @@ def reconcile_interrupted(managed, run_id, *, check=lambda: None):
 
     def reconcile(exact_id):
         check()
-        row = read_run(managed, exact_id)
+        read_run(managed, exact_id)
         if not verify_quiescent(exact_id, check=check):
             return False
-        check()
-        if row["terminal"] is None:
-            record_terminal(managed, exact_id, state="interrupted")
         result = verify_quiescent(exact_id, check=check)
         check()
         return result
 
+    def record_interruption():
+        row = read_run(managed, run_id)
+        if row["terminal"] is None:
+            record_terminal(managed, run_id, state="interrupted")
+
     check()
-    recover_reservation(managed, run_id, verify_quiescent=reconcile, check_admission=check)
+    recover_reservation(managed, run_id, verify_quiescent=reconcile, check_admission=check,
+                        publication=publication, before_release=record_interruption)
     return read_run(managed, run_id)
 
 
@@ -145,12 +149,20 @@ def reconcile_pending(root, guardian, *, cancelled):
     root = Path(root)
     deadline = time.monotonic() + RECOVERY_BUDGET_SECONDS
     with managed_operation(root, guardian, action=ACTION) as admission:
+        epoch = guardian.epoch
+
         def check():
             if cancelled():
                 raise PermissionError("G6 recovery cancelled")
             if time.monotonic() >= deadline:
                 raise TimeoutError("G6 recovery budget exhausted")
             admission()
+
+        @contextmanager
+        def publication():
+            with guardian.authorized_publication(epoch, (ACTION,)):
+                check()
+                yield
 
         check()
         managed = root.parents[3]
@@ -161,7 +173,7 @@ def reconcile_pending(root, guardian, *, cancelled):
                     "authorization_to_execute": False}
         run_id = observation["run_id"]
         try:
-            row = reconcile_interrupted(managed, run_id, check=check)
+            row = reconcile_interrupted(managed, run_id, check=check, publication=publication)
         except InferenceBusy:
             # Another cooperating operation obtained the lease first.
             return {"state": "lease_busy", "run_id": None,
