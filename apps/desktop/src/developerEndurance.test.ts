@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {normalizeRunId,parseEnduranceRecord,parseEndurancePage,reviewRecords} from "./developerEndurance";
+import {normalizeRunId,parseEnduranceRecord,parseEndurancePage,reviewRecords,parseReservationObservation} from "./developerEndurance";
 
 const run="d".repeat(32),id="dddddddd-dddd-dddd-dddd-dddddddddddd",sha="a".repeat(40);
 const row={run_id:run,release_sha:sha,mode:"pilot",state:"outcome_unrecorded",
@@ -55,5 +55,23 @@ describe("Recent G6 history",()=>{
    expect(reviewRecords(page).length).toBe(["failed","interrupted"].includes(state)?1:0);
   }
   expect(reviewRecords(parseEndurancePage({...list,items:[complete]}))).toEqual([]);
+ });
+});
+
+
+describe("G6 reservation observations",()=>{
+ const observation={state:"no_marker_observed",run_id:null,authorization_to_execute:false,
+  integration_allowed:false,live_status_verified:false,intervention_required:null};
+ it("distinguishes busy, no marker and pending recovery",()=>{
+  expect(parseReservationObservation(observation)).toEqual({state:"no_marker_observed",run_id:null});
+  expect(parseReservationObservation({...observation,state:"lease_busy"}).state).toBe("lease_busy");
+  expect(parseReservationObservation({...observation,state:"recovery_pending",run_id:run}))
+   .toEqual({state:"recovery_pending",run_id:run});
+ });
+ it("rejects invented authority, identity and intervention claims",()=>{
+  for(const change of [{state:"running"},{state:"recovery_pending"},{run_id:run},
+    {authorization_to_execute:true},{integration_allowed:true},{live_status_verified:true},
+    {intervention_required:true},{intervention_required:false}])
+   expect(()=>parseReservationObservation({...observation,...change})).toThrow();
  });
 });
