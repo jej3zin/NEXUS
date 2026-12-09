@@ -1,0 +1,105 @@
+"""Synthetic driver tests; no actual host services or GPU calls."""
+from pathlib import Path
+
+import pytest
+
+from nexus.developer_endurance import EndurancePlan
+from nexus.developer_endurance_systemd import ServiceSpec
+from nexus import developer_endurance_driver as driver
+
+RUN = "d"*32
+
+
+def fixture_spec(tmp_path, mode="pilot"):
+    managed = tmp_path/"managed"
+    directory = managed/"endurance/runs"/RUN
+    spec = ServiceSpec(EndurancePlan("a"*40, "b"*64, "c"*64, mode),
+                       RUN, "nexus-endurance-supervisor-"+RUN+".service",
+                       str(directory))
+    return managed, spec
+
+
+@pytest.mark.parametrize("mode, switch", [
+    ("pilot", None), ("8h", "--pretest-8h"), ("72h", "--soak-72h"),
+])
+def test_fixed_workload_command(tmp_path, mode, switch):
+    managed, spec = fixture_spec(tmp_path, mode)
+    release = managed/"releases"/spec.plan.release_sha
+    models = managed/"endurance/models"
+    work = Path(spec.run_directory)/"work"
+    config = Path(spec.run_directory)/"etc"
+    argv = driver.workload_command(spec, release, models, work, config,
+                                   ("/dev/nvidiactl", "/dev/nvidia0"))
+    assert argv[:2] == ("/usr/bin/bwrap", "--unshare-all")
+    assert "--clearenv" in argv and "--die-with-parent" in argv
+    assert any(argv[i:i+3] == ("--ro-bind", str(release), "/release")
+               for i in range(len(argv)))
+    assert any(argv[i:i+3] == ("--ro-bind", str(models), "/models")
+               for i in range(len(argv)))
+    assert any(argv[i:i+3] == ("--bind", str(work), "/work")
+               for i in range(len(argv)))
+    assert "/release/runtime/python/bin/python3.12" in argv
+    assert "/release/scripts/consolidation/endurance_pilot.py" in argv
+    assert spec.plan.release_sha in argv and spec.plan.release_digest in argv
+    assert "--confirm" in argv
+    assert ("--pretest-8h" in argv) == (switch == "--pretest-8h")
+    assert ("--soak-72h" in argv) == (switch == "--soak-72h")
+    assert "/run/user" not in argv and "/var/lib/ollama" not in argv
+
+
+def test_reject_unrelated_device(tmp_path):
+    managed, spec = fixture_spec(tmp_path)
+    with pytest.raises(ValueError):
+        driver.workload_command(spec, managed, managed, managed, managed, ("/dev/sda",))
+
+
+def test_start_requires_verified_plan(tmp_path, monkeypatch):
+    managed, spec = fixture_spec(tmp_path)
+    d = driver.SystemdDriver(managed, spec, check_exclusive=lambda: None)
+    monkeypatch.setattr(driver, "_run", lambda *a, **k: pytest.fail("unexpected host call"))
+    with pytest.raises(PermissionError):
+        d.start(spec.plan, RUN, lambda: None)
+    with pytest.raises(PermissionError):
+        d.start(spec.plan, "e"*32, lambda: None)
+    assert not d.attempted
+    d.stop(RUN)
+    assert d.quiescent(RUN)
+
+
+def test_driver_rejects_directory_outside_managed(tmp_path):
+    managed, spec = fixture_spec(tmp_path)
+    with pytest.raises(ValueError):
+        driver.SystemdDriver(managed/"other", spec, check_exclusive=lambda: None)
+
+
+def test_cleanup_requires_cgroup_v2_and_empty_group(tmp_path, monkeypatch):
+    managed, spec = fixture_spec(tmp_path)
+    d = driver.SystemdDriver(managed, spec, check_exclusive=lambda: None)
+    d.attempted = d.stopped = True
+    assert not d.quiescent(RUN)
+    d.group = "/test/"+spec.unit
+    root = tmp_path/"cgroup"
+    root.mkdir()
+    monkeypatch.setattr(driver, "CGROUP_ROOT", root)
+    assert not d.quiescent(RUN)
+    (root/"cgroup.controllers").touch()
+    group = root/d.group.lstrip("/")
+    group.mkdir(parents=True)
+    events = group/"cgroup.events"
+    events.write_text("populated 1\nfrozen 0\n")
+    assert not d.quiescent(RUN)
+    events.write_text("populated 0\nfrozen 0\n")
+    assert d.quiescent(RUN)
+    events.write_text("populated 0\npopulated 1\n")
+    assert not d.quiescent(RUN)
+    events.unlink()
+    assert not d.quiescent(RUN)
+    group.rmdir()
+    assert d.quiescent(RUN)
+
+
+def test_no_completion_before_success(tmp_path):
+    managed, spec = fixture_spec(tmp_path)
+    d = driver.SystemdDriver(managed, spec, check_exclusive=lambda: None)
+    with pytest.raises(PermissionError):
+        d.completion(RUN)
