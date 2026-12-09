@@ -257,3 +257,31 @@ class SystemdDriver:
             raise PermissionError("G6 completion unavailable")
         return read_completion(self.spec.plan, self.directory/"runner.jsonl",
                                exit_code=0, check=self.check_exclusive)
+
+
+def run_reserved(root, guardian, spec, approval, *, cancelled):
+    """Trusted supervisor entry primitive, not yet exposed to Developer.
+
+    Only enable after all production inference paths honor normal_inference
+    and the independent supervisor startup/recovery flow is homologated.
+    Failure retains the durable marker for exact-run recovery.
+    """
+    from nexus.developer_endurance_supervisor import supervise
+    from nexus.inference_reservation import endurance_reservation
+    from nexus.managed_guardian import managed_identity
+
+    if type(spec) is not ServiceSpec:
+        raise ValueError("Expected fixed G6 service")
+    root = Path(root)
+    identity = managed_identity(root)
+    if identity is None or guardian.path != identity.security_root/"guardian.db":
+        raise PermissionError("Managed Guardian required")
+    managed = root.parents[3]
+    # The workload must bind to this process's dedicated supervisor unit.
+    _supervisor(spec)
+    with endurance_reservation(managed, spec.run_id) as (check, finish):
+        driver = SystemdDriver(managed, spec, check_exclusive=check)
+        result = supervise(root, guardian, spec.plan, approval, driver,
+                           cancelled=cancelled, run_id=spec.run_id)
+        finish(cleanup_verified=driver.quiescent(spec.run_id))
+        return result
