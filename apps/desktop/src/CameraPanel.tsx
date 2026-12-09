@@ -108,10 +108,11 @@ export function CameraPanel({ visible }: { visible: boolean }) {
         audio: false,
         video: {
           ...(device ? { deviceId: { exact: device } } : {}),
-          width: { ideal: 640, max: 640 },
-          height: { ideal: 480, max: 480 },
-          // UVC cameras may advertise only 30 FPS at VGA; do not reject that mode.
-          frameRate: { ideal: 30, max: 30 },
+          // Let WebKit negotiate a supported mode instead of excluding the
+          // device with hard constraints. Limit work with ideal preferences.
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          frameRate: { ideal: 30 },
         },
       });
       const valid=await verifyInput("camera.preview",observation);
@@ -119,6 +120,11 @@ export function CameraPanel({ visible }: { visible: boolean }) {
         next.getTracks().forEach(track => track.stop());
         if(!valid&&request===generation.current){stop();setStatus("Câmera bloqueada pelo Guardian.");}
         return;
+      }
+      // Even if a WebView ignores ideal hints, refuse unexpectedly large modes.
+      const settings=next.getVideoTracks()[0]?.getSettings();
+      if(!settings||(settings.width??0)>1920||(settings.height??0)>1080||(settings.frameRate??0)>60){
+        stop();setStatus("Modo de captura fora dos limites locais.");return;
       }
       stream.current = next;
       video.current.srcObject = next;

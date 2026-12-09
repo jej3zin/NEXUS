@@ -120,3 +120,7 @@
 .music-queue>p,.music-queue>ol{flex-basis:100%;margin:.15rem 0}
 .music-queue ol button{max-width:100%;overflow-wrap:anywhere;text-align:left}
 .music-queue button[aria-current="true"]{border-color:var(--nx-interface);background:var(--nx-action)}
+
+/* Keep the approved orb visible, but avoid continuous software-filter compositing during media. */
+.spectral-home[data-media-busy=true] .spectral-orb,.spectral-home[data-media-busy=true] .spectral-center{filter:none}
+.spectral-home[data-media-busy=true] .spectral-rings{animation:none}

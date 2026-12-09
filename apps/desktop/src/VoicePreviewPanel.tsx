@@ -3,6 +3,7 @@ import {
   profileKey, readAvatar, type AvatarContext, type AvatarPreset,
 } from "./avatarPreferences";
 import { invoke } from "@tauri-apps/api/core";
+import {spokenText} from "./spokenText";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import { useEffect, useRef, useState } from "react";
 
@@ -24,11 +25,12 @@ export function readPreferences(profileId: string, preset: AvatarPreset): VoiceP
   } catch { return defaults; }
 }
 
-export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, onActivity, conversationId }: {
+export function VoicePreviewPanel({ reply, replyId, nativeAvailable, neuralVoices, disabled, onActivity, conversationId }: {
   reply?: string;
   replyId?: number;
   conversationId?: string;
   nativeAvailable: boolean;
+  neuralVoices?: string[];
   disabled: boolean;
   onActivity?: (speaking:boolean)=>void;
 }) {
@@ -115,6 +117,7 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
   useEffect(()=>{if(disabled&&(starting.current||current.current||nativeSession.current))stop();},[disabled]);
 
   async function speak(message: string) {
+    message=spokenText(message);
     if (disabled || volume === 0 || starting.current || nativeSession.current || current.current || !message.trim()) return;
     const generation=++startGeneration.current;
     starting.current=true;setAuthorizing(true);
@@ -178,12 +181,13 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
 
   return <section>
     <h2>Prévia de voz local</h2>
+    {nativeAvailable&&<p role="status">Síntese: {neuralVoices?.includes(voiceId.slice(7))&&voiceId.startsWith("native:")?"Piper neural local":"eSpeak NG (voz nativa padrão) ou voz local do sistema"}</p>}
     {!nativeAvailable && voices.length === 0 && <p>Nenhuma voz local disponível. No Linux, instale eSpeak NG para reproduzir a prévia.</p>}
-    {appearanceVoice && <p>Voz do Armário: {NATIVE_VOICES[appearanceVoice]} · eSpeak NG
+    {appearanceVoice && <p>Voz do Armário: {NATIVE_VOICES[appearanceVoice]} · voz local
       {!nativeAvailable && " (indisponível)"}.</p>}
     {!appearanceVoice && <label>Voz de {AVATAR_PRESETS[preset]} <select disabled={!nativeAvailable && voices.length === 0} value={voiceAvailable ? voiceId : ""} onChange={event => save({ voice: event.target.value })}>
       <option value="">Selecione uma voz</option>
-      {nativeAvailable && Object.entries(NATIVE_VOICES).map(([id, label]) => <option key={id} value={`native:${id}`}>{label} · eSpeak NG</option>)}
+      {nativeAvailable && Object.entries(NATIVE_VOICES).map(([id, label]) => <option key={id} value={`native:${id}`}>{label} · voz local</option>)}
       {voices.map(voice => <option key={voice.voiceURI} value={`web:${voice.voiceURI}`}>{voice.name} ({voice.lang})</option>)}
     </select></label>}
     <label>Velocidade da voz <select value={rate} onChange={event => save({ rate: Number(event.target.value) })}>
@@ -199,7 +203,7 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, disabled, o
       }}/></label>
     <label><input type="checkbox" checked={announce} onChange={event => save({ announce: event.target.checked })}/>
       Anunciar conclusão da resposta</label>
-    <button disabled={!reply?.trim()} onClick={() => setText((reply ?? "").slice(0, 500))}>
+    <button disabled={!reply?.trim()} onClick={() => setText(spokenText(reply ?? ""))}>
       Usar resposta do chat na prévia
     </button>
     <label>Texto da prévia <textarea maxLength={500} value={text} onChange={event => setText(event.target.value)}/></label>

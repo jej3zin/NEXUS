@@ -18,7 +18,8 @@ pub fn voice_capabilities() -> serde_json::Value {
             "microphones": crate::voice_linux::capture_inputs().into_iter()
                 .map(|(id, label)| serde_json::json!({ "id": id, "label": label }))
                 .collect::<Vec<_>>(),
-            "synthesis": crate::voice_linux::can_speak()
+            "synthesis": crate::voice_linux::can_speak(),
+            "neuralVoices": crate::voice_linux::neural_voices()
         })
     }
     #[cfg(not(target_os = "linux"))]

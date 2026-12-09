@@ -70,8 +70,31 @@ pub fn dictation_missing() -> Vec<&'static str> {
     missing
 }
 
+// Only the local operator's explicit configuration can select Piper. No
+// model download, shell command, or remote synthesis occurs in this path.
+fn piper_model(voice: &str) -> Option<(PathBuf, PathBuf)> {
+    let key = match voice {
+        "pt-BR+f3" => "NEXUS_PIPER_ANA_MODEL",
+        "pt-BR+m3" => "NEXUS_PIPER_ARTHUR_MODEL",
+        "pt-BR" => "NEXUS_PIPER_PT_MODEL",
+        _ => return None,
+    };
+    let bin=std::env::var_os("NEXUS_PIPER_BIN").map(PathBuf::from)?;
+    let model=std::env::var_os(key).map(PathBuf::from)?;
+    if !bin.is_absolute() || !bin.is_file() || !model.is_absolute() ||
+       model.extension().and_then(|v|v.to_str())!=Some("onnx") ||
+       !model.is_file() || !model.with_extension("onnx.json").is_file() {
+        return None;
+    }
+    Some((bin,model))
+}
+
+pub fn neural_voices() -> Vec<&'static str> {
+    ["pt-BR","pt-BR+f3","pt-BR+m3"].into_iter().filter(|voice|piper_model(voice).is_some()).collect()
+}
+
 pub fn can_speak() -> bool {
-    program("espeak-ng").is_some() && program("aplay").is_some()
+    program("aplay").is_some() && (program("espeak-ng").is_some() || !neural_voices().is_empty())
 }
 
 struct RecordingDir(PathBuf);
@@ -304,7 +327,7 @@ pub fn speak(
     control: &AtomicU8,
     emit: impl Fn(serde_json::Value),
 ) -> Result<(), &'static str> {
-    let synth = program("espeak-ng").ok_or("Instale eSpeak NG para reproduzir voz local.")?;
+    let neural = piper_model(voice);
     let player=program("aplay").ok_or("Instale alsa-utils para reproduzir voz local.")?;
     let working=RecordingDir::create()?;
     let wave=working.0.join("speech.wav");
@@ -328,18 +351,20 @@ pub fn speak(
     if text.trim().is_empty() || text.chars().count() > 500 {
         return Err("A reprodução aceita entre 1 e 500 caracteres.");
     }
-    let mut child = Command::new(synth)
-        .args([
-            "-v",
-            voice,
-            "-s",
-            speed,
-            "-a",
-            &volume.to_string(),
-            "--stdin",
-            "-w",
-        ])
-        .arg(&wave)
+    if control.load(Relaxed)==CANCEL{return Err("Operação de voz cancelada.");}
+    let mut command = if let Some((bin,model)) = neural.as_ref() {
+        let mut cmd=Command::new(bin);
+        cmd.arg("-m").arg(model).arg("-f").arg(&wave)
+            .arg("--length-scale").arg(format!("{:.3}",100.0/rate as f64))
+            .arg("--volume").arg(format!("{:.2}",volume as f64/100.0));
+        cmd
+    } else {
+        let synth=program("espeak-ng").ok_or("Configure Piper ou instale eSpeak NG para esta voz.")?;
+        let mut cmd=Command::new(synth);
+        cmd.args(["-v",voice,"-s",speed,"-a",&volume.to_string(),"--stdin","-w"]).arg(&wave);
+        cmd
+    };
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -354,7 +379,7 @@ pub fn speak(
         terminate(&mut child);
         return Err("Não foi possível enviar texto ao sintetizador local.");
     }
-    wait(child, control, Duration::from_secs(20), false)?;
+    wait(child, control, Duration::from_secs(if neural.is_some(){60}else{20}), false)?;
     let mut bytes=Vec::new();
     File::open(&wave).and_then(|f|f.take(8_000_001).read_to_end(&mut bytes)).map_err(|_|"Áudio sintetizado indisponível.")?;
     if bytes.len()>8_000_000 || bytes.len()<44 || &bytes[..4]!=b"RIFF" || &bytes[8..12]!=b"WAVE" {return Err("Áudio sintetizado inválido.");}

@@ -58,3 +58,7 @@ com `NEXUS_WEBKIT_SOFTWARE=1`. A opção pede ao WebKitGTK que desative
 a aceleração do WebView. O terminal registra a política retornada pelo
 WebKitGTK. Repita a mesma troca de página e o mesmo envio com e sem essa
 opção para comparar o comportamento. Ela não altera a execução do Ollama.
+
+## Síntese neural opcional (V115)
+
+A fala recebe texto normalizado, sem marcadores de Markdown. A conversa escrita permanece intacta. Para optar pelo Piper, o operador instala o CLI local revisado e os modelos ONNX com seus arquivos .onnx.json, ambos em caminhos absolutos. Configure no ambiente de usuário do serviço NEXUS_PIPER_BIN e, conforme a voz, NEXUS_PIPER_ANA_MODEL, NEXUS_PIPER_ARTHUR_MODEL ou NEXUS_PIPER_PT_MODEL. O motor não baixa modelos; para vozes não configuradas, mantém eSpeak NG. A compatibilidade do CLI (--length-scale, --volume, -m, -f), as licenças e a qualidade dos modelos precisam ser verificadas antes de aprovar a configuração. Síntese local por processo com limite de 60s, reprodução e limpeza existentes, Guardian preservado. Não é prova de naturalidade ou desempenho no hardware alvo.

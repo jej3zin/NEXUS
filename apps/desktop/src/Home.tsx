@@ -39,7 +39,7 @@ export function Home({mediaBusy=false,active,settingsTarget,api,activity="active
  const style={"--spectral":color,"--orb-size":`${3*prefs.size}px`,"--ambient":(prefs.brightness/100)*(conversation ? .3 : 1),"--orb-light":.4+.6*prefs.brightness/100,"--cycle":`${Math.max(1,8-prefs.speed*.065)}s`} as CSSProperties;
  const count=Math.round(stars.length*prefs.density/100*resourceScale);
  const particles=stars.slice(0,count);
- return <section className="spectral-home" aria-label="Início" data-conversation={conversation} data-motion={motion} data-ambient-motion={ambientMotion} data-activity={activity} data-update-phase={updatePhase} data-depth={prefs.depth&&ambientMotion} onPointerMove={parallax} style={{...style,"--audio-energy":musicEnergy} as CSSProperties}>
+ return <section className="spectral-home" aria-label="Início" data-conversation={conversation} data-media-busy={mediaBusy} data-motion={motion} data-ambient-motion={ambientMotion} data-activity={activity} data-update-phase={updatePhase} data-depth={prefs.depth&&ambientMotion} onPointerMove={parallax} style={{...style,"--audio-energy":musicEnergy} as CSSProperties}>
   {background&&prefs.environment!=="Minimalista"&&<img className="spectral-personal-background" src={background} alt="" aria-hidden="true"/>}
   <div className="spectral-field" data-env={prefs.environment} aria-hidden="true">
    {prefs.environment==="Horizonte"&&<div className="spectral-grid"/>}

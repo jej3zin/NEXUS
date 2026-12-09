@@ -2,6 +2,7 @@ import {memoryChanged} from "./memoryChanged";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
+import {spokenText} from "./spokenText";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import {appearanceVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
 import {VoicePreviewPanel,readPreferences} from "./VoicePreviewPanel";
@@ -180,8 +181,10 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    const selected=prefs.voice.startsWith("native:")?prefs.voice.slice(7):"";
    const voice=avatar.voice??(isNativeVoice(selected)?selected:appearanceVoice());
    if(prefs.volume===0)return;
+   const spoken=spokenText(text);
+   if(!spoken)return;
    onSpeaking?.(true);
-   await invoke("voice_speak",{voice,rate:Math.round(prefs.rate*100),volume:prefs.volume,text:Array.from(text).slice(0,500).join("")});
+   await invoke("voice_speak",{voice,rate:Math.round(prefs.rate*100),volume:prefs.volume,text:spoken});
   }catch{setError("Voz local indisponível, ocupada ou bloqueada.");}
   finally{setReading(false);onSpeaking?.(false);if(conversation)setVoiceExchange(false);}
  }
@@ -196,7 +199,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  const [generating,setGenerating]=useState(false);
  const [dictating,setDictating]=useState(false);
  useEffect(()=>{onActivityChange?.({thinking:generating,listening:dictating,conversation:history.length>0||generating||!!(visibleJob&&answer)});},[onActivityChange,generating,dictating,history.length,answer,visibleJob]);
- const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;dictationMissing?:string[];microphones?:{id:string;label:string}[]}>({dictation:false,synthesis:false});
+ const [nativeVoice,setNativeVoice]=useState<{dictation:boolean;synthesis:boolean;neuralVoices?:string[];dictationMissing?:string[];microphones?:{id:string;label:string}[]}>({dictation:false,synthesis:false});
  const [voiceCheck,setVoiceCheck]=useState<"checking" | "ready" | "error">("checking");
  const voiceCheckInFlight=useRef(false);
  async function checkVoice(){
@@ -439,7 +442,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  {visibleJob&&contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
  {voiceTarget&&createPortal(<><section><h2>Ditado local</h2><p role="status">{voiceCheck==="checking"?"Verificando…":nativeVoice.dictation?"Ditado disponível":"Ditado local indisponível"}</p>{nativeVoice.dictationMissing?.length?<ul>{nativeVoice.dictationMissing.map((item,i)=><li key={i}>{item}</li>)}</ul>:null}<button type="button" disabled={voiceCheck==="checking"} onClick={()=>void checkVoice()}>Verificar voz e microfone</button></section>
-   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} conversationId={active.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating||voiceExchange||reading} onActivity={onSpeaking}/></>,voiceTarget)}
+   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} conversationId={active.id} nativeAvailable={nativeVoice.synthesis} neuralVoices={nativeVoice.neuralVoices} disabled={dictating||voiceExchange||reading} onActivity={onSpeaking}/></>,voiceTarget)}
  {model&&modelStatus&&!routing&&<p className="chat-error" role="status">{modelStatus} <button type="button" disabled={loading||generating} onClick={()=>void refresh()}>Atualizar modelos</button></p>}
   {!model && <div className="chat-settings">
    <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
