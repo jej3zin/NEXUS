@@ -87,10 +87,11 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
   updateQueue(shuffleMusicRemaining(tracks.current,current.current));
  }
  return <section className="local-music" hidden={!open&&!name} aria-label="Música local">
-  <audio key={playerKey} ref={audio} controls={!!name} preload="metadata"
+  <audio key={playerKey} ref={audio} controls={!!name} preload="auto"
+   onPlay={()=>setPlaying(true)}
    onPlaying={()=>{setPlaying(true);setBuffering(false);}}
    onPause={()=>{setPlaying(false);setBuffering(false);}}
-   onWaiting={e=>{if(!e.currentTarget.paused&&url.current){setBuffering(true);setInterruptions(n=>Math.min(n+1,999));}setPlaying(false);}}
+   onWaiting={e=>{if(!e.currentTarget.paused&&url.current){setBuffering(true);setInterruptions(n=>Math.min(n+1,999));}}}
    onEnded={()=>{setPlaying(false);setBuffering(false);step(1,true);}}
    onVolumeChange={e=>setVolume(e.currentTarget.volume)}
    onError={()=>{if(!url.current)return;setPlaying(false);setError("Áudio local indisponível. Selecione outra faixa.");}}/>

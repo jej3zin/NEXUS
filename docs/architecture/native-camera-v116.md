@@ -1,0 +1,3 @@
+# V116 — Prévia nativa Linux
+
+A alternativa explícita GStreamer usa apenas /dev/video0, MJPEG 640×480@30 validado no equipamento alvo e reduz a saída RGB para 320×240@5. Frames em memória, um único quadro pendente, IPC binário, sem áudio, arquivos ou inferência visual. A autorização camera.preview é revalidada no Rust; a prévia para após 120 segundos, perda do heartbeat de 4 segundos, revogação, navegação/ocultação ou parada manual. Não reabre automaticamente. A captura WebKit existente permanece separada. O dispositivo fixo é uma limitação desta candidata, não uma seleção universal de câmeras. A suavidade e a exibição física ainda exigem homologação. A música usa preload auto e mantém estado de reprodução durante buffering; não é prova de correção de underruns.

@@ -15,6 +15,60 @@ export function CameraPanel({ visible }: { visible: boolean }) {
   const generation = useRef(0);
   const pending = useRef(false);
   const stopWatch=useRef<(()=>void)|null>(null);
+  const nativeSession=useRef<string|null>(null);
+  const nativeTimer=useRef<number|undefined>(undefined);
+  const canvas=useRef<HTMLCanvasElement>(null);
+  const [nativeBusy,setNativeBusy]=useState(false);
+  const [nativeReady,setNativeReady]=useState(false);
+
+  function stopNative(){
+    const session=nativeSession.current;
+    nativeSession.current=null;
+    if(nativeTimer.current!==undefined)window.clearTimeout(nativeTimer.current);
+    nativeTimer.current=undefined;
+    canvas.current?.getContext("2d")?.clearRect(0,0,320,240);
+    setNativeBusy(false);setNativeReady(false);
+    if(session)void invoke("camera_native_stop",{session}).catch(()=>{});
+  }
+
+  async function startNative(){
+    if(!visible||document.hidden||nativeSession.current||pending.current||stream.current)return;
+    if(!window.confirm("Autorizar prévia nativa de /dev/video0 por até 2 minutos? Sem áudio ou gravação."))return;
+    const session=crypto.randomUUID();
+    nativeSession.current=session;setNativeBusy(true);setNativeReady(false);setStatus("Abrindo câmera nativa…");
+    let lastFrame=performance.now();
+    try{
+      await invoke("camera_native_start",{session});
+      if(nativeSession.current!==session){void invoke("camera_native_stop",{session}).catch(()=>{});return;}
+      async function poll(){
+        if(nativeSession.current!==session)return;
+        try{
+          const raw=await invoke<ArrayBuffer>("camera_native_frame",{session});
+          if(nativeSession.current!==session)return;
+          const bytes=new Uint8Array(raw);
+          if(bytes.length===320*240*3){
+            const ctx=canvas.current?.getContext("2d");
+            if(!ctx)throw Error("Canvas indisponível.");
+            const image=ctx.createImageData(320,240);
+            for(let i=0,j=0;i<bytes.length;i+=3,j+=4){
+              image.data[j]=bytes[i];image.data[j+1]=bytes[i+1];image.data[j+2]=bytes[i+2];image.data[j+3]=255;
+            }
+            ctx.putImageData(image,0,0);
+            lastFrame=performance.now();setNativeReady(true);setStatus("");
+          }else if(bytes.length!==0)throw Error("Quadro nativo inválido.");
+          if(performance.now()-lastFrame>8000)throw Error("Nenhum quadro nativo recebido.");
+          nativeTimer.current=window.setTimeout(()=>void poll(),200);
+        }catch(error){
+          if(nativeSession.current!==session)return;
+          stopNative();setStatus("Prévia nativa encerrada: "+String(error));
+        }
+      }
+      void poll();
+    }catch(error){
+      if(nativeSession.current!==session)return;
+      stopNative();setStatus("Não foi possível abrir a câmera nativa: "+String(error));
+    }
+  }
 
   async function refreshDevices() {
     if (!media?.enumerateDevices) return;
@@ -28,6 +82,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
   }
 
   function stop() {
+    stopNative();
     generation.current++;
     stopWatch.current?.();stopWatch.current=null;
     if (pending.current) {
@@ -91,7 +146,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
   }, [active, visible]);
 
   async function start() {
-    if (!visible || document.hidden || !media?.getUserMedia || pending.current || stream.current) return;
+    if (!visible || document.hidden || !media?.getUserMedia || pending.current || stream.current || nativeSession.current) return;
     if(!window.confirm("Autorizar a prévia local da câmera até ser desligada?"))return;
     const request = ++generation.current;
     pending.current = true;
@@ -161,16 +216,20 @@ export function CameraPanel({ visible }: { visible: boolean }) {
   return <section>
     <h2>Prévia da câmera</h2>
     {!media?.getUserMedia ? <p>Captura de câmera indisponível neste WebView.</p> : <>
-      <label>Câmera <select value={device} disabled={active || busy} onChange={event => setDevice(event.target.value)}>
+      <label>Câmera <select value={device} disabled={active || busy || nativeBusy} onChange={event => setDevice(event.target.value)}>
         <option value="">Padrão do sistema</option>
         {devices.filter(item => item.deviceId).map((item, index) =>
           <option key={item.deviceId} value={item.deviceId}>{item.label || `Câmera ${index + 1}`}</option>)}
       </select></label>
-      <button disabled={active || busy} onClick={() => void start()}>Ativar câmera</button>
+      <button disabled={active || busy || nativeBusy} onClick={() => void start()}>Ativar câmera</button>
       <button disabled={!active && !busy} onClick={stop}>Desativar câmera</button>
-      <p role="status">{status || (active ? (previewReady ? "Câmera em uso · prévia local" : "Aguardando vídeo da câmera…") : busy ? "Abrindo câmera…" : "Câmera desligada")}</p>
+ 
       <video className="camera-preview" ref={video} muted playsInline hidden={!active}
         aria-label="Prévia local da câmera"/>
     </>}
+    <button disabled={active||busy||nativeBusy} onClick={()=>void startNative()}>Prévia nativa GStreamer</button>
+    <button disabled={!nativeBusy} onClick={()=>{stopNative();setStatus("Câmera desligada.");}}>Encerrar prévia nativa</button>
+    <p role="status">{status||(nativeBusy?(nativeReady?"Câmera nativa em uso · 320×240 · 5 FPS":"Aguardando quadro nativo…"):active?(previewReady?"Câmera em uso · prévia local":"Aguardando vídeo da câmera…"):busy?"Abrindo câmera…":"Câmera desligada")}</p>
+    <canvas className="camera-preview" ref={canvas} width={320} height={240} hidden={!nativeReady} aria-label="Prévia nativa local da câmera"/>
   </section>;
 }
