@@ -135,7 +135,7 @@ def endurance_reservation(managed, run_id):
         yield check, finish
 
 
-def recover_reservation(managed, run_id, *, verify_quiescent):
+def recover_reservation(managed, run_id, *, verify_quiescent, check_admission=lambda: None):
     """Trusted recovery only; never use user input as proof of cleanup.
 
     The verifier must bind the exact old supervisor/workload invocation,
@@ -144,7 +144,9 @@ def recover_reservation(managed, run_id, *, verify_quiescent):
     """
     if type(run_id) is not str or RUN_ID.fullmatch(run_id) is None:
         raise ValueError("Invalid G6 recovery identity")
+    check_admission()
     with _lease(managed, exclusive=True) as (directory, check):
+        check_admission()
         if _read_marker(directory) != run_id:
             raise PermissionError("G6 recovery identity mismatch")
         check()
@@ -153,6 +155,7 @@ def recover_reservation(managed, run_id, *, verify_quiescent):
         check()
         if _read_marker(directory) != run_id:
             raise PermissionError("G6 recovery marker changed")
+        check_admission()
         os.unlink(MARKER, dir_fd=directory)
         os.fsync(directory)
 
