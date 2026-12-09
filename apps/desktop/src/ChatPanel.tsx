@@ -221,10 +221,12 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   } catch {setModelStatus("Ollama ou backend indisponível. Verifique os serviços e tente novamente.");setModels([]);if(!routing&&!initial)setModel("");}
   finally {setLoading(false);}
  }
+ const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
+ const sendBlock=generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":!model&&!musicCommand?"Selecione um modelo local.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":"";
  async function send(){
-  if(requestId.current||generating||dictating||capturing||!message.trim())return;
-  if(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim())){onOpenMusic();setMessage("");return;}
-  if(!model||(useMemory&&!memoryQuery.trim()))return;
+  if(requestId.current||!message.trim())return;
+  if(sendBlock){setError(sendBlock);return;}
+  if(musicCommand){onOpenMusic?.();setMessage("");return;}
   if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
   const user=message;
   const id=crypto.randomUUID();
@@ -312,6 +314,11 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    );
    else if(attachment&&failure.includes("HTTP 422"))setError("Arquivo inválido, fora dos limites ou sem texto legível.");
    else if(attachment?.kind==="pdf"&&failure.includes("HTTP 503"))setError("PDF indisponível. Confira o backend, o Ollama e a instalação do Poppler.");
+   else if(failure.includes("HTTP 403"))setError("Geração bloqueada pelo Guardian ou pela autorização do modelo.");
+   else if(failure.includes("HTTP 429"))setError("O mecanismo local está ocupado. Conclua a operação atual antes de tentar novamente.");
+   else if(failure.includes("HTTP 503"))setError("Geração local indisponível. Verifique o Ollama, o modelo e os recursos do sistema.");
+   else if(failure.includes("HTTP 422"))setError("Solicitação inválida. Revise a mensagem, o modelo e os anexos.");
+   else if(failure.includes("Backend unavailable"))setError("Não foi possível comunicar com o backend local.");
    else setError("Geração interrompida ou indisponível.");
   }
   finally {
@@ -381,13 +388,19 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  {error && <p className="chat-error" role="alert">{error}</p>}
  {voiceTarget&&createPortal(<><section><h2>Ditado local</h2><p role="status">{voiceCheck==="checking"?"Verificando…":nativeVoice.dictation?"Ditado disponível":"Ditado local indisponível"}</p>{nativeVoice.dictationMissing?.length?<ul>{nativeVoice.dictationMissing.map((item,i)=><li key={i}>{item}</li>)}</ul>:null}<button type="button" disabled={voiceCheck==="checking"} onClick={()=>void checkVoice()}>Verificar voz e microfone</button></section>
    <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} conversationId={active.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating} onActivity={onSpeaking}/></>,voiceTarget)}
- {!model && <div className="chat-settings">
+ {model&&modelStatus&&!routing&&<p className="chat-error" role="status">{modelStatus} <button type="button" disabled={loading||generating} onClick={()=>void refresh()}>Atualizar modelos</button></p>}
+  {!model && <div className="chat-settings">
    <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
  {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados">{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
- <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
+ {useMemory&&<div className="chat-memory-request">
+    <label>Buscar memória nesta resposta <input aria-label="Consulta de memória da mensagem" value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>
+    <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
+  </div>}
+  {sendBlock&&!generating&&<p className="chat-send-block" role="status">{sendBlock}</p>}
+  <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea ref={textareaRef} aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
      aria-describedby="chat-send-shortcut"
      value={message} maxLength={16000} disabled={generating} onChange={event => setMessage(event.target.value)}
@@ -410,7 +423,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
-     disabled={dictating || capturing || !message.trim() || (!model&&!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()))) || (useMemory && !memoryQuery.trim())}>
+     title={sendBlock||(!message.trim()?"Escreva uma mensagem":"Enviar mensagem")} disabled={!!sendBlock||!message.trim()}>
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>

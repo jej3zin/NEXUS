@@ -429,3 +429,8 @@ input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus, text
 .chat-markdown code{font-family:monospace;background:var(--nx-bg);padding:.1em .25em;border-radius:3px}.chat-markdown pre code{padding:0}
 .chat-markdown blockquote{margin:.5em 0;padding-left:.7em;border-left:2px solid var(--nx-interface);color:var(--nx-muted)}
 .chat-markdown .markdown-table{max-width:100%;overflow:auto}.chat-markdown table{border-collapse:collapse;width:100%}.chat-markdown th,.chat-markdown td{padding:.35em .55em;border:1px solid var(--nx-line);text-align:left}
+
+.chat-memory-request{display:flex;align-items:end;flex-wrap:wrap;gap:.5rem;padding:.5rem;border:1px solid var(--nx-line);border-radius:8px}
+.chat-memory-request label{flex:1;min-width:12rem;display:grid;gap:.3rem}
+.chat-memory-request input{min-width:0;width:100%;color:var(--nx-text);background:var(--nx-bg);border:1px solid var(--nx-line);border-radius:6px;padding:.4rem}
+.chat-send-block{color:var(--nx-muted);font-size:.8rem;margin:.35rem 0}

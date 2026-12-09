@@ -131,8 +131,16 @@ export function CameraPanel({ visible }: { visible: boolean }) {
     } catch (error) {
       if (request !== generation.current) return;
       stop();
-      const denied = error instanceof DOMException && error.name === "NotAllowedError";
-      setStatus(denied ? "Permissão de câmera negada." : "Não foi possível abrir a câmera selecionada.");
+      const name = error instanceof DOMException ? error.name : "";
+      const reasons:Record<string,string> = {
+        NotAllowedError:"Permissão de câmera negada.",
+        NotFoundError:"O WebKit não encontrou uma câmera de captura compatível.",
+        OverconstrainedError:"A câmera não oferece a configuração de captura solicitada.",
+        NotReadableError:"A câmera está indisponível, ocupada ou não pode ser lida pelo WebKit.",
+        AbortError:"A abertura da câmera foi interrompida.",
+        SecurityError:"Captura bloqueada pela segurança do WebView.",
+      };
+      setStatus(reasons[name] || "Não foi possível abrir a câmera selecionada.");
     } finally {
       // Also dispose of streams acquired before a failed Guardian recheck.
       if (acquired && stream.current !== acquired) acquired.getTracks().forEach(track => track.stop());
