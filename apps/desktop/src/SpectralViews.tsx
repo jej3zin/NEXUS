@@ -1,4 +1,4 @@
-import {useState, type ReactNode} from "react";
+import {type ReactNode} from "react";
 import {Activity, Fingerprint, GitPullRequest, Globe2, Orbit, Shield, Sparkles} from "lucide-react";
 import "./spectralViews.css";
 
@@ -22,19 +22,13 @@ export function SpectralOverview({kind, title, children}: {kind: keyof typeof sy
   </section>;
 }
 
-export function ControlAtlas({groups}: {groups: {id: string; label: string; content: ReactNode}[]}) {
-  const [selected, setSelected] = useState(groups[0].id);
+export function ControlAtlas({groups,selected,onSelect}: {groups: {id: string; label: string; content: ReactNode}[];selected:string;onSelect:(id:string)=>void}) {
   return <>
     <section className="spectral-atlas">
-      <div className="atlas-map" aria-label="Categorias de configuração">
-        <SpectralFigure kind="orbit"/>
-        {groups.map((group, index) => {
-          const angle = index * 2 * Math.PI / groups.length - Math.PI / 2;
-          return <button key={group.id} type="button" aria-pressed={selected === group.id}
-            style={{left: `${50 + 37 * Math.cos(angle)}%`, top: `${50 + 34 * Math.sin(angle)}%`}}
-            onClick={() => setSelected(group.id)}>{group.label}</button>;
-        })}
-      </div>
+      <SpectralFigure kind="orbit"/>
+      <nav className="atlas-categories" aria-label="Categorias de configuração">
+        {groups.map(group=><button key={group.id} type="button" aria-pressed={selected===group.id} onClick={()=>onSelect(group.id)}>{group.label}</button>)}
+      </nav>
     </section>
     {groups.map(group => <div className="foundation-panels" hidden={selected !== group.id} key={group.id}>{group.content}</div>)}
   </>;

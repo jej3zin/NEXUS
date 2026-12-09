@@ -1,5 +1,5 @@
 import {useEffect,useState,useSyncExternalStore,type CSSProperties,type PointerEvent} from "react";
-import {Settings2} from "lucide-react";
+import {createPortal} from "react-dom";
 import {defaults,environments,evolutionMix,labels,parsePreferences,type Activity,type SpectralPreferences,type UpdatePhase} from "./spectralState";
 import "./spectral.css";
 import {readSpectrum,subscribeSpectrum,readVoiceLevel,subscribeVoiceLevel} from "./audioSpectrum";
@@ -7,8 +7,8 @@ import {readSpectrum,subscribeSpectrum,readVoiceLevel,subscribeVoiceLevel} from 
 const key="nexus.spectral.preferences.v1";
 function readPreferences(){try{return parsePreferences(localStorage.getItem(key));}catch{return {...defaults};}}
 const stars=Array.from({length:64},(_,i)=>({x:((i*73+13)%997)/9.97,y:((i*137+53)%991)/9.91,r:.08+(i%4)*.045}));
-type Props={api:boolean|null;activity?:Activity;conversation?:boolean;updatePhase?:UpdatePhase;updateAvailable?:boolean;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
-export function Home({api,activity="active",conversation=false,updatePhase="idle",updateAvailable=false,audioBands:providedBands,resourceScale=1,voiceLevel:providedVoiceLevel}:Props){
+type Props={active:boolean;settingsTarget:HTMLElement|null;api:boolean|null;activity?:Activity;conversation?:boolean;updatePhase?:UpdatePhase;updateAvailable?:boolean;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
+export function Home({active,settingsTarget,api,activity="active",conversation=false,updatePhase="idle",updateAvailable=false,audioBands:providedBands,resourceScale=1,voiceLevel:providedVoiceLevel}:Props){
  const liveBands=useSyncExternalStore(subscribeSpectrum,readSpectrum,readSpectrum);
  const audioBands=providedBands??liveBands;
  const liveVoiceLevel=useSyncExternalStore(subscribeVoiceLevel,readVoiceLevel,readVoiceLevel);
@@ -28,8 +28,8 @@ export function Home({api,activity="active",conversation=false,updatePhase="idle
  const evolving=updatePhase==="updating";
  const mix=(a:number,b:number)=>Math.round(a+(b-a)*gold);
  const color=`rgb(${mix(161,244)},${mix(91,194)},${mix(244,77)})`;
- const motion=prefs.motion&&!reduced&&visible;
- const ambientMotion=prefs.ambientMotion&&!reduced&&visible&&resourceScale>.25;
+ const motion=active&&prefs.motion&&!reduced&&visible;
+ const ambientMotion=active&&prefs.ambientMotion&&!reduced&&visible&&resourceScale>.25;
  const musicEnergy=activity==="music"&&motion&&prefs.musicVisual!==false&&audioBands.length?Math.max(0,...audioBands.slice(0,8)):0;
  const settings=(p:Partial<SpectralPreferences>)=>setPrefs(old=>({...old,...p}));
  const style={"--spectral":color,"--orb-size":`${3*prefs.size}px`,"--ambient":(prefs.brightness/100)*(conversation ? .3 : 1),"--orb-light":.4+.6*prefs.brightness/100,"--cycle":`${Math.max(1,8-prefs.speed*.065)}s`} as CSSProperties;
@@ -56,7 +56,7 @@ export function Home({api,activity="active",conversation=false,updatePhase="idle
    <circle className="spectral-center" cx="150" cy="150" r={3.3}/>
   </svg>
   <p className="spectral-status" role="status" title={api===false?"Backend local indisponível":api===null?"Backend a verificar":undefined}>{evolving?(updateAvailable?"Atualizando · progresso indeterminado":"Atualização · estado a confirmar"):updatePhase==="failed"?"Atualização não concluída":labels[activity]}</p>
-  <details className="spectral-settings"><summary aria-label="Personalizar espectro" title="Personalizar espectro"><Settings2 size={17}/></summary>
+  {settingsTarget&&createPortal(<div className="central-spectral-settings">
    <label>Ambiente <select value={prefs.environment} onChange={e=>settings({environment:e.target.value as SpectralPreferences["environment"]})}>{environments.map(v=><option key={v}>{v}</option>)}</select></label>
    {([["size","Tamanho",65,130],["brightness","Luminosidade",0,100],["density","Partículas",0,100],["speed","Velocidade",10,100]] as const).map(([name,label,min,max])=><label key={name}>{label}<input type="range" min={min} max={max} value={prefs[name]} onChange={e=>settings({[name]:Number(e.target.value)})}/></label>)}
    <label>Animações <input type="checkbox" checked={prefs.motion} onChange={e=>settings({motion:e.target.checked})}/></label>
@@ -66,6 +66,6 @@ export function Home({api,activity="active",conversation=false,updatePhase="idle
    <label>Imagem pessoal <input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{const file=e.target.files?.[0];if(file)void chooseBackground(file);e.target.value="";}}/></label>
    {background&&<button type="button" onClick={clearBackground}>Remover imagem</button>}{backgroundError&&<p role="status">{backgroundError}</p>}
    <button type="button" onClick={()=>{setPrefs({...defaults});clearBackground();}}>Restaurar padrões</button>
-  </details>
+  </div>,settingsTarget)}
  </section>;
 }

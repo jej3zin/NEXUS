@@ -112,3 +112,6 @@
 .notice-center pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .attachment-menu small{flex-basis:100%;color:var(--nx-muted)}
 @media(max-width:600px){.topbar.spectral-header{height:64px;grid-template-columns:minmax(0,1fr) minmax(0,2fr) minmax(0,1fr)}.spectral-home .spectral-orb{max-width:65vw}}
+
+.header-settings-link{position:absolute;right:4px;top:15px;display:grid;place-items:center;width:36px;height:36px;color:var(--nx-interface);background:transparent;border:1px solid transparent;border-radius:9px;cursor:pointer}
+.spectral-home-wrap[hidden]{display:none!important}

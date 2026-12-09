@@ -108,6 +108,12 @@ function App() {
   const [{ page, visited }, setNavigation] = useState<{ page: Page; visited: ReadonlySet<Page> }>(
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
+  const [settingsGroup,setSettingsGroup]=useState("general");
+  const [headerSettings,setHeaderSettings]=useState<HTMLDivElement|null>(null);
+  const [spectralSettings,setSpectralSettings]=useState<HTMLDivElement|null>(null);
+  const [chatSettings,setChatSettings]=useState<HTMLDivElement|null>(null);
+  const [voiceSettings,setVoiceSettings]=useState<HTMLDivElement|null>(null);
+  function openSettings(group:string){setSettingsGroup(group);navigate("settings");}
   const [chatActivity,setChatActivity] = useState({thinking:false,listening:false,conversation:false});
   const [conversationOpen,setConversationOpen]=useState(false);
   const [chatCommand,setChatCommand]=useState<{action:"history"|"new"|"first"|"last"|"search";seq:number}>();
@@ -338,12 +344,16 @@ function App() {
       </dl>
       <p>A verificação do selo ainda não está disponível no desktop.</p>
     </SpectralOverview>,
-    settings: <ControlAtlas groups={[
+    settings: <ControlAtlas selected={settingsGroup} onSelect={setSettingsGroup} groups={[
       {id:"general",label:"Geral",content:<section><h2>Backend local</h2><p role="status">{status}</p>
         <button disabled={busy} onClick={check}>{busy ? "Verificando…" : "Verificar conexão"}</button></section>},
-      {id:"appearance",label:"Aparência",content:<section><h2>Identidade e sons</h2>
+      {id:"appearance",label:"Personalização",content:<><section><h2>Identidade e sons</h2>
         <button type="button" onClick={()=>navigate("identity")}>Abrir Estúdio de Identidade</button>
-        <button type="button" onClick={()=>setNoticesOpen(true)}>Central de notificações</button></section>},
+        <button type="button" onClick={()=>setNoticesOpen(true)}>Central de notificações</button></section><section><h2>Espectro</h2><div ref={setSpectralSettings}/></section><section><h2>Cabeçalho</h2><div ref={setHeaderSettings}/></section></>},
+      {id:"chat",label:"Chat e histórico",content:<section><h2>Chat e histórico</h2><div ref={setChatSettings}/><button type="button" onClick={()=>chatAction("history")}>Gerenciar histórico de conversas</button></section>},
+      {id:"voice",label:"Voz e ditado",content:<div ref={setVoiceSettings}/>},
+      {id:"media",label:"Multimídia",content:<section><h2>Câmera e música</h2><button type="button" onClick={()=>navigate("media")}>Prévia da câmera e arquivos</button><button type="button" onClick={()=>setMusicOpen(true)}>Abrir música local</button></section>},
+      {id:"updates",label:"Atualizações",content:<section><h2>Atualizações locais</h2><p role="status">{updateAvailable?updatePhase==="updating"?"Atualização em andamento":updatePhase==="failed"?"Atualização não concluída":"Nenhuma instalação em andamento":"Registro indisponível"}</p><button type="button" onClick={()=>navigate("forge")}>Registro de atualizações</button></section>},
       {id:"autonomy",label:"Autonomia",content:<section><h2>Propostas de autonomia</h2>
         <button type="button" onClick={()=>navigate("tasks")}>Abrir Órbita Operacional</button></section>},
       {id:"privacy",label:"Privacidade",content:<section><h2>Permissões e integrações</h2>
@@ -383,7 +393,7 @@ function App() {
       const files = event.dataTransfer.files;
       if(page === "home" && files.length)void attachFiles(Array.from(files));
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
-    <Header items={[
+    <Header settingsTarget={headerSettings} onCustomize={()=>openSettings("appearance")} items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
       {id:"history",label:"Histórico",icon:History,action:()=>chatAction("history")},
@@ -393,7 +403,7 @@ function App() {
       {id:"find-message",label:"Buscar na conversa",icon:Search,action:()=>chatAction("search")},
       {id:"music",label:"Música local",icon:Music2,action:()=>setMusicOpen(v=>!v)},
       {id:"notifications",label:unread?"Notificações ("+unread+")":"Notificações",icon:Bell,badge:unread,action:()=>setNoticesOpen(v=>!v)},
-      {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>navigate("settings")},
+      {id:"settings",label:"Configurações",icon:Settings2,selected:page==="settings",action:()=>openSettings("general")},
       {id:"fullscreen",label:"Alternar tela cheia",icon:Maximize2,action:()=>void toggleFullscreen()}
     ]}>
       <span className="connection" title={status}><span className={"status-dot " + (health === true ? "online" : health === false ? "offline" : "checking")}/>
@@ -405,8 +415,8 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>}
-      {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
+      <div className="spectral-home-wrap" hidden={page!=="home"}><Home active={page==="home"} settingsTarget={spectralSettings} api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>
+      {(Object.keys(views) as (keyof typeof views)[]).filter(id => id==="settings"||visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Atlas de Controle" : pages.find(item => item.id === id)?.label}</h1></div>
         <div className="foundation-panels">
@@ -418,7 +428,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} visible={page==="home"} showTranscript={page==="home"&&conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
+    <ChatPanel settingsTarget={chatSettings} voiceTarget={voiceSettings} soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} visible={page==="home"} showTranscript={page==="home"&&conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
   </div></main>;
 }
 

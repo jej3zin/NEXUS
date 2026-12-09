@@ -103,3 +103,11 @@
   border: 1px solid var(--nx-line); border-radius: 48% 48% 1rem 1rem; color: var(--nx-muted);
   background: radial-gradient(ellipse, #a15bf42b, transparent 75%);
 }
+
+.spectral-atlas .spectral-figure{width:7rem}
+.atlas-categories{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:.5rem;margin-top:1rem}
+.atlas-categories button{margin:0!important;white-space:normal}
+.atlas-categories button[aria-pressed="true"]{background:var(--nx-action);border-color:var(--nx-interface)}
+.central-spectral-settings{display:grid;gap:.65rem}
+.central-spectral-settings label{display:flex;align-items:center;justify-content:space-between;gap:1rem;flex-wrap:wrap}
+.central-header-settings{max-width:100%;overflow-wrap:anywhere}

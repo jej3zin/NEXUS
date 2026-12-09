@@ -528,15 +528,20 @@ def main():
         wait.until(conditions.invisibility_of_element_located(composer))
         navigate("Início")
 
-        chat_settings = (By.CSS_SELECTOR, ".chat-settings > summary")
-        click(chat_settings)
+        chat_category = (By.XPATH, "//button[.='Chat e histórico']")
         style_input = (By.CSS_SELECTOR, "select[aria-label='Estilo de resposta']")
-        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("concise")
+        navigate("Configurações")
+        click(chat_category)
+        wait.until(conditions.invisibility_of_element_located(composer))
+        select_by_keyboard(style_input, "concise")
         browser.refresh()
+        navigate("Configurações")
+        click(chat_category)
         wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "concise")
-        click(chat_settings)
-        Select(wait.until(conditions.element_to_be_clickable(style_input))).select_by_value("standard")
+        select_by_keyboard(style_input, "standard")
         browser.refresh()
+        navigate("Configurações")
+        click(chat_category)
         wait.until(lambda driver: driver.find_element(*style_input).get_attribute("value") == "standard")
         print("Native Tauri chat style persistence and reset passed")
 
@@ -619,14 +624,15 @@ def main():
         wait.until(conditions.invisibility_of_element_located(composer))
         navigate("Início")
 
-        click((
-            By.XPATH, "//summary[.='Prévia de voz']",
-        ))
+        navigate("Configurações")
+        click((By.XPATH, "//button[.='Voz e ditado']"))
         wait.until(conditions.visibility_of_element_located((
-            By.XPATH, "//section[@aria-label='Chat local']//h2[.='Prévia de voz local']",
+            By.XPATH, "//h2[.='Prévia de voz local']",
         )))
+        wait.until(conditions.invisibility_of_element_located(composer))
         speak = browser.find_element(By.XPATH, "//button[.='Ouvir prévia']")
         assert not speak.is_enabled(), "Voice playback should require a voice and text"
+        navigate("Início")
         click((
             By.CSS_SELECTOR, ".chat-input-wrap button[aria-label='Microfone']",
         ))
