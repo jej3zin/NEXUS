@@ -81,7 +81,11 @@ def start(profile, mode, *, packaged=False):
             env.pop("NEXUS_PROFILE_DESKTOP", None)
         for key in ("DATA", "CONFIG", "STATE", "CACHE"):
             env[f"XDG_{key}_HOME"] = str(private_directory(root / key.lower()))
-        api = subprocess.Popen([python, "-I", "-B", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(backend), "--fd", str(listener.fileno()),
+        # Keep the original checkout invocation; relocated packages use an
+        # isolated interpreter and explicit import directory, with no bytecode writes.
+        command = ([python, "-I", "-B", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(backend)]
+                   if packaged else [python, "-m", "uvicorn", "nexus.main:app"])
+        api = subprocess.Popen([*command, "--fd", str(listener.fileno()),
                                 "--log-level", "debug" if mode == "development" else "info"],
                                cwd=backend, env=env, pass_fds=(listener.fileno(),))
         stack.callback(stop, api)
