@@ -675,7 +675,13 @@ def main():
         wait.until(conditions.visibility_of_element_located((
             By.XPATH, "//p[.='Câmera desligada' or contains(., 'Captura de câmera indisponível')]",
         )))
-        print("Native Tauri camera page loaded without starting capture")
+        native_camera = wait.until(conditions.element_to_be_clickable((
+            By.XPATH, "//button[.='Prévia nativa GStreamer']",
+        )))
+        assert native_camera.is_enabled()
+        assert not browser.find_element(By.XPATH, "//button[.='Encerrar prévia nativa']").is_enabled()
+        assert not browser.find_element(By.CSS_SELECTOR, "canvas[aria-label='Prévia nativa local da câmera']").is_displayed()
+        print("Native Tauri camera page and explicit GStreamer fallback loaded without starting capture")
         wait.until(conditions.invisibility_of_element_located(composer))
         # WebKitWebDriver does not implement Selenium's remote /se/file upload.
         # Inject a synthetic local FileList into the actual media file input;
