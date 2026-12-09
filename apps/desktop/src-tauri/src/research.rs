@@ -10,6 +10,8 @@ pub(crate) async fn backend_research(action: String, item: String, payload: serd
   "capture" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post(base).json(&payload),
   "get" if valid_id => client.get(format!("{base}/{item}")),
   "analysis" if valid_id => client.get(format!("{base}/{item}/analysis")),
+  "releases" => client.get("http://127.0.0.1:8765/api/v1/research/releases"),
+  "release" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/releases").json(&payload),
   "documents" => client.get("http://127.0.0.1:8765/api/v1/research/documents"),
   "document" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/research/documents").json(&payload),
   "plan" => client.post("http://127.0.0.1:8765/api/v1/research/plans").json(&payload),
