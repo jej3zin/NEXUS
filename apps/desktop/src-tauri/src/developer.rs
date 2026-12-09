@@ -102,6 +102,10 @@ fn operation(action: &str, id: Option<&str>, limit: Option<u32>,
             && limit.is_none() && offset.is_none() =>
             Ok(Operation { method: Method::GET,
                 url: format!("{BASE}/runs/{}", valid_id.unwrap()), body: None }),
+        "endurance-detail" if valid_id.is_some() && payload.is_none()
+            && limit.is_none() && offset.is_none() =>
+            Ok(Operation { method: Method::GET,
+                url: format!("{BASE}/endurance/runs/{}", valid_id.unwrap()), body: None }),
         "create" if id.is_none() && limit.is_none() && offset.is_none()
             && payload.as_ref().is_some_and(create_payload) =>
             Ok(Operation { method: Method::POST, url: format!("{BASE}/records"), body: payload }),
@@ -214,6 +218,22 @@ mod tests {
                    format!("{BASE}/records?limit=30&offset=10000"));
         for (limit, offset) in [(0,0), (31,0), (1,10001)] {
             assert!(operation("records", None, Some(limit), Some(offset), None).is_err());
+        }
+    }
+
+    #[test]
+    fn endurance_is_fixed_read_only() {
+        let op = operation("endurance-detail", Some(ID), None, None, None).unwrap();
+        assert_eq!(op.method, Method::GET);
+        assert_eq!(op.url, format!("{BASE}/endurance/runs/{ID}"));
+        assert!(op.body.is_none());
+        assert!(operation("endurance-detail", None, None, None, None).is_err());
+        assert!(operation("endurance-detail", Some("../guardian"), None, None, None).is_err());
+        assert!(operation("endurance-detail", Some(ID), Some(1), None, None).is_err());
+        assert!(operation("endurance-detail", Some(ID), None, Some(0), None).is_err());
+        assert!(operation("endurance-detail", Some(ID), None, None, Some(json!({}))).is_err());
+        for action in ["endurance-start", "endurance-recover", "endurance-approve"] {
+            assert!(operation(action, Some(ID), None, None, None).is_err());
         }
     }
 
