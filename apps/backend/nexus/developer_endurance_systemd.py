@@ -97,7 +97,7 @@ def parse_status(spec, raw, *, expected_invocation=None):
         raise PermissionError("G6 invocation replaced")
     group = fields["ControlGroup"]
     if (not group.startswith("/") or Path(group).name != spec.unit
-            or ".." in Path(group).parts):
+            or str(Path(group)) != group or ".." in Path(group).parts):
         raise RuntimeError("G6 cgroup identity unavailable")
     active, sub = fields["ActiveState"], fields["SubState"]
     if active == "active" and sub == "exited":
