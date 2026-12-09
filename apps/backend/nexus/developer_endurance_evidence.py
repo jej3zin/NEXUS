@@ -38,9 +38,12 @@ def _integer(value, expected):
     return type(value) is int and value == expected
 
 
-def read_completion(plan, log, *, check=lambda: None):
+def read_completion(plan, log, *, exit_code, check=lambda: None):
     if type(plan) is not EndurancePlan:
         raise ValueError("Expected fixed G6 plan")
+    if type(exit_code) is not int or exit_code != 0:
+        raise ValueError("G6 service did not exit successfully")
+    check()
     path = Path(log)
     if not path.is_absolute() or path.resolve(strict=True) != path:
         raise PermissionError("Canonical G6 log required")
@@ -60,7 +63,7 @@ def read_completion(plan, log, *, check=lambda: None):
                 after.st_size, after.st_mtime_ns, after.st_ctime_ns):
             raise PermissionError("G6 log changed during observation")
         check()
-        return result
+        return {**result, "exit_code": exit_code}
 
 
 def _read(plan, stream, check):
@@ -71,7 +74,8 @@ def _read(plan, stream, check):
     root = summary = final = None
     last_elapsed = 0
     while True:
-        check()
+        if count % 128 == 0:
+            check()
         raw = stream.readline(MAX_LINE + 1)
         if not raw:
             break
@@ -152,4 +156,4 @@ def _read(plan, stream, check):
         raise ValueError("G6 evidence incomplete")
     return {"observed_scope": plan.scope(), "elapsed_seconds": final,
             "rounds": rounds, "samples": samples, "exact_matches": exact,
-            "pass_event": plan.pass_event, "exit_code": 0}
+            "pass_event": plan.pass_event}
