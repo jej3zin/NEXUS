@@ -6,6 +6,7 @@ must bound each call, own the isolated run, retain evidence after stop, and
 verify cgroup cleanup. This module alone cannot launch an endurance test.
 """
 from contextlib import contextmanager
+import re
 import time
 from uuid import uuid4
 
@@ -66,7 +67,7 @@ class Continuity:
         return current - self.started
 
 
-def supervise(root, guardian, plan, approval, driver, *, cancelled):
+def supervise(root, guardian, plan, approval, driver, *, cancelled, run_id=None):
     """Run the trusted driver once with fail-closed admission and cleanup.
 
     Driver contract: verify(plan, run_id, check), start(plan, run_id, check),
@@ -74,10 +75,14 @@ def supervise(root, guardian, plan, approval, driver, *, cancelled):
     quiescent(run_id) -> bool, completion(run_id) -> strict evidence dict.
     Each call must be bounded; start/stop must address only the unique run.
     verify must check the exact approved release and private model inventory.
-    A future concrete driver is required before use in production.
+    The independently started supervisor supplies its preallocated run_id;
+    the default is retained for isolated synthetic drivers.
     """
-    with authorized_run(root, guardian, plan, approval) as admission:
+    if run_id is None:
         run_id = uuid4().hex
+    if type(run_id) is not str or re.fullmatch(r"[0-9a-f]{32}", run_id) is None:
+        raise ValueError("Invalid G6 run identity")
+    with authorized_run(root, guardian, plan, approval) as admission:
 
         def check():
             if cancelled():
