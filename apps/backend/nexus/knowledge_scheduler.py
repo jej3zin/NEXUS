@@ -10,6 +10,7 @@ from nexus.intelligence import background_busy
 
 INTERVAL_SECONDS = 6 * 3600
 PAGE_LIMIT = 50
+BATCH_DELAY_SECONDS = 60
 ACTIONS = ("learning.read", "memory.read")
 logger = logging.getLogger(__name__)
 
@@ -26,10 +27,14 @@ class KnowledgeReviewScheduler:
         self.epoch = None
         self.due = None
         self.report = None
+        self.cursor = ""
+        self.totals = None
 
     def _reset(self):
         # State is protected by the Guardian lock.
         self.session = self.epoch = self.due = self.report = None
+        self.cursor = ""
+        self.totals = None
 
     def _valid(self):
         return (self.enabled and not self.closed.is_set()
@@ -72,6 +77,9 @@ class KnowledgeReviewScheduler:
             if self.clock() < self.due or background_busy():
                 return
             session, epoch = self.session, self.epoch
+            cursor = self.cursor
+            totals = dict(self.totals or {"checked": 0, "review_due": 0, "unknown_date": 0,
+                                          "metadata_conflicts": 0, "batches": 0})
             try:
                 for action in ACTIONS:
                     self.guardian.require(action)
@@ -81,21 +89,33 @@ class KnowledgeReviewScheduler:
             self.due = self.clock() + INTERVAL_SECONDS
         # Never hold the Guardian lock during SQLite collection. Only aggregate
         # counts from one bounded page; no model inference, writes or network.
+        # Advance only after a successful, still-authorized publication.
         try:
-            plan = self.store.knowledge_review_plan(limit=PAGE_LIMIT)
+            plan = self.store.knowledge_review_plan(limit=PAGE_LIMIT, after_id=cursor)
             items = plan["items"]
-            report = {"status": "ok", "checked": len(items),
-                      "review_due": sum(i["review_status"] == "review_due" for i in items),
-                      "unknown_date": sum(i["review_status"] == "unknown" for i in items),
-                      "metadata_conflicts": len(plan["metadata_conflicts_on_page"]),
-                      "partial": plan["next_offset"] is not None,
+            next_cursor = plan["next_cursor"]
+            if next_cursor is not None and (not isinstance(next_cursor, str) or next_cursor <= cursor):
+                raise ValueError("Review cursor did not advance")
+            totals["checked"] += len(items)
+            totals["review_due"] += sum(i["review_status"] == "review_due" for i in items)
+            totals["unknown_date"] += sum(i["review_status"] == "unknown" for i in items)
+            totals["metadata_conflicts"] += len(plan["metadata_conflicts_on_page"])
+            totals["batches"] += 1
+            report = {"status": "ok", **totals, "partial": next_cursor is not None,
                       "generated_at": plan["generated_at"]}
         except (sqlite3.Error, OSError, ValueError):
             report = {"status": "unavailable"}
+            next_cursor = None
         try:
             with self.guardian.authorized_publication(epoch, ACTIONS):
                 if self.session == session and not self.closed.is_set():
                     self.report = report
+                    if report["status"] == "ok" and next_cursor is not None:
+                        self.cursor, self.totals = next_cursor, totals
+                        self.due = self.clock() + BATCH_DELAY_SECONDS
+                    else:
+                        self.cursor, self.totals = "", None
+                        self.due = self.clock() + INTERVAL_SECONDS
         except PermissionError:
             with self.guardian.lock:
                 if self.session == session:
