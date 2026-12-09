@@ -37,6 +37,10 @@ fn find(state:&NativeMusic,session:&str)->Result<Arc<Job>,String>{
     state.0.lock().map_err(|_|"Controle de música indisponível.".to_string())?
         .as_ref().filter(|job|job.session==session).cloned().ok_or_else(||"Sessão de música encerrada.".into())
 }
+async fn guardian_running()->bool{
+    crate::guardian::backend_guardian("status".into(),None,None,None).await
+        .is_ok_and(|value|value.get("stopped").and_then(serde_json::Value::as_bool)==Some(false))
+}
 #[tauri::command]
 pub fn music_native_start(webview:Webview,state:State<'_,NativeMusic>,request:Request<'_>)->Result<(),String>{
     if webview.label()!="main"{return Err("Janela inválida.".into());}
@@ -56,13 +60,24 @@ pub fn music_native_start(webview:Webview,state:State<'_,NativeMusic>,request:Re
             *slot=Some(job.clone());
         }
         let data=data.to_vec();
-        let worker=job.clone();
-        if std::thread::Builder::new().name("nexus-music-native".into()).spawn(move||{
-            let result=play(&worker,data,volume);
-            worker.status.store(result,Ordering::Release);
-        }).is_err(){
-            job.status.store(FAILED,Ordering::Release);return Err("Não foi possível iniciar o motor nativo.".into());
-        }
+        tauri::async_runtime::spawn(async move{
+            if !job.live()||!guardian_running().await||!job.live(){
+                job.status.store(STOPPED,Ordering::Release);return;
+            }
+            let worker=job.clone();
+            if std::thread::Builder::new().name("nexus-music-native".into()).spawn(move||{
+                let result=play(&worker,data,volume);
+                worker.status.store(result,Ordering::Release);
+            }).is_err(){
+                job.status.store(FAILED,Ordering::Release);return;
+            }
+            while !job.terminal(){
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if !job.live()||!guardian_running().await{
+                    job.cancel.store(true,Ordering::Release);break;
+                }
+            }
+        });
         Ok(())
     }
 }

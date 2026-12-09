@@ -483,8 +483,18 @@ def main():
             By.CSS_SELECTOR, "section[aria-label='Música local']"
         )))
         wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        native_music = wait.until(conditions.element_to_be_clickable((
+            By.XPATH, "//label[contains(., 'Motor nativo GStreamer')]/input",
+        )))
+        assert not native_music.is_selected()
+        native_music.click()
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//label[contains(., 'Volume da próxima reprodução')]/input",
+        )))
+        assert not browser.find_element(By.XPATH, "//label[contains(., 'Visualizador musical')]/input").is_enabled()
+        native_music.click()
         click((By.CSS_SELECTOR, "button[aria-label='Fechar música local']"))
-        print("Native Tauri composer memory blocker, recovery and local command submit passed")
+        print("Native Tauri composer memory blocker, recovery and local command submit passed; optional native music controls verified without playing audio")
         navigate("Configurações")
 
         health = (By.XPATH, "//section[h2='Backend local']//*[@role='status']")

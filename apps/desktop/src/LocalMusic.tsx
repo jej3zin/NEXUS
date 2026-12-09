@@ -42,6 +42,8 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
  const [repeat,setRepeat]=useState<Repeat>("off");
  const [playerKey,setPlayerKey]=useState(0);
  const [volume,setVolume]=useState(()=>{try{const value=localStorage.getItem("nexus.music.volume.v1");if(value===null)return 0.65;const n=Number(value);return Number.isFinite(n)?Math.min(1,Math.max(0,n)):0.65;}catch{return 0.65;}});
+ const volumeRef=useRef(volume);
+ volumeRef.current=volume;
  const name=queue[index]?.name??"";
  function updateQueue(next:File[]){tracks.current=next;setQueue(next);}
  function releaseUrl(){if(url.current){URL.revokeObjectURL(url.current);url.current="";}}
@@ -86,7 +88,7 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
     if(generation!==request.current)return;
     const session=crypto.randomUUID();
     nativeSession.current=session;
-    await invoke("music_native_start",bytes,{headers:{"x-nexus-session":session,"x-nexus-volume":String(Math.round(volume*100))}});
+    await invoke("music_native_start",bytes,{headers:{"x-nexus-session":session,"x-nexus-volume":String(Math.round(volumeRef.current*100))}});
     if(generation!==request.current||nativeSession.current!==session){
      void invoke("music_native_stop",{session}).catch(()=>{});return;
     }
