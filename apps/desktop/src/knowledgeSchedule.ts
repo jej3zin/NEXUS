@@ -3,7 +3,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {notify} from "./notifications";
 
 export type ReviewSchedule = {available:boolean;active:boolean;interval_seconds:number;network_used:boolean;
-  report:null|{status:"unavailable"}|{status:"ok";checked:number;review_due:number;unknown_date:number;metadata_conflicts:number;partial:boolean;generated_at:string}};
+  report:null|{status:"unavailable"}|{status:"ok";checked:number;batches?:number;review_due:number;unknown_date:number;metadata_conflicts:number;partial:boolean;generated_at:string}};
 
 export function useKnowledgeSchedule(){
   const [status,setStatus]=useState<ReviewSchedule|null>(null);
@@ -20,13 +20,13 @@ export function useKnowledgeSchedule(){
         setStatus(next);
         const r=next.report;
         if(!next.active){lastNotice="";return;}
-        if(!r||r.status!=="ok")return;
+        if(!r||r.status!=="ok"||r.partial)return;
         const key=JSON.stringify([r.review_due,r.unknown_date,r.metadata_conflicts,r.partial]);
         if(r.review_due+r.unknown_date+r.metadata_conflicts===0){lastNotice="";return;}
         if(key!==lastNotice){
           lastNotice=key;
           notify("warning","Conhecimento precisa de revisão",
-            `Na amostra de ${r.checked} registros: ${r.review_due} revisões vencidas, ${r.unknown_date} datas incertas e ${r.metadata_conflicts} inconsistências de metadados.${r.partial?" Consulta parcial.":""} Abra Conhecimento.`,
+            `No percurso de ${r.checked} registros: ${r.review_due} revisões vencidas, ${r.unknown_date} datas incertas e ${r.metadata_conflicts} inconsistências de metadados.${r.partial?" Consulta parcial.":""} Abra Conhecimento.`,
             {source:"knowledge-review"});
         }
       }catch{if(alive&&observed===revision.current)setStatus(null);}
