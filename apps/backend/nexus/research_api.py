@@ -173,3 +173,26 @@ def analyze_evidence(item: UUID, request: Request):
         raise HTTPException(404, "Unknown evidence")
     report = analyze(evidence, store)
     return {"report": report, "draft_summary": draft_summary(report)}
+
+class Discovery(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    language: str = Field(pattern=r"^(pt|en|es|fr|de|ja)$")
+    query: str = Field(min_length=1, max_length=160)
+    confirmed: StrictBool
+
+
+@router.post("/discover")
+async def discover_sources(body: Discovery, request: Request):
+    authorize(request, "research.capture")
+    if request.app.state.session_mode in {"offline", "private"}:
+        raise HTTPException(403, "Network disabled in this session")
+    from nexus.research_discovery import discover
+    try:
+        return await discover(request.app.state.research, request.app.state.core.guardian,
+                              **body.model_dump())
+    except PermissionError:
+        raise HTTPException(403, "Discovery denied or revoked")
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Invalid discovery query or response")
+    except (httpx.HTTPError, OSError, TimeoutError):
+        raise HTTPException(503, "Discovery source unavailable")
