@@ -5,6 +5,9 @@ type Evidence = {id:string; repository:string; revision:string; filename:string;
 type EvidenceDetail = Evidence & {content:string};
 
 export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}={}){
+ const [discoveryQuery,setDiscoveryQuery]=useState("");
+ const [discoveryLanguage,setDiscoveryLanguage]=useState("pt");
+ const [discovery,setDiscovery]=useState<{title:string;source:string;excerpt:string;description:string}[]|null>(null);
  const [owner,setOwner]=useState("");
  const [repo,setRepo]=useState("");
  const [commit,setCommit]=useState("");
@@ -20,6 +23,16 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  const [busy,setBusy]=useState(false);
  const [status,setStatus]=useState("");
  const valid=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(owner)&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(repo)&&/^[0-9a-f]{40}$/.test(commit)&&filename.length<=120&&filename.split("/").length<=4&&filename.split("/").every(p=>/^[A-Za-z0-9_.-]{1,120}$/.test(p)&&p!=="."&&p!=="..");
+ async function discover(){
+  const query=discoveryQuery.trim();
+  if(busy||!query||!window.confirm("Enviar somente o termo "+JSON.stringify(query)+" à Wikipédia ("+discoveryLanguage+")? Não inclua dados pessoais ou sigilosos. Os resultados não serão salvos nem aprendidos automaticamente."))return;
+  setBusy(true);onActivity?.(true);setStatus("");setDiscovery(null);
+  try{
+   const result=await invoke<{results:{title:string;source:string;excerpt:string;description:string}[]}>("backend_research",{action:"discover",item:"",payload:{language:discoveryLanguage,query,confirmed:true}});
+   setDiscovery(result.results);setStatus("Busca concluída. Resultados são pistas não verificadas, não conhecimento aprovado.");
+  }catch{setStatus("Busca indisponível ou bloqueada pelo Guardian. Confira o modo da sessão.");}
+  finally{setBusy(false);onActivity?.(false);}
+ }
  async function list(){
   setItems(await invoke<Evidence[]>("backend_research",{action:"list",item:"",payload:{}}));
  }
@@ -94,6 +107,11 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  {plan&&<article><p>{plan.owner}/{plan.repo} · {plan.commit}</p><p>{plan.files.join(", ")} · até {plan.max_requests} consultas</p><button disabled={busy} onClick={()=>extra("run-plan")}>Autorizar e executar plano</button></article>}
  <h3>Documentação pública</h3><button disabled={busy} onClick={()=>extra("documents")}>Listar fontes permitidas</button>
  {docs.map(d=><p key={d.key}>{d.url} <button disabled={busy} onClick={()=>extra("document",d.key)}>Autorizar leitura</button></p>)}
+ <h3>Descoberta de fontes públicas</h3><p>Busca na Wikipédia em diferentes idiomas. Somente o termo confirmado é enviado; não inclui conversa ou memória. Resultados precisam de verificação independente.</p>
+ <label>Idioma da fonte <select value={discoveryLanguage} disabled={busy} onChange={e=>{setDiscoveryLanguage(e.target.value);setDiscovery(null);}}>{[["pt","Português"],["en","Inglês"],["es","Espanhol"],["fr","Francês"],["de","Alemão"],["ja","Japonês"]].map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+ <label>Termo público <input maxLength={160} value={discoveryQuery} disabled={busy} onChange={e=>{setDiscoveryQuery(e.target.value);setDiscovery(null);}}/></label>
+ <button disabled={busy||!discoveryQuery.trim()} onClick={()=>void discover()}>Autorizar busca pública</button>
+ {discovery&&<article>{discovery.length===0&&<p>Nenhum resultado.</p>}{discovery.map((r,i)=><div key={i}><p>{r.title}</p><p>{r.description}</p><p>{r.excerpt}</p><small style={{overflowWrap:"anywhere"}}>{r.source}</small></div>)}</article>}
  <h3>Atualização de conhecimento — releases</h3><p>Fontes oficiais selecionadas. A consulta precisa de modo com rede permitida e confirmação; aprovação do aprendizado é separada.</p>
  <button disabled={busy} onClick={()=>extra("releases")}>Listar fontes de releases</button>
  {releases.map(r=><p key={r.key}>{r.repository} <button disabled={busy} onClick={()=>extra("release",r.key)}>Autorizar consulta da release estável</button></p>)}
