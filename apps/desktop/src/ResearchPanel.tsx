@@ -5,9 +5,11 @@ type Evidence = {id:string; repository:string; revision:string; filename:string;
 type EvidenceDetail = Evidence & {content:string};
 
 export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}={}){
+ const [discoveryProvider,setDiscoveryProvider]=useState("wikipedia");
+ const [discoveryProviders,setDiscoveryProviders]=useState<{key:string;label:string;kind:string;credential_required:boolean;configured:boolean}[]>([]);
  const [discoveryQuery,setDiscoveryQuery]=useState("");
  const [discoveryLanguage,setDiscoveryLanguage]=useState("pt");
- const [discovery,setDiscovery]=useState<{title:string;source:string;excerpt:string;description:string}[]|null>(null);
+ const [discovery,setDiscovery]=useState<{title:string;source:string;excerpt:string;description:string;reported_at?:string|null;date_kind?:string}[]|null>(null);
  const [owner,setOwner]=useState("");
  const [repo,setRepo]=useState("");
  const [commit,setCommit]=useState("");
@@ -23,12 +25,20 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  const [busy,setBusy]=useState(false);
  const [status,setStatus]=useState("");
  const valid=/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(owner)&&/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(repo)&&/^[0-9a-f]{40}$/.test(commit)&&filename.length<=120&&filename.split("/").length<=4&&filename.split("/").every(p=>/^[A-Za-z0-9_.-]{1,120}$/.test(p)&&p!=="."&&p!=="..");
+ async function loadDiscoveryProviders(){
+  if(busy)return;
+  setBusy(true);setStatus("");
+  try{setDiscoveryProviders(await invoke("backend_research",{action:"sources",item:"",payload:{}}));}
+  catch{setStatus("Catálogo de fontes indisponível.");}
+  finally{setBusy(false);}
+ }
  async function discover(){
   const query=discoveryQuery.trim();
-  if(busy||!query||!window.confirm("Enviar somente o termo "+JSON.stringify(query)+" à Wikipédia ("+discoveryLanguage+")? Não inclua dados pessoais ou sigilosos. Os resultados não serão salvos nem aprendidos automaticamente."))return;
+  const source=discoveryProviders.find(p=>p.key===discoveryProvider);
+  if(busy||!query||!source?.configured||!window.confirm("Enviar somente o termo "+JSON.stringify(query)+" a "+source.label+"? A API pode consumir cota ou créditos. Não inclua dados pessoais ou sigilosos. Os resultados não serão salvos nem aprendidos automaticamente."))return;
   setBusy(true);onActivity?.(true);setStatus("");setDiscovery(null);
   try{
-   const result=await invoke<{results:{title:string;source:string;excerpt:string;description:string}[]}>("backend_research",{action:"discover",item:"",payload:{language:discoveryLanguage,query,confirmed:true}});
+   const result=await invoke<{results:{title:string;source:string;excerpt:string;description:string;reported_at?:string|null;date_kind?:string}[]}>("backend_research",{action:"discover",item:"",payload:{provider:discoveryProvider,language:discoveryLanguage,query,confirmed:true}});
    setDiscovery(result.results);setStatus("Busca concluída. Resultados são pistas não verificadas, não conhecimento aprovado.");
   }catch{setStatus("Busca indisponível ou bloqueada pelo Guardian. Confira o modo da sessão.");}
   finally{setBusy(false);onActivity?.(false);}
@@ -107,11 +117,14 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  {plan&&<article><p>{plan.owner}/{plan.repo} · {plan.commit}</p><p>{plan.files.join(", ")} · até {plan.max_requests} consultas</p><button disabled={busy} onClick={()=>extra("run-plan")}>Autorizar e executar plano</button></article>}
  <h3>Documentação pública</h3><button disabled={busy} onClick={()=>extra("documents")}>Listar fontes permitidas</button>
  {docs.map(d=><p key={d.key}>{d.url} <button disabled={busy} onClick={()=>extra("document",d.key)}>Autorizar leitura</button></p>)}
- <h3>Descoberta de fontes públicas</h3><p>Busca na Wikipédia em diferentes idiomas. Somente o termo confirmado é enviado; não inclui conversa ou memória. Resultados precisam de verificação independente.</p>
+ <h3>Descoberta de fontes públicas</h3><p>Busca nas fontes públicas cadastradas. Somente o termo confirmado é enviado; resultados precisam de verificação independente.</p>
+ <button disabled={busy} onClick={()=>void loadDiscoveryProviders()}>Atualizar fontes</button>
+ <label>Fonte <select value={discoveryProvider} disabled={busy||!discoveryProviders.length} onChange={e=>{setDiscoveryProvider(e.target.value);setDiscovery(null);}}>{discoveryProviders.map(p=><option key={p.key} value={p.key} disabled={!p.configured}>{p.label}{p.configured?"":" — credencial local pendente"}</option>)}</select></label>
+ <p>O X consulta publicações recentes; o YouTube consulta títulos e descrições, não transcrições. O idioma é aplicado conforme os recursos de cada API.</p>
  <label>Idioma da fonte <select value={discoveryLanguage} disabled={busy} onChange={e=>{setDiscoveryLanguage(e.target.value);setDiscovery(null);}}>{[["pt","Português"],["en","Inglês"],["es","Espanhol"],["fr","Francês"],["de","Alemão"],["ja","Japonês"]].map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
  <label>Termo público <input maxLength={160} value={discoveryQuery} disabled={busy} onChange={e=>{setDiscoveryQuery(e.target.value);setDiscovery(null);}}/></label>
- <button disabled={busy||!discoveryQuery.trim()} onClick={()=>void discover()}>Autorizar busca pública</button>
- {discovery&&<article>{discovery.length===0&&<p>Nenhum resultado.</p>}{discovery.map((r,i)=><div key={i}><p>{r.title}</p><p>{r.description}</p><p>{r.excerpt}</p><small style={{overflowWrap:"anywhere"}}>{r.source}</small></div>)}</article>}
+ <button disabled={busy||!discoveryQuery.trim()||!discoveryProviders.some(p=>p.key===discoveryProvider&&p.configured)} onClick={()=>void discover()}>Autorizar busca pública</button>
+ {discovery&&<article>{discovery.length===0&&<p>Nenhum resultado.</p>}{discovery.map((r,i)=><div key={i}><p>{r.title}</p><p>{r.description}</p><p>{r.excerpt}</p>{r.reported_at&&<p>{r.date_kind==="updated"?"Atualização informada":"Publicação informada"}: {r.reported_at}</p>}<small style={{overflowWrap:"anywhere"}}>{r.source}</small></div>)}</article>}
  <h3>Atualização de conhecimento — releases</h3><p>Fontes oficiais selecionadas. A consulta precisa de modo com rede permitida e confirmação; aprovação do aprendizado é separada.</p>
  <button disabled={busy} onClick={()=>extra("releases")}>Listar fontes de releases</button>
  {releases.map(r=><p key={r.key}>{r.repository} <button disabled={busy} onClick={()=>extra("release",r.key)}>Autorizar consulta da release estável</button></p>)}
