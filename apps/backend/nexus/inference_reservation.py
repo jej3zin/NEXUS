@@ -4,7 +4,7 @@ A durable G6 marker survives supervisor loss. Normal inference and new G6
 runs fail closed until a trusted recovery controller verifies cleanup.
 This is a cooperative lease, not a lock on third-party GPU applications.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import fcntl
 import os
 from pathlib import Path
@@ -135,7 +135,8 @@ def endurance_reservation(managed, run_id):
         yield check, finish
 
 
-def recover_reservation(managed, run_id, *, verify_quiescent, check_admission=lambda: None):
+def recover_reservation(managed, run_id, *, verify_quiescent, check_admission=lambda: None,
+                        publication=nullcontext, before_release=lambda: None):
     """Trusted recovery only; never use user input as proof of cleanup.
 
     The verifier must bind the exact old supervisor/workload invocation,
@@ -155,9 +156,17 @@ def recover_reservation(managed, run_id, *, verify_quiescent, check_admission=la
         check()
         if _read_marker(directory) != run_id:
             raise PermissionError("G6 recovery marker changed")
-        check_admission()
-        os.unlink(MARKER, dir_fd=directory)
-        os.fsync(directory)
+        # Native observation happens outside the short publication lease.
+        # The trusted managed caller serializes this final commit with STOP.
+        with publication():
+            check_admission()
+            check()
+            if _read_marker(directory) != run_id:
+                raise PermissionError("G6 recovery marker changed")
+            before_release()
+            check_admission()
+            os.unlink(MARKER, dir_fd=directory)
+            os.fsync(directory)
 
 
 def reservation_status(managed):
