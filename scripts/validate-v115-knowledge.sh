@@ -41,6 +41,7 @@ tests=(
     tests/test_research_comparison.py
     tests/test_knowledge_scheduler.py
     tests/test_learning.py
+    tests/test_guardian.py
     tests/test_research.py
     tests/test_intelligence.py
     tests/test_http_integration.py
