@@ -1,9 +1,37 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
-import {enduranceLabels,normalizeRunId,parseEnduranceRecord,parseEndurancePage,reviewRecords,type EndurancePage,type EnduranceRecord} from "./developerEndurance";
+import {enduranceLabels,normalizeRunId,parseEnduranceRecord,parseEndurancePage,reviewRecords,parseReservationObservation,type ReservationObservation,type EndurancePage,type EnduranceRecord} from "./developerEndurance";
 
 export function DeveloperEndurance(){
  const [input,setInput]=useState("");
+ const [reservation,setReservation]=useState<ReservationObservation|null>(null);
+ const [reservationError,setReservationError]=useState(false);
+ useEffect(()=>{
+  let active=true,pending=false,revision=0;
+  async function observe(){
+   if(!active||pending||document.hidden)return;
+   pending=true;const seq=++revision;
+   const valid=()=>active&&seq===revision&&!document.hidden;
+   try{
+    const next=parseReservationObservation(await invoke<unknown>("backend_developer",{
+     action:"endurance-reservation",id:null,limit:null,offset:null,payload:null
+    }));
+    if(valid()){
+     setReservation(previous=>previous?.state===next.state&&previous.run_id===next.run_id?previous:next);
+     setReservationError(false);
+    }
+   }catch{
+    if(valid()){setReservation(null);setReservationError(true);}
+   }finally{pending=false;}
+  }
+  function visibility(){
+   if(document.hidden){revision++;setReservation(null);setReservationError(false);}
+   else void observe();
+  }
+  void observe();const timer=window.setInterval(()=>void observe(),15000);
+  document.addEventListener("visibilitychange",visibility);
+  return()=>{active=false;revision++;clearInterval(timer);document.removeEventListener("visibilitychange",visibility);};
+ },[]);
  const [page,setPage]=useState<EndurancePage|null>(null),[listError,setListError]=useState("");
  useEffect(()=>{
   let active=true, pending=false, revision=0;
@@ -51,6 +79,13 @@ export function DeveloperEndurance(){
  return <article className="timeline-record" aria-label="Resistência G6">
   <h3>Resistência G6 — evidências registradas</h3>
   <p>Últimos 20 registros, atualizados a cada 15 segundos enquanto esta área estiver visível. Histórico não comprova execução atual nem autoriza iniciar, recuperar ou certificar ensaios.</p>
+  {reservationError&&<p role="status">Diagnóstico da reserva indisponível. Estado atual não verificado.</p>}
+  {reservation?.state==="lease_busy"&&<p role="status">Reserva ocupada. A execução atual não foi confirmada.</p>}
+  {reservation?.state==="no_marker_observed"&&<p>Sem marcador de recuperação observado na última consulta.</p>}
+  {reservation?.state==="recovery_pending"&&<div role="alert" key={reservation.run_id}>
+   <p>Reserva G6 aguardando recuperação. A inferência protegida continua bloqueada até confirmação independente da limpeza.</p>
+   <p>Ensaio: {reservation.run_id}. A necessidade de intervenção humana ainda não foi determinada.</p>
+  </div>}
   {listError&&<p role="alert">{listError}</p>}
   {page&&<>
    {reviewRecords(page).length>0&&<p role="status">{reviewRecords(page).length} registro(s) de falha ou interrupção para revisão. A necessidade de intervenção não foi verificada.</p>}
