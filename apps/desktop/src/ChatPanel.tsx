@@ -39,7 +39,7 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSuppressed=false,attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,command,onOpenMusic,showTranscript=true}:{initialStore:ConversationStore;onSessionChange:(id:string)=>void;onDeleteSession:(id:string)=>void;soundSuppressed?:boolean;command?:{action:"history"|"new"|"first"|"last"|"search";seq:number};onOpenMusic?:()=>void;onSpeaking?:(speaking:boolean)=>void;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSuppressed=false,attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,command,onOpenMusic,visible=true,showTranscript=true}:{initialStore:ConversationStore;onSessionChange:(id:string)=>void;onDeleteSession:(id:string)=>void;soundSuppressed?:boolean;command?:{action:"history"|"new"|"first"|"last"|"search";seq:number};onOpenMusic?:()=>void;onSpeaking?:(speaking:boolean)=>void;visible?:boolean;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [bar,setBar]=useState(readBar);
  const cue=(kind:Parameters<typeof playChatSound>[0])=>playChatSound(kind,bar.sound,soundSuppressed||dictating||reading);
@@ -325,7 +325,7 @@ export function ChatPanel({initialStore,onSessionChange,onDeleteSession,soundSup
  function clearChat(){
   if(dictating||capturing)return;flushReadingPosition();setStore(old=>addConversation(old,newConversation()));setUseMemory(false);setMemoryQuery("");setError("");
  }
- return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" data-generating={generating} style={{"--chat-width":bar.width+"%","--chat-opacity":Math.max(.3,1-bar.transparency/100)} as CSSProperties}>
+ return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" hidden={!visible} data-generating={generating} style={{"--chat-width":bar.width+"%","--chat-opacity":Math.max(.3,1-bar.transparency/100)} as CSSProperties}>
  {storageError&&<p role="alert" className="chat-error">{storageError}</p>}
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
  <div className="conversation-tools" hidden={!showTranscript}>

@@ -452,6 +452,8 @@ def main():
         wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
         navigate("Configurações")
         wait.until(conditions.visibility_of_element_located((By.XPATH, "//h1[.='Atlas de Controle']")))
+        wait.until(conditions.invisibility_of_element_located(composer))
+        assert browser.find_element(*composer).get_attribute("value") == "Rascunho do smoke"
         navigate("Início")
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         draft = browser.find_element(*composer)
@@ -523,6 +525,8 @@ def main():
             By.XPATH, "//section[h2='Roteiro de ideias']//h4[.='Recombinar']",
         )))
         print("Native Tauri ideation worksheet passed")
+        wait.until(conditions.invisibility_of_element_located(composer))
+        navigate("Início")
 
         chat_settings = (By.CSS_SELECTOR, ".chat-settings > summary")
         click(chat_settings)
@@ -612,6 +616,8 @@ def main():
         ))
         wait.until(conditions.text_to_be_present_in_element(memory_detail, "Nota de teste B"))
         print("Native Tauri memory graph navigation passed")
+        wait.until(conditions.invisibility_of_element_located(composer))
+        navigate("Início")
 
         click((
             By.XPATH, "//summary[.='Prévia de voz']",
@@ -638,6 +644,19 @@ def main():
             By.XPATH, "//p[.='Câmera desligada' or contains(., 'Captura de câmera indisponível')]",
         )))
         print("Native Tauri camera page loaded without starting capture")
+        wait.until(conditions.invisibility_of_element_located(composer))
+        # Explicit attachment from the media page returns to the chat.
+        with tempfile.TemporaryDirectory(prefix="nexus-smoke-attachment-") as tmp:
+            fixture = Path(tmp) / "media-smoke.txt"
+            fixture.write_text("sample", encoding="utf-8")
+            media_input = browser.find_element(By.XPATH, "//section[h2='Anexar arquivo']//input[@type='file']")
+            media_input.send_keys(str(fixture))
+            click((By.XPATH, "//button[.='Anexar ao chat']"))
+            wait.until(conditions.visibility_of_element_located(composer))
+            media_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'media-smoke.txt')]"
+            click((By.XPATH, media_row + "/button[normalize-space()='Remover']"))
+            wait.until(conditions.invisibility_of_element_located((By.XPATH, media_row)))
+        print("Native Tauri chat hidden outside Home; explicit media attachment returns to chat")
 
         browser.execute_script("""
             const contents = new DataTransfer();

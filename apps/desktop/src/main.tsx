@@ -277,6 +277,7 @@ function App() {
     if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+next.file.size>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
     if(attachments.length>=4||attachments.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
     setAttachments(old=>old.length<4&&old.reduce((n,a)=>n+a.file.size,0)+next.file.size<=2*1024*1024?[...old,next]:old);
+    navigate("home");
   }
 
   async function attachFiles(files: File[]) {
@@ -370,7 +371,7 @@ function App() {
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
       event.dataTransfer.dropEffect = "copy";
-      setFileDrag(true);
+      setFileDrag(page === "home");
     }}
     onDragLeave={event => {
       if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setFileDrag(false);
@@ -380,7 +381,7 @@ function App() {
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
       const files = event.dataTransfer.files;
-      if(files.length)void attachFiles(Array.from(files));
+      if(page === "home" && files.length)void attachFiles(Array.from(files));
     }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
     <Header items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
@@ -417,7 +418,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} showTranscript={page!=="home"||conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
+    <ChatPanel soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} visible={page==="home"} showTranscript={page==="home"&&conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
   </div></main>;
 }
 
