@@ -5,6 +5,8 @@ type Evidence = {id:string; repository:string; revision:string; filename:string;
 type EvidenceDetail = Evidence & {content:string};
 
 export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}={}){
+ const [comparisonProviders,setComparisonProviders]=useState<string[]>(["wikipedia","github"]);
+ const [comparison,setComparison]=useState<{batches:{provider:string;label:string;source_role:string;status:string;results:{title:string;source:string;excerpt:string;reported_at?:string|null;date_kind?:string}[]}[];comparison:{shared_terms:{term:string;providers:string[]}[];successful_sources:number;sources_with_results:number}}|null>(null);
  const [discoveryProvider,setDiscoveryProvider]=useState("wikipedia");
  const [discoveryProviders,setDiscoveryProviders]=useState<{key:string;label:string;kind:string;credential_required:boolean;configured:boolean}[]>([]);
  const [discoveryQuery,setDiscoveryQuery]=useState("");
@@ -31,6 +33,18 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
   try{setDiscoveryProviders(await invoke("backend_research",{action:"sources",item:"",payload:{}}));}
   catch{setStatus("Catálogo de fontes indisponível.");}
   finally{setBusy(false);}
+ }
+ async function compareDiscovery(){
+  const query=discoveryQuery.trim();
+  const selected=discoveryProviders.filter(p=>comparisonProviders.includes(p.key)&&p.configured);
+  if(busy||!query||selected.length<2||selected.length!==comparisonProviders.length)return;
+  if(!window.confirm("Enviar o termo "+JSON.stringify(query)+" às fontes "+selected.map(p=>p.label).join(", ")+"? Cada consulta pode consumir cota ou créditos. Não inclua dados pessoais ou sigilosos."))return;
+  setBusy(true);onActivity?.(true);setComparison(null);setStatus("");
+  try{
+   const report=await invoke<NonNullable<typeof comparison>>("backend_research",{action:"compare",item:"",payload:{providers:selected.map(p=>p.key),language:discoveryLanguage,query,confirmed:true}});
+   setComparison(report);setStatus("Comparação concluída. Coincidências de termos não comprovam fatos nem independência das fontes.");
+  }catch{setStatus("Comparação indisponível ou bloqueada pelo Guardian.");}
+  finally{setBusy(false);onActivity?.(false);}
  }
  async function discover(){
   const query=discoveryQuery.trim();
@@ -121,10 +135,14 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  <button disabled={busy} onClick={()=>void loadDiscoveryProviders()}>Atualizar fontes</button>
  <label>Fonte <select value={discoveryProvider} disabled={busy||!discoveryProviders.length} onChange={e=>{setDiscoveryProvider(e.target.value);setDiscovery(null);}}>{discoveryProviders.map(p=><option key={p.key} value={p.key} disabled={!p.configured}>{p.label}{p.configured?"":" — credencial local pendente"}</option>)}</select></label>
  <p>O X consulta publicações recentes; o YouTube consulta títulos e descrições, não transcrições. O idioma é aplicado conforme os recursos de cada API.</p>
- <label>Idioma da fonte <select value={discoveryLanguage} disabled={busy} onChange={e=>{setDiscoveryLanguage(e.target.value);setDiscovery(null);}}>{[["pt","Português"],["en","Inglês"],["es","Espanhol"],["fr","Francês"],["de","Alemão"],["ja","Japonês"]].map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
- <label>Termo público <input maxLength={160} value={discoveryQuery} disabled={busy} onChange={e=>{setDiscoveryQuery(e.target.value);setDiscovery(null);}}/></label>
+ <label>Idioma da fonte <select value={discoveryLanguage} disabled={busy} onChange={e=>{setDiscoveryLanguage(e.target.value);setDiscovery(null);setComparison(null);}}>{[["pt","Português"],["en","Inglês"],["es","Espanhol"],["fr","Francês"],["de","Alemão"],["ja","Japonês"]].map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
+ <label>Termo público <input maxLength={160} value={discoveryQuery} disabled={busy} onChange={e=>{setDiscoveryQuery(e.target.value);setDiscovery(null);setComparison(null);}}/></label>
  <button disabled={busy||!discoveryQuery.trim()||!discoveryProviders.some(p=>p.key===discoveryProvider&&p.configured)} onClick={()=>void discover()}>Autorizar busca pública</button>
  {discovery&&<article>{discovery.length===0&&<p>Nenhum resultado.</p>}{discovery.map((r,i)=><div key={i}><p>{r.title}</p><p>{r.description}</p><p>{r.excerpt}</p>{r.reported_at&&<p>{r.date_kind==="updated"?"Atualização informada":"Publicação informada"}: {r.reported_at}</p>}<small style={{overflowWrap:"anywhere"}}>{r.source}</small></div>)}</article>}
+ <h3>Comparação entre fontes</h3><p>Selecione de duas a quatro fontes. O relatório distingue resultados disponíveis, papéis das fontes e coincidências de termos, sem declarar fatos verificados.</p>
+ {discoveryProviders.map(p=><label key={p.key}><input type="checkbox" disabled={busy||!p.configured} checked={comparisonProviders.includes(p.key)} onChange={e=>{setComparisonProviders(prev=>e.target.checked?[...prev,p.key]:prev.filter(k=>k!==p.key));setComparison(null);}}/>{p.label}{!p.configured?" — credencial pendente":""}</label>)}
+ <button disabled={busy||!discoveryQuery.trim()||comparisonProviders.length<2||!comparisonProviders.every(key=>discoveryProviders.some(p=>p.key===key&&p.configured))} onClick={()=>void compareDiscovery()}>Autorizar comparação</button>
+ {comparison&&<article><p>Fontes consultadas com sucesso: {comparison.comparison.successful_sources}/{comparison.batches.length}. Com resultados: {comparison.comparison.sources_with_results}.</p>{comparison.comparison.shared_terms.map(t=><p key={t.term}>Termo em comum: {t.term} ({t.providers.join(", ")})</p>)}{comparison.batches.map(b=><section key={b.provider}><h4>{b.label}</h4><p>{b.source_role}</p><p>{b.status==="ok"?"Resultados não verificados":"Fonte indisponível"}</p>{b.results.map((r,i)=><div key={i}><p>{r.title}</p><p>{r.excerpt}</p>{r.reported_at&&<p>{r.date_kind==="updated"?"Atualização informada":"Publicação informada"}: {r.reported_at}</p>}<small style={{overflowWrap:"anywhere"}}>{r.source}</small></div>)}</section>)}<p>Independência das fontes e contradições factuais ainda não avaliadas.</p></article>}
  <h3>Atualização de conhecimento — releases</h3><p>Fontes oficiais selecionadas. A consulta precisa de modo com rede permitida e confirmação; aprovação do aprendizado é separada.</p>
  <button disabled={busy} onClick={()=>extra("releases")}>Listar fontes de releases</button>
  {releases.map(r=><p key={r.key}>{r.repository} <button disabled={busy} onClick={()=>extra("release",r.key)}>Autorizar consulta da release estável</button></p>)}
