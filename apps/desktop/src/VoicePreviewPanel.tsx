@@ -1,5 +1,5 @@
 import {
-  activeProfile, AVATAR_CHANGED, AVATAR_PRESETS, isNativeVoice, NATIVE_VOICES,
+  activeProfile, AVATAR_CHANGED, AVATAR_PRESETS, isNativeVoice, NATIVE_VOICES, conversationVoice,
   profileKey, readAvatar, type AvatarContext, type AvatarPreset,
 } from "./avatarPreferences";
 import { invoke } from "@tauri-apps/api/core";
@@ -62,6 +62,9 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, neuralVoice
   useEffect(()=>{onActivity?.(nativePlaying||webPlaying);return()=>onActivity?.(false);},[nativePlaying,webPlaying,onActivity]);
   const isNative = nativeAvailable && isNativeVoice(voiceId.slice(7)) && voiceId.startsWith("native:");
   const voiceAvailable = isNative || voices.some(voice => 'web:' + voice.voiceURI === voiceId);
+  const announcementVoice = nativeAvailable ? `native:${conversationVoice(avatar)}` :
+    (voices.find(voice => voice.lang.toLowerCase().replace("_", "-") === "pt-br")?.voiceURI ?? "");
+  const announcementVoiceId = nativeAvailable ? announcementVoice : announcementVoice ? `web:${announcementVoice}` : "";
 
   function stop() {
     startGeneration.current++;starting.current=false;setAuthorizing(false);
@@ -116,7 +119,7 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, neuralVoice
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;startGeneration.current++;stopWatch.current?.();stopWatch.current=null;if(nativeSession.current){nativeSession.current.canceled=true;void invoke("voice_control",{finish:false}).catch(()=>{});}};},[]);
   useEffect(()=>{if(disabled&&(starting.current||current.current||nativeSession.current))stop();},[disabled]);
 
-  async function speak(message: string) {
+  async function speak(message: string, selectedVoiceId = voiceId) {
     message=spokenText(message);
     if (disabled || volume === 0 || starting.current || nativeSession.current || current.current || !message.trim()) return;
     const generation=++startGeneration.current;
@@ -126,21 +129,21 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, neuralVoice
     catch{if(alive.current&&generation===startGeneration.current)setStatus("Voz bloqueada ou Guardian indisponível.");return;}
     finally{if(alive.current&&generation===startGeneration.current){starting.current=false;setAuthorizing(false);}}
     if(!alive.current||generation!==startGeneration.current||disabledRef.current||volumeRef.current===0||nativeSession.current)return;
-    if (isNative) {
+    if (nativeAvailable && selectedVoiceId.startsWith("native:") && isNativeVoice(selectedVoiceId.slice(7))) {
       const session = { canceled: false };
       nativeSession.current = session;
       current.current = null;
       speech?.cancel();
       setNativePlaying(true);
       setStatus("Reproduzindo…");
-      void invoke("voice_speak", { voice: voiceId.slice(7), rate: Math.round(rate * 100), volume, text: message.trim() })
+      void invoke("voice_speak", { voice: selectedVoiceId.slice(7), rate: Math.round(rate * 100), volume, text: message.trim() })
         .then(() => { setStatus(session.canceled ? "Reprodução encerrada." : "Reprodução concluída."); })
         .catch(error => { setStatus(String(error)); })
         .finally(() => { nativeSession.current = null; setNativePlaying(false); });
       return;
     }
     if(!await verifyInput("voice.speak",observation)||!alive.current||generation!==startGeneration.current||disabledRef.current||volumeRef.current===0)return;
-    const voice = speech?.getVoices().find(item => item.localService && 'web:' + item.voiceURI === voiceId);
+    const voice = speech?.getVoices().find(item => item.localService && 'web:' + item.voiceURI === selectedVoiceId);
     if (!voice) return;
     current.current = null;
     speech.cancel();
@@ -176,8 +179,8 @@ export function VoicePreviewPanel({ reply, replyId, nativeAvailable, neuralVoice
     previousConversation.current=conversationId;
     const changed = sameConversation && replyId !== undefined && replyId !== previousReply.current;
     previousReply.current = replyId;
-    if (changed && announce && voiceAvailable && !current.current) speak("A resposta está pronta.");
-  }, [replyId, conversationId, announce, voiceAvailable, disabled, volume, rate, voiceId, speech]);
+    if (changed && announce && announcementVoiceId && !current.current) speak("A resposta está pronta.", announcementVoiceId);
+  }, [replyId, conversationId, announce, announcementVoiceId, disabled, volume, rate, voiceId, speech]);
 
   return <section>
     <h2>Prévia de voz local</h2>

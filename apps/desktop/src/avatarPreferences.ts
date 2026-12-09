@@ -119,3 +119,10 @@ export function appearanceVoice(): NativeVoice {
   const avatar = readAvatar(activeProfile());
   return avatar.voice ?? (avatar.preset === "ana" ? "pt-BR+f3" : avatar.preset === "arthur" ? "pt-BR+m3" : "pt-BR");
 }
+
+/** Spoken conversation always uses pt-BR, without overwriting study/preview preferences. */
+export function conversationVoice(avatar: AvatarPreferences = readAvatar(activeProfile())): NativeVoice {
+  const voice = avatar.voice;
+  if (voice === "pt-BR" || voice === "pt-BR+f3" || voice === "pt-BR+m3") return voice;
+  return avatar.preset === "ana" ? "pt-BR+f3" : avatar.preset === "arthur" ? "pt-BR+m3" : "pt-BR";
+}

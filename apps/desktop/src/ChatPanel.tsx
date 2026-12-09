@@ -5,7 +5,7 @@ import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
 import {spokenText} from "./spokenText";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
-import {appearanceVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
+import {conversationVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
 import {VoicePreviewPanel,readPreferences} from "./VoicePreviewPanel";
 import {ArrowUp, Paperclip, Sparkles, Square} from "lucide-react";
 import {createPortal} from "react-dom";
@@ -181,7 +181,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(conversation&&(!voiceContext.current.visible||document.hidden||voiceContext.current.session!==active.id))return;
    const profile=activeProfile(),avatar=readAvatar(profile),prefs=readPreferences(profile,avatar.preset);
    const selected=prefs.voice.startsWith("native:")?prefs.voice.slice(7):"";
-   const voice=avatar.voice??(isNativeVoice(selected)?selected:appearanceVoice());
+   const voice=conversationVoice({...avatar,voice:avatar.voice??(isNativeVoice(selected)?selected:undefined)});
    if(prefs.volume===0)return;
    const spoken=spokenText(text);
    if(!spoken)return;

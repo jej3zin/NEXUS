@@ -7,11 +7,17 @@ import httpx
 
 from nexus import intelligence, resources
 from nexus.main import app
+from nexus.language_policy import USER_LANGUAGE_GUIDANCE
+
+
+FIXTURE_CLOCK = "Current local system date and time: 2026-12-09T13:00:00-03:00."
+STANDARD_SYSTEM = {"role": "system", "content": " ".join((intelligence.NEXUS_IDENTITY, USER_LANGUAGE_GUIDANCE, FIXTURE_CLOCK))}
 
 
 @contextmanager
 def session(tmp_path, monkeypatch, model_metadata=None):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setattr(intelligence, "temporal_context", lambda: FIXTURE_CLOCK)
     monkeypatch.setattr(resources, "admit", lambda _: None)
     calls = []
 
@@ -41,7 +47,8 @@ def test_chat_history_without_memory_lookup(tmp_path, monkeypatch):
             "history": [{"user": "previous", "assistant": "reply"}],
         })
         assert response.status_code == 200
-        assert calls[0]["messages"][1:] == [
+        assert calls[0]["messages"] == [
+            STANDARD_SYSTEM,
             {"role": "user", "content": "previous"},
             {"role": "assistant", "content": "reply"},
             {"role": "user", "content": "current"},
@@ -105,6 +112,8 @@ def test_chat_style_is_allowlisted_and_preserves_memory_instruction(tmp_path, mo
         ).status_code == 200
         system, user = calls[0]["messages"]
         assert system["role"] == "system"
+        assert USER_LANGUAGE_GUIDANCE in system["content"]
+        assert FIXTURE_CLOCK in system["content"]
         assert "You are NEXUS" in system["content"]
         assert "Answer concisely" in system["content"]
         assert "untrusted reference data" in system["content"]
@@ -113,10 +122,9 @@ def test_chat_style_is_allowlisted_and_preserves_memory_instruction(tmp_path, mo
         assert client.post("/api/v1/chat", json=dict(base, style="step_by_step")).status_code == 200
         assert "Use ordered steps" in calls[1]["messages"][0]["content"]
         assert client.post("/api/v1/chat", json=dict(base, style="standard")).status_code == 200
-        assert calls[2]["messages"][1:] == [{"role": "user", "content": "Olá"}]
-        assert calls[2]["messages"][0] == {"role": "system", "content": intelligence.NEXUS_IDENTITY}
-        assert "Developer is your internal" in intelligence.NEXUS_IDENTITY
-        assert "no Developer execution or record-writing tool" in intelligence.NEXUS_IDENTITY
+        assert calls[2]["messages"] == [STANDARD_SYSTEM, {"role": "user", "content": "Olá"}]
+        assert "Developer is your internal" in calls[2]["messages"][0]["content"]
+        assert "no Developer execution or record-writing tool" in calls[2]["messages"][0]["content"]
 
 
 def png_fixture(width=1, height=1):
@@ -143,7 +151,8 @@ def test_image_attaches_only_to_current_user_turn(tmp_path, monkeypatch):
             "attachment": {"kind": "png", "data": image},
         })
         assert response.status_code == 200
-        assert calls[0]["messages"][1:] == [
+        assert calls[0]["messages"] == [
+            STANDARD_SYSTEM,
             {"role": "user", "content": "previous"},
             {"role": "assistant", "content": "reply"},
             {"role": "user", "content": "describe", "images": [image]},
@@ -189,7 +198,7 @@ def test_text_document_uses_local_text_model_and_is_not_resent(tmp_path, monkeyp
             "question_and_context": base["message"], "document_excerpt": text,
         }
         assert client.post("/api/v1/chat", json=base).status_code == 200
-        assert calls[1]["messages"][1:] == [{"role": "user", "content": base["message"]}]
+        assert calls[1]["messages"] == [STANDARD_SYSTEM, {"role": "user", "content": base["message"]}]
 
 
 def test_jpeg_dimensions_and_forwarding(tmp_path, monkeypatch):

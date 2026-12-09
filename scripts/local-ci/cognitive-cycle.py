@@ -368,7 +368,7 @@ def fixture_diagnosis(report,outcome,raw):
     # partial runs, skipped tests, or conflicting/duplicate summaries.
     summaries=[line for line in lines if re.match(r"\s*Tests\s+",line)]
     if len(summaries)!=1 or not re.fullmatch(
-            r"\s*Tests\s+1 failed\s*\|\s*103 passed\s*\(104\)\s*",summaries[0]):
+            r"\s*Tests\s+1 failed\s*\|\s*105 passed\s*\(106\)\s*",summaries[0]):
         raise ValueError("Unexpected frontend failure summary")
     return {"version":1,"kind":"frontend-test-failure","head_sha":outcome["head_sha"],
             "report_sha256":outcome["report_sha256"],"service_unit":outcome["service_unit"],
