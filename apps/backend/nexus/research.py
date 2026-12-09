@@ -186,8 +186,18 @@ class ResearchEngine:
             if evidence is None:
                 raise KeyError(evidence_id)
             source = evidence_source(evidence)
+            if hashlib.sha256(evidence["content"].encode("utf-8")).hexdigest() != evidence["digest"]:
+                raise ValueError("Evidence integrity mismatch")
+            provenance = f"Capturado em: {evidence['created_at']}\n"
+            if source.startswith(ORIGIN + "/repos/") and "/releases/" in source:
+                import json
+                snapshot = json.loads(evidence["content"])
+                if snapshot.get("source") != source:
+                    raise ValueError("Release source mismatch")
+                provenance += f"Publicação informada: {snapshot['published_at']}\nVersão: {snapshot['tag']}\n"
             content = (f"Proposta de conhecimento (revisão obrigatória)\nFonte: {source}\n"
-                       f"SHA-256: {evidence['digest']}\nLicença informada pela fonte: {evidence['license_reported']} (não verificada)\n"
+                       + provenance
+                       + f"SHA-256: {evidence['digest']}\nLicença informada pela fonte: {evidence['license_reported']} (não verificada)\n"
                        f"Resumo fornecido pelo usuário:\n{summary}")
             return learning.propose("knowledge", content, source, 0.0)
 
