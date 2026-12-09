@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from nexus import knowledge_scheduler as scheduler_module
 from nexus.guardian import Decision
-from nexus.knowledge_scheduler import KnowledgeReviewScheduler, INTERVAL_SECONDS
+from nexus.knowledge_scheduler import KnowledgeReviewScheduler, INTERVAL_SECONDS, BATCH_DELAY_SECONDS
 from nexus.main import app
 
 
@@ -43,14 +43,17 @@ class Store:
     def __init__(self):
         self.calls = 0
         self.callback = lambda: None
+        self.cursors = []
+        self.more = False
 
-    def knowledge_review_plan(self, *, limit):
+    def knowledge_review_plan(self, *, limit, after_id):
         assert limit == 50
         self.calls += 1
+        self.cursors.append(after_id)
         self.callback()
         return {"items": [{"review_status": "review_due"}, {"review_status": "unknown"},
                           {"review_status": "recently_reviewed"}],
-                "metadata_conflicts_on_page": [{}], "next_offset": 50,
+                "metadata_conflicts_on_page": [{}], "next_cursor": "cursor-1" if self.more and not after_id else None,
                 "generated_at": "2026-12-09T12:00:00+00:00"}
 
 
@@ -75,7 +78,7 @@ def test_explicit_session_and_six_hour_cadence(setup):
     assert store.calls == 1
     report = review.status()["report"]
     assert report == {"status": "ok", "checked": 3, "review_due": 1, "unknown_date": 1,
-                      "metadata_conflicts": 1, "partial": True,
+                      "metadata_conflicts": 1, "batches": 1, "partial": False,
                       "generated_at": "2026-12-09T12:00:00+00:00"}
     time[0] = INTERVAL_SECONDS - 1
     review.start(True)
@@ -165,3 +168,43 @@ def test_denied_read_permission_pauses_before_collection(setup):
     review.tick()
     assert not review.status()["active"]
     assert store.calls == 0
+
+
+def test_full_cycle_continues_by_cursor_then_waits_six_hours(setup):
+    review, store, _, time = setup
+    store.more = True
+    review.start(True)
+    review.tick()
+    assert review.status()["report"]["partial"] is True
+    assert review.status()["report"]["checked"] == 3
+    time[0] = BATCH_DELAY_SECONDS - 1
+    review.tick()
+    assert store.calls == 1
+    time[0] += 1
+    review.tick()
+    assert store.cursors == ["", "cursor-1"]
+    report = review.status()["report"]
+    assert report["checked"] == 6 and report["batches"] == 2
+    assert report["review_due"] == 2 and report["partial"] is False
+    time[0] += INTERVAL_SECONDS - 1
+    review.tick()
+    assert store.calls == 2
+    time[0] += 1
+    review.tick()
+    assert store.cursors[-1] == ""
+    assert review.status()["report"]["checked"] == 3
+
+
+def test_nonadvancing_cursor_fails_closed(setup):
+    review, store, _, time = setup
+    store.more = True
+    review.start(True)
+    review.tick()
+    original = store.knowledge_review_plan
+    def stalled(**kwargs):
+        return dict(original(**kwargs), next_cursor="cursor-1")
+    store.knowledge_review_plan = stalled
+    time[0] = BATCH_DELAY_SECONDS
+    review.tick()
+    assert review.status()["report"] == {"status": "unavailable"}
+    assert review.cursor == "" and review.totals is None
