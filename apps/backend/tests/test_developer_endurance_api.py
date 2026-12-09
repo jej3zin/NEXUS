@@ -109,3 +109,28 @@ def test_no_execution_endpoint(api, ledger):
         assert reply.status_code in (404, 405)
     assert sorted(p.name for p in (ledger/"endurance/ledger").iterdir()) == before
     assert not api[4].approvals
+
+
+def test_recent_history_read_only(api, ledger):
+    reply = api[0].get(PREFIX+"/endurance/runs", headers=HEADERS)
+    assert reply.status_code == 200
+    assert reply.headers["cache-control"] == "no-store"
+    page = reply.json()
+    assert page["items"] == [detail(api).json()]
+    assert page["has_more"] is False
+    assert page["authorization_to_execute"] is False
+    assert page["integration_allowed"] is False
+    assert page["live_status_verified"] is False
+    assert not api[4].approvals
+
+
+def test_history_denied_or_unavailable_not_empty(api, ledger):
+    client = api[0]
+    path = PREFIX+"/endurance/runs"
+    assert client.get(path).status_code == 401
+    (ledger/"endurance/ledger"/(RUN+".intent.json")).unlink()
+    assert client.get(path, headers=HEADERS).json()["items"] == []
+    (ledger/"endurance/ledger").rmdir()
+    assert client.get(path, headers=HEADERS).status_code == 503
+    api[3].set_stopped(True)
+    assert client.get(path, headers=HEADERS).status_code == 403
