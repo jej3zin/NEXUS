@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {normalizeRunId,parseEnduranceRecord} from "./developerEndurance";
+import {normalizeRunId,parseEnduranceRecord,parseEndurancePage,reviewRecords} from "./developerEndurance";
 
 const run="d".repeat(32),id="dddddddd-dddd-dddd-dddd-dddddddddddd",sha="a".repeat(40);
 const row={run_id:run,release_sha:sha,mode:"pilot",state:"outcome_unrecorded",
@@ -36,5 +36,24 @@ describe("G6 historical evidence",()=>{
    expect(parseEnduranceRecord({...complete,mode,evidence:e},id).evidence?.elapsed_ms).toBe(elapsed);
    expect(()=>parseEnduranceRecord({...complete,mode,evidence:{...e,elapsed_ms:elapsed-1}},id)).toThrow();
   }
+ });
+});
+
+
+describe("Recent G6 history",()=>{
+ const list={items:[row],has_more:false,authorization_to_execute:false,integration_allowed:false,live_status_verified:false};
+ it("distinguishes empty records from failure",()=>{
+  expect(parseEndurancePage({...list,items:[]}).items).toEqual([]);
+  expect(parseEndurancePage(list).items[0].state).toBe("outcome_unrecorded");
+  for(const value of [{...list,items:[row,row]},{...list,items:Array(21).fill(row)},
+   {...list,has_more:true},{...list,live_status_verified:true},{...list,integration_allowed:true},
+   {...list,authorization_to_execute:true}])expect(()=>parseEndurancePage(value)).toThrow();
+ });
+ it("flags only historical failures and interruptions for review",()=>{
+  for(const state of ["failed","interrupted","cancelled","outcome_unrecorded"]){
+   const page=parseEndurancePage({...list,items:[{...row,state}]});
+   expect(reviewRecords(page).length).toBe(["failed","interrupted"].includes(state)?1:0);
+  }
+  expect(reviewRecords(parseEndurancePage({...list,items:[complete]}))).toEqual([]);
  });
 });
