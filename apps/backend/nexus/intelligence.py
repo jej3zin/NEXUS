@@ -432,9 +432,15 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         if interrupted():
             raise MediaCanceled()
     if knowledge:
-        from nexus.knowledge_review import review_hint, source_overlap
+        from nexus.knowledge_review import review_hint, source_overlap, release_conflicts
         for item in knowledge:
             item.update(review_hint(item["reviewed_at"]))
+        if release_conflicts(knowledge):
+            instructions.append(
+                "Stored proposals disagree on the reported version or publication date for "
+                "the same release identifier. State the inconsistency and recommend independent "
+                "review; do not choose a winner based on review date or source popularity."
+            )
         if source_overlap(knowledge):
             instructions.append(
                 "The retrieved references include distinct release records from the same upstream. "
