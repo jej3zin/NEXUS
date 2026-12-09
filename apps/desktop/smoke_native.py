@@ -655,18 +655,27 @@ def main():
         )))
         print("Native Tauri camera page loaded without starting capture")
         wait.until(conditions.invisibility_of_element_located(composer))
-        # Explicit attachment from the media page returns to the chat.
-        with TemporaryDirectory(prefix="nexus-smoke-attachment-") as tmp:
-            fixture = Path(tmp) / "media-smoke.txt"
-            fixture.write_text("sample", encoding="utf-8")
-            media_input = browser.find_element(By.XPATH, "//section[h2='Anexar arquivo']//input[@type='file']")
-            media_input.send_keys(str(fixture))
-            click((By.XPATH, "//button[.='Anexar ao chat']"))
-            wait.until(conditions.visibility_of_element_located(composer))
-            media_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'media-smoke.txt')]"
-            click((By.XPATH, media_row + "/button[normalize-space()='Remover']"))
-            wait.until(conditions.invisibility_of_element_located((By.XPATH, media_row)))
-        print("Native Tauri chat hidden outside Home; explicit media attachment returns to chat")
+        # WebKitWebDriver does not implement Selenium's remote /se/file upload.
+        # Inject a synthetic local FileList into the actual media file input;
+        # exercise inspection, React change handling, attach and navigation.
+        # The native OS file chooser itself is not covered by this smoke.
+        media_input = browser.find_element(By.XPATH, "//section[h2='Anexar arquivo']//input[@type='file']")
+        browser.execute_script("""
+            const contents = new DataTransfer();
+            contents.items.add(new File(["sample"], "media-smoke.txt", {type: "text/plain"}));
+            arguments[0].files = contents.files;
+            arguments[0].dispatchEvent(new Event("change", {bubbles: true}));
+        """, media_input)
+        wait.until(conditions.visibility_of_element_located((
+            By.XPATH, "//section[h2='Anexar arquivo']//p[@role='status'][contains(., 'media-smoke.txt')]"
+        )))
+        click((By.XPATH, "//button[.='Anexar ao chat']"))
+        wait.until(conditions.visibility_of_element_located(composer))
+        media_row = "//div[@aria-label='Anexos selecionados']/p[contains(., 'media-smoke.txt')]"
+        wait.until(conditions.visibility_of_element_located((By.XPATH, media_row)))
+        click((By.XPATH, media_row + "/button[normalize-space()='Remover']"))
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, media_row)))
+        print("Native Tauri chat hidden outside Home; simulated media file selection returns to chat")
 
         browser.execute_script("""
             const contents = new DataTransfer();
