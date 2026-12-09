@@ -1,5 +1,6 @@
 from uuid import UUID
-from fastapi import APIRouter, Request, HTTPException
+from fastapi import APIRouter, Request, HTTPException, Query
+import sqlite3
 from pydantic import BaseModel, Field
 from nexus.intelligence import authorize
 
@@ -39,3 +40,22 @@ def review(item: UUID,body: Review,request: Request):
         return request.app.state.learning.review(str(item),body.decision,body.note)
     except ValueError:
         raise HTTPException(409,"Invalid review or proposal not pending")
+
+
+@router.get("/knowledge/review-plan")
+def knowledge_review_plan(request: Request, offset: int = Query(0, ge=0, le=100000),
+                          limit: int = Query(25, ge=1, le=50)):
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        authorize(request, "learning.read")
+        authorize(request, "memory.read")
+        epoch = guardian.epoch
+    try:
+        result = request.app.state.learning.knowledge_review_plan(offset=offset, limit=limit)
+    except sqlite3.Error:
+        raise HTTPException(503, "Knowledge review temporarily unavailable")
+    try:
+        with guardian.authorized_publication(epoch, ("learning.read", "memory.read")):
+            return result
+    except PermissionError:
+        raise HTTPException(403, "Knowledge review revoked")
