@@ -47,3 +47,20 @@ def excerpt(content, source, terms):
     start = max(0, min(positions, default=0) - 80)
     end = start + 318
     return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
+def reported_metadata(content, source):
+    """Bounded reported dates/version from the reviewed wrapper, not verified facts."""
+    if reviewed_text(content, source) == content:
+        return {}
+    header = content.partition(SUMMARY_MARKER)[0]
+    fields = {}
+    for label, key, pattern in (
+        ("Capturado em", "captured_at", r"[0-9T:.+Z-]{10,40}"),
+        ("Publicação informada", "published_at", r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"),
+        ("Versão", "version", r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}"),
+    ):
+        matches = re.findall(r"^" + re.escape(label) + r": (" + pattern + r")$", header, re.MULTILINE)
+        if len(matches) == 1:
+            fields[key] = matches[0]
+    return fields
