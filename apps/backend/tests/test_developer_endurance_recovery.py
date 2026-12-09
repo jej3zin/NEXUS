@@ -60,13 +60,13 @@ def test_recovery_fails_closed_then_records_interruption(managed, monkeypatch):
     record_intent(managed, RUN, PLAN)
     with endurance_reservation(managed, RUN):
         pass
-    monkeypatch.setattr(recovery, "verify_quiescent", lambda _: False)
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda _, **kw: False)
     with pytest.raises(PermissionError):
         recovery.reconcile_interrupted(managed, RUN)
     with pytest.raises(InferenceBusy):
         with normal_inference(managed):
             pass
-    monkeypatch.setattr(recovery, "verify_quiescent", lambda run: run == RUN)
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda run, **kw: run == RUN)
     row = recovery.reconcile_interrupted(managed, RUN)
     assert row["terminal"]["state"] == "interrupted"
     assert row["terminal"]["evidence"] is None
@@ -78,7 +78,7 @@ def test_recovery_preserves_completed_record(managed, monkeypatch):
     record_intent(managed, RUN, PLAN)
     with endurance_reservation(managed, RUN):
         completed = record_completion(managed, RUN, result())
-    monkeypatch.setattr(recovery, "verify_quiescent", lambda _: True)
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda _, **kw: True)
     assert recovery.reconcile_interrupted(managed, RUN)["terminal"] == completed
 
 
@@ -119,7 +119,7 @@ def test_cgroup_populated_and_missing_root(tmp_path, monkeypatch):
 def test_recovery_observes_both_units_twice(monkeypatch):
     seen = []
     monkeypatch.setattr(recovery, "_unit_quiescent", lambda unit: seen.append(unit) or True)
-    monkeypatch.setattr(recovery, "_groups_quiescent", lambda names: names == recovery.units(RUN))
+    monkeypatch.setattr(recovery, "_groups_quiescent", lambda names, **kw: names == recovery.units(RUN))
     assert recovery.verify_quiescent(RUN)
     assert seen == list(recovery.units(RUN))*2
 
@@ -168,3 +168,40 @@ def test_recent_runs_rejects_malformed_intent(managed):
     path.write_text(json.dumps(row))
     with pytest.raises(ValueError, match="scope"):
         recent_runs(managed)
+
+
+def test_revoked_during_recovery_retains_marker(managed, monkeypatch):
+    from nexus.inference_reservation import MARKER
+    record_intent(managed, RUN, PLAN)
+    with endurance_reservation(managed, RUN):
+        pass
+    revoked = False
+
+    def check():
+        if revoked:
+            raise PermissionError("Revoked during observation")
+
+    def observe(run, **kw):
+        nonlocal revoked
+        assert run == RUN
+        revoked = True
+        return True
+
+    monkeypatch.setattr(recovery, "verify_quiescent", observe)
+    with pytest.raises(PermissionError, match="Revoked"):
+        recovery.reconcile_interrupted(managed, RUN, check=check)
+    assert (managed/MARKER).exists()
+    assert read_run(managed, RUN)["terminal"] is None
+
+
+def test_cgroup_scan_checks_cancellation(tmp_path, monkeypatch):
+    import os
+    monkeypatch.setattr(recovery, "CGROUP_ROOT", tmp_path)
+    (tmp_path/"cgroup.controllers").touch()
+    uid = os.getuid()
+    parent = tmp_path/"user.slice"/f"user-{uid}.slice"/f"user@{uid}.service"
+    parent.mkdir(parents=True)
+    def cancelled():
+        raise PermissionError("Cancelled")
+    with pytest.raises(PermissionError, match="Cancelled"):
+        recovery._groups_quiescent(recovery.units(RUN), check=cancelled)
