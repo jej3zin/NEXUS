@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import time
 
 from nexus.developer_endurance_ledger import read_run, record_terminal
 from nexus.developer_endurance_systemd import unit_for
@@ -126,3 +127,46 @@ def reconcile_interrupted(managed, run_id, *, check=lambda: None):
     check()
     recover_reservation(managed, run_id, verify_quiescent=reconcile, check_admission=check)
     return read_run(managed, run_id)
+
+
+RECOVERY_BUDGET_SECONDS = 90
+
+
+def reconcile_pending(root, guardian, *, cancelled):
+    """One bounded attempt by an already authorized managed controller.
+
+    No policy changes, approval issuance, background service launch or
+    retry loop. A caller must independently hold the existing Developer
+    execution permission. The normal backend read policy does not grant it.
+    """
+    from nexus.developer_access import ACTION, managed_operation
+    from nexus.inference_reservation import reservation_status, InferenceBusy
+
+    root = Path(root)
+    deadline = time.monotonic() + RECOVERY_BUDGET_SECONDS
+    with managed_operation(root, guardian, action=ACTION) as admission:
+        def check():
+            if cancelled():
+                raise PermissionError("G6 recovery cancelled")
+            if time.monotonic() >= deadline:
+                raise TimeoutError("G6 recovery budget exhausted")
+            admission()
+
+        check()
+        managed = root.parents[3]
+        observation = reservation_status(managed)
+        check()
+        if observation["state"] != "recovery_pending":
+            return {"state": observation["state"], "run_id": None,
+                    "authorization_to_execute": False}
+        run_id = observation["run_id"]
+        try:
+            row = reconcile_interrupted(managed, run_id, check=check)
+        except InferenceBusy:
+            # Another cooperating operation obtained the lease first.
+            return {"state": "lease_busy", "run_id": None,
+                    "authorization_to_execute": False}
+        check()
+        return {"state": "reconciled", "run_id": run_id,
+                "terminal_state": row["terminal"]["state"],
+                "authorization_to_execute": False}
