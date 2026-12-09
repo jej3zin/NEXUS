@@ -1,7 +1,7 @@
 from uuid import UUID
 from fastapi import APIRouter, Request, HTTPException, Query
 import sqlite3
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, StrictBool
 from nexus.intelligence import authorize
 
 router = APIRouter(prefix="/api/v1/learning")
@@ -59,3 +59,28 @@ def knowledge_review_plan(request: Request, offset: int = Query(0, ge=0, le=1000
             return result
     except PermissionError:
         raise HTTPException(403, "Knowledge review revoked")
+
+
+class ReviewScheduleStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmed: StrictBool
+
+
+@router.post("/knowledge/schedule/start")
+def start_knowledge_schedule(body: ReviewScheduleStart, request: Request):
+    try:
+        return request.app.state.knowledge_scheduler.start(body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Knowledge schedule denied")
+
+
+@router.post("/knowledge/schedule/pause")
+def pause_knowledge_schedule(request: Request):
+    return request.app.state.knowledge_scheduler.pause()
+
+
+@router.get("/knowledge/schedule")
+def knowledge_schedule_status(request: Request):
+    authorize(request, "learning.read")
+    authorize(request, "memory.read")
+    return request.app.state.knowledge_scheduler.status()
