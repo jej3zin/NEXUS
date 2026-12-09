@@ -222,7 +222,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   finally {setLoading(false);}
  }
  const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
- const sendBlock=generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":!model&&!musicCommand?"Selecione um modelo local.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":"";
+ const sendBlock=generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
  async function send(){
   if(requestId.current||!message.trim())return;
   if(sendBlock){setError(sendBlock);return;}

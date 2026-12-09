@@ -110,7 +110,8 @@ export function CameraPanel({ visible }: { visible: boolean }) {
           ...(device ? { deviceId: { exact: device } } : {}),
           width: { ideal: 640, max: 640 },
           height: { ideal: 480, max: 480 },
-          frameRate: { ideal: 15, max: 15 },
+          // UVC cameras may advertise only 30 FPS at VGA; do not reject that mode.
+          frameRate: { ideal: 30, max: 30 },
         },
       });
       const valid=await verifyInput("camera.preview",observation);

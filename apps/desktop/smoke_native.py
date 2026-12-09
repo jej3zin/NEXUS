@@ -464,6 +464,28 @@ def main():
         browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
         wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
         navigate("Configurações")
+        click((By.XPATH, "//button[.='Chat e histórico']"))
+        click((By.XPATH, "//label[contains(., 'Buscar memória local para a próxima resposta')]/input"))
+        navigate("Início")
+        wait.until(conditions.visibility_of_element_located(composer)).send_keys("tocar música")
+        send = (By.CSS_SELECTOR, "button[aria-label='Enviar mensagem']")
+        wait.until(conditions.visibility_of_element_located((
+            By.CSS_SELECTOR, "input[aria-label='Consulta de memória da mensagem']"
+        )))
+        assert not browser.find_element(*send).is_enabled(), "Missing memory query must block send"
+        wait.until(conditions.text_to_be_present_in_element((
+            By.CSS_SELECTOR, ".chat-send-block"
+        ), "Informe o que buscar na memória"))
+        click((By.XPATH, "//button[.='Desativar busca']"))
+        wait.until(conditions.element_to_be_clickable(send))
+        click(send)
+        wait.until(conditions.visibility_of_element_located((
+            By.CSS_SELECTOR, "section[aria-label='Música local']"
+        )))
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        click((By.CSS_SELECTOR, "button[aria-label='Fechar música local']"))
+        print("Native Tauri composer memory blocker, recovery and local command submit passed")
+        navigate("Configurações")
 
         health = (By.XPATH, "//section[h2='Backend local']//*[@role='status']")
         health_button = (By.XPATH, "//button[normalize-space()='Verificar conexão']")
