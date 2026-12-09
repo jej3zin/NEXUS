@@ -47,6 +47,80 @@ class LearningStore:
         with closing(self.connect()) as db:
             return [dict(row) for row in db.execute('SELECT id,content,source FROM memories WHERE ('+conditions+') AND '+active_clause(db)+' ORDER BY created_at DESC,id LIMIT 5',words)]
 
+    def search_approved_knowledge(self, query):
+        """Small lexical retrieval over reviewed, active knowledge; no network or writes."""
+        from time import monotonic
+        from nexus.knowledge_retrieval import terms_for, match_score, excerpt, reported_metadata
+        terms = terms_for(query)
+        if not terms:
+            return []
+        # Only match the approved record AND its still-active memory copy.
+        score = "nexus_knowledge_score(p.content,p.source)"
+        with closing(self.connect()) as db:
+            db.execute("PRAGMA busy_timeout=100")
+            deadline = monotonic() + 0.15
+            db.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
+            def bounded_score(content, source):
+                if monotonic() >= deadline:
+                    raise sqlite3.OperationalError("Knowledge retrieval deadline")
+                return match_score(content, source, terms)
+            db.create_function("nexus_knowledge_score", 2, bounded_score)
+            rows = db.execute(
+                "SELECT p.id,p.content,p.source,"
+                "p.reviewed_at,(" + score + ") AS score "
+                "FROM learning_proposals p JOIN memories ON memories.id=p.id "
+                "AND memories.source='learning:'||p.id AND memories.content=p.content "
+                "WHERE p.kind='knowledge' AND p.state='approved' AND p.reviewed_at IS NOT NULL "
+                "AND " + active_clause(db) + " AND (" + score + ")>0 "
+                "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 2")
+            results = []
+            for row in rows:
+                item = dict(row)
+                content = item.pop("content")
+                item["text"] = excerpt(content, item["source"], terms)
+                item["reported_metadata"] = reported_metadata(content, item["source"])
+                results.append(item)
+            return results
+
+    def knowledge_review_plan(self, *, offset=0, limit=25, after_id=None):
+        """Return a bounded offline review page; never rewrite or approve knowledge."""
+        from time import monotonic
+        from nexus.knowledge_review import REVIEW_INTERVAL_DAYS, review_hint, source_overlap, release_conflicts
+        from nexus.knowledge_retrieval import reported_metadata
+        if not 0 <= offset <= 100000 or not 1 <= limit <= 50:
+            raise ValueError("Invalid review page")
+        if after_id is not None:
+            from uuid import UUID
+            if offset != 0 or not isinstance(after_id, str) or (after_id and str(UUID(after_id)) != after_id):
+                raise ValueError("Invalid review cursor")
+        cursor_mode = after_id is not None
+        with closing(self.connect()) as db:
+            db.execute("PRAGMA busy_timeout=100")
+            deadline = monotonic() + 0.15
+            db.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
+            rows = db.execute(
+                "SELECT p.id,p.source,p.reviewed_at,p.content FROM learning_proposals p "
+                "JOIN memories ON memories.id=p.id AND memories.source='learning:'||p.id "
+                "AND memories.content=p.content "
+                "WHERE p.kind='knowledge' AND p.state='approved' AND " + active_clause(db) +
+                (" AND p.id > ? ORDER BY p.id LIMIT ?" if cursor_mode else
+                 " ORDER BY p.reviewed_at,p.id LIMIT ? OFFSET ?"),
+                (after_id, limit+1) if cursor_mode else (limit+1, offset)
+            ).fetchall()
+        current = datetime.now(timezone.utc)
+        items = []
+        for row in rows[:limit]:
+            item = dict(row, **review_hint(row["reviewed_at"], now=current))
+            item["reported_metadata"] = reported_metadata(item.pop("content"), item["source"])
+            items.append(item)
+        return {"items": items, "review_interval_days": REVIEW_INTERVAL_DAYS,
+                "next_offset": offset+limit if not cursor_mode and len(rows)>limit else None,
+                "next_cursor": rows[limit-1]["id"] if cursor_mode and len(rows)>limit else None,
+                "release_families_to_compare_on_page": source_overlap(items),
+                "metadata_conflicts_on_page": release_conflicts(items),
+                "generated_at": current.isoformat(), "network_used": False,
+                "requires_human_review": True}
+
     def list(self):
         with closing(self.connect()) as db:
             items = [dict(row) for row in db.execute("SELECT * FROM learning_proposals ORDER BY created_at DESC,id LIMIT 100")]

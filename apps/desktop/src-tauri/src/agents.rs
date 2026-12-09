@@ -29,13 +29,30 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
  let base = "http://127.0.0.1:8765/api/v1/learning/proposals";
  let req = match action.as_str() {
   "list" => client.get(base),
+  "review-schedule" => client.get("http://127.0.0.1:8765/api/v1/learning/knowledge/schedule"),
+  "review-schedule-start" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/learning/knowledge/schedule/start").json(&payload),
+  "review-schedule-pause" => client.post("http://127.0.0.1:8765/api/v1/learning/knowledge/schedule/pause"),
+  "review-plan" => {
+   let offset = payload.get("offset").and_then(|v| v.as_u64()).filter(|v| *v <= 100000).ok_or("Invalid review offset")?;
+   client.get(format!("http://127.0.0.1:8765/api/v1/learning/knowledge/review-plan?offset={offset}&limit=25"))
+  },
   "propose" => client.post(base).json(&payload),
   "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
   _ => return Err("Invalid learning action".into())
  };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ let bounded_review = action == "review-plan" || action.starts_with("review-schedule");
+ let req = if bounded_review { req.timeout(std::time::Duration::from_secs(20)) } else { req };
+ let mut response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err("Learning operation failed".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
+ if !bounded_review {
+  return response.json().await.map_err(|_| "Invalid response".into());
+ }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Review response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 131072 { return Err("Review response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid review response".into())
 }
 
 #[tauri::command]

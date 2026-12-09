@@ -32,6 +32,7 @@ from nexus.integrations_api import router as integrations_router
 from nexus.resources_api import router as resources_router, recent_gpu_devices
 from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
+from nexus.knowledge_scheduler import KnowledgeReviewScheduler
 from nexus.learning_api import router as learning_router
 from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
@@ -115,12 +116,17 @@ async def foundation_services(app, root, *, managed=None):
         history_version=VERSION)
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
         app.state.release_sha, enabled=mode != "private")
+    app.state.knowledge_scheduler = KnowledgeReviewScheduler(
+        app.state.learning, app.state.core.guardian, enabled=mode != "private")
     try:
+        if app.state.knowledge_scheduler.enabled:
+            app.state.knowledge_scheduler.thread.start()
         app.state.developer_startup.start()
         if app.state.operational_monitor.enabled:
             app.state.operational_monitor.thread.start()
         yield
     finally:
+        app.state.knowledge_scheduler.close()
         app.state.developer_startup.close()
         app.state.operational_monitor.closed.set()
         if app.state.operational_monitor.thread.ident is not None:

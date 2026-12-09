@@ -9,6 +9,7 @@ from nexus import agent_planning, model_router_api, model_router_execution, mode
 from nexus.agents import AgentTasks
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus.main import app
+from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.model_compatible import CompatibleProvider
 from nexus.model_router import ModelCatalog
 from test_projects import setup, task, ACTIONS
@@ -64,6 +65,8 @@ def test_compatible_chat_with_history(tmp_path, monkeypatch):
         assert response.status_code == 200, response.text
         assert json.loads(response.text)["content"] == "Local answer"
         assert calls[0]["messages"][0]["role"] == "system"
+        assert USER_LANGUAGE_GUIDANCE in calls[0]["messages"][0]["content"]
+        assert "Current local system date and time:" in calls[0]["messages"][0]["content"]
         assert calls[0]["messages"][-3:] == [{"role":"user","content":"old"},
                {"role":"assistant","content":"answer"},{"role":"user","content":"next"}]
         body["routing"]["digest"] = "b"*64
@@ -91,7 +94,8 @@ def test_compatible_agent_tool_roundtrip(tmp_path, monkeypatch, invalid, provide
             return {"data":[{"id":"local"}]}
         calls.append(payload)
         system = payload["messages"][0]["content"]
-        assert "in its language" in system
+        assert system.startswith(USER_LANGUAGE_GUIDANCE + " ")
+        assert "Plan the assigned goal" in system
         assert "offline constraints" in system
         assert "never claim that a plan fetched data or authorized network access" in system
         assert json.loads(payload["messages"][1]["content"])["goal"] == "Consultar memória e propor testes locais"
