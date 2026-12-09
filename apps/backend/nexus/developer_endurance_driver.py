@@ -266,7 +266,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     and the independent supervisor startup/recovery flow is homologated.
     Failure retains the durable marker for exact-run recovery.
     """
-    from nexus.developer_endurance_supervisor import supervise
+    from nexus.developer_endurance_supervisor import authorized_run, _supervise_admitted
     from nexus.developer_endurance_ledger import record_intent, record_completion
     from nexus.inference_reservation import endurance_reservation
     from nexus.managed_guardian import managed_identity
@@ -280,15 +280,28 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     managed = root.parents[3]
     # The workload must bind to this process's dedicated supervisor unit.
     _supervisor(spec)
-    # Write durable intent before any workload service can exist.
-    record_intent(managed, spec.run_id, spec.plan)
-    with endurance_reservation(managed, spec.run_id) as (check, finish):
-        driver = SystemdDriver(managed, spec, check_exclusive=check)
-        result = supervise(root, guardian, spec.plan, approval, driver,
-                           cancelled=cancelled, run_id=spec.run_id)
-        if not driver.quiescent(spec.run_id):
-            raise PermissionError("G6 cleanup unverified")
-        check()
-        record_completion(managed, spec.run_id, result)
-        finish(cleanup_verified=driver.quiescent(spec.run_id))
-        return result
+    # Consume the exact one-use approval before writing intent or reserving
+    # inference. Keep admission alive through result publication.
+    with authorized_run(root, guardian, spec.plan, approval) as admission:
+        def check_admission():
+            if cancelled():
+                raise PermissionError("G6 cancelled")
+            admission()
+
+        check_admission()
+        # Intent is required before a marker can exist, including after a
+        # crash. An unrecorded outcome does not establish execution.
+        record_intent(managed, spec.run_id, spec.plan)
+        check_admission()
+        with endurance_reservation(managed, spec.run_id) as (check, finish):
+            driver = SystemdDriver(managed, spec, check_exclusive=check)
+            result = _supervise_admitted(spec.plan, driver, spec.run_id,
+                                         admission, cancelled=cancelled)
+            if not driver.quiescent(spec.run_id):
+                raise PermissionError("G6 cleanup unverified")
+            check_admission()
+            check()
+            record_completion(managed, spec.run_id, result)
+            check_admission()
+            finish(cleanup_verified=driver.quiescent(spec.run_id))
+            return result
