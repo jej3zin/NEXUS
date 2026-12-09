@@ -37,9 +37,17 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
   "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
   _ => return Err("Invalid learning action".into())
  };
- let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
+ let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(20)).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err("Learning operation failed".into()); }
- response.json().await.map_err(|_| "Invalid response".into())
+ if action != "review-plan" {
+  return response.json().await.map_err(|_| "Invalid response".into());
+ }
+ let mut bytes = Vec::new();
+ while let Some(chunk) = response.chunk().await.map_err(|_| "Review response interrupted")? {
+  if bytes.len().saturating_add(chunk.len()) > 131072 { return Err("Review response too large".into()); }
+  bytes.extend_from_slice(&chunk);
+ }
+ serde_json::from_slice(&bytes).map_err(|_| "Invalid review response".into())
 }
 
 #[tauri::command]
