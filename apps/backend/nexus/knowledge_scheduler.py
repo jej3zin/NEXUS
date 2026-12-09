@@ -3,6 +3,7 @@ from threading import Event, Thread
 from time import monotonic
 from secrets import token_hex
 import sqlite3
+import logging
 
 from nexus.guardian import Decision
 from nexus.intelligence import background_busy
@@ -10,6 +11,7 @@ from nexus.intelligence import background_busy
 INTERVAL_SECONDS = 6 * 3600
 PAGE_LIMIT = 50
 ACTIONS = ("learning.read", "memory.read")
+logger = logging.getLogger(__name__)
 
 
 class KnowledgeReviewScheduler:
@@ -101,7 +103,13 @@ class KnowledgeReviewScheduler:
 
     def run(self):
         while not self.closed.wait(60):
-            self.tick()
+            try:
+                self.tick()
+            except (sqlite3.Error, OSError, PermissionError, ValueError):
+                # A failed Guardian or database observation must not leave an
+                # apparently running schedule with stale review data.
+                self.pause()
+                logger.warning("Knowledge review schedule paused")
 
     def close(self):
         self.closed.set()
