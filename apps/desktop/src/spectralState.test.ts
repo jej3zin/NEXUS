@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {defaults,evolutionMix,parsePreferences,resolveActivity} from "./spectralState";
+import {defaults,evolutionMix,parsePreferences,resolveActivity,resolveUpdatePhase} from "./spectralState";
 describe("Foundation spectral contract",()=>{
  it("resolves live activity in approved priority",()=>{
   expect(resolveActivity({thinking:true,music:true,listening:true,speaking:true})).toBe("speaking");
@@ -9,11 +9,20 @@ describe("Foundation spectral contract",()=>{
   expect(resolveActivity({thinking:true})).toBe("thinking");
   expect(resolveActivity({})).toBe("active");
  });
- it("preserves 450/2000/550 ms and smooth endpoints",()=>{
-  for(const [t,value] of [[-1,0],[0,0],[225,.5],[450,1],[2450,1],[2725,.5],[3000,0],[3001,0]]) expect(evolutionMix(t)).toBeCloseTo(value);
-  expect(evolutionMix(449)).toBeGreaterThan(.999);
-  expect(evolutionMix(2451)).toBeGreaterThan(.999);
-  expect(evolutionMix(2999)).toBeLessThan(.001);
+ it("keeps gold for a real installation until its matching terminal event, independent of time",()=>{
+  const event=(id:number,event:string,head_sha="b")=>({id,event,base_sha:"a",head_sha});
+  const started=event(3,"installation_started");
+  const backup=event(4,"backup_created");
+  expect(resolveUpdatePhase([event(1,"approved"),event(2,"backup_created")])).toBe("idle");
+  expect(evolutionMix(resolveUpdatePhase([started]))).toBe(1);
+  expect(evolutionMix(resolveUpdatePhase([event(5,"deployed","c"),backup,started]))).toBe(1);
+  expect(evolutionMix(resolveUpdatePhase([event(5,"deployed"),backup,started]))).toBe(0);
+  for(const terminal of ["rolled_back","blocked","cancelled"]){
+   const phase=resolveUpdatePhase([event(5,terminal),started]);
+   expect(phase).toBe("failed");expect(evolutionMix(phase)).toBe(0);
+  }
+  expect(resolveUpdatePhase([event(8,"installation_started"),event(5,"deployed"),started])).toBe("updating");
+  expect(resolveUpdatePhase([])).toBe("idle");
  });
  it("validates corrupted preferences and clamps bounds",()=>{
   expect(parsePreferences("invalid")).toEqual(defaults);

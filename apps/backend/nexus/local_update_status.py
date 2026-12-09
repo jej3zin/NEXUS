@@ -10,7 +10,7 @@ import stat
 
 
 EVENTS = frozenset({'discovered', 'approved', 'validation_started', 'validation_failed',
-                    'validation_passed', 'backup_created', 'deployed', 'rolled_back',
+                    'validation_passed', 'installation_started', 'backup_created', 'deployed', 'rolled_back',
                     'blocked', 'cancelled'})
 
 

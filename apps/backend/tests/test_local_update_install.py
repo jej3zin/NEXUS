@@ -85,7 +85,7 @@ def test_install(installation):
     assert selected(installer.root) == C.head_sha
     assert not installer.pending.exists()
     assert runtime.calls[-1] == ('publish', C.head_sha)
-    assert journal.events == ['backup_created', 'deployed']
+    assert journal.events == ['installation_started', 'backup_created', 'deployed']
 
 
 @pytest.mark.parametrize('approval, evidence, mode', [
@@ -180,7 +180,7 @@ def test_publication_failure_preserves_committed_state(installation, monkeypatch
     assert selected(installer.root) == C.head_sha
     assert not installer.pending.exists()
     assert runtime.calls[-1] == ('stop', C.head_sha)
-    assert journal.events == ['backup_created', 'blocked']
+    assert journal.events == ['installation_started', 'backup_created', 'blocked']
 
 
 def test_non_shared_guardian_denied(installation):
@@ -309,4 +309,4 @@ def test_policy_revoked_during_probe_rolls_back_without_restart(installation, mo
     assert not installer.pending.exists()
     assert ("start", C.base_sha) not in runtime.calls
     assert not any(action == "publish" for action, _ in runtime.calls)
-    assert journal.events == ["backup_created", "rolled_back"]
+    assert journal.events == ["installation_started", "backup_created", "rolled_back"]

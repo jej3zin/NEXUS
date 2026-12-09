@@ -10,7 +10,7 @@ import {parseStartup,startupNotice,type StartupReport} from "./developerStartup"
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
 import {listen} from "@tauri-apps/api/event";
-import {resolveActivity} from "./spectralState";
+import {resolveActivity,resolveUpdatePhase,type UpdatePhase} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
@@ -145,7 +145,7 @@ function App() {
   const [speaking,setSpeaking]=useState(false);
   useEffect(()=>{let alive=true;const update=(e:{payload:{level?:number}})=>{if(alive&&typeof e.payload.level==="number"&&Number.isFinite(e.payload.level))publishVoiceLevel(e.payload.level);};const subs=[listen<{level?:number}>("nexus-voice-input",update),listen<{level?:number}>("nexus-voice-output",update)];return()=>{alive=false;for(const sub of subs)void sub.then(fn=>fn()).catch(()=>{});};},[]);
   const [researching,setResearching]=useState(false);
-  const [evolutionAt,setEvolutionAt]=useState<number|undefined>();
+  const [updatePhase,setUpdatePhase]=useState<UpdatePhase>("idle");
   const [updateEvents,setUpdateEvents]=useState<{id:number;timestamp:string;actor:string;event:string;base_sha:string;head_sha:string}[]>([]);
   const [updateAvailable,setUpdateAvailable]=useState(false);
   const [resourceScale,setResourceScale]=useState(.5);
@@ -158,9 +158,9 @@ function App() {
         const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline");
         if(!alive)return;
         const events=data.events.filter(e=>Number.isSafeInteger(e.id)&&typeof e.event==="string"&&Number.isFinite(Date.parse(e.timestamp))&&["user","nexus"].includes(e.actor)&&/^[0-9a-f]{40}$/.test(e.head_sha));
-        setUpdateEvents(events);setUpdateAvailable(true);
+        setUpdateEvents(events);setUpdateAvailable(true);setUpdatePhase(resolveUpdatePhase(events));
         const latest=events.filter(e=>e.event==="deployed"&&e.id>last&&Date.now()-Date.parse(e.timestamp)<600000&&Date.now()>=Date.parse(e.timestamp)&&!events.some(x=>x.id>e.id&&x.event==="rolled_back"&&x.head_sha===e.head_sha)).sort((a,b)=>b.id-a.id)[0];
-        if(latest){setEvolutionAt(performance.now());notify("evolution","Atualização concluída",latest.actor==="user"?"Atualização manual registrada.":"Atualização do NEXUS registrada.",{source:"local-update:"+latest.id});}
+        if(latest){notify("evolution","Atualização concluída",latest.actor==="user"?"Atualização manual registrada.":"Atualização do NEXUS registrada.",{source:"local-update:"+latest.id});}
         last=events.reduce((max,e)=>Math.max(max,e.id),last);
         try{localStorage.setItem("nexus.update.last-seen.v1",String(last));}catch{}
       }catch{if(alive)setUpdateAvailable(false);}
@@ -405,7 +405,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} successfulUpdateAt={evolutionAt} conversation={conversationOpen&&chatActivity.conversation}/></div>}
+      {page === "home" && <div className="spectral-home-wrap"><Home api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>}
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Atlas de Controle" : pages.find(item => item.id === id)?.label}</h1></div>

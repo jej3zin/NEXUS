@@ -169,6 +169,7 @@ class Installer:
                 self._check(generation, epoch)
             self._mark(candidate, generation)
             try:
+                self.journal.record(candidate, 'installation_started', 'nexus')
                 self.runtime.stop(candidate.base_sha)
                 self._check(generation, epoch)
                 self.runtime.prepare(candidate)

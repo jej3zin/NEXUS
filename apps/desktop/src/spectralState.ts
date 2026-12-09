@@ -3,13 +3,17 @@ export const labels: Record<Activity,string> = {active:"Ativo",listening:"Ouvind
 export function resolveActivity(flags:{listening?:boolean;speaking?:boolean;thinking?:boolean;researching?:boolean;music?:boolean}):Activity {
  return flags.speaking?"speaking":flags.listening?"listening":flags.music?"music":flags.researching?"researching":flags.thinking?"thinking":"active";
 }
-export function evolutionMix(elapsed:number):number {
- const smooth=(n:number)=>n*n*(3-2*n);
- if(!Number.isFinite(elapsed)||elapsed<0||elapsed>=3000)return 0;
- if(elapsed<450)return smooth(elapsed/450);
- if(elapsed<=2450)return 1;
- return smooth((3000-elapsed)/550);
+export type UpdateEvent = {id:number;event:string;base_sha:string;head_sha:string};
+export type UpdatePhase = "idle" | "updating" | "failed";
+// Only an explicit installation start (not discovery, approval, or bootstrap
+// backup) means an update is in progress. Never infer success from time.
+export function resolveUpdatePhase(events: readonly UpdateEvent[]):UpdatePhase {
+ const start=events.filter(e=>e.event==="installation_started").sort((a,b)=>b.id-a.id)[0];
+ if(!start)return "idle";
+ const terminal=events.filter(e=>e.id>start.id&&e.base_sha===start.base_sha&&e.head_sha===start.head_sha&&["deployed","rolled_back","blocked","cancelled"].includes(e.event)).sort((a,b)=>b.id-a.id)[0];
+ return !terminal?"updating":terminal.event==="deployed"?"idle":"failed";
 }
+export function evolutionMix(phase:UpdatePhase):number {return phase==="updating"?1:0;}
 export const environments=["Nebulosa","Constelação","Aurora","Horizonte","Minimalista"] as const;
 export type Environment=typeof environments[number];
 export type SpectralPreferences={environment:Environment;size:number;brightness:number;density:number;speed:number;motion:boolean;ambientMotion:boolean;depth?:boolean;musicVisual?:boolean};
