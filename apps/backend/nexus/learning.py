@@ -50,7 +50,7 @@ class LearningStore:
     def search_approved_knowledge(self, query):
         """Small lexical retrieval over reviewed, active knowledge; no network or writes."""
         from time import monotonic
-        from nexus.knowledge_retrieval import terms_for, match_score, excerpt
+        from nexus.knowledge_retrieval import terms_for, match_score, excerpt, reported_metadata
         terms = terms_for(query)
         if not terms:
             return []
@@ -76,7 +76,9 @@ class LearningStore:
             results = []
             for row in rows:
                 item = dict(row)
-                item["text"] = excerpt(item.pop("content"), item["source"], terms)
+                content = item.pop("content")
+                item["text"] = excerpt(content, item["source"], terms)
+                item["reported_metadata"] = reported_metadata(content, item["source"])
                 results.append(item)
             return results
 
