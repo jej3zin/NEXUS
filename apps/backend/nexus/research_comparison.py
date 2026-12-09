@@ -91,6 +91,10 @@ async def compare_sources(engine, guardian, language, query, providers, *, confi
                     response = await transport.request(guardian, approval, consumer="research.comparison")
                     rows = candidates(response, language) if provider == "wikipedia" else other_candidates(response, provider)
                     status = "ok"
+                except PermissionError:
+                    # PermissionError is an OSError subclass: never treat an
+                    # authorization failure as a recoverable provider outage.
+                    raise
                 except (httpx.HTTPError, OSError, TimeoutError, ValueError):
                     # No exception text, credentials or response payload in reports.
                     rows, status = [], "unavailable"
