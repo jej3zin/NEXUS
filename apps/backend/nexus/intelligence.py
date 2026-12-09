@@ -13,6 +13,7 @@ from base64 import b64encode
 from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
 from nexus.guardian import Decision
+from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
@@ -390,7 +391,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
-    instructions = [temporal_context()]
+    instructions = [USER_LANGUAGE_GUIDANCE, temporal_context()]
     if body.style in STYLE_GUIDANCE:
         instructions.append(
             "You are NEXUS. Be respectful and do not claim to have emotions or consciousness. "
