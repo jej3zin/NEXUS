@@ -267,7 +267,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     Failure retains the durable marker for exact-run recovery.
     """
     from nexus.developer_endurance_supervisor import authorized_run, _supervise_admitted
-    from nexus.developer_endurance_ledger import record_intent, record_completion
+    from nexus.developer_endurance_ledger import record_intent, record_completion, require_pretest
     from nexus.inference_reservation import endurance_reservation
     from nexus.managed_guardian import managed_identity
 
@@ -288,6 +288,8 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
                 raise PermissionError("G6 cancelled")
             admission()
 
+        check_admission()
+        require_pretest(managed, spec.plan, check=check_admission)
         check_admission()
         # Intent is required before a marker can exist, including after a
         # crash. An unrecorded outcome does not establish execution.
