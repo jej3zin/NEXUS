@@ -12,6 +12,7 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  const [planText,setPlanText]=useState("README.md\nLICENSE");
  const [plan,setPlan]=useState<{owner:string;repo:string;commit:string;files:string[];max_requests:number}|null>(null);
  const [docs,setDocs]=useState<{key:string;url:string;filename:string}[]>([]);
+ const [releases,setReleases]=useState<{key:string;repository:string}[]>([]);
  const [report,setReport]=useState("");
  const [items,setItems]=useState<Evidence[]>([]);
  const [selected,setSelected]=useState<EvidenceDetail|null>(null);
@@ -46,11 +47,13 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
   }catch{setStatus("Pesquisa indisponível, inválida ou não autorizada. Confira a fonte e o Guardian.");}
   finally{setBusy(false);onActivity?.(false);}
  }
- async function extra(action:"plan"|"run-plan"|"documents"|"document"|"analysis",key=""){
+ async function extra(action:"plan"|"run-plan"|"documents"|"document"|"analysis"|"releases"|"release",key=""){
   if(busy)return;
   if(action==="run-plan"&&(!plan||!window.confirm("Autorizar plano de pesquisa em "+plan.owner+"/"+plan.repo+" no commit "+plan.commit+"? Arquivos: "+plan.files.join(", ")+"; até "+plan.max_requests+" consultas somente leitura.")))return;
   const doc=docs.find(d=>d.key===key);
   if(action==="document"&&(!doc||!window.confirm("Autorizar leitura HTTPS de "+doc.url+"?")))return;
+  const release=releases.find(r=>r.key===key);
+  if(action==="release"&&(!release||!window.confirm("Autorizar uma consulta HTTPS à API pública do GitHub para a última release estável de "+release.repository+"? Nenhum arquivo será instalado.")))return;
   setBusy(true);onActivity?.(true);setStatus("");
   try {
    if(action==="plan"){
@@ -62,6 +65,12 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
     setPlan(null);await list();
    }else if(action==="documents"){
     setDocs(await invoke("backend_research",{action,item:"",payload:{}}));
+   }else if(action==="releases"){
+    setReleases(await invoke<{key:string;repository:string}[]>("backend_research",{action,item:"",payload:{}}));
+   }else if(action==="release"){
+    setSelected(null);setSummary("");setReport("");
+    setSelected(await invoke<EvidenceDetail>("backend_research",{action,item:"",payload:{key,confirmed:true}}));
+    setStatus("Release capturada como evidência. Verifique a publicação e proponha um resumo para revisão.");await list();
    }else if(action==="document"){
     setSelected(null);setSummary("");setReport("");
     setSelected(await invoke<EvidenceDetail>("backend_research",{action,item:"",payload:{key,confirmed:true}}));
@@ -85,6 +94,9 @@ export function ResearchPanel({onActivity}:{onActivity?:(active:boolean)=>void}=
  {plan&&<article><p>{plan.owner}/{plan.repo} · {plan.commit}</p><p>{plan.files.join(", ")} · até {plan.max_requests} consultas</p><button disabled={busy} onClick={()=>extra("run-plan")}>Autorizar e executar plano</button></article>}
  <h3>Documentação pública</h3><button disabled={busy} onClick={()=>extra("documents")}>Listar fontes permitidas</button>
  {docs.map(d=><p key={d.key}>{d.url} <button disabled={busy} onClick={()=>extra("document",d.key)}>Autorizar leitura</button></p>)}
+ <h3>Atualização de conhecimento — releases</h3><p>Fontes oficiais selecionadas. A consulta precisa de modo com rede permitida e confirmação; aprovação do aprendizado é separada.</p>
+ <button disabled={busy} onClick={()=>extra("releases")}>Listar fontes de releases</button>
+ {releases.map(r=><p key={r.key}>{r.repository} <button disabled={busy} onClick={()=>extra("release",r.key)}>Autorizar consulta da release estável</button></p>)}
  <p role="status">{busy?"Operação em andamento… Guardian pode bloquear.":status}</p>
  {items.map(e=><article key={e.id}><p>{e.repository} — {e.filename}</p><small>{e.revision} · Licença informada (não verificada): {e.license_reported}</small>
  <button disabled={busy} onClick={()=>run("get",e.id)}>Ver evidência</button><button disabled={busy} onClick={()=>run("delete",e.id)}>Excluir evidência</button></article>)}
