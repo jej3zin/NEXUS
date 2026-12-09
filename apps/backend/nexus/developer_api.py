@@ -126,6 +126,45 @@ def run_detail(key: UUID, request: Request):
     return response(result)
 
 
+@router.get("/endurance/runs/{key}")
+def endurance_run_detail(key: UUID, request: Request):
+    """Read recorded G6 evidence only; no execution, approval or recovery."""
+    from nexus.developer_endurance_ledger import read_run
+
+    state = request.app.state
+    root = state.db.parent
+    try:
+        with managed_operation(root, state.core.guardian, action=READ_ACTION) as check:
+            check()
+            try:
+                row = read_run(root.parents[3], key.hex)
+            except FileNotFoundError:
+                raise HTTPException(404, "G6 record unavailable") from None
+            terminal = row["terminal"]
+            result = {
+                "run_id": key.hex,
+                "release_sha": row["intent"]["plan"]["release_sha"],
+                "mode": row["intent"]["plan"]["mode"],
+                "created_ns": row["intent"]["created_ns"],
+                # An intent without a terminal receipt does not establish
+                # a live service or even prove that execution started.
+                "state": terminal["state"] if terminal else "outcome_unrecorded",
+                "finished_ns": terminal["finished_ns"] if terminal else None,
+                "evidence": terminal["evidence"] if terminal else None,
+                "evidence_sha256": terminal["evidence_sha256"] if terminal else None,
+                "live_status_verified": False,
+                "authorization_to_execute": False,
+                "integration_allowed": False,
+            }
+            check()
+    except PermissionError:
+        raise HTTPException(403, "Developer evidence denied or invalid") from None
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError) as error:
+        log_unavailable("endurance-read", "record", error)
+        raise HTTPException(503, "G6 evidence unavailable") from None
+    return response(result)
+
+
 MAX_RECORDS = 1000
 MAX_EVENTS = 10000
 
