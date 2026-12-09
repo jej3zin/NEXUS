@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from nexus import intelligence, resources
 from nexus.main import app
+from nexus.language_policy import USER_LANGUAGE, USER_LANGUAGE_GUIDANCE
 
 
 def test_temporal_context_reads_clock_each_time(monkeypatch):
@@ -32,7 +33,8 @@ def test_temporal_context_reads_clock_each_time(monkeypatch):
 
 
 @pytest.mark.parametrize("style", ["standard", "concise", "step_by_step"])
-def test_chat_sends_current_time_before_history(tmp_path, monkeypatch, style):
+@pytest.mark.parametrize("question", ["Que dia é hoje?", "What day is it today?", "¿Qué día es hoy?"])
+def test_chat_sends_current_time_before_history(tmp_path, monkeypatch, style, question):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(resources, "admit", lambda _: None)
     clock = "2026-12-09T10:44:00-03:00"
@@ -53,7 +55,7 @@ def test_chat_sends_current_time_before_history(tmp_path, monkeypatch, style):
     with TestClient(app, base_url="http://127.0.0.1") as api:
         api.headers["Authorization"] = "Bearer " + app.state.token
         response = api.post("/api/v1/chat", json={
-            "model": "fixture", "message": "Que dia é hoje?", "style": style,
+            "model": "fixture", "message": question, "style": style,
             "history": [{"user": "Estamos em 2025?", "assistant": "Sim."}],
         })
         assert response.status_code == 200
@@ -62,4 +64,6 @@ def test_chat_sends_current_time_before_history(tmp_path, monkeypatch, style):
     assert seen[0][0]["role"] == "system"
     assert clock in seen[0][0]["content"]
     assert seen[0][1]["role"] == "user"
-    assert seen[0][-1]["content"] == "Que dia é hoje?"
+    assert seen[0][-1]["content"] == question
+    assert USER_LANGUAGE == "pt-BR"
+    assert USER_LANGUAGE_GUIDANCE in seen[0][0]["content"]
