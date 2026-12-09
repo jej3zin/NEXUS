@@ -204,3 +204,28 @@ async def discover_sources(body: Discovery, request: Request):
         raise HTTPException(422, "Invalid discovery query or response")
     except (httpx.HTTPError, OSError, TimeoutError):
         raise HTTPException(503, "Discovery source unavailable")
+
+
+class SourceComparison(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    providers: list[str] = Field(min_length=2, max_length=4)
+    language: str = Field(pattern=r"^(pt|en|es|fr|de|ja)$")
+    query: str = Field(min_length=1, max_length=160)
+    confirmed: StrictBool
+
+
+@router.post("/compare")
+async def compare_public_sources(body: SourceComparison, request: Request):
+    authorize(request, "research.capture")
+    if request.app.state.session_mode in {"offline", "private"}:
+        raise HTTPException(403, "Network disabled in this session")
+    from nexus.research_comparison import compare_sources
+    try:
+        return await compare_sources(request.app.state.research, request.app.state.core.guardian,
+                                     **body.model_dump())
+    except PermissionError:
+        raise HTTPException(403, "Comparison denied or revoked")
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Invalid comparison parameters")
+    except (httpx.HTTPError, OSError, TimeoutError):
+        raise HTTPException(503, "Comparison unavailable")
