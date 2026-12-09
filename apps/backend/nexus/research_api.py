@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from nexus.intelligence import authorize
 from nexus.research import DOCUMENTS, capture_document, plan_files, execute_plan
+from nexus.research import RELEASE_SOURCES, capture_latest_release
 from nexus.research_analysis import analyze, draft_summary
 
 router = APIRouter(prefix="/api/v1/research")
@@ -74,6 +75,34 @@ def propose(item: UUID, body: Knowledge, request: Request):
         raise HTTPException(404, "Unknown evidence")
     except ValueError:
         raise HTTPException(422, "Invalid proposal")
+
+
+class ReleaseCapture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    key: str = Field(min_length=1, max_length=40)
+    confirmed: StrictBool
+
+
+@router.get("/releases")
+def release_sources(request: Request):
+    authorize(request, "research.read")
+    return [{"key": key, "repository": repo} for key, repo in RELEASE_SOURCES.items()]
+
+
+@router.post("/releases", status_code=201)
+async def release(body: ReleaseCapture, request: Request):
+    authorize(request, "research.capture")
+    if request.app.state.session_mode in {"offline", "private"}:
+        raise HTTPException(403, "Network disabled in this session")
+    try:
+        return await capture_latest_release(request.app.state.research,
+                                            request.app.state.core.guardian, **body.model_dump())
+    except PermissionError:
+        raise HTTPException(403, "Research denied or revoked")
+    except (ValueError, UnicodeError):
+        raise HTTPException(422, "Invalid release source or response")
+    except (httpx.HTTPError, OSError, TimeoutError):
+        raise HTTPException(503, "Release source unavailable")
 
 
 class DocumentCapture(BaseModel):
