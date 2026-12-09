@@ -54,3 +54,15 @@ export function allowedChanges(r:Pick<RecordRow,"kind"|"state">):Change[]{
  if(r.state==="changes_requested"||(r.kind==="issue"&&r.state==="closed"))changes.push("reopen");
  return changes;
 }
+
+/** Explicit local issue draft; never an execution request. */
+export function developerDraft(title:string,body:string){
+ const cleanTitle=title.trim();
+ if(!cleanTitle||cleanTitle.length>200||!body.trim()||body.length>16000)throw Error("Invalid Developer draft");
+ return {kind:"issue" as const,title:cleanTitle,body};
+}
+export function parseDraftReceipt(value:unknown):string{
+ const row=envelope(value);
+ if(typeof row.id!=="string"||!validId(row.id)||row.state!=="draft")throw Error("Unconfirmed Developer draft");
+ return row.id;
+}

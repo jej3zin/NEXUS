@@ -458,6 +458,14 @@ def main():
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         draft = browser.find_element(*composer)
         assert draft.get_attribute("value") == "Rascunho do smoke"
+        click((By.XPATH, "//button[normalize-space()='Preparar rascunho Developer']"))
+        handoff = (By.CSS_SELECTOR, "section[aria-label='Rascunho para Developer']")
+        wait.until(conditions.visibility_of_element_located(handoff))
+        assert browser.find_element(By.CSS_SELECTOR, "textarea[aria-label='Descrição do rascunho Developer']").get_attribute("value") == "Rascunho do smoke"
+        click((By.XPATH, "//section[@aria-label='Rascunho para Developer']//button[normalize-space()='Cancelar rascunho']"))
+        wait.until(conditions.invisibility_of_element_located(handoff))
+        assert browser.find_element(*composer).get_attribute("value") == "Rascunho do smoke"
+        print("Native Chat Developer draft preview and cancel passed (no write)", flush=True)
         # WebKit clear() can fail after navigation even when the draft is visible.
         # Focus through the native click helper, then use actual keyboard input.
         click(composer)

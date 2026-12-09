@@ -2,6 +2,7 @@ import {memoryChanged} from "./memoryChanged";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
+import {DeveloperHandoff} from "./DeveloperHandoff";
 import {spokenText} from "./spokenText";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import {appearanceVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
@@ -56,6 +57,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  React.useLayoutEffect(()=>onSessionChange(store.active),[store.active,onSessionChange]);
  const active=store.sessions.find(s=>s.id===store.active)!;
  const history=active.turns,message=active.draft;
+ const [developerSource,setDeveloperSource]=useState<string|null>(null);
  const attachment=attachments[0]??null;
  const requestId=useRef<string|null>(null);
  const cancelIntent=useRef(false);
@@ -418,7 +420,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
    <span>{author}</span>{side==="assistant"?<ChatMarkdown text={turn[side]}/>:<p>{turn[side]}</p>}
-   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
+   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>setDeveloperSource(turn.user)}>Preparar rascunho Developer</button></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
    <label> Sua reação
     <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
@@ -485,6 +487,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
+ {message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null} onClick={()=>setDeveloperSource(message)}>Preparar rascunho Developer</button>}
+ {developerSource!==null&&<DeveloperHandoff source={developerSource} onClose={()=>setDeveloperSource(null)}/>}
  {attachMenu&&<section className="attachment-menu" aria-label="Tipos de anexos">
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código</button>
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Áudio ou vídeo</button>
