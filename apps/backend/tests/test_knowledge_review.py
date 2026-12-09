@@ -68,3 +68,36 @@ def test_review_plan_api_requires_auth_and_guardian(tmp_path, monkeypatch):
         assert result.json()["items"] == []
         app.state.core.guardian.set_stopped(True)
         assert client.get(url).status_code == 403
+
+
+def test_review_cursor_traverses_more_than_two_batches(tmp_path):
+    path = tmp_path/"review-cursor.db"
+    path.touch()
+    memory = MemoryStore(path)
+    memory.initialize()
+    store = LearningStore(path)
+    expected = []
+    for index in range(121):
+        item = store.propose("knowledge", f"Knowledge {index}", "user", 0.5)
+        store.review(item["id"], "approved", "checked")
+        expected.append(item["id"])
+    expected.sort()
+    store.propose("knowledge", "pending", "user", 0.5)
+    rejected = store.propose("knowledge", "rejected", "user", 0.5)
+    store.review(rejected["id"], "rejected", "checked")
+    feedback = store.propose("feedback", "feedback", "user", 0.5)
+    store.review(feedback["id"], "approved", "checked")
+    deleted = store.propose("knowledge", "removed", "user", 0.5)
+    store.review(deleted["id"], "approved", "checked")
+    assert memory.delete(deleted["id"])
+    first = store.knowledge_review_plan(limit=50, after_id="")
+    assert [i["id"] for i in first["items"]] == expected[:50]
+    # Deleting an already visited row cannot shift the remaining cursor pages.
+    assert memory.delete(expected[0])
+    second = store.knowledge_review_plan(limit=50, after_id=first["next_cursor"])
+    third = store.knowledge_review_plan(limit=50, after_id=second["next_cursor"])
+    assert [i["id"] for i in second["items"]] == expected[50:100]
+    assert [i["id"] for i in third["items"]] == expected[100:]
+    assert third["next_cursor"] is None
+    assert first["next_offset"] is None
+    assert store.knowledge_review_plan(limit=25, offset=25)["next_offset"] == 50
