@@ -115,3 +115,8 @@
 
 .header-settings-link{position:absolute;right:4px;top:15px;display:grid;place-items:center;width:36px;height:36px;color:var(--nx-interface);background:transparent;border:1px solid transparent;border-radius:9px;cursor:pointer}
 .spectral-home-wrap[hidden]{display:none!important}
+
+.music-queue{flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;max-height:14rem;overflow:auto;padding:.5rem;border:1px solid var(--nx-line);border-radius:8px}
+.music-queue>p,.music-queue>ol{flex-basis:100%;margin:.15rem 0}
+.music-queue ol button{max-width:100%;overflow-wrap:anywhere;text-align:left}
+.music-queue button[aria-current="true"]{border-color:var(--nx-interface);background:var(--nx-action)}
