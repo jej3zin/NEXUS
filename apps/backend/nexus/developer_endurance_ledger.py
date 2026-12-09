@@ -227,3 +227,36 @@ def recent_runs(managed, *, check=lambda: None):
             records.append(_read_run(fd, run_id))
         check()
         return {"records": records, "has_more": len(candidates) > RECENT_LIMIT}
+
+
+def require_pretest(managed, plan, *, check=lambda: None):
+    """Require validated 8h evidence for the exact 72h candidate.
+
+    A matching terminal receipt is a prerequisite, not a fresh authorization.
+    Scan the bounded ledger, not just the recent display page.
+    """
+    if type(plan) is not EndurancePlan:
+        raise ValueError("Expected fixed G6 plan")
+    check()
+    if plan.mode != "72h":
+        return
+    expected = EndurancePlan(plan.release_sha, plan.release_digest,
+                             plan.model_store_digest, "8h")
+    with _directory(managed) as fd:
+        with os.scandir(fd) as entries:
+            for count, entry in enumerate(entries, 1):
+                if count > MAX_LEDGER_ENTRIES:
+                    raise ValueError("G6 ledger discovery capacity exceeded")
+                check()
+                match = re.fullmatch(r"([0-9a-f]{32})\.intent\.json", entry.name)
+                if match is None:
+                    continue
+                _, candidate, _ = _intent(fd, match[1])
+                if candidate != expected:
+                    continue
+                row = _read_run(fd, match[1])
+                terminal = row["terminal"]
+                if terminal is not None and terminal["state"] == "completed":
+                    check()
+                    return
+    raise PermissionError("Matching completed G6 8h pretest required")
