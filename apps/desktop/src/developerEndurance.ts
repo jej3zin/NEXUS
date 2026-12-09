@@ -77,3 +77,19 @@ export function parseEndurancePage(value:unknown):EndurancePage {
 export function reviewRecords(page:EndurancePage):EnduranceRecord[]{
  return page.items.filter(item=>item.state==="failed"||item.state==="interrupted");
 }
+
+
+export type ReservationObservation =
+ {state:"no_marker_observed"|"lease_busy";run_id:null} |
+ {state:"recovery_pending";run_id:string};
+
+export function parseReservationObservation(value:unknown):ReservationObservation {
+ const r=envelope(value);
+ if(r.integration_allowed!==false||r.live_status_verified!==false||
+    r.intervention_required!==null)throw Error("Invalid G6 reservation authority");
+ if(r.state==="recovery_pending"&&hex(r.run_id,32))
+  return {state:r.state,run_id:r.run_id};
+ if((r.state==="no_marker_observed"||r.state==="lease_busy")&&r.run_id===null)
+  return {state:r.state,run_id:null};
+ throw Error("Invalid G6 reservation observation");
+}
