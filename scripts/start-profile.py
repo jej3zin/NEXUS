@@ -37,12 +37,20 @@ def stop(process):
             process.wait()
 
 
-def start(profile, mode):
+def start(profile, mode, *, packaged=False):
     if not re.fullmatch("[a-z0-9][a-z0-9_-]{0,39}", profile):
         raise ValueError("Use até 40 letras minúsculas, números, hífen ou sublinhado para o perfil.")
     backend = REPO / "apps/backend"
-    python = backend / ".venv/bin/python"
-    binary = Path(os.environ.get("CARGO_TARGET_DIR") or REPO / "apps/desktop/src-tauri/target") / "release/nexus-desktop"
+    if packaged:
+        if mode != "offline":
+            raise ValueError("Packaged G6 requires offline mode.")
+        python = REPO / "runtime/python/bin/python3.12"
+        binary = REPO / "apps/desktop/src-tauri/target/release/nexus-desktop"
+        if Path(sys.executable).resolve(strict=True) != python:
+            raise ValueError("Packaged G6 requires the packaged interpreter.")
+    else:
+        python = backend / ".venv/bin/python"
+        binary = Path(os.environ.get("CARGO_TARGET_DIR") or REPO / "apps/desktop/src-tauri/target") / "release/nexus-desktop"
     if not all(os.access(p, os.X_OK) for p in (python, binary)):
         raise ValueError("Prepare a .venv do backend e compile o desktop Tauri em release.")
     base = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
@@ -73,7 +81,7 @@ def start(profile, mode):
             env.pop("NEXUS_PROFILE_DESKTOP", None)
         for key in ("DATA", "CONFIG", "STATE", "CACHE"):
             env[f"XDG_{key}_HOME"] = str(private_directory(root / key.lower()))
-        api = subprocess.Popen([python, "-m", "uvicorn", "nexus.main:app", "--fd", str(listener.fileno()),
+        api = subprocess.Popen([python, "-I", "-B", "-m", "uvicorn", "nexus.main:app", "--app-dir", str(backend), "--fd", str(listener.fileno()),
                                 "--log-level", "debug" if mode == "development" else "info"],
                                cwd=backend, env=env, pass_fds=(listener.fileno(),))
         stack.callback(stop, api)
@@ -104,9 +112,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile")
     parser.add_argument("--mode", choices=("economy", "balanced", "performance", "offline", "private", "development"), default="balanced")
+    parser.add_argument("--packaged", action="store_true", help="Use only the relocated release runtime in offline mode")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
-        sys.exit(start(args.profile, args.mode))
+        sys.exit(start(args.profile, args.mode, packaged=args.packaged))
     except (ValueError, OSError, RuntimeError) as exc:
         parser.exit(1, f"NEXUS: {exc}\n")
