@@ -57,8 +57,11 @@ def provider_catalog():
 def other_candidates(value, provider):
     if not isinstance(value, dict):
         raise ValueError("Invalid search response")
-    if provider == "x" and "data" not in value and value.get("meta", {}).get("result_count") == 0:
+    meta = value.get("meta")
+    if provider == "x" and "data" not in value and isinstance(meta, dict) and meta.get("result_count") == 0 and not value.get("errors"):
         return []
+    if value.get("errors") or value.get("error"):
+        raise ValueError("Provider reported errors")
     rows = value.get("data" if provider == "x" else "items")
     if not isinstance(rows, list) or len(rows) > (10 if provider == "x" else 5):
         raise ValueError("Invalid search result count")
