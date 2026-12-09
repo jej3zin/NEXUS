@@ -4,6 +4,9 @@ import {invoke} from "@tauri-apps/api/core";
 import {notify} from "./notifications";
 type Memory = {id:string;content:string;source:string};
 type Proposal = {id:string;kind:string;content:string;source:string;confidence:number;state:string;review_note:string|null;related?:Memory[]};
+type KnowledgeReview = {id:string;source:string;reviewed_at:string|null;review_age_days:number|null;review_status:"review_due"|"recently_reviewed"|"unknown"};
+type ReviewPlan = {items:KnowledgeReview[];review_interval_days:number;next_offset:number|null;release_families_to_compare_on_page:string[];generated_at:string;network_used:boolean;requires_human_review:boolean};
+const reviewLabels = {review_due:"Revisão sugerida",recently_reviewed:"Revisado recentemente",unknown:"Data de revisão incerta"};
 export function LearningPanel(){
  const [items,setItems]=useState<Proposal[]>([]);
  const [kind,setKind]=useState("feedback");
@@ -13,8 +16,17 @@ export function LearningPanel(){
  const [note,setNote]=useState("");
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState("");
+ const [reviewPlan,setReviewPlan]=useState<ReviewPlan|null>(null);
+ async function loadReviewPlan(offset=0){
+  if(busy)return;
+  setBusy(true);setError("");setReviewPlan(null);
+  try{setReviewPlan(await invoke<ReviewPlan>("backend_learning",{action:"review-plan",item:"",payload:{offset}}));}
+  catch{setError("Plano de revisão indisponível ou bloqueado pelo Guardian.");}
+  finally{setBusy(false);}
+ }
  async function run(action:string,item="",decision=""){
-  setBusy(true);setError("");
+  if(busy)return;
+  setBusy(true);setError("");setReviewPlan(null);
   try{
    if(action!=="list")await invoke("backend_learning",{action,item,payload:action==="propose"?{kind,content,source,confidence:Number(confidence)}:{decision,note}});
    setItems(await invoke<Proposal[]>("backend_learning",{action:"list",item:"",payload:{}}));
@@ -23,5 +35,5 @@ export function LearningPanel(){
   }catch{setError("Operação de aprendizado indisponível.");}
   finally{setBusy(false);}
  }
- return <section><h2>Aprendizado supervisionado</h2><label>Tipo <select value={kind} onChange={e=>setKind(e.target.value)}>{["feedback","correction","experience","knowledge"].map(k=><option key={k}>{k}</option>)}</select></label><label>Conteúdo <textarea maxLength={16000} value={content} onChange={e=>setContent(e.target.value)}/></label><label>Fonte <input maxLength={500} value={source} onChange={e=>setSource(e.target.value)}/></label><label>Confiança declarada (0–1) <input type="number" min="0" max="1" step="0.1" value={confidence} onChange={e=>setConfidence(e.target.value)}/></label><button disabled={busy||!content.trim()||!source.trim()||!confidence.trim()||Number(confidence)<0||Number(confidence)>1} onClick={()=>run("propose")}>Propor aprendizado</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><label>Justificativa da revisão <textarea maxLength={2000} value={note} onChange={e=>setNote(e.target.value)}/></label><p role="alert">{error}</p>{items.map(p=><article key={p.id}><p>{p.kind} — {p.state} — {p.confidence}</p><p>{p.content}</p><small>{p.source}</small>{p.related?.map(m=><p key={m.id}>Memória relacionada (revisar): {m.content}</p>)}<p>{p.review_note}</p><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>{if(window.confirm("Aprovar e adicionar à memória sem substituir registros existentes?"))run("review",p.id,"approved");}}>Aprovar</button><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>run("review",p.id,"rejected")}>Rejeitar</button></article>)}</section>;
+ return <section><h2>Aprendizado supervisionado</h2><label>Tipo <select value={kind} onChange={e=>setKind(e.target.value)}>{["feedback","correction","experience","knowledge"].map(k=><option key={k}>{k}</option>)}</select></label><label>Conteúdo <textarea maxLength={16000} value={content} onChange={e=>setContent(e.target.value)}/></label><label>Fonte <input maxLength={500} value={source} onChange={e=>setSource(e.target.value)}/></label><label>Confiança declarada (0–1) <input type="number" min="0" max="1" step="0.1" value={confidence} onChange={e=>setConfidence(e.target.value)}/></label><button disabled={busy||!content.trim()||!source.trim()||!confidence.trim()||Number(confidence)<0||Number(confidence)>1} onClick={()=>run("propose")}>Propor aprendizado</button><button disabled={busy} onClick={()=>run("list")}>Atualizar</button><label>Justificativa da revisão <textarea maxLength={2000} value={note} onChange={e=>setNote(e.target.value)}/></label><h3>Revisão de conhecimento local</h3><p>Consulta offline de informações aprovadas. A idade da revisão não comprova validade factual.</p><button disabled={busy} onClick={()=>loadReviewPlan()}>Consultar plano de revisão</button>{reviewPlan&&<article><p>Intervalo sugerido: {reviewPlan.review_interval_days} dias.</p><p>Consulta: {reviewPlan.generated_at}</p>{reviewPlan.items.length===0&&<p>Nenhum conhecimento aprovado nesta página.</p>}{reviewPlan.items.map(k=><div key={k.id}><p>{reviewLabels[k.review_status]}{k.review_age_days!==null?" · "+k.review_age_days+" dias desde a revisão":""}</p><small style={{overflowWrap:"anywhere"}}>{k.source}</small><p>ID: {k.id}</p></div>)}{reviewPlan.release_families_to_compare_on_page.length>0&&<p>Versões distintas para comparar nesta página: {reviewPlan.release_families_to_compare_on_page.join(", ")}. Não é prova de contradição.</p>}{reviewPlan.next_offset!==null&&<button disabled={busy} onClick={()=>loadReviewPlan(reviewPlan.next_offset??0)}>Próxima página</button>}</article>}<p role="alert">{error}</p>{items.map(p=><article key={p.id}><p>{p.kind} — {p.state} — {p.confidence}</p><p>{p.content}</p><small>{p.source}</small>{p.related?.map(m=><p key={m.id}>Memória relacionada (revisar): {m.content}</p>)}<p>{p.review_note}</p><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>{if(window.confirm("Aprovar e adicionar à memória sem substituir registros existentes?"))run("review",p.id,"approved");}}>Aprovar</button><button disabled={busy||p.state!=="pending"||!note.trim()} onClick={()=>run("review",p.id,"rejected")}>Rejeitar</button></article>)}</section>;
 }
