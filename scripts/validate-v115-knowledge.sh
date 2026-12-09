@@ -44,6 +44,8 @@ tests=(
     tests/test_guardian.py
     tests/test_research.py
     tests/test_intelligence.py
+    tests/test_chat_session.py
+    tests/test_compatible_workflows.py
     tests/test_http_integration.py
 )
 for test_path in "${tests[@]}"; do
