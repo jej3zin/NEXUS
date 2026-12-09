@@ -1,3 +1,4 @@
+import {useKnowledgeSchedule} from "./knowledgeSchedule";
 import { Component, lazy, Suspense, useCallback, useEffect, useRef, useState, type ReactNode, type SetStateAction } from "react";
 import { Camera, Bell, BookOpen, Fingerprint, GitPullRequest, Palette, ChevronUp, ChevronDown, History, Plus, Search, FolderKanban, Globe2, House, ListTodo, MessageCircle, Music2, Maximize2, Monitor, Settings2, Shield, Sparkles, Wifi, WifiOff } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -105,6 +106,7 @@ function readDesktopMotion() {
 
 function App() {
   const agendaReminders = useAgendaReminders();
+  const knowledgeSchedule=useKnowledgeSchedule();
   const [{ page, visited }, setNavigation] = useState<{ page: Page; visited: ReadonlySet<Page> }>(
     () => ({ page: "home", visited: new Set(["home"]) }),
   );
@@ -304,7 +306,7 @@ function App() {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
     tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/>{page === "tasks" && <DeveloperPanel startup={startup}/>}<AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
     workspace: <WorkspacePanel visible={page === "workspace"}/>,
-    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel/></>,
+    knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel schedule={knowledgeSchedule.status} onSchedule={knowledgeSchedule.accept}/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,
     cognition: <><SpectralOverview kind="evolution" title="Inteligência e modelos">
       <p>Backend local · {status}</p>
