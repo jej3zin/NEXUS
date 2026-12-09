@@ -43,7 +43,7 @@ type Session = {
   observation:InputObservation;
 };
 
-export function LocalDictation({ nativeAvailable, missing, microphones, checkStatus, onCheck, disabled, recording, setRecording, onTranscript }: {
+export function LocalDictation({ nativeAvailable, missing, microphones, checkStatus, onCheck, disabled, recording, setRecording, onTranscript, onConversation, conversationAvailable, visible }: {
   nativeAvailable: boolean;
   missing?: string[];
   microphones?: { id: string; label: string }[];
@@ -53,6 +53,9 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
   recording: boolean;
   setRecording: (recording: boolean) => void;
   onTranscript: (text: string) => void;
+  onConversation: (text: string) => void;
+  conversationAvailable: boolean;
+  visible: boolean;
 }) {
   const panelId = useId();
   const [open, setOpen] = useState(false);
@@ -67,6 +70,9 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
   const starting=useRef(false);
   const alive=useRef(true);
   const currentDisabled=useRef(disabled);currentDisabled.current=disabled;
+  const currentVisible=useRef(visible);currentVisible.current=visible;
+  const currentConversationAvailable=useRef(conversationAvailable);currentConversationAvailable.current=conversationAvailable;
+  const captureGeneration=useRef(0);
   const nativeSession = useRef<{ timer: number; canceled: boolean } | null>(null);
 
   useEffect(()=>{let alive=true;const sub=listen<{partial?:string;phase?:string}>("nexus-voice-input",e=>{if(alive&&nativeSession.current&&!nativeSession.current.canceled){if(typeof e.payload.partial==="string")setPartial(e.payload.partial.slice(0,4000));if(e.payload.phase==="transcribe")setStatus("Transcrevendo localmente…");}});return()=>{alive=false;void sub.then(unlisten=>unlisten()).catch(()=>{});};},[]);
@@ -79,7 +85,7 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     void invoke("voice_control", { finish }).catch(() => setStatus("Controle de voz indisponível."));
   }
 
-  function startNative() {
+  function startNative(conversation = false) {
     const session = {
       canceled: false,
       timer: window.setTimeout(() => setStatus("Transcrevendo localmente…"), 17000),
@@ -88,8 +94,14 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     setRecording(true);
     setStatus("Microfone em uso. A captura dura até 15 segundos.");
     void invoke<string>("voice_transcribe", { language, input: selectedDevice }).then(text => {
-      if (!session.canceled) onTranscript(text);
-      setStatus(session.canceled ? "Ditado descartado." : "Transcrição inserida. Revise antes de enviar.");
+      if (session.canceled || !currentVisible.current || document.hidden) {
+        setStatus("Captura descartada.");
+        return;
+      }
+      if (!text.trim()) {setStatus("Nenhuma fala reconhecida.");return;}
+      if (conversation) onConversation(text);
+      else onTranscript(text);
+      setStatus(conversation ? "Fala reconhecida. Preparando resposta do NEXUS…" : "Transcrição inserida. Revise antes de enviar.");
     }).catch(error => {
       setStatus(session.canceled ? "Ditado descartado." : String(error));
     }).finally(() => {
@@ -121,19 +133,36 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
     }
   };}, []);
 
-  async function start() {
-    if (disabled || starting.current || active.current || nativeSession.current) return;
-    if(!window.confirm("Autorizar o uso do microfone nesta sessão de ditado local?"))return;
+  useEffect(()=>{
+    function cancelHidden(){
+      if(currentVisible.current&&!document.hidden)return;
+      captureGeneration.current++;
+      if(nativeSession.current)controlNative(false);
+      else if(active.current||starting.current){discard();setRecording(false);setStatus("Captura interrompida ao sair do Início.");}
+    }
+    cancelHidden();
+    document.addEventListener("visibilitychange",cancelHidden);
+    return()=>document.removeEventListener("visibilitychange",cancelHidden);
+  },[visible]);
+
+  async function start(conversation = false) {
+    if (disabled || !visible || document.hidden || starting.current || active.current || nativeSession.current) return;
+    if(conversation&&(!nativeAvailable||!conversationAvailable))return;
+    if(!window.confirm(conversation
+      ?"Autorizar uma fala local de até 15 segundos, envio automático ao chat e resposta falada? O microfone não será reaberto automaticamente."
+      :"Autorizar o uso do microfone nesta sessão de ditado local?"))return;
+    const ticket=++captureGeneration.current;
     starting.current=true;setCheckingPermission(true);setRecording(true);
     let observation:InputObservation;
     try{observation=await authorizeInput("voice.capture");}
     catch{if(alive.current){setStatus("Microfone bloqueado ou Guardian indisponível.");setRecording(false);}return;}
     finally{starting.current=false;if(alive.current)setCheckingPermission(false);}
     if(!alive.current)return;
-    if(currentDisabled.current){setRecording(false);return;}
+    if(ticket!==captureGeneration.current||currentDisabled.current||!currentVisible.current||document.hidden||
+       (conversation&&!currentConversationAvailable.current)){setRecording(false);return;}
     setPartial("");
     if (nativeAvailable) {
-      startNative();
+      startNative(conversation);
       return;
     }
     const recognition = localRecognizer(window as Window & RecognitionHost);
@@ -228,6 +257,10 @@ export function LocalDictation({ nativeAvailable, missing, microphones, checkSta
       <option value="es-ES">Espanhol (Espanha)</option>
     </select></label>
     <button type="button" disabled={disabled || recording || checkingPermission} onClick={()=>void start()}>Ativar microfone</button>
+    {nativeAvailable&&<>
+      <button type="button" disabled={disabled||recording||checkingPermission||!conversationAvailable} onClick={()=>void start(true)}>Conversar por voz</button>
+      <p>Conversa por voz: uma fala por vez, envio automático e resposta falada de até 500 caracteres. Use o chat vazio, sem anexos ou busca de memória, com voz local disponível.</p>
+    </>}
     <button type="button" disabled={!recording||checkingPermission} onClick={() => {
       if (nativeSession.current) { controlNative(true); return; }
       setStatus("Finalizando ditado…");

@@ -11,8 +11,8 @@ const readSilence=()=>0;
 const noSubscription=()=>()=>{};
 function readPreferences(){try{return parsePreferences(localStorage.getItem(key));}catch{return {...defaults};}}
 const stars=Array.from({length:64},(_,i)=>({x:((i*73+13)%997)/9.97,y:((i*137+53)%991)/9.91,r:.08+(i%4)*.045}));
-type Props={active:boolean;settingsTarget:HTMLElement|null;api:boolean|null;activity?:Activity;conversation?:boolean;updatePhase?:UpdatePhase;updateAvailable?:boolean;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
-export function Home({active,settingsTarget,api,activity="active",conversation=false,updatePhase="idle",updateAvailable=false,audioBands:providedBands,resourceScale=1,voiceLevel:providedVoiceLevel}:Props){
+type Props={mediaBusy?:boolean;active:boolean;settingsTarget:HTMLElement|null;api:boolean|null;activity?:Activity;conversation?:boolean;updatePhase?:UpdatePhase;updateAvailable?:boolean;audioBands?:readonly number[];resourceScale?:number;voiceLevel?:number};
+export function Home({mediaBusy=false,active,settingsTarget,api,activity="active",conversation=false,updatePhase="idle",updateAvailable=false,audioBands:providedBands,resourceScale=1,voiceLevel:providedVoiceLevel}:Props){
  const liveBands=useSyncExternalStore(active?subscribeSpectrum:noSubscription,active?readSpectrum:readEmptyBands,readEmptyBands);
  const audioBands=providedBands??liveBands;
  const liveVoiceLevel=useSyncExternalStore(active?subscribeVoiceLevel:noSubscription,active?readVoiceLevel:readSilence,readSilence);
@@ -22,7 +22,7 @@ export function Home({active,settingsTarget,api,activity="active",conversation=f
  const [backgroundError,setBackgroundError]=useState("");
  async function chooseBackground(file:File){if(!["image/png","image/jpeg","image/webp"].includes(file.type)||file.size>1024*1024){setBackgroundError("Selecione PNG, JPEG ou WebP de até 1 MiB.");return;}const reader=new FileReader();reader.onload=()=>{if(typeof reader.result!=="string")return;setBackground(reader.result);try{localStorage.setItem("nexus.spectral.background.v1",reader.result);setBackgroundError("");}catch{setBackgroundError("Imagem aplicada nesta sessão; armazenamento indisponível.");}};reader.onerror=()=>setBackgroundError("Não foi possível ler a imagem.");reader.readAsDataURL(file);}
  function clearBackground(){setBackground("");try{localStorage.removeItem("nexus.spectral.background.v1");}catch{}}
- function parallax(e:PointerEvent<HTMLElement>){if(!prefs.depth||!prefs.ambientMotion||reduced||resourceScale<.5)return;const box=e.currentTarget.getBoundingClientRect();e.currentTarget.style.setProperty("--depth-x",((e.clientX-box.left)/box.width-.5)*12+"px");e.currentTarget.style.setProperty("--depth-y",((e.clientY-box.top)/box.height-.5)*12+"px");}
+ function parallax(e:PointerEvent<HTMLElement>){if(mediaBusy||!prefs.depth||!prefs.ambientMotion||reduced||resourceScale<.5)return;const box=e.currentTarget.getBoundingClientRect();e.currentTarget.style.setProperty("--depth-x",((e.clientX-box.left)/box.width-.5)*12+"px");e.currentTarget.style.setProperty("--depth-y",((e.clientY-box.top)/box.height-.5)*12+"px");}
  const [reduced,setReduced]=useState(()=>window.matchMedia("(prefers-reduced-motion: reduce)").matches);
  const [visible,setVisible]=useState(()=>!document.hidden);
  useEffect(()=>{const m=window.matchMedia("(prefers-reduced-motion: reduce)");const change=()=>setReduced(m.matches);m.addEventListener("change",change);return()=>m.removeEventListener("change",change);},[]);
@@ -33,7 +33,7 @@ export function Home({active,settingsTarget,api,activity="active",conversation=f
  const mix=(a:number,b:number)=>Math.round(a+(b-a)*gold);
  const color=`rgb(${mix(161,244)},${mix(91,194)},${mix(244,77)})`;
  const motion=active&&prefs.motion&&!reduced&&visible;
- const ambientMotion=active&&prefs.ambientMotion&&!reduced&&visible&&resourceScale>.25;
+ const ambientMotion=active&&prefs.ambientMotion&&!mediaBusy&&!reduced&&visible&&resourceScale>.25;
  const musicEnergy=activity==="music"&&motion&&prefs.musicVisual!==false&&audioBands.length?Math.max(0,...audioBands.slice(0,8)):0;
  const settings=(p:Partial<SpectralPreferences>)=>setPrefs(old=>({...old,...p}));
  const style={"--spectral":color,"--orb-size":`${3*prefs.size}px`,"--ambient":(prefs.brightness/100)*(conversation ? .3 : 1),"--orb-light":.4+.6*prefs.brightness/100,"--cycle":`${Math.max(1,8-prefs.speed*.065)}s`} as CSSProperties;

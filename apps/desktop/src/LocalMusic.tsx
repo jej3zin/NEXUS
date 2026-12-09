@@ -18,6 +18,8 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
  const [index,setIndex]=useState(-1);
  const [error,setError]=useState("");
  const [playing,setPlaying]=useState(false);
+ const [interruptions,setInterruptions]=useState(0);
+ const [buffering,setBuffering]=useState(false);
  const [analyse,setAnalyse]=useState(false);
  const [repeat,setRepeat]=useState<Repeat>("off");
  const [playerKey,setPlayerKey]=useState(0);
@@ -32,7 +34,7 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
   releaseUrl();const ctx=context.current;context.current=null;analyser.current=null;
   if(ctx)void ctx.close().catch(()=>{});
   setPlayerKey(n=>n+1);current.current=-1;setIndex(-1);updateQueue([]);
-  setPlaying(false);onActivity(false,[]);setError("");
+  setPlaying(false);setBuffering(false);setInterruptions(0);onActivity(false,[]);setError("");
  }
  useEffect(()=>()=>{request.current++;audio.current?.pause();if(url.current)URL.revokeObjectURL(url.current);void context.current?.close().catch(()=>{});},[]);
  useEffect(()=>{if(audio.current)audio.current.volume=volume;try{localStorage.setItem("nexus.music.volume.v1",String(volume));}catch{}},[volume,playerKey]);
@@ -53,7 +55,7 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
  async function playAt(position:number){
   const el=audio.current,file=tracks.current[position];if(!el||!file)return;
   const generation=++request.current;
-  setError("");setPlaying(false);el.pause();releaseUrl();
+  setError("");setPlaying(false);setBuffering(false);setInterruptions(0);el.pause();releaseUrl();
   current.current=position;setIndex(position);
   try{
    // Direct media-element output is the default. The optional audio graph
@@ -86,11 +88,14 @@ export function LocalMusic({open,onClose,onActivity}:{open:boolean;onClose:()=>v
  }
  return <section className="local-music" hidden={!open&&!name} aria-label="Música local">
   <audio key={playerKey} ref={audio} controls={!!name} preload="metadata"
-   onPlaying={()=>setPlaying(true)} onPause={()=>setPlaying(false)} onWaiting={()=>setPlaying(false)}
-   onEnded={()=>{setPlaying(false);step(1,true);}}
+   onPlaying={()=>{setPlaying(true);setBuffering(false);}}
+   onPause={()=>{setPlaying(false);setBuffering(false);}}
+   onWaiting={e=>{if(!e.currentTarget.paused&&url.current){setBuffering(true);setInterruptions(n=>Math.min(n+1,999));}setPlaying(false);}}
+   onEnded={()=>{setPlaying(false);setBuffering(false);step(1,true);}}
    onVolumeChange={e=>setVolume(e.currentTarget.volume)}
    onError={()=>{if(!url.current)return;setPlaying(false);setError("Áudio local indisponível. Selecione outra faixa.");}}/>
   {name&&<span title={name}>{name}</span>}
+  {name&&interruptions>0&&<span role="status" title="Eventos de espera do elemento de áudio; não medem diretamente falhas do PipeWire.">{buffering?"Carregando áudio… · ":""}Espera de áudio: {interruptions}</span>}
   <input ref={input} type="file" accept="audio/*,.flac,.opus,.m4a" multiple hidden onChange={e=>{add(Array.from(e.target.files??[]));e.target.value="";}}/>
   <button type="button" onClick={()=>input.current?.click()}><Music2 size={15}/> {queue.length?"Adicionar faixas":"Abrir música local"}</button>
   <button type="button" aria-label="Fechar música local" onClick={()=>{reset();onClose();}}><X size={15}/></button>

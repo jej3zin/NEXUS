@@ -3,8 +3,8 @@ import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
-import {appearanceVoice} from "./avatarPreferences";
-import {VoicePreviewPanel} from "./VoicePreviewPanel";
+import {appearanceVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
+import {VoicePreviewPanel,readPreferences} from "./VoicePreviewPanel";
 import {ArrowUp, Paperclip, Sparkles, Square} from "lucide-react";
 import {createPortal} from "react-dom";
 import React, {useEffect, useRef, useState, type CSSProperties} from "react";
@@ -97,6 +97,10 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  const folderInput=useRef<HTMLInputElement>(null);
  const [capturing,setCapturing]=useState(false);
  const [reading,setReading]=useState(false);
+ const [voiceExchange,setVoiceExchange]=useState(false);
+ const [pendingVoice,setPendingVoice]=useState<{text:string;session:string;model:string;routing:ChatRoute|null}|null>(null);
+ const voiceContext=useRef({visible,session:active.id});
+ voiceContext.current={visible,session:active.id};
  const [preparedInput,setPreparedInput]=useState<{action:"screen.capture"|"folder.select";observation:InputObservation;session:string;expires:number}|null>(null);
  const preparation=useRef(0);
  const captureSession=useRef(active.id);captureSession.current=active.id;
@@ -160,7 +164,22 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   setCapturing(true);
   try{if(!await verifyInput("folder.select",request.observation)||captureSession.current!==request.session){setUnsupported("Seleção descartada pelo Guardian.");return;}onAttachFiles(selected);setAttachMenu(false);setUnsupported("");}finally{setCapturing(false);}
  }
- async function readMessage(text:string){if(reading||dictating||!nativeVoice.synthesis)return;setReading(true);try{const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});if(g.stopped!==false)throw Error("Guardian bloqueado.");onSpeaking?.(true);const voice=appearanceVoice();await invoke("voice_speak",{voice,rate:100,volume:65,text:Array.from(text).slice(0,500).join("")});}catch{setError("Voz local indisponível, ocupada ou bloqueada.");}finally{setReading(false);onSpeaking?.(false);}}
+ async function readMessage(text:string,conversation=false){
+  if(reading||dictating||!nativeVoice.synthesis){if(conversation)setVoiceExchange(false);return;}
+  setReading(true);
+  try{
+   const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});
+   if(g.stopped!==false)throw Error("Guardian bloqueado.");
+   if(conversation&&(!voiceContext.current.visible||document.hidden||voiceContext.current.session!==active.id))return;
+   const profile=activeProfile(),avatar=readAvatar(profile),prefs=readPreferences(profile,avatar.preset);
+   const selected=prefs.voice.startsWith("native:")?prefs.voice.slice(7):"";
+   const voice=avatar.voice??(isNativeVoice(selected)?selected:appearanceVoice());
+   if(prefs.volume===0)return;
+   onSpeaking?.(true);
+   await invoke("voice_speak",{voice,rate:Math.round(prefs.rate*100),volume:prefs.volume,text:Array.from(text).slice(0,500).join("")});
+  }catch{setError("Voz local indisponível, ocupada ou bloqueada.");}
+  finally{setReading(false);onSpeaking?.(false);if(conversation)setVoiceExchange(false);}
+ }
  async function saveMessage(text:string){if(!window.confirm("Salvar esta mensagem na memória permanente local?"))return;try{await invoke("backend_memory",{action:"add",query:text.slice(0,16000),model:""});memoryChanged();notify("success","Memória registrada","Mensagem salva na memória local.",{source:"memory"});}catch{setError("Não foi possível salvar a mensagem.");}}
  const textareaRef=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
@@ -223,19 +242,21 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  }
  const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
  const sendBlock=generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
- async function send(){
-  if(requestId.current||!message.trim())return;
+ async function send(voiceText?:string){
+  const user=voiceText??message;
+  if(requestId.current||!user.trim())return;
   if(sendBlock){setError(sendBlock);return;}
-  if(musicCommand){onOpenMusic?.();setMessage("");return;}
+  if(!voiceText&&musicCommand){onOpenMusic?.();setMessage("");return;}
+  if(voiceText)setMessage(user);
   if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
-  const user=message;
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   if(routing?.provider&&routing.provider!=="ollama"&&attachments.length){setError("Anexos exigem um modelo Ollama. Remova os anexos ou altere o provedor.");return;}
   const selectedRoute=routing;
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
-  cue("send");
+  if(voiceText)setVoiceExchange(true);
+  else cue("send");
   setJobSession(active.id);requestId.current=id;cancelIntent.current=false;setCancelRequested(false);setCancelStatus("");
   setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
@@ -326,9 +347,27 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
    channel.onmessage=()=>{};
    if(!complete)setAnswer(reply);
+   const speakReply=!!voiceText&&complete&&!cancelIntent.current&&voiceContext.current.visible&&!document.hidden&&voiceContext.current.session===active.id;
    requestId.current=null;cancelIntent.current=false;setCancelRequested(false);setGenerating(false);setPendingUser("");
+   if(speakReply)void readMessage(reply,true);
+   else if(voiceText)setVoiceExchange(false);
   }
  }
+ useEffect(()=>{
+  if(!pendingVoice||dictating)return;
+  const turn=pendingVoice;
+  setPendingVoice(null);
+  if(!visible||document.hidden||active.id!==turn.session||model!==turn.model||routing!==turn.routing||
+     generating||requestId.current||reading||capturing||message.trim()||attachments.length||useMemory||!nativeVoice.synthesis){
+   setStore(old=>patchConversation(old,turn.session,s=>({...s,draft:[s.draft,turn.text].filter(Boolean).join("\n").slice(0,16000),updated:Date.now()})));
+   setError("Fala preservada no rascunho. O contexto mudou; revise antes de enviar.");
+   return;
+  }
+  void send(turn.text);
+ },[pendingVoice,dictating,visible,active.id,model,routing,generating,reading,capturing,message,attachments,useMemory,nativeVoice.synthesis]);
+ useEffect(()=>{
+  if(!visible&&voiceExchange&&reading)void invoke("voice_control",{finish:false}).catch(()=>{});
+ },[visible,voiceExchange,reading]);
  useEffect(() => { void refresh(true); }, []);
  useEffect(()=>{if(!command||command.seq===lastCommand.current)return;lastCommand.current=command.seq;switch(command.action){case "history":setHistoryOpen(true);break;case "new":clearChat();break;case "first":goStart();break;case "last":goEnd();break;case "search":requestAnimationFrame(()=>findRef.current?.focus());break;}},[command,showTranscript]);
  function clearChat(){
@@ -387,7 +426,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  {visibleJob&&contextStatus && <p role="status">{contextStatus}</p>}
  {error && <p className="chat-error" role="alert">{error}</p>}
  {voiceTarget&&createPortal(<><section><h2>Ditado local</h2><p role="status">{voiceCheck==="checking"?"Verificando…":nativeVoice.dictation?"Ditado disponível":"Ditado local indisponível"}</p>{nativeVoice.dictationMissing?.length?<ul>{nativeVoice.dictationMissing.map((item,i)=><li key={i}>{item}</li>)}</ul>:null}<button type="button" disabled={voiceCheck==="checking"} onClick={()=>void checkVoice()}>Verificar voz e microfone</button></section>
-   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} conversationId={active.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating} onActivity={onSpeaking}/></>,voiceTarget)}
+   <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} conversationId={active.id} nativeAvailable={nativeVoice.synthesis} disabled={dictating||voiceExchange||reading} onActivity={onSpeaking}/></>,voiceTarget)}
  {model&&modelStatus&&!routing&&<p className="chat-error" role="status">{modelStatus} <button type="button" disabled={loading||generating} onClick={()=>void refresh()}>Atualizar modelos</button></p>}
   {!model && <div className="chat-settings">
    <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
@@ -400,6 +439,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
   </div>}
   {sendBlock&&!generating&&<p className="chat-send-block" role="status">{sendBlock}</p>}
+  {voiceExchange&&reading&&<p role="status">NEXUS respondendo por voz <button type="button" onClick={()=>void invoke("voice_control",{finish:false}).catch(()=>setError("Não foi possível interromper a voz."))}>Parar áudio</button></p>}
   <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea ref={textareaRef} aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
      aria-describedby="chat-send-shortcut"
@@ -420,7 +460,9 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
      disabled={generating} aria-expanded={attachMenu} onClick={() => {cue("attach");setAttachMenu(v=>!v);}}><Paperclip size={19} aria-hidden="true"/></button>
    <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading||!!(routing?.provider&&routing.provider!=="ollama")} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
- <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating} recording={dictating} setRecording={setDictating}
+ <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating||reading||voiceExchange||!visible} recording={dictating} setRecording={setDictating} visible={visible}
+   conversationAvailable={visible&&nativeVoice.dictation&&nativeVoice.synthesis&&!!model&&!message.trim()&&!attachments.length&&!useMemory&&!capturing&&!generating&&!reading&&!voiceExchange}
+   onConversation={text=>setPendingVoice({text:text.trim().slice(0,4000),session:active.id,model,routing})}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
    {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
      title={sendBlock||(!message.trim()?"Escreva uma mensagem":"Enviar mensagem")} disabled={!!sendBlock||!message.trim()}>

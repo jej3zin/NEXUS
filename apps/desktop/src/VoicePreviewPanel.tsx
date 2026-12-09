@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 
 type VoicePreferences = { voice: string; rate: number; volume: number; announce: boolean };
 
-function readPreferences(profileId: string, preset: AvatarPreset): VoicePreferences {
+export function readPreferences(profileId: string, preset: AvatarPreset): VoicePreferences {
   const defaults = {
     voice: preset === "ana" ? "native:pt-BR+f3" : preset === "arthur" ? "native:pt-BR+m3" : "",
     rate: 1, volume: 100, announce: false,

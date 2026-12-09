@@ -415,7 +415,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      <div className="spectral-home-wrap" hidden={page!=="home"}><Home active={page==="home"} settingsTarget={spectralSettings} api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>
+      <div className="spectral-home-wrap" hidden={page!=="home"}><Home mediaBusy={musicOpen||musicPlaying||speaking||chatActivity.listening} active={page==="home"} settingsTarget={spectralSettings} api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => id==="settings"||visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Atlas de Controle" : pages.find(item => item.id === id)?.label}</h1></div>
