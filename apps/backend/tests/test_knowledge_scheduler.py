@@ -156,3 +156,12 @@ def test_schedule_api_auth_and_session_boundary(tmp_path, monkeypatch, mode):
             assert result.json()["active"] is True
             assert api.post(url+"/pause").json()["active"] is False
             assert api.get(url).json()["report"] is None
+
+
+def test_denied_read_permission_pauses_before_collection(setup):
+    review, store, guardian, _ = setup
+    review.start(True)
+    guardian.denied.add("memory.read")
+    review.tick()
+    assert not review.status()["active"]
+    assert store.calls == 0
