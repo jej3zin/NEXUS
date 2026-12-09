@@ -145,6 +145,8 @@ class SystemdDriver:
             raise PermissionError("G6 run mismatch")
 
     def verify(self, plan, run_id, check):
+        # A failed revalidation must never leave a previous success usable.
+        self.verified = False
         self._bind(run_id)
         if plan != self.spec.plan or os.getuid() == 0:
             raise PermissionError("G6 requires approved normal-user plan")
