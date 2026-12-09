@@ -12,7 +12,7 @@ import subprocess
 import time
 
 from nexus.developer_endurance_evidence import read_completion
-from nexus.developer_endurance_systemd import ServiceSpec, parse_status
+from nexus.developer_endurance_systemd import FIELDS, ServiceSpec, parse_status
 from nexus.guardian_storage import _canonical
 from nexus.startup_integrity import verify_release
 
@@ -62,6 +62,7 @@ def _private_file(path, data):
 
 def _guest_config(directory):
     directory.mkdir(mode=0o700)
+    (directory/"fonts").mkdir(mode=0o700)
     uid, gid = os.getuid(), os.getgid()
     for name, data in {
         "passwd": f"nexus:x:{uid}:{gid}:NEXUS:/work/home:/usr/bin/false\n",
@@ -137,6 +138,7 @@ class SystemdDriver:
         self.invocation = None
         self.group = None
         self.succeeded = False
+        self.verified = False
 
     def _bind(self, run_id):
         if run_id != self.spec.run_id:
@@ -176,11 +178,12 @@ class SystemdDriver:
         verify_release(self.models, plan.model_store_digest, bounded_check)
         check()
         self.check_exclusive()
+        self.verified = True
         return True
 
     def start(self, plan, run_id, check):
         self._bind(run_id)
-        if plan != self.spec.plan or self.attempted or self.stopped:
+        if plan != self.spec.plan or not self.verified or self.attempted or self.stopped:
             raise PermissionError("G6 start not permitted")
         _supervisor(self.spec)
         self.check_exclusive()
@@ -199,7 +202,7 @@ class SystemdDriver:
         # Never take over an existing service, even with a matching name.
         existing = subprocess.run(self.spec.show_command(), capture_output=True,
                                   text=True, timeout=10, stdin=subprocess.DEVNULL)
-        fields = _fields(existing.stdout, self.spec.show_command()[-1].split("=")[1].split(","))
+        fields = _fields(existing.stdout, FIELDS)
         if fields["Id"] != self.spec.unit or fields["LoadState"] != "not-found":
             raise PermissionError("G6 service already exists or cannot be identified")
         argv = workload_command(self.spec, self.release, self.models, work, config, _gpu_nodes())
@@ -238,9 +241,15 @@ class SystemdDriver:
         if self.group is None:
             return False
         path = CGROUP_ROOT/self.group.lstrip("/")
-        if not path.exists():
-            return True
-        return (path/"cgroup.events").read_text().splitlines().count("populated 0") == 1
+        # Confirm cgroup v2 is available; absence of the group is meaningful
+        # only after systemctl stop succeeded against the known run.
+        if not (CGROUP_ROOT/"cgroup.controllers").is_file():
+            return False
+        try:
+            events = (path/"cgroup.events").read_text().splitlines()
+        except FileNotFoundError:
+            return not path.exists()
+        return [line for line in events if line.startswith("populated ")] == ["populated 0"]
 
     def completion(self, run_id):
         self._bind(run_id)
