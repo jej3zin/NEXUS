@@ -34,3 +34,44 @@ def source_overlap(items):
         if family:
             families.setdefault(family, set()).add(item["source"])
     return sorted(family for family, sources in families.items() if len(sources) > 1)
+
+
+def release_conflicts(items):
+    """Detect incompatible reported metadata for the SAME release identifier.
+
+    Distinct release IDs are normal evolution, not contradictions. Reports
+    identify records for review, never decide which assertion is true.
+    """
+    grouped = {}
+    for item in items:
+        source = item["source"]
+        if not release_family(source):
+            continue
+        metadata = item.get("reported_metadata", {})
+        if not isinstance(metadata, dict):
+            continue
+        fields = grouped.setdefault(source, {})
+        for field in ("version", "published_at"):
+            value = metadata.get(field)
+            if not isinstance(value, str):
+                continue
+            if field == "version":
+                if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,119}", value):
+                    continue
+            else:
+                if not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", value):
+                    continue
+                try:
+                    datetime.fromisoformat(value.replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+            fields.setdefault(field, {}).setdefault(value, set()).add(item["id"])
+    reports = []
+    for source, fields in sorted(grouped.items()):
+        for field, values in sorted(fields.items()):
+            if len(values) >= 2:
+                reports.append({"source": source, "field": field,
+                                "values": [{"value": value, "record_ids": sorted(ids)}
+                                           for value, ids in sorted(values.items())],
+                                "status": "review_required"})
+    return reports
