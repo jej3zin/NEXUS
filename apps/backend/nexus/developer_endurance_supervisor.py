@@ -26,8 +26,8 @@ def authorized_run(root, guardian, plan, approval):
     if not guardian.shared_control or not approval:
         raise PermissionError("Independent Guardian and scoped approval required")
     with managed_operation(root, guardian, approval_action=ACTION) as admission:
+        admission()
         with guardian.lock:
-            admission()
             generation, epoch = guardian.stop_generation(), guardian.epoch
             if guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED:
                 raise PermissionError("G6 requires explicit approval")
@@ -129,7 +129,7 @@ def supervise(root, guardian, plan, approval, driver, *, cancelled):
         # reported workload duration; both must meet the mode's minimum.
         if elapsed < plan.minimum_seconds:
             raise ValueError("G6 supervisor duration too short")
-        if driver.verify(plan, run_id, check) is not True:
+        if driver.verify(plan, run_id, monitor) is not True:
             raise PermissionError("G6 final input integrity unavailable")
         monitor()
         result = validate_completion(plan, run_id=run_id, continuous=True,
