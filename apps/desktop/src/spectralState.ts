@@ -7,9 +7,10 @@ export type UpdateEvent = {id:number;event:string;base_sha:string;head_sha:strin
 export type UpdatePhase = "idle" | "updating" | "failed";
 // Only an explicit installation start (not discovery, approval, or bootstrap
 // backup) means an update is in progress. Never infer success from time.
-export function resolveUpdatePhase(events: readonly UpdateEvent[]):UpdatePhase {
+export function resolveUpdatePhase(events: readonly UpdateEvent[], previous:UpdatePhase="idle"):UpdatePhase {
  const start=events.filter(e=>e.event==="installation_started").sort((a,b)=>b.id-a.id)[0];
- if(!start)return "idle";
+ // A truncated or temporarily empty journal cannot certify a known ongoing update.
+ if(!start)return previous;
  const terminal=events.filter(e=>e.id>start.id&&e.base_sha===start.base_sha&&e.head_sha===start.head_sha&&["deployed","rolled_back","blocked","cancelled"].includes(e.event)).sort((a,b)=>b.id-a.id)[0];
  return !terminal?"updating":terminal.event==="deployed"?"idle":"failed";
 }

@@ -23,6 +23,7 @@ describe("Foundation spectral contract",()=>{
   }
   expect(resolveUpdatePhase([event(8,"installation_started"),event(5,"deployed"),started])).toBe("updating");
   expect(resolveUpdatePhase([])).toBe("idle");
+  expect(resolveUpdatePhase([], "updating")).toBe("updating");
  });
  it("validates corrupted preferences and clamps bounds",()=>{
   expect(parsePreferences("invalid")).toEqual(defaults);

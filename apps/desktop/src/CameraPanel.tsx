@@ -9,6 +9,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [active, setActive] = useState(false);
+  const [previewReady, setPreviewReady] = useState(false);
   const video = useRef<HTMLVideoElement>(null);
   const stream = useRef<MediaStream | null>(null);
   const generation = useRef(0);
@@ -36,6 +37,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
     stream.current = null;
     if (video.current) video.current.srcObject = null;
     setActive(false);
+    setPreviewReady(false);
   }
 
   useEffect(() => {
@@ -52,6 +54,42 @@ export function CameraPanel({ visible }: { visible: boolean }) {
     };
   }, [media, visible]);
 
+  // WebKit may accept a camera stream while the video element is still hidden.
+  // Begin playback after React has made the element visible; permission alone
+  // is not proof of a displayed frame.
+  useEffect(() => {
+    const el = video.current;
+    const current = stream.current;
+    if (!active || !visible || !el || !current) return;
+    let alive = true;
+    const fail = () => {
+      if (!alive || stream.current !== current) return;
+      stop();
+      setStatus("Captura interrompida: a prévia não apresentou vídeo.");
+    };
+    const ready = () => {
+      if (alive && stream.current === current && !el.paused &&
+          el.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA && el.videoWidth > 0) {
+        window.clearTimeout(timer);
+        setPreviewReady(true);
+      }
+    };
+    const timer = window.setTimeout(fail, 8000);
+    el.addEventListener("playing", ready);
+    el.addEventListener("loadeddata", ready);
+    el.addEventListener("timeupdate", ready);
+    el.addEventListener("error", fail);
+    void el.play().then(ready, fail);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      el.removeEventListener("playing", ready);
+      el.removeEventListener("loadeddata", ready);
+      el.removeEventListener("timeupdate", ready);
+      el.removeEventListener("error", fail);
+    };
+  }, [active, visible]);
+
   async function start() {
     if (!visible || document.hidden || !media?.getUserMedia || pending.current || stream.current) return;
     if(!window.confirm("Autorizar a prévia local da câmera até ser desligada?"))return;
@@ -59,13 +97,14 @@ export function CameraPanel({ visible }: { visible: boolean }) {
     pending.current = true;
     setBusy(true);
     setStatus("");
+    let acquired: MediaStream | null = null;
     try {
       const observation=await authorizeInput("camera.preview");
       if(request!==generation.current)return;
       stopWatch.current=watchInput("camera.preview",observation,()=>{if(request===generation.current){stop();setStatus("Câmera interrompida pelo Guardian.");}});
       await invoke("camera_preview_permission", { allow: true });
       if (request !== generation.current) return;
-      const next = await media.getUserMedia({
+      const next = acquired = await media.getUserMedia({
         audio: false,
         video: {
           ...(device ? { deviceId: { exact: device } } : {}),
@@ -91,9 +130,12 @@ export function CameraPanel({ visible }: { visible: boolean }) {
       void refreshDevices();
     } catch (error) {
       if (request !== generation.current) return;
+      stop();
       const denied = error instanceof DOMException && error.name === "NotAllowedError";
       setStatus(denied ? "Permissão de câmera negada." : "Não foi possível abrir a câmera selecionada.");
     } finally {
+      // Also dispose of streams acquired before a failed Guardian recheck.
+      if (acquired && stream.current !== acquired) acquired.getTracks().forEach(track => track.stop());
       await invoke("camera_preview_permission", { allow: false }).catch(() => {});
       pending.current = false;
       if(!stream.current){stopWatch.current?.();stopWatch.current=null;}
@@ -111,8 +153,8 @@ export function CameraPanel({ visible }: { visible: boolean }) {
       </select></label>
       <button disabled={active || busy} onClick={() => void start()}>Ativar câmera</button>
       <button disabled={!active && !busy} onClick={stop}>Desativar câmera</button>
-      <p role="status">{status || (active ? "Câmera em uso · prévia local" : busy ? "Abrindo câmera…" : "Câmera desligada")}</p>
-      <video className="camera-preview" ref={video} autoPlay muted playsInline hidden={!active}
+      <p role="status">{status || (active ? (previewReady ? "Câmera em uso · prévia local" : "Aguardando vídeo da câmera…") : busy ? "Abrindo câmera…" : "Câmera desligada")}</p>
+      <video className="camera-preview" ref={video} muted playsInline hidden={!active}
         aria-label="Prévia local da câmera"/>
     </>}
   </section>;

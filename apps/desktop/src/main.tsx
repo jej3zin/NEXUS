@@ -158,7 +158,7 @@ function App() {
         const data=await invoke<{days:number;events:typeof updateEvents}>("backend_update_timeline");
         if(!alive)return;
         const events=data.events.filter(e=>Number.isSafeInteger(e.id)&&typeof e.event==="string"&&Number.isFinite(Date.parse(e.timestamp))&&["user","nexus"].includes(e.actor)&&/^[0-9a-f]{40}$/.test(e.head_sha));
-        setUpdateEvents(events);setUpdateAvailable(true);setUpdatePhase(resolveUpdatePhase(events));
+        setUpdateEvents(events);setUpdateAvailable(true);setUpdatePhase(previous=>resolveUpdatePhase(events,previous));
         const latest=events.filter(e=>e.event==="deployed"&&e.id>last&&Date.now()-Date.parse(e.timestamp)<600000&&Date.now()>=Date.parse(e.timestamp)&&!events.some(x=>x.id>e.id&&x.event==="rolled_back"&&x.head_sha===e.head_sha)).sort((a,b)=>b.id-a.id)[0];
         if(latest){notify("evolution","Atualização concluída",latest.actor==="user"?"Atualização manual registrada.":"Atualização do NEXUS registrada.",{source:"local-update:"+latest.id});}
         last=events.reduce((max,e)=>Math.max(max,e.id),last);

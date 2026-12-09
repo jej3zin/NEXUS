@@ -646,7 +646,7 @@ def main():
         print("Native Tauri camera page loaded without starting capture")
         wait.until(conditions.invisibility_of_element_located(composer))
         # Explicit attachment from the media page returns to the chat.
-        with tempfile.TemporaryDirectory(prefix="nexus-smoke-attachment-") as tmp:
+        with TemporaryDirectory(prefix="nexus-smoke-attachment-") as tmp:
             fixture = Path(tmp) / "media-smoke.txt"
             fixture.write_text("sample", encoding="utf-8")
             media_input = browser.find_element(By.XPATH, "//section[h2='Anexar arquivo']//input[@type='file']")
