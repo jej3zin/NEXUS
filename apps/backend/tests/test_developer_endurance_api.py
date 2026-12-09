@@ -134,3 +134,32 @@ def test_history_denied_or_unavailable_not_empty(api, ledger):
     assert client.get(path, headers=HEADERS).status_code == 503
     api[3].set_stopped(True)
     assert client.get(path, headers=HEADERS).status_code == 403
+
+
+def test_reservation_observation_is_read_only(api, ledger):
+    from nexus.inference_reservation import endurance_reservation, MARKER, LOCK
+    path = PREFIX+"/endurance/reservation"
+    client = api[0]
+    assert client.get(path).status_code == 401
+    initial = client.get(path, headers=HEADERS)
+    assert initial.status_code == 200
+    assert initial.headers["cache-control"] == "no-store"
+    assert initial.json() == {
+        "state": "no_marker_observed", "run_id": None, "live_status_verified": False,
+        "intervention_required": None, "authorization_to_execute": False,
+        "integration_allowed": False,
+    }
+    assert not (ledger/LOCK).exists()
+    with endurance_reservation(ledger, RUN):
+        busy = client.get(path, headers=HEADERS)
+        assert busy.status_code == 200
+        assert busy.json()["state"] == "lease_busy"
+    pending = client.get(path, headers=HEADERS)
+    assert pending.status_code == 200
+    assert pending.json()["state"] == "recovery_pending"
+    assert pending.json()["run_id"] == RUN
+    assert pending.json()["intervention_required"] is None
+    assert (ledger/MARKER).read_text() == RUN+"\n"
+    api[3].set_stopped(True)
+    assert client.get(path, headers=HEADERS).status_code == 403
+    assert (ledger/MARKER).exists()
