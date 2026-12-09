@@ -636,10 +636,14 @@ def main():
         click((
             By.CSS_SELECTOR, ".chat-input-wrap button[aria-label='Microfone']",
         ))
-        wait.until(conditions.visibility_of_element_located((
-            By.XPATH,
-            "//button[.='Ativar microfone'] | //p[contains(., 'Ditado local indisponível')]",
-        )))
+        # The centralized settings also contains a hidden dictation status.
+        # Require the actual open composer fieldset, never that hidden match.
+        panel = (By.CSS_SELECTOR, ".chat-input-wrap .chat-dictation")
+        wait.until(conditions.visibility_of_element_located(panel))
+        wait.until(lambda driver: any(
+            element.is_displayed() for element in driver.find_elements(
+                By.XPATH, "//fieldset[contains(@class,'chat-dictation')]//button[.='Ativar microfone'] | //fieldset[contains(@class,'chat-dictation')]//p[contains(., 'Ditado local indisponível')]"
+            )), message="Visible dictation panel did not report native availability or a missing dependency")
         print("Native Tauri microphone button and local dictation panel available")
 
         navigate("Câmera e arquivos")

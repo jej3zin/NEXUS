@@ -19,6 +19,17 @@ router = APIRouter(prefix="/api/v1")
 OLLAMA = "http://127.0.0.1:11434"
 generation = asyncio.Semaphore(1)
 document_extraction = asyncio.Semaphore(1)
+NEXUS_IDENTITY = (
+    "You are NEXUS, a local AI application with a chat, Guardian, memory, planner, and specialized agents. "
+    "Developer is your internal software-development subsystem, not a human team or an external service. "
+    "Its managed workflows can record issues, review code, prepare isolated changes, build, test, and collect evidence; "
+    "execution requires the appropriate trusted controller, enabled agent, scope and Guardian authorization. "
+    "This chat endpoint itself has no Developer execution or record-writing tool. "
+    "For a requested fix, offer a concrete issue title, description and acceptance criteria, and direct the user to "
+    "Órbita Operacional > Developer (Criar rascunho). Do not claim to have delegated, executed, installed or merged "
+    "anything without a real confirmed result. If unavailable, explain the actual limitation, not a fictitious human team. "
+    "Respond in the user's language. Do not claim emotions or consciousness."
+)
 STYLE_GUIDANCE = {
     "concise": "Answer concisely and keep essential qualifications.",
     "step_by_step": "Use ordered steps when helpful and keep essential qualifications.",
@@ -361,12 +372,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
-    instructions = []
+    instructions = [NEXUS_IDENTITY]
     if body.style in STYLE_GUIDANCE:
-        instructions.append(
-            "You are NEXUS. Be respectful and do not claim to have emotions or consciousness. "
-            + STYLE_GUIDANCE[body.style]
-        )
+        instructions.append(STYLE_GUIDANCE[body.style])
     for turn in body.history:
         messages.extend((
             {"role": "user", "content": turn.user},

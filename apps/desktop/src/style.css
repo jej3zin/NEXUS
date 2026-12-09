@@ -414,3 +414,18 @@ button:disabled { cursor: not-allowed; }
 .wardrobe-figure[data-outfit="2"] .wardrobe-body { background: repeating-linear-gradient(115deg,#5e3889 0 8px,#a378c7 9px 11px); }
 .wardrobe-figure[data-accessory="1"] .wardrobe-accessory { top: 0; left: 35%; width: 30%; height: 10%; background: #d1afed; clip-path: polygon(0 0,30% 45%,50% 0,70% 45%,100% 0,90% 100%,10% 100%); }
 .wardrobe-figure[data-accessory="2"] .wardrobe-accessory { top: 30%; left: 42%; width: 16%; height: 7%; border-bottom: 2px solid #e3c9fd; border-radius: 50%; }
+
+/* Focus stays visible without a second oversized white outline on text fields. */
+input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):focus, textarea:focus, select:focus { outline:2px solid var(--nx-interface);outline-offset:1px; }
+.chat-input-wrap:focus-within{border-color:var(--nx-interface);box-shadow:0 0 0 1px #ad79ec55}
+.chat-input-wrap > textarea:focus{outline:none;box-shadow:inset 0 -1px 0 var(--nx-interface);}
+.chat-message{min-width:0;overflow-wrap:anywhere}
+.chat-markdown{font-size:.9rem;line-height:1.6;min-width:0;overflow-wrap:anywhere}
+.chat-markdown h1,.chat-markdown h2,.chat-markdown h3,.chat-markdown h4,.chat-markdown h5,.chat-markdown h6{font-size:1rem;line-height:1.4;margin:.7em 0 .3em;color:var(--nx-text)}
+.chat-markdown h1{font-size:1.15rem}.chat-markdown h2{font-size:1.06rem}
+.chat-markdown p{white-space:pre-wrap;margin:.35em 0}
+.chat-markdown ul,.chat-markdown ol{padding-inline-start:1.5em;margin:.35em 0}
+.chat-markdown pre{white-space:pre;overflow:auto;max-width:100%;padding:.65em;border:1px solid var(--nx-line);border-radius:6px;background:var(--nx-bg)}
+.chat-markdown code{font-family:monospace;background:var(--nx-bg);padding:.1em .25em;border-radius:3px}.chat-markdown pre code{padding:0}
+.chat-markdown blockquote{margin:.5em 0;padding-left:.7em;border-left:2px solid var(--nx-interface);color:var(--nx-muted)}
+.chat-markdown .markdown-table{max-width:100%;overflow:auto}.chat-markdown table{border-collapse:collapse;width:100%}.chat-markdown th,.chat-markdown td{padding:.35em .55em;border:1px solid var(--nx-line);text-align:left}

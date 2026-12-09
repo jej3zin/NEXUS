@@ -41,7 +41,7 @@ def test_chat_history_without_memory_lookup(tmp_path, monkeypatch):
             "history": [{"user": "previous", "assistant": "reply"}],
         })
         assert response.status_code == 200
-        assert calls[0]["messages"] == [
+        assert calls[0]["messages"][1:] == [
             {"role": "user", "content": "previous"},
             {"role": "assistant", "content": "reply"},
             {"role": "user", "content": "current"},
@@ -113,7 +113,10 @@ def test_chat_style_is_allowlisted_and_preserves_memory_instruction(tmp_path, mo
         assert client.post("/api/v1/chat", json=dict(base, style="step_by_step")).status_code == 200
         assert "Use ordered steps" in calls[1]["messages"][0]["content"]
         assert client.post("/api/v1/chat", json=dict(base, style="standard")).status_code == 200
-        assert calls[2]["messages"] == [{"role": "user", "content": "Olá"}]
+        assert calls[2]["messages"][1:] == [{"role": "user", "content": "Olá"}]
+        assert calls[2]["messages"][0] == {"role": "system", "content": intelligence.NEXUS_IDENTITY}
+        assert "Developer is your internal" in intelligence.NEXUS_IDENTITY
+        assert "no Developer execution or record-writing tool" in intelligence.NEXUS_IDENTITY
 
 
 def png_fixture(width=1, height=1):
@@ -140,7 +143,7 @@ def test_image_attaches_only_to_current_user_turn(tmp_path, monkeypatch):
             "attachment": {"kind": "png", "data": image},
         })
         assert response.status_code == 200
-        assert calls[0]["messages"] == [
+        assert calls[0]["messages"][1:] == [
             {"role": "user", "content": "previous"},
             {"role": "assistant", "content": "reply"},
             {"role": "user", "content": "describe", "images": [image]},
@@ -186,7 +189,7 @@ def test_text_document_uses_local_text_model_and_is_not_resent(tmp_path, monkeyp
             "question_and_context": base["message"], "document_excerpt": text,
         }
         assert client.post("/api/v1/chat", json=base).status_code == 200
-        assert calls[1]["messages"] == [{"role": "user", "content": base["message"]}]
+        assert calls[1]["messages"][1:] == [{"role": "user", "content": base["message"]}]
 
 
 def test_jpeg_dimensions_and_forwarding(tmp_path, monkeypatch):

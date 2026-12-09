@@ -1,6 +1,7 @@
 import {memoryChanged} from "./memoryChanged";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
+import {ChatMarkdown} from "./ChatMarkdown";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import {appearanceVoice} from "./avatarPreferences";
 import {VoicePreviewPanel} from "./VoicePreviewPanel";
@@ -354,7 +355,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  {messageSides.map(side=>{
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
-   <span>{author}</span><p>{turn[side]}</p>
+   <span>{author}</span>{side==="assistant"?<ChatMarkdown text={turn[side]}/>:<p>{turn[side]}</p>}
    <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
    <label> Sua reação
     <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
@@ -370,7 +371,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  })}
  </article>)}
  {visibleJob&&generating&&pendingUser&&<div className="chat-message user"><span>Você</span><p>{pendingUser}</p></div>}
- {visibleJob&&(generating || answer) && <div className="chat-message assistant"><span>NEXUS</span><p>{answer || "NEXUS está respondendo…"}</p></div>}
+ {visibleJob&&(generating || answer) && <div className="chat-message assistant"><span>NEXUS</span><ChatMarkdown text={answer || "NEXUS está respondendo…"}/></div>}
  </div>}
  {showTranscript&&newBelow&&<button type="button" onClick={goEnd}>Novas mensagens ↓</button>}
  {visibleJob&&excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
