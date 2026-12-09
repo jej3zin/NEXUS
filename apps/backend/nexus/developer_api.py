@@ -144,6 +144,28 @@ def endurance_view(row):
     }
 
 
+@router.get("/endurance/reservation")
+def endurance_reservation_status(request: Request):
+    """Observe the reservation without reconciling it or asserting liveness."""
+    from nexus.inference_reservation import reservation_status
+
+    state = request.app.state
+    root = state.db.parent
+    try:
+        with managed_operation(root, state.core.guardian, action=READ_ACTION) as check:
+            check()
+            observed = reservation_status(root.parents[3])
+            check()
+    except PermissionError:
+        raise HTTPException(403, "G6 reservation denied or invalid") from None
+    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+        log_unavailable("endurance-read", "reservation", error)
+        raise HTTPException(503, "G6 reservation unavailable") from None
+    return response({**observed, "live_status_verified": False,
+                     "intervention_required": None, "authorization_to_execute": False,
+                     "integration_allowed": False})
+
+
 @router.get("/endurance/runs")
 def endurance_runs(request: Request):
     """Bounded recent evidence, not live service discovery."""
