@@ -2,7 +2,9 @@
 import asyncio
 import json
 import httpx
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
+
+WIKI_LANGUAGES = frozenset({"pt", "en", "es", "fr", "de", "ja"})
 
 class ExternalTransport:
     def __init__(self, endpoint: str, token: str | None = None):
@@ -20,14 +22,33 @@ class ExternalTransport:
             raise ValueError("HTTPS endpoint required")
         self.endpoint = endpoint
         self.token = token
+        self.public_search = False
+
+    @classmethod
+    def wikipedia_search(cls, language, query):
+        # The sole query-string exception is generated internally from a fixed
+        # host and path. User input is a search term, never a URL or parameter name.
+        if language not in WIKI_LANGUAGES or not isinstance(query, str):
+            raise ValueError("Invalid search language or query")
+        query = query.strip()
+        if not 1 <= len(query) <= 160 or len(query.encode("utf-8")) > 400 or any(ord(c) < 32 or ord(c) == 127 for c in query):
+            raise ValueError("Invalid search query")
+        transport = cls(f"https://{language}.wikipedia.org/w/rest.php/v1/search/page")
+        transport.endpoint += "?" + urlencode({"q": query, "limit": 5})
+        transport.public_search = True
+        return transport
 
     async def request(self, guardian, approval, payload=None, *, mcp_version=None, text_response=False, consumer="controller"):
+        if self.public_search and (payload is not None or mcp_version is not None or text_response or self.token):
+            raise ValueError("Public search requires anonymous JSON GET")
         with guardian.lock:
             guardian.require("network.external", scope=self.endpoint, approval=approval, consumer=consumer)
             epoch = guardian.epoch
         if text_response and (payload is not None or mcp_version is not None or self.token):
             raise ValueError("Text transport requires anonymous GET")
         headers = {"Accept": "text/plain, text/html" if text_response else "application/json", "Accept-Encoding": "identity"}
+        if self.public_search:
+            headers["User-Agent"] = "NEXUS/1.0 (https://github.com/jej3zin/NEXUS)"
         is_mcp = mcp_version is not None
         notification = is_mcp and "id" not in payload
         if is_mcp:
@@ -47,6 +68,8 @@ class ExternalTransport:
                             content_type = response.headers.get("content-type", "").partition(";")[0]
                             if content_type.strip().lower() != "application/json":
                                 raise ValueError("MCP requires a JSON response")
+                        if self.public_search and response.headers.get("content-type", "").partition(";")[0].strip().lower() != "application/json":
+                            raise ValueError("Public search requires JSON")
                         if text_response and response.headers.get("content-type", "").partition(";")[0].strip().lower() not in {"text/plain", "text/html"}:
                             raise ValueError("Unsupported documentation content type")
                         if response.headers.get("content-encoding", "identity").lower() != "identity":
