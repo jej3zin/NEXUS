@@ -1,6 +1,7 @@
 """Explicitly configured HTTPS read-only transport; never accepts URLs from tool arguments."""
 import asyncio
 import json
+import os
 import httpx
 from urllib.parse import urlsplit, urlencode
 
@@ -23,10 +24,11 @@ class ExternalTransport:
         self.endpoint = endpoint
         self.token = token
         self.public_search = False
+        self.search_headers = {}
 
     @classmethod
     def wikipedia_search(cls, language, query):
-        # The sole query-string exception is generated internally from a fixed
+        # A scoped query-string exception is generated internally from a fixed
         # host and path. User input is a search term, never a URL or parameter name.
         if language not in WIKI_LANGUAGES or not isinstance(query, str):
             raise ValueError("Invalid search language or query")
@@ -38,9 +40,45 @@ class ExternalTransport:
         transport.public_search = True
         return transport
 
+
+    @classmethod
+    def source_search(cls, provider, language, query):
+        if provider == "wikipedia":
+            return cls.wikipedia_search(language, query)
+        # Reuse the exact same validation as Wikipedia, without a network call.
+        cls.wikipedia_search(language, query)
+        query = query.strip()
+        headers = {}
+        if provider == "github":
+            endpoint = "https://api.github.com/search/repositories"
+            params = {"q": query, "per_page": 5}
+            headers["Accept"] = "application/vnd.github+json"
+        elif provider == "x":
+            endpoint = "https://api.x.com/2/tweets/search/recent"
+            params = {"query": query, "max_results": 10, "tweet.fields": "created_at,lang,author_id"}
+            secret = os.environ.get("NEXUS_X_BEARER_TOKEN", "")
+            if not secret or len(secret) > 2048 or any(not 33 <= ord(c) <= 126 for c in secret):
+                raise PermissionError("X credential unavailable")
+            headers["Authorization"] = "Bearer " + secret
+        elif provider == "youtube":
+            endpoint = "https://www.googleapis.com/youtube/v3/search"
+            params = {"part": "snippet", "type": "video", "q": query,
+                      "maxResults": 5, "relevanceLanguage": language}
+            secret = os.environ.get("NEXUS_YOUTUBE_API_KEY", "")
+            if not secret or len(secret) > 256 or any(not 33 <= ord(c) <= 126 for c in secret):
+                raise PermissionError("YouTube credential unavailable")
+            headers["x-goog-api-key"] = secret
+        else:
+            raise ValueError("Unknown research provider")
+        transport = cls(endpoint)
+        transport.endpoint += "?" + urlencode(params)
+        transport.public_search = True
+        transport.search_headers = headers
+        return transport
+
     async def request(self, guardian, approval, payload=None, *, mcp_version=None, text_response=False, consumer="controller"):
         if self.public_search and (payload is not None or mcp_version is not None or text_response or self.token):
-            raise ValueError("Public search requires anonymous JSON GET")
+            raise ValueError("Public search requires JSON GET without caller credentials")
         with guardian.lock:
             guardian.require("network.external", scope=self.endpoint, approval=approval, consumer=consumer)
             epoch = guardian.epoch
@@ -49,6 +87,7 @@ class ExternalTransport:
         headers = {"Accept": "text/plain, text/html" if text_response else "application/json", "Accept-Encoding": "identity"}
         if self.public_search:
             headers["User-Agent"] = "NEXUS/1.0 (https://github.com/jej3zin/NEXUS)"
+            headers.update(self.search_headers)
         is_mcp = mcp_version is not None
         notification = is_mcp and "id" not in payload
         if is_mcp:
