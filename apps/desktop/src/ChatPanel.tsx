@@ -14,6 +14,7 @@ import {notify} from "./notifications";
 import {defaultChatSound,parseChatSound,playChatSound,type ChatSoundPreferences} from "./chatSounds";
 import {addConversation,branchConversation,newConversation,patchConversation,storageKey,switchConversation,type ConversationStore} from "./conversations";
 import type {ChatRoute} from "./ModelRouterPanel";
+import {voiceTurnAllowed,type VoiceTurn} from "./voiceTurn";
 const STYLE_KEY = "nexus.chat.style.v1";
 type BarPreferences={width:number;transparency:number;preview:boolean;sound:ChatSoundPreferences};
 const barDefaults:BarPreferences={width:82,transparency:30,preview:true,sound:{...defaultChatSound}};
@@ -98,7 +99,9 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  const [capturing,setCapturing]=useState(false);
  const [reading,setReading]=useState(false);
  const [voiceExchange,setVoiceExchange]=useState(false);
- const [pendingVoice,setPendingVoice]=useState<{text:string;session:string;model:string;routing:ChatRoute|null}|null>(null);
+ const [pendingVoice,setPendingVoice]=useState<VoiceTurn|null>(null);
+ const consumedVoice=useRef<VoiceTurn|null>(null);
+ const voiceOutputGeneration=useRef(0);
  const voiceContext=useRef({visible,session:active.id});
  voiceContext.current={visible,session:active.id};
  const [preparedInput,setPreparedInput]=useState<{action:"screen.capture"|"folder.select";observation:InputObservation;session:string;expires:number}|null>(null);
@@ -166,10 +169,12 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  }
  async function readMessage(text:string,conversation=false){
   if(reading||dictating||!nativeVoice.synthesis){if(conversation)setVoiceExchange(false);return;}
+  const ticket=++voiceOutputGeneration.current;
   setReading(true);
   try{
    const g=await invoke<{stopped:boolean}>("backend_guardian",{action:"status"});
    if(g.stopped!==false)throw Error("Guardian bloqueado.");
+   if(ticket!==voiceOutputGeneration.current)return;
    if(conversation&&(!voiceContext.current.visible||document.hidden||voiceContext.current.session!==active.id))return;
    const profile=activeProfile(),avatar=readAvatar(profile),prefs=readPreferences(profile,avatar.preset);
    const selected=prefs.voice.startsWith("native:")?prefs.voice.slice(7):"";
@@ -354,19 +359,27 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   }
  }
  useEffect(()=>{
-  if(!pendingVoice||dictating)return;
+  if(!pendingVoice||dictating||consumedVoice.current===pendingVoice)return;
   const turn=pendingVoice;
+  consumedVoice.current=turn;
   setPendingVoice(null);
-  if(!visible||document.hidden||active.id!==turn.session||model!==turn.model||routing!==turn.routing||
-     generating||requestId.current||reading||capturing||message.trim()||attachments.length||useMemory||!nativeVoice.synthesis){
+  if(!voiceTurnAllowed(turn,{visible:visible&&!document.hidden,session:active.id,model,routing,
+     busy:generating||!!requestId.current||reading||capturing,draft:message,attachments:attachments.length,useMemory,synthesis:nativeVoice.synthesis})){
    setStore(old=>patchConversation(old,turn.session,s=>({...s,draft:[s.draft,turn.text].filter(Boolean).join("\n").slice(0,16000),updated:Date.now()})));
    setError("Fala preservada no rascunho. O contexto mudou; revise antes de enviar.");
    return;
   }
   void send(turn.text);
  },[pendingVoice,dictating,visible,active.id,model,routing,generating,reading,capturing,message,attachments,useMemory,nativeVoice.synthesis]);
+ function stopVoiceReply(){
+  voiceOutputGeneration.current++;
+  void invoke("voice_control",{finish:false}).catch(()=>setError("Não foi possível interromper a voz."));
+ }
  useEffect(()=>{
-  if(!visible&&voiceExchange&&reading)void invoke("voice_control",{finish:false}).catch(()=>{});
+  function check(){if(voiceExchange&&reading&&(!visible||document.hidden))stopVoiceReply();}
+  check();
+  document.addEventListener("visibilitychange",check);
+  return()=>document.removeEventListener("visibilitychange",check);
  },[visible,voiceExchange,reading]);
  useEffect(() => { void refresh(true); }, []);
  useEffect(()=>{if(!command||command.seq===lastCommand.current)return;lastCommand.current=command.seq;switch(command.action){case "history":setHistoryOpen(true);break;case "new":clearChat();break;case "first":goStart();break;case "last":goEnd();break;case "search":requestAnimationFrame(()=>findRef.current?.focus());break;}},[command,showTranscript]);
@@ -439,7 +452,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
   </div>}
   {sendBlock&&!generating&&<p className="chat-send-block" role="status">{sendBlock}</p>}
-  {voiceExchange&&reading&&<p role="status">NEXUS respondendo por voz <button type="button" onClick={()=>void invoke("voice_control",{finish:false}).catch(()=>setError("Não foi possível interromper a voz."))}>Parar áudio</button></p>}
+  {voiceExchange&&reading&&<p role="status">NEXUS respondendo por voz <button type="button" onClick={stopVoiceReply}>Parar áudio</button></p>}
   <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
    <textarea ref={textareaRef} aria-label="Mensagem para o NEXUS" placeholder="Escreva uma mensagem..." rows={2}
      aria-describedby="chat-send-shortcut"
