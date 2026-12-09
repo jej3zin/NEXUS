@@ -205,3 +205,53 @@ def test_cgroup_scan_checks_cancellation(tmp_path, monkeypatch):
         raise PermissionError("Cancelled")
     with pytest.raises(PermissionError, match="Cancelled"):
         recovery._groups_quiescent(recovery.units(RUN), check=cancelled)
+
+
+def test_publication_denial_preserves_unfinished_run(managed, monkeypatch):
+    from contextlib import contextmanager
+    from nexus.inference_reservation import MARKER
+    record_intent(managed, RUN, PLAN)
+    with endurance_reservation(managed, RUN):
+        pass
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda *a, **kw: True)
+
+    @contextmanager
+    def denied():
+        raise PermissionError("Publication revoked")
+        yield
+
+    with pytest.raises(PermissionError, match="Publication revoked"):
+        recovery.reconcile_interrupted(managed, RUN, publication=denied)
+    assert (managed/MARKER).exists()
+    assert read_run(managed, RUN)["terminal"] is None
+
+
+def test_recovery_publication_contains_receipt_and_marker_removal(managed, monkeypatch):
+    from contextlib import contextmanager
+    from nexus.inference_reservation import MARKER
+    record_intent(managed, RUN, PLAN)
+    with endurance_reservation(managed, RUN):
+        pass
+    inside = False
+    observations = []
+
+    def observe(*args, **kwargs):
+        assert not inside
+        observations.append(True)
+        return True
+
+    @contextmanager
+    def publication():
+        nonlocal inside
+        assert len(observations) == 2
+        assert (managed/MARKER).exists()
+        assert read_run(managed, RUN)["terminal"] is None
+        inside = True
+        yield
+        assert not (managed/MARKER).exists()
+        assert read_run(managed, RUN)["terminal"]["state"] == "interrupted"
+        inside = False
+
+    monkeypatch.setattr(recovery, "verify_quiescent", observe)
+    recovery.reconcile_interrupted(managed, RUN, publication=publication)
+    assert not inside
