@@ -1,0 +1,124 @@
+import json
+
+import pytest
+
+from nexus.developer_endurance import EndurancePlan, validate_completion
+from nexus.developer_endurance_ledger import record_intent, record_terminal, record_completion, read_run
+from nexus.inference_reservation import endurance_reservation, normal_inference, InferenceBusy
+from nexus import developer_endurance_recovery as recovery
+
+RUN = "d"*32
+PLAN = EndurancePlan("a"*40, "b"*64, "c"*64, "pilot")
+
+
+@pytest.fixture
+def managed(tmp_path):
+    root = tmp_path/"managed"
+    (root/"endurance/ledger").mkdir(parents=True, mode=0o700)
+    for p in (root, root/"endurance"):
+        p.chmod(0o700)
+    return root
+
+
+def result():
+    return validate_completion(PLAN, run_id=RUN, observed_scope=PLAN.scope(),
+                               elapsed_seconds=192.648, rounds=3, samples=43,
+                               exact_matches=9, pass_event=PLAN.pass_event,
+                               exit_code=0, continuous=True,
+                               cleanup_verified=True, integrity_verified=True)
+
+
+def test_intent_and_terminal_are_immutable(managed):
+    record_intent(managed, RUN, PLAN)
+    assert read_run(managed, RUN)["terminal"] is None
+    with pytest.raises(FileExistsError):
+        record_intent(managed, RUN, PLAN)
+    with pytest.raises(ValueError):
+        record_terminal(managed, RUN, state="completed")
+    completed = record_completion(managed, RUN, result())
+    assert completed["evidence"]["elapsed_ms"] == 192648
+    assert completed["integration_allowed"] is False
+    assert read_run(managed, RUN)["terminal"] == completed
+    with pytest.raises(FileExistsError):
+        record_terminal(managed, RUN, state="interrupted")
+
+
+def test_invalid_completion_and_tampering(managed):
+    record_intent(managed, RUN, PLAN)
+    with pytest.raises(ValueError):
+        record_completion(managed, RUN, result() | {"rounds": 2})
+    record_completion(managed, RUN, result())
+    path = managed/"endurance/ledger"/(RUN+".terminal.json")
+    row = json.loads(path.read_text())
+    row["evidence"]["samples"] += 1
+    path.write_text(json.dumps(row))
+    with pytest.raises(PermissionError, match="digest"):
+        read_run(managed, RUN)
+
+
+def test_recovery_fails_closed_then_records_interruption(managed, monkeypatch):
+    record_intent(managed, RUN, PLAN)
+    with endurance_reservation(managed, RUN):
+        pass
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda _: False)
+    with pytest.raises(PermissionError):
+        recovery.reconcile_interrupted(managed, RUN)
+    with pytest.raises(InferenceBusy):
+        with normal_inference(managed):
+            pass
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda run: run == RUN)
+    row = recovery.reconcile_interrupted(managed, RUN)
+    assert row["terminal"]["state"] == "interrupted"
+    assert row["terminal"]["evidence"] is None
+    with normal_inference(managed):
+        pass
+
+
+def test_recovery_preserves_completed_record(managed, monkeypatch):
+    record_intent(managed, RUN, PLAN)
+    with endurance_reservation(managed, RUN):
+        completed = record_completion(managed, RUN, result())
+    monkeypatch.setattr(recovery, "verify_quiescent", lambda _: True)
+    assert recovery.reconcile_interrupted(managed, RUN)["terminal"] == completed
+
+
+def status(unit, **changes):
+    fields = {"Id": unit, "LoadState": "loaded", "ActiveState": "inactive",
+              "SubState": "dead", "MainPID": "0", "ControlPID": "0",
+              "ControlGroup": "", "Job": "0"}
+    return "\n".join(f"{key}={value}" for key, value in (fields | changes).items())
+
+
+@pytest.mark.parametrize("change", [
+    {"ActiveState": "active"}, {"MainPID": "42"}, {"ControlPID": "42"},
+    {"ControlGroup": "/user.slice/test"}, {"Job": "23"},
+    {"LoadState": "error"}, {"SubState": "running"}, {"Id": "other.service"},
+])
+def test_recovery_refuses_ambiguous_service(change):
+    unit = recovery.units(RUN)[0]
+    assert recovery.parse_quiescent(unit, status(unit))
+    assert not recovery.parse_quiescent(unit, status(unit, **change))
+
+
+def test_cgroup_populated_and_missing_root(tmp_path, monkeypatch):
+    monkeypatch.setattr(recovery, "CGROUP_ROOT", tmp_path)
+    assert not recovery._groups_quiescent(recovery.units(RUN))
+    (tmp_path/"cgroup.controllers").touch()
+    import os
+    uid = os.getuid()
+    parent = tmp_path/"user.slice"/f"user-{uid}.slice"/f"user@{uid}.service"
+    group = parent/"app.slice"/recovery.units(RUN)[1]
+    group.mkdir(parents=True)
+    events = group/"cgroup.events"
+    events.write_text("populated 1\n")
+    assert not recovery._groups_quiescent(recovery.units(RUN))
+    events.write_text("populated 0\n")
+    assert recovery._groups_quiescent(recovery.units(RUN))
+
+
+def test_recovery_observes_both_units_twice(monkeypatch):
+    seen = []
+    monkeypatch.setattr(recovery, "_unit_quiescent", lambda unit: seen.append(unit) or True)
+    monkeypatch.setattr(recovery, "_groups_quiescent", lambda names: names == recovery.units(RUN))
+    assert recovery.verify_quiescent(RUN)
+    assert seen == list(recovery.units(RUN))*2
