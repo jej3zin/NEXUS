@@ -408,3 +408,25 @@ Reutilizar Device Engine (#34), Universal Adapter (#37), inventário, backup, ar
 - [ ] Definir matriz de suporte, limites, dependências/licenças e métricas no P0. Auditoria independente, correções, homologação no SHA exato conforme PQD-001. Não ampliar escopo congelado da V1.
 
 **Estado:** planejamento V2 aprovado, implementação e homologação pendentes. Nenhum dispositivo, HD, telefone ou arquivo pessoal acessado; nenhuma pesquisa externa, download, backup, reparo ou instalação executados por este registro.
+
+## NEXUS Cyber Defense — detecção local de ameaças
+
+**Decisão do proprietário — 10/12/2026.** Aprovação da proposta de proteção local contra malware e spyware, abrangendo keyloggers, ransomware, botnets, rootkits, cryptojacking, backdoors e outras ameaças. A V2 prepara detecção preventiva e diagnóstico local; contenção avançada, proteção distribuída e aprendizagem defensiva evoluem na V3 (#127), com pesquisa defensiva na V4. Não constitui garantia de detecção universal, autorização de varredura real ou substituição de proteção especializada.
+
+Reutilizar Guardian, Maintenance, Operational Monitor, Startup Integrity, Storage Guardian, Universal Adapter, Knowledge Vault e contratos Sentinel/Aegis; Cyber Defense é capacidade transversal, não outro daemon privilegiado, Guardian, sistema de memória ou fila.
+
+- Inventariar arquivos, processos, serviços, pacotes, mecanismos de inicialização e metadados de conexões dentro de escopos locais autorizados; comparar com baseline verificada e origens/assinaturas conhecidas. A inspeção de NEXUS atual não comprova cobertura do host inteiro. Ausência de evidência não significa ausência de ameaça.
+- Analisar arquivos recém-adquiridos antes de catalogação/execução, dispositivos removíveis selecionados e diretórios autorizados por verificadores especializados locais (candidatos ClamAV e YARA, condicionados a disponibilidade, licença, integração e avaliação). Não executar amostras suspeitas, seguir links para fora do escopo, copiar dados privados para serviços externos ou enviar hashes sem autorização aplicável. Tratar arquivos comprimidos/malformados com limites de tempo, profundidade, bytes e memória. Regra ou assinatura é indício, não veredito universal.
+- Combinar evidência de origem, hash, assinatura, reputação local e padrões comportamentais. Separar severidade, confiança, cobertura, hipótese e confirmação; evitar identificar um processo como malicioso apenas por nome, consumo, conexão externa ou opinião do LLM. O modelo neural explica e correlaciona evidências, não substitui scanners especializados nem recebe autoridade operacional.
+- Bases e regras defensivas versionadas, procedência/licença, atualização autorizada, integridade e rollback, indicação de data e cobertura. Não executar regras de origem desconhecida, baixar amostras reais automaticamente ou prometer proteção atualizada quando offline.
+- Relatórios locais com evidências mínimas, classificação, falso positivo possível, recomendação e notificação relevante. Quarentena reversível em área privada somente sob autorização própria, preservando origem/metadata/hash e evitando sobrescritas; não apagar arquivos, matar processos, revogar credenciais, mudar firewall, reparar sistema ou usar privilégios elevados sem política e autorização aplicáveis. Ações de alto impacto exigem confirmação específica. Não desativar proteção externa.
+- Manter desempenho no hardware alvo (RTX 2050 4 GB, aproximadamente 16 GB RAM), análise incremental, limites de I/O e CPU, pausa/cancelamento e prioridade ao uso interativo. Integrar monitoramento ao agendamento existente. Falha de ferramenta ou ausência de permissão produz estado indisponível/escopo parcial, nunca resultado limpo fictício.
+
+### Critérios de aceite
+- [ ] Validar ferramentas e matriz de cobertura Linux, observação de arquivos/processos/serviços/conexões e integridade, sem acesso fora do escopo.
+- [ ] Usar fixtures benignas, EICAR quando adequado e simulações controladas de indicadores de ameaças, sem executar malware real no computador pessoal; distinguir simulação de detecção comprovada em cenário real.
+- [ ] Medir cobertura, falsos positivos/negativos, latência, recursos, alertas, atualização de regras, interrupção e ausência de exfiltração; testar análise de arquivos baixados e mídias removíveis.
+- [ ] Testar quarentena/restauração autorizadas com fixtures, preservação de dados, revogação e falhas, sem exclusão automática ou impacto em aplicações essenciais.
+- [ ] Revisão independente, correção e homologação no SHA exato, após consolidação V1. Definir metas e ferramentas no P0.
+
+**Estado:** requisito aprovado, implementação e homologação pendentes. Nenhum scanner instalado, dispositivo ou arquivo pessoal examinado, ameaça declarada ou ação defensiva executada. Sem alteração operacional da V1.
