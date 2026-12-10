@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
-from nexus.operational_capabilities import capability_context
+from nexus.operational_capabilities import capability_context, operational_answer
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
@@ -404,6 +404,12 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         raise MediaCanceled()
     if generation.locked():
         raise HTTPException(429, "Generation already running")
+    # Only standalone, attachment-free questions use trusted operational facts.
+    # Routed requests retain their model/context contract; explicit memory
+    # requests must not silently lose the requested retrieval.
+    fact_answer = None
+    if not attachments and body.memory_query is None and body.routing is None:
+        fact_answer = operational_answer(body.message, request.app.state)
     messages = []
     instructions = [NEXUS_IDENTITY, capability_context(request.app.state),
                     USER_LANGUAGE_GUIDANCE, temporal_context()]
@@ -553,6 +559,13 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                             return
                         if interrupted():
                             raise MediaCanceled()
+                        if fact_answer is not None:
+                            if await request.is_disconnected():
+                                return
+                            if interrupted():
+                                raise MediaCanceled()
+                            yield json.dumps({"content": fact_answer, "done": True}) + "\n"
+                            return
                         async with AsyncExitStack() as stack:
                             response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
