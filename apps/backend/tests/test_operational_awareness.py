@@ -156,3 +156,29 @@ def test_private_learning_does_not_claim_automatic_retrieval():
 def test_unknown_intent_never_adds_operational_grounding(question):
     assert operational_facts(question, SimpleNamespace()) == ()
     assert operational_grounding(question, SimpleNamespace()) is None
+
+
+def test_guardian_policy_observation_is_not_an_approval():
+    from nexus.guardian import Policy
+    from nexus.operational_capabilities import guardian_policy_summary
+    policy = Policy(allowed=frozenset({"memory.read", "unrelated.secret"}),
+                    approval_required=frozenset({"network.external"}))
+    summary = guardian_policy_summary(policy)
+    assert "Memória (leitura): permitida pela política" in summary
+    assert "Rede externa: exige aprovação específica" in summary
+    assert "Developer (execução): bloqueada pela política" in summary
+    assert "unrelated.secret" not in summary
+    assert "não confirma disponibilidade, aprovação concedida ou execução" in summary
+
+
+def test_agent_awareness_is_role_safe_and_mode_aware():
+    from nexus.operational_capabilities import agent_awareness_context
+    context = agent_awareness_context(SimpleNamespace(
+        session_mode="private", memory=object(), learning=object(),
+        token="not-for-model"))
+    assert "session mode=private" in context
+    assert "initialized components=memory, learning" in context
+    assert "External network research is blocked" in context
+    assert "scheduled review are disabled in private mode" in context
+    assert "Only tools offered by this specialist profile" in context
+    assert "not-for-model" not in context
