@@ -19,6 +19,9 @@ from nexus.startup_integrity import verify_release
 TOOLS = ("bwrap", "xvfb-run", "Xvfb", "xauth", "ollama", "ip", "nvidia-smi")
 SUPERVISOR_FIELDS = "Id,LoadState,ActiveState,SubState,MainPID,ControlGroup"
 CGROUP_ROOT = Path("/sys/fs/cgroup")
+CUDA_RUNTIME = Path("/opt/cuda/targets/x86_64-linux/lib")
+CUDA_GUEST = "/opt/cuda/lib64"
+CUDA_LIBRARIES = ("libcudart.so.13", "libcublas.so.13", "libcublasLt.so.13")
 
 
 def _run(argv, timeout=10):
@@ -86,10 +89,28 @@ def _gpu_nodes():
     return tuple(nodes)
 
 
+def _require_cuda_runtime():
+    """Fixed Arch CUDA 13 runtime; never bind arbitrary operator paths."""
+    if CUDA_RUNTIME.resolve(strict=True) != CUDA_RUNTIME:
+        raise PermissionError("Canonical CUDA runtime required")
+    for path in (CUDA_RUNTIME, *CUDA_RUNTIME.parents):
+        meta = path.lstat()
+        if not stat.S_ISDIR(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise PermissionError("Untrusted CUDA runtime directory")
+    for name in CUDA_LIBRARIES:
+        resolved = (CUDA_RUNTIME / name).resolve(strict=True)
+        if resolved.parent != CUDA_RUNTIME:
+            raise PermissionError("CUDA runtime library escapes fixed directory")
+        meta = resolved.lstat()
+        if not stat.S_ISREG(meta.st_mode) or meta.st_uid != 0 or meta.st_mode & 0o022:
+            raise PermissionError("Untrusted CUDA runtime library")
+
+
 def workload_command(spec, release, models, work, config, nodes):
     """Fixed argv; inputs are private, verified canonical paths in the caller."""
     argv = ["/usr/bin/bwrap", "--unshare-all", "--die-with-parent",
             "--new-session", "--clearenv", "--ro-bind", "/usr", "/usr",
+            "--ro-bind", str(CUDA_RUNTIME), CUDA_GUEST,
             "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
             "--symlink", "usr/lib", "/lib64", "--proc", "/proc", "--dev", "/dev",
             "--ro-bind", "/sys", "/sys", "--tmpfs", "/tmp",
@@ -116,7 +137,7 @@ def workload_command(spec, release, models, work, config, nodes):
                  "-e", "/dev/stderr", "/release/runtime/python/bin/python3.12",
                  "-I", "-B", "/release/scripts/consolidation/endurance_pilot.py",
                  "--expected-commit", spec.plan.release_sha, "--release-digest",
-                 spec.plan.release_digest, "--model-store", "/models", "--confirm",
+                 spec.plan.release_digest, "--model-store", "/models", "--managed-cuda", "--confirm",
                  *spec.plan.pilot_arguments()))
     return tuple(argv)
 
@@ -193,6 +214,7 @@ class SystemdDriver:
             path = Path("/usr/bin")/tool
             if not os.access(path, os.X_OK) or path.stat().st_uid != 0:
                 raise RuntimeError("Required host tool unavailable: "+tool)
+        _require_cuda_runtime()
         self.directory.mkdir(mode=0o700)
         work, config = self.directory/"work", self.directory/"etc"
         work.mkdir(mode=0o700)
