@@ -108,19 +108,24 @@ def normal_inference(managed):
 
 
 @contextmanager
-def endurance_reservation(managed, run_id):
+def endurance_reservation(managed, run_id, *, before_marker=lambda: None):
     """Acquire exclusive admission and publish a durable run marker.
 
+    The trusted before_marker callback publishes the durable run intent
+    only after exclusive admission and before any marker or workload.
     The marker is intentionally NOT removed on context exit. The caller
     must invoke finish only after a trusted cleanup observation confirms
     the exact run and all its descendants have stopped. A process death
     therefore cannot silently release normal inference while G6 may live.
     """
-    if type(run_id) is not str or RUN_ID.fullmatch(run_id) is None:
-        raise ValueError("Invalid G6 reservation identity")
+    if type(run_id) is not str or RUN_ID.fullmatch(run_id) is None or not callable(before_marker):
+        raise ValueError("Invalid G6 reservation identity or intent callback")
     with _lease(managed, exclusive=True) as (directory, identity_check):
         if _read_marker(directory) is not None:
             raise InferenceBusy("G6 recovery required")
+        identity_check()
+        before_marker()
+        identity_check()
         fd = os.open(MARKER, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                      0o600, dir_fd=directory)
         with os.fdopen(fd, "wb") as stream:
