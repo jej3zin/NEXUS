@@ -33,7 +33,7 @@ def _private_regular(meta):
 
 
 @contextmanager
-def _lease(managed, *, exclusive):
+def _lease(managed, *, exclusive, lock_name=LOCK):
     managed = Path(managed)
     expected = _canonical(managed, True)
     directory = os.open(managed, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -42,7 +42,7 @@ def _lease(managed, *, exclusive):
     try:
         if _identity(os.fstat(directory)) != _identity(expected):
             raise PermissionError("Managed inference directory replaced")
-        fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
+        fd = os.open(lock_name, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK,
                      0o600, dir_fd=directory)
         metadata = os.fstat(fd)
         _private_regular(metadata)
@@ -55,7 +55,7 @@ def _lease(managed, *, exclusive):
         def check():
             if not active or _identity(_canonical(managed, True)) != _identity(expected):
                 raise PermissionError("Inference lease unavailable")
-            current = os.stat(LOCK, dir_fd=directory, follow_symlinks=False)
+            current = os.stat(lock_name, dir_fd=directory, follow_symlinks=False)
             _private_regular(current)
             if _identity(current) != _identity(metadata):
                 raise PermissionError("Inference lease replaced")
@@ -81,6 +81,19 @@ def _read_marker(directory):
     if re.fullmatch(rb"[0-9a-f]{32}\n", raw) is None:
         raise PermissionError("Invalid G6 recovery marker")
     return raw[:-1].decode("ascii")
+
+
+@contextmanager
+def endurance_lifecycle(managed):
+    """Prevent managed installation while the trusted G6 supervisor runs.
+
+    Acquire before managed admission and intent publication. The installer
+    holds the same lock exclusively; emergency stop remains independent.
+    """
+    with _lease(managed, exclusive=False, lock_name="install.lock") as (_, check):
+        check()
+        yield check
+        check()
 
 
 @contextmanager
