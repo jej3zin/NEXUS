@@ -32,6 +32,11 @@ def test_fixed_workload_command(tmp_path, mode, switch):
                                    ("/dev/nvidiactl", "/dev/nvidia0"))
     assert argv[:2] == ("/usr/bin/bwrap", "--unshare-all")
     assert "--clearenv" in argv and "--die-with-parent" in argv
+    assert ("--managed-cuda" in argv)
+    assert any(argv[i:i+3] == ("--ro-bind", "/opt/cuda/targets/x86_64-linux/lib",
+                                "/opt/cuda/lib64") for i in range(len(argv)))
+    assert "LD_LIBRARY_PATH" not in argv
+    assert "/opt/cuda" not in argv and "/opt" not in argv
     assert any(argv[i:i+3] == ("--ro-bind", str(release), "/release")
                for i in range(len(argv)))
     assert any(argv[i:i+3] == ("--ro-bind", str(models), "/models")
