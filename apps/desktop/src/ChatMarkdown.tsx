@@ -2,19 +2,26 @@ import {Fragment,memo,type ReactNode} from "react";
 
 // Deliberately local, bounded Markdown subset. React escapes all text. No raw
 // HTML, remote image loading, URL navigation, scripts or executable code.
+// Some model responses contain numeric HTML entities for ordinary spaces.
+// Normalize only that single character in prose, after Markdown tokenization.
+// Do not decode HTML, URLs, nested entities or any content inside code.
+function prose(text:string):string{
+ return text.replace(/&#(?:0*32|[xX]0*20);/g," ");
+}
+
 function inline(text:string):ReactNode[]{
  const parts:ReactNode[]=[];
  const pattern=/(\x60[^\x60\n]+\x60|\*\*[^*\n]+\*\*|__[^_\n]+__|~~[^~\n]+~~|\*[^*\n]+\*|_[^_\n]+_)/g;
  let last=0;
  for(const match of text.matchAll(pattern)){
-  const i=match.index!,v=match[0];parts.push(text.slice(last,i));
+  const i=match.index!,v=match[0];parts.push(prose(text.slice(last,i)));
   if(v.startsWith("\x60"))parts.push(<code key={i}>{v.slice(1,-1)}</code>);
-  else if(v.startsWith("**")||v.startsWith("__"))parts.push(<strong key={i}>{v.slice(2,-2)}</strong>);
-  else if(v.startsWith("~~"))parts.push(<del key={i}>{v.slice(2,-2)}</del>);
-  else parts.push(<em key={i}>{v.slice(1,-1)}</em>);
+  else if(v.startsWith("**")||v.startsWith("__"))parts.push(<strong key={i}>{prose(v.slice(2,-2))}</strong>);
+  else if(v.startsWith("~~"))parts.push(<del key={i}>{prose(v.slice(2,-2))}</del>);
+  else parts.push(<em key={i}>{prose(v.slice(1,-1))}</em>);
   last=i+v.length;
  }
- parts.push(text.slice(last));return parts;
+ parts.push(prose(text.slice(last)));return parts;
 }
 const fence=/^\s*(\x60{3,}|~{3,})(.*)$/;
 const heading=/^(#{1,6})\s+(.+)$/;
