@@ -97,6 +97,24 @@ def endurance_lifecycle(managed):
 
 
 @contextmanager
+def host_diagnostic_inference():
+    """Cooperate with the managed G6 lease for host-loopback diagnostics.
+
+    A standalone installation without the managed directory remains supported.
+    Existing but invalid storage fails closed; never create a managed root.
+    This does not control independent third-party Ollama clients.
+    """
+    managed = Path.home() / ".local/share/nexus/managed"
+    try:
+        managed.lstat()
+    except FileNotFoundError:
+        yield
+        return
+    with normal_inference(managed):
+        yield
+
+
+@contextmanager
 def normal_inference(managed):
     """Hold shared admission for the complete lifetime of one inference."""
     with _lease(managed, exclusive=False) as (directory, check):
