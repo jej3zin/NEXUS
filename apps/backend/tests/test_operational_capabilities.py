@@ -113,3 +113,38 @@ def test_operational_faq_respects_model_and_guardian_boundaries(tmp_path, monkey
         calls.clear()
         assert api.post("/api/v1/chat", json=payload).status_code == 403
         assert not calls
+
+
+def test_status_policy_diagnostic_requires_guardian_read(tmp_path, monkeypatch):
+    from dataclasses import replace
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+
+    def provider(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "fixture"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        raise AssertionError("Diagnostic must not generate with the model")
+
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(provider)))
+    with TestClient(app, base_url="http://127.0.0.1") as api:
+        api.headers["Authorization"] = "Bearer " + app.state.token
+        payload = {"model": "fixture", "message": "Quais são suas capacidades?"}
+        guardian = app.state.core.guardian
+        before = guardian.policy
+        response = api.post("/api/v1/chat", json=payload)
+        assert response.status_code == 200
+        answer = json.loads(response.text)["content"]
+        assert "Política observada do Guardian:" in answer
+        assert "rede externa bloqueada" in answer
+        assert guardian.policy == before
+        guardian.policy = replace(before, allowed=before.allowed - {"guardian.read"})
+        response = api.post("/api/v1/chat", json=payload)
+        assert response.status_code == 200
+        answer = json.loads(response.text)["content"]
+        assert "Política do Guardian não consultada" in answer
+        assert "Política observada do Guardian:" not in answer
+        assert "Rede externa: bloqueada pela política" not in answer
