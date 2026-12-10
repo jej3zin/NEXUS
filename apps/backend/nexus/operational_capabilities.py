@@ -79,6 +79,50 @@ def observe_capabilities(state) -> AwarenessSnapshot:
     return AwarenessSnapshot(mode, tuple(observations))
 
 
+# Fixed public diagnostic categories; never enumerate arbitrary policy actions,
+# approval scopes, credentials or audit records.
+_POLICY_ACTIONS = (
+    ("Memória (leitura)", "memory.read"),
+    ("Aprendizado (leitura)", "learning.read"),
+    ("Pesquisa (captura)", "research.capture"),
+    ("Rede externa", "network.external"),
+    ("Síntese de voz", "voice.speak"),
+    ("Agentes (execução)", "agents.run"),
+    ("Developer (execução)", "developer.execute"),
+)
+
+
+def guardian_policy_summary(policy):
+    """Render an already-authorized policy observation, not a grant."""
+    from nexus.guardian import Decision
+    labels = {Decision.ALLOW: "permitida pela política",
+              Decision.DENY: "bloqueada pela política",
+              Decision.APPROVAL_REQUIRED: "exige aprovação específica"}
+    lines = ["Política observada do Guardian:"]
+    for label, action in _POLICY_ACTIONS:
+        lines.append("- " + label + ": " + labels[policy.evaluate(action)] + ".")
+    lines.append("A política não confirma disponibilidade, aprovação concedida ou execução.")
+    return "\n".join(lines)
+
+
+def agent_awareness_context(state):
+    """Compact role-safe context for the planner; no tools or policy grants."""
+    snapshot = observe_capabilities(state)
+    present = ", ".join(item.name for item in snapshot.capabilities
+                        if item.presence == "initialized") or "none confirmed"
+    return (" Local application observation: session mode=" + snapshot.session_mode +
+            "; initialized components=" + present + ". "
+            "Initialization is not health, permission or completed work. "
+            "Only tools offered by this specialist profile may be requested. "
+            "Research plans are offline proposals, never external network access. "
+            "Do not infer voice readiness or a model training cutoff. "
+            "Local approved knowledge is distinct from model training." +
+            (" External network research is blocked in this session."
+             if snapshot.session_mode in ("offline", "private") else "") +
+            (" Automatic approved-knowledge retrieval and scheduled review are disabled in private mode."
+             if snapshot.session_mode == "private" else ""))
+
+
 def capability_context(state):
     """Report only initialized components and the known session restriction."""
     snapshot = observe_capabilities(state)
