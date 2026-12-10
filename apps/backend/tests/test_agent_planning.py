@@ -109,7 +109,12 @@ def test_specialist_consultation_respects_profile_and_context(tmp_path, monkeypa
     task=store.submit("reviewer","What should I review?")["id"]
     def handler(request):
         body=json.loads(request.content)
-        assert "NEXUS" in body["messages"][0]["content"]
+        system=body["messages"][0]["content"]
+        assert "NEXUS" in system
+        assert "session mode=offline" in system
+        assert "External network research is blocked" in system
+        assert "Only tools offered by this specialist profile" in system
+        assert "private-token" not in system
         assert body["messages"][1]["content"]=="Previous question"
         assert body["messages"][2]["content"]=="Previous answer"
         assert body["tools"]==[]
@@ -120,7 +125,9 @@ def test_specialist_consultation_respects_profile_and_context(tmp_path, monkeypa
     monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=True))
     monkeypatch.setattr(planning,"snapshot",lambda _:{"ram":{"available":1024*1024*1024}})
     monkeypatch.setattr(planning,"client",lambda:httpx.AsyncClient(base_url="http://127.0.0.1:11434",transport=httpx.MockTransport(handler)))
-    result=asyncio.run(planning.execute(store,object(),guardian,task,"local",conversation=True,history=[{"user":"Previous question","assistant":"Previous answer"}]))
+    from types import SimpleNamespace
+    state=SimpleNamespace(session_mode="offline",memory=object(),token="private-token")
+    result=asyncio.run(planning.execute(store,object(),guardian,task,"local",conversation=True,history=[{"user":"Previous question","assistant":"Previous answer"}],awareness_state=state))
     assert result["state"]=="completed" and result["result"]=="Review the evidence."
     remote=store.submit("reviewer","Another question")["id"]
     monkeypatch.setattr(planning,"supports_local_attachment",AsyncMock(return_value=False))
