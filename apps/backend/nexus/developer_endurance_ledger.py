@@ -86,7 +86,7 @@ def _intent(fd, run_id):
 
 
 def record_intent(managed, run_id, plan):
-    """Call before acquiring the reservation or requesting a service launch."""
+    """Publish under exclusive admission, before marker or service launch."""
     _hex(run_id, 32)
     if type(plan) is not EndurancePlan:
         raise ValueError("Expected fixed G6 plan")
