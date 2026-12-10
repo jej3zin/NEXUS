@@ -26,6 +26,9 @@ def build(tmp_path):
         source / "apps/backend/.venv/lib/python3.12/site-packages/fastapi/__init__.py": b"dependency",
         source / "apps/backend/nexus/main.py": b"backend",
         source / exporter.DESKTOP: b"desktop",
+        source / "scripts/start-profile.py": b"launcher",
+        source / "scripts/consolidation/endurance_pilot.py": b"runner",
+        source / "scripts/unreviewed.py": b"excluded",
         source / "apps/desktop/node_modules/irrelevant": b"excluded",
         source / "apps/backend/nexus/__pycache__/stale.pyc": b"excluded",
     }
@@ -49,6 +52,9 @@ def test_export_copies_only_runtime_and_binds_probe(build):
         assert not (package / "apps/desktop/node_modules").exists()
         assert not (package / "apps/backend/nexus/__pycache__").exists()
         assert not (package / "approved-release").exists()
+        assert (package / "scripts/start-profile.py").read_bytes() == b"launcher"
+        assert (package / "scripts/consolidation/endurance_pilot.py").read_bytes() == b"runner"
+        assert not (package / "scripts/unreviewed.py").exists()
         seen.append(tree_digest(package))
     result = exporter.export(source, seed, reports, head=HEAD, probe=probe, digest=tree_digest)
     package = reports / "artifacts" / result["name"]
@@ -145,4 +151,21 @@ def test_link_to_excluded_dependency_tree_blocks(build):
     with pytest.raises(ValueError, match="Link to excluded"):
         exporter.export(source, seed, reports, head=HEAD,
                         probe=lambda *args: pytest.fail("unsafe package executed"), digest=tree_digest)
+    assert not list((reports / "artifacts").iterdir())
+
+
+@pytest.mark.parametrize("relative", ["scripts/start-profile.py", "scripts/consolidation/endurance_pilot.py"])
+@pytest.mark.parametrize("change", ["missing", "symlink", "oversize"])
+def test_g6_inputs_fail_closed(build, relative, change):
+    source, seed, reports, _ = build
+    path = source / relative
+    path.unlink()
+    if change == "symlink":
+        path.symlink_to(source / exporter.DESKTOP)
+    elif change == "oversize":
+        path.write_bytes(b"x" * (1024**2 + 1))
+    with pytest.raises((ValueError, OSError)):
+        exporter.export(source, seed, reports, head=HEAD,
+                        probe=lambda *args: pytest.fail("incomplete G6 package executed"),
+                        digest=tree_digest)
     assert not list((reports / "artifacts").iterdir())

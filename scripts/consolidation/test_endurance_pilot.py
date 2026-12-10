@@ -150,3 +150,65 @@ def test_range_and_growth_summary():
     assert pilot.process_growth(warm, latest) == [{"pid": 10, "rss_delta_kib": 20, "fds_delta": -1}]
     with pytest.raises(RuntimeError):
         pilot.process_growth(warm, {})
+
+
+def test_checkout_verification_preserved(monkeypatch):
+    seen = []
+    monkeypatch.setattr(pilot, "verify_head", seen.append)
+    pilot.verify_candidate("a"*40)
+    assert seen == ["a"*40]
+
+
+@pytest.mark.parametrize("sha,digest", [("bad", "b"*64), ("a"*40, "bad")])
+def test_packaged_identity_must_be_valid(sha, digest):
+    with pytest.raises(RuntimeError, match="Invalid release"):
+        pilot.verify_candidate(sha, digest)
+
+
+def test_packaged_mode_refuses_host_interpreter(tmp_path, monkeypatch):
+    monkeypatch.setattr(pilot, "REPO", tmp_path)
+    with pytest.raises(RuntimeError, match="Packaged interpreter"):
+        pilot.verify_candidate("a"*40, "b"*64)
+
+
+def test_packaged_candidate_uses_real_tree_integrity(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    # Load the production integrity implementation without importing the
+    # packaged fixture's fake executable or touching the installed release.
+    spec = importlib.util.spec_from_file_location(
+        "nexus.startup_integrity", pilot.BACKEND / "nexus/startup_integrity.py")
+    integrity = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(integrity)
+    monkeypatch.setitem(sys.modules, "nexus", types.ModuleType("nexus"))
+    monkeypatch.setitem(sys.modules, "nexus.startup_integrity", integrity)
+
+    sha = "a"*40
+    python = tmp_path / "runtime/python/bin/python3.12"
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b"synthetic interpreter")
+    (tmp_path / "approved-release").write_text(sha+"\n")
+    script = tmp_path / "runner.py"
+    script.write_text("fixture")
+    monkeypatch.setattr(pilot, "REPO", tmp_path)
+    monkeypatch.setattr(pilot.sys, "executable", str(python))
+    digest = integrity.tree_digest(tmp_path)
+    pilot.verify_candidate(sha, digest)
+    with pytest.raises(RuntimeError, match="SHA mismatch"):
+        pilot.verify_candidate("b"*40, digest)
+    script.write_text("changed")
+    with pytest.raises(PermissionError, match="integrity mismatch"):
+        pilot.verify_candidate(sha, digest)
+
+
+def test_managed_cuda_loader_is_fixed_and_scoped():
+    env = {"PATH": "/usr/bin", "HOME": "/work/home"}
+    result = pilot.ollama_environment(env, managed_cuda=True)
+    assert result == {**env, "LD_LIBRARY_PATH": "/usr/lib/ollama:/opt/cuda/lib64"}
+    assert "LD_LIBRARY_PATH" not in env
+    assert pilot.ollama_environment(env, managed_cuda=False) == env
+    assert "LD_LIBRARY_PATH" not in pilot.launcher_environment(env, packaged=True)
+    assert pilot.ollama_environment(
+        {**env, "LD_LIBRARY_PATH": "/untrusted"}, managed_cuda=True
+    )["LD_LIBRARY_PATH"] == "/usr/lib/ollama:/opt/cuda/lib64"

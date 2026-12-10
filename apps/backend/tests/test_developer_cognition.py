@@ -59,6 +59,50 @@ def invoke(prepared,infer=None,**changes):
         **{**request,**changes},infer=infer or inference()))
 
 
+def test_direct_proposal_rejected_while_g6_reserved(prepared):
+    from nexus.inference_reservation import InferenceBusy, endurance_reservation
+
+    root = prepared[0]
+    calls = []
+
+    async def infer(*args, **kwargs):
+        calls.append(True)
+        return await inference()()
+
+    with endurance_reservation(root.parents[3], "e"*32) as (_, finish):
+        with pytest.raises(InferenceBusy):
+            invoke(prepared, infer)
+        assert not calls
+        finish(cleanup_verified=True)
+
+    assert invoke(prepared, infer)["state"] == "proposal"
+    assert calls == [True]
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_direct_proposal_holds_and_releases_inference_lease(prepared, fail):
+    from nexus.inference_reservation import InferenceBusy, endurance_reservation
+
+    managed = prepared[0].parents[3]
+
+    async def infer(*args, **kwargs):
+        with pytest.raises(InferenceBusy):
+            with endurance_reservation(managed, "f"*32):
+                pytest.fail("G6 acquired lease during Developer inference")
+        if fail:
+            raise RuntimeError("Synthetic inference failure")
+        return await inference()()
+
+    if fail:
+        with pytest.raises(RuntimeError, match="Synthetic inference failure"):
+            invoke(prepared, infer)
+    else:
+        assert invoke(prepared, infer)["state"] == "proposal"
+
+    with endurance_reservation(managed, "f"*32) as (_, finish):
+        finish(cleanup_verified=True)
+
+
 def test_exact_proposal_no_write_and_no_authority(prepared):
     root,_,guardian,_,request=prepared
     calls=[]

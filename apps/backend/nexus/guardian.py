@@ -319,6 +319,9 @@ class RuntimeGuardian:
             if consumer in research_consumers:
                 if action != "network.external":
                     raise PermissionError("Research approval is restricted to external network reads")
+            elif consumer == "developer.endurance":
+                if action != "developer.endurance.run" or not self.shared_control:
+                    raise PermissionError("G6 requires a dedicated shared Guardian approval")
             elif consumer not in {"controller", "compute.benchmark", "research.metadata", "research.document", "integration.github", "local_update.validate"}:
                 raise ValueError("Unknown approval consumer")
             maximum = 15 if action in {"system.execute", "files.write"} else 60

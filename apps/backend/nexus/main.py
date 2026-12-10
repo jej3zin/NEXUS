@@ -48,6 +48,7 @@ from nexus.memory_api import router as memory_router
 from nexus.intelligence import router as intelligence_router
 from nexus.developer_api import router as developer_router
 from nexus.developer_startup import StartupValidation
+from nexus.inference_admission import InferenceReservationMiddleware
 
 logger = logging.getLogger("nexus")
 VERSION = "1.0.0"
@@ -138,6 +139,8 @@ async def foundation_services(app, root, *, managed=None):
 
 app = FastAPI(title="NEXUS Foundation", version=VERSION, lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+# The local authentication middleware below remains outside this gate.
+app.add_middleware(InferenceReservationMiddleware)
 
 @app.middleware("http")
 async def local_boundary(request: Request, call_next):

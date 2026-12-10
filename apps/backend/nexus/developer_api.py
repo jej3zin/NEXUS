@@ -126,6 +126,93 @@ def run_detail(key: UUID, request: Request):
     return response(result)
 
 
+def endurance_view(row):
+    terminal = row["terminal"]
+    return {
+        "run_id": row["intent"]["run_id"],
+        "release_sha": row["intent"]["plan"]["release_sha"],
+        "mode": row["intent"]["plan"]["mode"],
+        "created_ns": row["intent"]["created_ns"],
+        # An intent without a terminal receipt does not establish a live service.
+        "state": terminal["state"] if terminal else "outcome_unrecorded",
+        "finished_ns": terminal["finished_ns"] if terminal else None,
+        "evidence": terminal["evidence"] if terminal else None,
+        "evidence_sha256": terminal["evidence_sha256"] if terminal else None,
+        "live_status_verified": False,
+        "authorization_to_execute": False,
+        "integration_allowed": False,
+    }
+
+
+@router.get("/endurance/reservation")
+def endurance_reservation_status(request: Request):
+    """Observe the reservation without reconciling it or asserting liveness."""
+    from nexus.inference_reservation import reservation_status
+
+    state = request.app.state
+    root = state.db.parent
+    try:
+        with managed_operation(root, state.core.guardian, action=READ_ACTION) as check:
+            check()
+            observed = reservation_status(root.parents[3])
+            check()
+    except PermissionError:
+        raise HTTPException(403, "G6 reservation denied or invalid") from None
+    except (OSError, sqlite3.Error, ValueError, TypeError) as error:
+        log_unavailable("endurance-read", "reservation", error)
+        raise HTTPException(503, "G6 reservation unavailable") from None
+    return response({**observed, "live_status_verified": False,
+                     "intervention_required": None, "authorization_to_execute": False,
+                     "integration_allowed": False})
+
+
+@router.get("/endurance/runs")
+def endurance_runs(request: Request):
+    """Bounded recent evidence, not live service discovery."""
+    from nexus.developer_endurance_ledger import recent_runs
+
+    state = request.app.state
+    root = state.db.parent
+    try:
+        with managed_operation(root, state.core.guardian, action=READ_ACTION) as check:
+            check()
+            page = recent_runs(root.parents[3], check=check)
+            result = {"items": [endurance_view(row) for row in page["records"]],
+                      "has_more": page["has_more"], "live_status_verified": False,
+                      "authorization_to_execute": False, "integration_allowed": False}
+            check()
+    except PermissionError:
+        raise HTTPException(403, "Developer evidence denied or invalid") from None
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError) as error:
+        log_unavailable("endurance-read", "discovery", error)
+        raise HTTPException(503, "G6 evidence unavailable") from None
+    return response(result)
+
+
+@router.get("/endurance/runs/{key}")
+def endurance_run_detail(key: UUID, request: Request):
+    """Read recorded G6 evidence only; no execution, approval or recovery."""
+    from nexus.developer_endurance_ledger import read_run
+
+    state = request.app.state
+    root = state.db.parent
+    try:
+        with managed_operation(root, state.core.guardian, action=READ_ACTION) as check:
+            check()
+            try:
+                row = read_run(root.parents[3], key.hex)
+            except FileNotFoundError:
+                raise HTTPException(404, "G6 record unavailable") from None
+            result = endurance_view(row)
+            check()
+    except PermissionError:
+        raise HTTPException(403, "Developer evidence denied or invalid") from None
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError, OverflowError) as error:
+        log_unavailable("endurance-read", "record", error)
+        raise HTTPException(503, "G6 evidence unavailable") from None
+    return response(result)
+
+
 MAX_RECORDS = 1000
 MAX_EVENTS = 10000
 

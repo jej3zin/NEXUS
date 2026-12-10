@@ -147,6 +147,12 @@ async def probe(c,name,digest,label):
 
 
 async def run(name,digest,root):
+    from nexus.inference_reservation import host_diagnostic_inference
+    with host_diagnostic_inference():
+        return await _run_admitted(name,digest,root)
+
+
+async def _run_admitted(name,digest,root):
     expected=identity(name,digest)
     digest=digest.removeprefix("sha256:")
     async def check_model(c):

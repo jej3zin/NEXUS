@@ -310,3 +310,65 @@ def test_policy_revoked_during_probe_rolls_back_without_restart(installation, mo
     assert ("start", C.base_sha) not in runtime.calls
     assert not any(action == "publish" for action, _ in runtime.calls)
     assert journal.events == ["installation_started", "backup_created", "rolled_back"]
+
+
+def test_endurance_lifecycle_blocks_install_before_side_effects(installation):
+    from nexus.inference_reservation import endurance_lifecycle
+
+    installer, runtime, journal = installation
+    with endurance_lifecycle(installer.root) as check:
+        with pytest.raises(BlockingIOError):
+            installer.install(C, E, 'valid')
+        check()
+    assert not runtime.calls and not journal.events
+    assert not installer.pending.exists()
+    assert selected(installer.root) == C.base_sha
+    installer.install(C, E, 'valid')
+
+
+def test_install_lock_blocks_new_endurance(installation):
+    from nexus.inference_reservation import endurance_lifecycle, InferenceBusy
+
+    installer, runtime, journal = installation
+    with installer._lock(), pytest.raises(InferenceBusy):
+        with endurance_lifecycle(installer.root):
+            pytest.fail("G6 entered during installation")
+    assert not runtime.calls and not journal.events
+
+
+def test_orphaned_g6_marker_blocks_install_until_verified_cleanup(installation):
+    from nexus.inference_reservation import (
+        endurance_lifecycle, endurance_reservation, recover_reservation,
+        InferenceBusy, MARKER,
+    )
+
+    installer, runtime, journal = installation
+    run_id = 'd'*32
+    with endurance_lifecycle(installer.root):
+        with endurance_reservation(installer.root, run_id):
+            pass
+    marker = installer.root / MARKER
+    with pytest.raises(InferenceBusy, match="G6"):
+        installer.install(C, E, 'valid')
+    assert marker.read_text() == run_id + '\n'
+    assert not runtime.calls and not journal.events
+    assert not installer.pending.exists()
+    assert selected(installer.root) == C.base_sha
+
+    recover_reservation(installer.root, run_id, verify_quiescent=lambda key: key == run_id)
+    installer.install(C, E, 'valid')
+    assert selected(installer.root) == C.head_sha
+
+
+def test_dual_recovery_markers_are_preserved(installation):
+    from nexus.inference_reservation import endurance_reservation, InferenceBusy, MARKER
+
+    installer, runtime, journal = installation
+    with endurance_reservation(installer.root, 'e'*32):
+        pass
+    installer._mark(C, 0)
+    with pytest.raises(InferenceBusy, match="G6"):
+        installer.recover_interrupted()
+    assert installer.pending.exists()
+    assert (installer.root / MARKER).exists()
+    assert not runtime.calls and not journal.events
