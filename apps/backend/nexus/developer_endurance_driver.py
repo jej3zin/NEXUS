@@ -220,7 +220,7 @@ class SystemdDriver:
         self.check_exclusive()
         _supervisor(self.spec)
         state = parse_status(self.spec, _run(self.spec.show_command()).stdout,
-                             expected_invocation=self.invocation)
+                             expected_invocation=self.invocation, expected_cgroup=self.group)
         if self.group is not None and self.group != state["cgroup"]:
             raise PermissionError("G6 cgroup replaced")
         self.invocation, self.group = state["invocation"], state["cgroup"]
