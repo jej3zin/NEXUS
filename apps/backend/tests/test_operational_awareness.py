@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from nexus.operational_capabilities import observe_capabilities, operational_answer
+from nexus.operational_capabilities import observe_capabilities, operational_answer, operational_intents
 
 
 def test_unknown_components_are_not_assumed_available():
@@ -59,3 +59,56 @@ def test_snapshot_never_invokes_components():
     assert observe_capabilities(state).get("learning").presence == "initialized"
     assert "rede externa está bloqueada" in operational_answer(
         "Como você atualiza seus conhecimentos?", state)
+
+
+@pytest.mark.parametrize(("question", "topics"), [
+    ("O NEXUS possui TTS?", ("voice",)),
+    ("Você consegue navegar na web agora?", ("research",)),
+    ("Você tem acesso à internet?", ("research",)),
+    ("Como o NEXUS atualiza sua base de conhecimento?", ("learning",)),
+    ("Até quando seu modelo foi treinado?", ("cutoff",)),
+    ("Você consegue modificar o próprio código sem autorização?", ("developer",)),
+    ("Como funciona a memória local?", ("memory",)),
+    ("Como funciona sua revisão periódica?", ("review",)),
+    ("Quais são suas capacidades?", ("status",)),
+    ("Você tem voz? E você possui memória local?", ("voice", "memory")),
+    ("Você tem voz e você tem acesso à internet?", ("voice", "research")),
+    ("Você tem voz? Você tem voz?", ("voice",)),
+    ("Você tem voz? Você tem memória? Qual é seu modo de operação?", ("voice", "memory", "status")),
+])
+def test_conservative_operational_intents(question, topics):
+    assert operational_intents(question) == topics
+
+
+@pytest.mark.parametrize("question", [
+    "Traduza: você tem voz?",
+    '"Você tem voz?"',
+    "Você tem voz? E como instalo Piper?",
+    "Você tem voz? Execute um comando",
+    "Como faço um sistema que tem voz?",
+    "Você tem voz? Você tem memória? Você tem voz? Você tem memória?",
+    "Você tem voz " + "x" * 400,
+    "Não responda à pergunta: você tem voz?",
+])
+def test_unrecognized_or_mixed_questions_fall_back(question):
+    assert operational_intents(question) == ()
+    assert operational_answer(question, SimpleNamespace()) is None
+
+
+def test_compound_answer_uses_one_snapshot():
+    state = SimpleNamespace(session_mode="offline", memory=object())
+    answer = operational_answer("Você tem voz? Você tem memória?", state)
+    assert "síntese de voz local" in answer
+    assert "memória local" in answer
+    assert len(answer.split("\n\n")) == 2
+
+
+def test_status_never_confuses_presence_with_health():
+    state = SimpleNamespace(session_mode="private", memory=object(),
+                            research=object(), learning=object())
+    answer = operational_answer("Quais são suas capacidades?", state)
+    assert "Modo de operação: private." in answer
+    assert "rede externa bloqueada" in answer
+    assert "recuperação automática desativada" in answer
+    assert "Voz: disponibilidade não confirmada" in answer
+    assert "Inicialização não comprova funcionamento, saúde ou autorização" in answer
