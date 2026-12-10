@@ -147,3 +147,31 @@ def test_reservation_observation_refuses_corruption(managed):
     with pytest.raises(PermissionError):
         reservation_status(managed)
     assert (managed/MARKER).read_text() == "invalid"
+
+
+def test_intent_callback_precedes_marker_and_holds_exclusive_lease(managed):
+    observations = []
+
+    def intent():
+        assert not (managed/MARKER).exists()
+        with pytest.raises(InferenceBusy):
+            with normal_inference(managed):
+                pytest.fail("Inference admitted during G6 intent publication")
+        observations.append("intent")
+
+    with endurance_reservation(managed, RUN, before_marker=intent) as (_, finish):
+        assert observations == ["intent"]
+        assert (managed/MARKER).read_text() == RUN+"\n"
+        finish(cleanup_verified=True)
+
+
+def test_failed_intent_publication_does_not_create_marker(managed):
+    def intent():
+        raise OSError("Synthetic ledger failure")
+
+    with pytest.raises(OSError, match="Synthetic ledger failure"):
+        with endurance_reservation(managed, RUN, before_marker=intent):
+            pytest.fail("Workload admitted without recorded intent")
+    assert not (managed/MARKER).exists()
+    with normal_inference(managed):
+        pass
