@@ -297,11 +297,15 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
         check_admission()
         require_pretest(managed, spec.plan, check=check_admission)
         check_admission()
-        # Intent is required before a marker can exist, including after a
-        # crash. An unrecorded outcome does not establish execution.
-        record_intent(managed, spec.run_id, spec.plan)
-        check_admission()
-        with endurance_reservation(managed, spec.run_id) as (check, finish):
+        # Record intent only once exclusive inference admission is acquired.
+        # A busy lease or existing recovery marker must not create a new
+        # misleading pending run. Intent still precedes marker publication.
+        def publish_intent():
+            check_admission()
+            record_intent(managed, spec.run_id, spec.plan)
+            check_admission()
+
+        with endurance_reservation(managed, spec.run_id, before_marker=publish_intent) as (check, finish):
             driver = SystemdDriver(managed, spec, check_exclusive=check)
             result = _supervise_admitted(spec.plan, driver, spec.run_id,
                                          check_admission, cancelled=cancelled)
