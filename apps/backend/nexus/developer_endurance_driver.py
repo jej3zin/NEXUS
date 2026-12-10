@@ -278,8 +278,9 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
         raise ValueError("Expected fixed G6 service")
     root = Path(root)
     identity = managed_identity(root)
-    if identity is None or guardian.path != identity.security_root/"guardian.db":
-        raise PermissionError("Managed Guardian required")
+    if (identity is None or guardian.path != identity.security_root/"guardian.db"
+            or identity.release_sha != spec.plan.release_sha):
+        raise PermissionError("Managed Guardian and selected G6 release required")
     managed = root.parents[3]
     # The workload must bind to this process's dedicated supervisor unit.
     _supervisor(spec)
@@ -322,3 +323,62 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
                 check_admission()
                 finish(cleanup_verified=driver.quiescent(spec.run_id))
             return result
+
+
+def confirm_reserved(root, guardian, spec, *, confirm, cancelled):
+    """Same-process authorization boundary for a trusted supervisor.
+
+    The future trusted launcher must supply an authenticated human
+    confirmation callback, never model output or an HTTP request flag.
+    The approval is issued and consumed in this process; no token transfer
+    or persisted grant. This helper is not a launcher or public endpoint.
+    """
+    from nexus.developer_access import managed_operation
+    from nexus.developer_endurance import ACTION
+    from nexus.developer_endurance_supervisor import CONSUMER
+    from nexus.guardian import Decision
+    from nexus.inference_reservation import endurance_lifecycle
+    from nexus.managed_guardian import managed_identity
+
+    if type(spec) is not ServiceSpec or not callable(confirm) or not callable(cancelled):
+        raise ValueError("Fixed G6 specification and trusted callbacks required")
+    root = Path(root)
+    identity = managed_identity(root)
+    if (identity is None or not guardian.shared_control
+            or guardian.path != identity.security_root/"guardian.db"
+            or identity.release_sha != spec.plan.release_sha):
+        raise PermissionError("Managed Guardian and selected G6 release required")
+    _supervisor(spec)
+    with endurance_lifecycle(root.parents[3]) as lifecycle, managed_operation(
+            root, guardian, approval_action=ACTION) as admission:
+        def check():
+            lifecycle()
+            admission()
+            if cancelled():
+                raise PermissionError("G6 cancelled")
+            if guardian.policy.evaluate(ACTION) != Decision.APPROVAL_REQUIRED:
+                raise PermissionError("G6 requires explicit approval")
+
+        check()
+        plan = spec.plan
+        review = {
+            "run_id": spec.run_id,
+            "release_sha": plan.release_sha,
+            "release_digest": plan.release_digest,
+            "model_store_digest": plan.model_store_digest,
+            "mode": plan.mode,
+            "minimum_seconds": plan.minimum_seconds,
+            "minimum_rounds": plan.minimum_rounds,
+            "timeout_seconds": plan.timeout_seconds,
+            "scope": plan.scope(),
+            "integration_allowed": False,
+        }
+        if confirm(review) is not True:
+            raise PermissionError("G6 confirmation declined")
+        check()
+        _supervisor(spec)
+        with guardian.lock:
+            check()
+            approval = guardian.approve(ACTION, plan.scope(), consumer=CONSUMER)
+            check()
+        return run_reserved(root, guardian, spec, approval, cancelled=cancelled)
