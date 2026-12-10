@@ -14,6 +14,7 @@ import stat
 from typing import Protocol
 
 from nexus.guardian import Decision
+from nexus.inference_reservation import InferenceBusy, reservation_status
 from nexus.local_update_guardian import require_running, scope
 from nexus.local_update_policy import Candidate, Evidence, UpdateMode, integration_eligible
 from nexus.local_update_release import release_path, selected, switch_release
@@ -68,6 +69,12 @@ class Installer:
             yield
         finally:
             os.close(fd)
+
+    def _require_endurance_clear(self):
+        # Called under install.lock, which the G6 supervisor holds shared.
+        # An orphaned marker is not proof of cleanup; never remove it here.
+        if reservation_status(self.root)["state"] != "no_marker_observed":
+            raise InferenceBusy("G6 endurance or recovery blocks installation")
 
     def _sync(self):
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
@@ -155,6 +162,7 @@ class Installer:
         with self._lock():
             if self.pending.exists() or self.pending.is_symlink():
                 raise RuntimeError('Unresolved installation transaction')
+            self._require_endurance_clear()
             if not approval or not integration_eligible(candidate, evidence,
                     current_base=selected(self.root), mode=mode,
                     guardian_allowed=True, approved=candidate):
@@ -204,6 +212,7 @@ class Installer:
         with self._lock():
             if not os.path.lexists(self.pending):
                 return False
+            self._require_endurance_clear()
             fd = os.open(self.pending, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
             with os.fdopen(fd) as stream:
                 info = os.fstat(stream.fileno())
