@@ -200,3 +200,15 @@ def test_packaged_candidate_uses_real_tree_integrity(tmp_path, monkeypatch):
     script.write_text("changed")
     with pytest.raises(PermissionError, match="integrity mismatch"):
         pilot.verify_candidate(sha, digest)
+
+
+def test_managed_cuda_loader_is_fixed_and_scoped():
+    env = {"PATH": "/usr/bin", "HOME": "/work/home"}
+    result = pilot.ollama_environment(env, managed_cuda=True)
+    assert result == {**env, "LD_LIBRARY_PATH": "/usr/lib/ollama:/opt/cuda/lib64"}
+    assert "LD_LIBRARY_PATH" not in env
+    assert pilot.ollama_environment(env, managed_cuda=False) == env
+    assert "LD_LIBRARY_PATH" not in pilot.launcher_environment(env, packaged=True)
+    assert pilot.ollama_environment(
+        {**env, "LD_LIBRARY_PATH": "/untrusted"}, managed_cuda=True
+    )["LD_LIBRARY_PATH"] == "/usr/lib/ollama:/opt/cuda/lib64"
