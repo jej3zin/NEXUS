@@ -127,7 +127,8 @@ async def plan(task: UUID, body: PlanInput, request: Request):
                 options["provider"]=local_provider(request,body.provider,True)
         return await execute(request.app.state.agents, request.app.state.memory,
                              request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory,
-                             conversation=body.conversation,history=[t.model_dump() for t in body.history],**options)
+                             conversation=body.conversation,history=[t.model_dump() for t in body.history],
+                              awareness_state=request.app.state,**options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
