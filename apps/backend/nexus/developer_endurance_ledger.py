@@ -230,18 +230,27 @@ def recent_runs(managed, *, check=lambda: None):
 
 
 def require_pretest(managed, plan, *, check=lambda: None):
-    """Require validated 8h evidence for the exact 72h candidate.
-
-    A matching terminal receipt is a prerequisite, not a fresh authorization.
-    Scan the bounded ledger, not just the recent display page.
-    """
+    """Require validated 8h evidence for the exact 72h candidate."""
     if type(plan) is not EndurancePlan:
         raise ValueError("Expected fixed G6 plan")
     check()
-    if plan.mode != "72h":
-        return
+    if plan.mode == "72h":
+        _require_completed(managed, plan, "8h", check)
+
+
+def require_prior_pilot(managed, plan, *, check=lambda: None):
+    """Long modes require a completed pilot of the same release and model tree."""
+    if type(plan) is not EndurancePlan:
+        raise ValueError("Expected fixed G6 plan")
+    check()
+    if plan.mode != "pilot":
+        _require_completed(managed, plan, "pilot", check)
+
+
+def _require_completed(managed, plan, mode, check):
+    # Evidence only; never an execution grant. Scan the bounded full ledger.
     expected = EndurancePlan(plan.release_sha, plan.release_digest,
-                             plan.model_store_digest, "8h")
+                             plan.model_store_digest, mode)
     with _directory(managed) as fd:
         with os.scandir(fd) as entries:
             for count, entry in enumerate(entries, 1):
@@ -259,4 +268,4 @@ def require_pretest(managed, plan, *, check=lambda: None):
                 if terminal is not None and terminal["state"] == "completed":
                     check()
                     return
-    raise PermissionError("Matching completed G6 8h pretest required")
+    raise PermissionError("Matching completed G6 " + mode + " prerequisite required")
