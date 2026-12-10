@@ -124,6 +124,11 @@ def launch_detached(root, args, run_id):
     plan = EndurancePlan(args.release, command[command.index("--release-digest")+1],
                          args.model_store_digest, args.mode)
     expected = review_document(plan, run_id)
+    from nexus.developer_endurance_ledger import require_prior_pilot, require_pretest
+    # Early read-only check avoids starting an ineligible unit. The trusted
+    # supervisor repeats both checks under managed admission.
+    require_prior_pilot(root, plan)
+    require_pretest(root, plan)
 
     def confirm(document):
         print(json.dumps(document, sort_keys=True, ensure_ascii=True), flush=True)
