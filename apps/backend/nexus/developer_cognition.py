@@ -13,6 +13,7 @@ from nexus import developer_patch as patch
 from nexus.agent_controls import AgentControls
 from nexus.developer_access import READ_ACTION, managed_operation
 from nexus.developer_sandbox import workspace_lock
+from nexus.inference_reservation import normal_inference
 from nexus.model_router import identity
 from nexus.model_router_runtime import generate_local
 
@@ -435,10 +436,16 @@ async def propose(root, guardian, catalog, *, source, receipt, paths, goal,
         else:
             prompt = prompt_for(request, files, context, output)
         check()
-        result = await interruptible(infer(
-            guardian, catalog, root, prompt, "coding", context, output,
-            "balanced", 1, pinned=ident, response_contract="developer-target-line-v1" if target is not None else "developer-lines-v1" if indexed else "developer-edits-v1"),
-            check, profile["timeout_seconds"])
+        # Native cognitive controllers call this function directly, outside
+        # HTTP admission. Hold the shared lease through inference and its
+        # cancellation cleanup; a G6 reservation must reject before dispatch.
+        with normal_inference(root.parents[3]):
+            check()
+            result = await interruptible(infer(
+                guardian, catalog, root, prompt, "coding", context, output,
+                "balanced", 1, pinned=ident, response_contract="developer-target-line-v1" if target is not None else "developer-lines-v1" if indexed else "developer-edits-v1"),
+                check, profile["timeout_seconds"])
+            check()
         check()
         if (not isinstance(result, dict) or result.get("identity") != ident
                 or result.get("provider") != "ollama"):
