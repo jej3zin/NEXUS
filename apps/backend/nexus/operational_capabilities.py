@@ -23,9 +23,65 @@ CAPABILITIES = (
 )
 
 
+@dataclass(frozen=True)
+class CapabilityObservation:
+    """Presence and session restrictions are not health or authorization."""
+    name: str
+    presence: str
+    session_constraint: str
+    description: str
+
+
+@dataclass(frozen=True)
+class AwarenessSnapshot:
+    session_mode: str
+    capabilities: tuple[CapabilityObservation, ...]
+
+    def get(self, name: str) -> CapabilityObservation:
+        for capability in self.capabilities:
+            if capability.name == name:
+                return capability
+        raise KeyError(name)
+
+
+def observe_capabilities(state) -> AwarenessSnapshot:
+    """Read initialized components, never probe or invoke their operations.
+
+    The snapshot is ephemeral and contains no tokens, paths, user data or
+    authorization grants. Unknown session mode is explicitly unconfirmed.
+    Desktop voice readiness cannot be inferred from backend initialization.
+    """
+    mode = getattr(state, "session_mode", None)
+    if mode not in ("economy", "balanced", "performance", "offline", "private", "development"):
+        mode = "unknown"
+    observations = []
+    for capability in CAPABILITIES:
+        presence = ("initialized" if getattr(state, capability.subsystem, None) is not None
+                    else "unconfirmed")
+        constraint = "conditional"
+        if mode == "unknown":
+            constraint = "unconfirmed"
+        elif capability.name == "research" and mode in ("offline", "private"):
+            constraint = "external_network_blocked"
+        elif capability.name == "review" and mode == "private":
+            constraint = "scheduled_review_disabled"
+        elif capability.name == "learning" and mode == "private":
+            constraint = "automatic_retrieval_disabled"
+        observations.append(CapabilityObservation(
+            capability.name, presence, constraint, capability.description))
+    observations.append(CapabilityObservation(
+        "voice", "unconfirmed", "conditional",
+        "Desktop voice requires an installed compatible voice and authorization."))
+    observations.append(CapabilityObservation(
+        "training_cutoff", "unconfirmed", "unconfirmed",
+        "The selected model has no training cutoff verified by this registry."))
+    return AwarenessSnapshot(mode, tuple(observations))
+
+
 def capability_context(state):
     """Report only initialized components and the known session restriction."""
-    mode = getattr(state, "session_mode", None)
+    snapshot = observe_capabilities(state)
+    mode = snapshot.session_mode
     network = (
         "Network research is disabled in this session."
         if mode in ("offline", "private")
@@ -37,8 +93,10 @@ def capability_context(state):
         "Describe system capabilities separately from current availability, permissions and completed actions.",
         network,
     ]
-    for capability in CAPABILITIES:
-        if getattr(state, capability.subsystem, None) is not None:
+    for capability in snapshot.capabilities:
+        if capability.name in ("voice", "training_cutoff"):
+            continue
+        if capability.presence == "initialized":
             parts.append(capability.description)
         else:
             parts.append(f"{capability.name} subsystem availability is not established in this session.")
@@ -81,7 +139,8 @@ def operational_answer(question, state):
     topic = FAQ.get(_question_key(question))
     if topic is None:
         return None
-    mode = getattr(state, "session_mode", None)
+    snapshot = observe_capabilities(state)
+    mode = snapshot.session_mode
     if topic == "cutoff":
         return ("Não tenho uma data de corte de treinamento verificada para o modelo selecionado. "
                 "A data do sistema e o conhecimento local aprovado não são a data de corte do modelo.")
@@ -100,25 +159,25 @@ def operational_answer(question, state):
                 "compatíveis com rede disponível, confirmação explícita e autorização do Guardian. "
                 "Não confirmei disponibilidade de rede ou autorização nesta sessão.")
     if topic == "developer":
-        if getattr(state, "agents", None) is None:
+        if snapshot.get("developer").presence != "initialized":
             return "A disponibilidade do Developer não foi confirmada nesta sessão. O chat não executa mudanças."
         return ("O Developer pode registrar issues, revisar código, preparar mudanças isoladas, testar e coletar evidências "
                 "por meio de um controlador confiável, dentro do escopo e das autorizações do Guardian. "
                 "O chat pode sugerir um rascunho, mas não executa mudanças. Use Preparar rascunho Developer "
                 "ou Órbita Operacional > Developer. Revisar um rascunho não autoriza sua execução.")
-    if getattr(state, "learning", None) is None:
+    if snapshot.get("learning").presence != "initialized":
         return "A disponibilidade do módulo Aprendizado não foi confirmada nesta sessão."
     parts = ["O NEXUS pode atualizar sua base de conhecimento local sem retreinar os pesos do modelo: "
              "informações são coletadas, avaliadas quanto à procedência e evidências, propostas para revisão humana "
              "e armazenadas após aprovação. O chat pode recuperar conhecimento aprovado quando permitido."]
-    if getattr(state, "research", None) is not None:
+    if snapshot.get("research").presence == "initialized":
         parts.append("O módulo Pesquisa permite consultar e comparar fontes com confirmação explícita, "
                      "rede disponível e autorização do Guardian.")
     if mode in ("offline", "private"):
         parts.append("Nesta sessão, a rede externa está bloqueada.")
     if mode == "private":
         parts.append("No modo privado, a recuperação automática de conhecimento e a revisão agendada estão desativadas.")
-    elif getattr(state, "knowledge_scheduler", None) is not None:
+    elif snapshot.get("review").presence == "initialized":
         parts.append("A revisão periódica offline, quando iniciada explicitamente, verifica evidências armazenadas; "
                      "não coleta novas fontes nem aprova fatos automaticamente.")
     parts.append("O chat não realizou pesquisa nem aprovou informações ao fornecer esta resposta.")
