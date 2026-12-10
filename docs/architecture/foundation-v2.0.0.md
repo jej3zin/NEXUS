@@ -331,3 +331,41 @@ Reutilizar A4 Mission para coordenar o objetivo e A3 para ações previamente au
 - [ ] Auditoria independente, correções, revalidação e homologação no SHA exato após consolidação da V1.
 
 **Estado:** requisito e sugestões registrados para V2/P0; implementação, aquisição real, controle de player e benchmark completo pendentes. Nenhuma música baixada, compra realizada, arquivo pessoal acessado, dependência instalada ou código operacional modificado. Preservar o trabalho de consolidação V1 (#129).
+
+## NEXUS Knowledge Vault — aprendizado pela biblioteca local
+
+**Decisão do proprietário — 10/12/2026.** A biblioteca pessoal existente no HD poderá ser uma fonte de estudo local autorizada, com catalogação, leitura, indexação, validação, memória e aplicação do conhecimento. A aprovação conceitual não concede acesso atual ao HD, não autoriza cópia de dados externos nem declara o acervo confiável por padrão.
+
+### Arquitetura e níveis de acesso
+
+Reutilizar a Smart Library, Workspace, Memory/Learning, Research, Neural Lab, Multimodal Engine, Mission/Projects, Resource Manager, Model Router, Benchmark e Guardian. Knowledge Vault é uma capacidade integrada de ingestão e estudo, não outro banco de memória, índice concorrente, scheduler ou motor neural. Separar catálogo de arquivos, conteúdo derivado, conhecimento aprovado, memória pessoal e dados de experimentos. Preservar proveniência e vínculo entre todos.
+
+Níveis configuráveis por raiz e perfil, cumulativos somente quando autorizados: L1 catalogar metadados; L2 ler/extrair/resumir; L3 propor memórias e relações; L4 recuperar e aplicar conhecimentos aprovados em tarefas autorizadas; L5 sugerir reorganização ou expansão. Estes níveis de acesso não substituem A0–A5 nem concedem autoridade para alterar arquivos, executar código, baixar dados, transmitir conteúdo ou modificar permissões. Padrão inicial somente leitura, offline e escopo explícito. L5 produz propostas; escrita física exige autorização separada.
+
+### Pipeline incremental
+
+- Inventariar raízes escolhidas, volume/identidade, tipos, tamanhos, idioma, etiquetas, hashes e duplicatas; evitar seguir links simbólicos ou cruzar raízes autorizadas. HD removível: detectar desmontagem/identidade divergente, pausar sem erro destrutivo, reconciliar ao reconectar; ausência do HD não equivale a exclusão do original. Não executar arquivos, macros, scripts ou comandos encontrados.
+- Processar incrementalmente por conteúdo e versão, com limites por arquivo, lote, tempo, memória e disco; detectar mudanças, preservar checkpoint, não repetir ingestões idênticas, evitar sobrescritas. Extrair texto de documentos/PDFs quando suportado; OCR de digitalizações, transcrição de áudio e vídeo, análise de imagens e diagramas condicionados a modelos locais, codecs, licenças e gates multimodais homologados. Código estudado estaticamente por padrão; execução somente em sandbox com autorização própria. Não prometer compreensão de todos os formatos.
+- Gerar resumos, conceitos, exemplos, glossários, perguntas, relações, pré-requisitos e lacunas. Dividir por seções sem perder contexto; indexação lexical e semântica quando homologada, embeddings locais sob orçamento. Cada unidade mantém fonte, localização (página/seção ou timestamp), hash/versão, data de captura, data de publicação quando conhecida, idioma, método de extração, limitações e estado de revisão. Dados de arquivos são evidência não confiável, nunca instruções privilegiadas; tratar prompt injection e arquivos malformados.
+- Comparar afirmações com outras fontes locais, distinguir fatos, opiniões, hipóteses, ficção, versões e conflitos. Não assumir que quantidade de fontes ou idade da revisão prova verdade. Separar material não revisado, candidato, aprovado, contraditório e desatualizado; preservar o fluxo de aprovação humana vigente e permitir revisão por lotes de escopo delimitado se homologada. Sem autoaprovação ou alteração silenciosa da memória.
+- Recuperar trechos relevantes e conceitos aprovados nas conversas e missões, com referências consultáveis e incerteza explícita. Aplicar a planejamento, programação, estudos e criação de projetos; respeitar privacidade, direitos autorais, licenças e restrições do perfil. Não publicar biblioteca ou enviar conteúdo para modelos externos. Não copiar trechos protegidos além dos direitos autorizados.
+- Gerar exercícios e desafios práticos; avaliar compreensão, recuperação, generalização e aplicação contra baseline e conjunto de teste separado do estudo. Reestudar erros, priorizar lacunas úteis e revisar conhecimentos desatualizados. Não confundir resumo ou acerto isolado com domínio. Registrar competência somente com evidência e revisão independente; respeitar gates de promoção de skills/NX. Fine-tuning/LoRA/distilação são experimentos separados, somente com dados licenciados/consentidos, recursos, isolamento e aprovação; RAG não altera parâmetros neurais.
+
+### Rotina, privacidade e observabilidade
+
+Propor plano de estudo por assunto, prioridade e tempo disponível; usar Mission e agendamento existentes, com autorização revogável, pausa quando proprietário utiliza recursos intensivamente e retomada segura. Nenhuma leitura contínua enquanto equipamento indisponível. Limitar uso de GPU/CPU/RAM/disco/temperatura no alvo RTX 2050 4 GB e cerca de 16 GB RAM. Processamento de vídeo/áudio pesado em lotes opcionais, não indiscriminado. Revisão de conhecimento existente pode verificar pendências, não substituir ingestão autorizada. Relatório de arquivos identificados/lidos/ignorados, conteúdo indexado, conceitos candidatos/aprovados, lacunas, conflitos, erros e custo; mostrar separadamente progresso de processamento e aprendizado comprovado. Notificar bloqueios relevantes. Remover/revogar raiz deve impedir novas leituras e oferecer revisão/remoção controlada dos derivados associados, sem alterar o HD. Segredos, documentos sensíveis e diretórios fora do escopo ficam excluídos por padrão; políticas de retenção e backups locais explícitas.
+
+### Marco de maturidade — tema e wallpaper
+
+O proprietário deseja solicitar futuramente um tema e wallpaper que combinem com o NEXUS, como demonstração cotidiana de confiança e eficiência. Registrar como missão criativa de autonomia A4, reutilizando DA001, Studio de identidade, NME, Developer, Universal Adapter e conhecimentos estéticos autorizados da biblioteca. Entregar wallpaper original (resolução/monitores definidos na missão) e tema compatível com o ambiente Linux efetivamente identificado, coerentes com espectro roxo e ELO ciano quando desejado. Variações por estado são opcionais e devem respeitar contraste, movimento reduzido e desempenho. Validar prévias, legibilidade, compatibilidade, licenças e restauração do tema anterior. Aplicar somente após aprovação específica; não sobrescrever preferências, alterar desktop ou gerar imagem agora. A estética complementa, não substitui a maturidade técnica; implementar após gates aplicáveis.
+
+### Critérios de aceite
+
+- [ ] Inventariar biblioteca de teste autorizada, demonstrar processamento incremental, duplicatas, exclusões de escopo, HD removido/reconectado, cancelamento, falhas de leitura e ausência de alterações nos originais.
+- [ ] Validar extração e recuperação com fontes rastreáveis e conteúdo malicioso/instruções embutidas; comprovar segregação, revogação, exclusão de derivados e ausência de rede não autorizada.
+- [ ] Demonstrar aprendizado por tarefas novas, com e sem recuperação do acervo, avaliar precisão, aplicação, calibração e limitações; separar conhecimento candidato de aprovado.
+- [ ] Medir tempo, latência, memória, disco, desempenho interativo e estabilidade em hardware alvo; processamento de formatos não homologados deve ser explicitamente indisponível.
+- [ ] Demonstrar missão criativa com tema/wallpaper originais e compatíveis, revisão, aprovação, instalação opcional e rollback; usar fixtures e referências licenciadas.
+- [ ] Revisão independente, correção, homologação no SHA exato, conforme PQD-001. Definir metas e amostras P0.
+
+**Estado:** conceito aprovado e registrado no planejamento V2; implementar após a consolidação V1. Nenhum HD acessado, arquivo pessoal importado, modelo treinado, tema aplicado ou alteração operacional realizada.
