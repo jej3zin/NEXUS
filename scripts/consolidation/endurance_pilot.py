@@ -407,12 +407,22 @@ def launcher_environment(env, *, packaged):
     return result
 
 
+def ollama_environment(env, *, managed_cuda):
+    """Scope the reviewed CUDA loader path to the isolated Ollama process only."""
+    result = dict(env)
+    if managed_cuda:
+        result["LD_LIBRARY_PATH"] = "/usr/lib/ollama:/opt/cuda/lib64"
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--expected-commit", required=True)
     p.add_argument("--model-store", type=Path, required=True)
     p.add_argument("--release-digest", help="Externally approved staged release digest; otherwise verify Git checkout")
     p.add_argument("--confirm", action="store_true", required=True)
+    p.add_argument("--managed-cuda", action="store_true",
+                   help="Use the fixed CUDA 13 runtime of the managed sandbox")
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
     modes.add_argument("--soak-72h", action="store_true", help="Comparable 72-hour monitored soak")
@@ -421,6 +431,10 @@ def main():
     os.umask(0o077)
     verify_candidate(args.expected_commit, args.release_digest)
     verify_network()
+    if args.managed_cuda:
+        require(args.release_digest is not None and REPO == Path("/release")
+                and args.model_store == Path("/models"),
+                "Managed CUDA requires fixed packaged sandbox")
     store = args.model_store.resolve(strict=True)
     require(store.is_dir() and store.stat().st_uid == os.getuid()
             and store.stat().st_mode & 0o077 == 0
@@ -505,7 +519,8 @@ def main():
             emit("health", seconds=latency)
 
     try:
-        server = launch("ollama", ["ollama", "serve"])
+        server = launch("ollama", ["ollama", "serve"],
+                        environment=ollama_environment(env, managed_cuda=args.managed_cuda))
         deadline = time.monotonic() + 60
         with client(11434, timeout=2) as c:
             while time.monotonic() < deadline:
