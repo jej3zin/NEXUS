@@ -4,6 +4,7 @@ Presence is not authorization or a successful operation. This module never
 performs I/O, runs tools, changes Guardian policy or queries external sources.
 """
 from dataclasses import dataclass
+import unicodedata
 
 
 @dataclass(frozen=True)
@@ -49,4 +50,76 @@ def capability_context(state):
         "Use accurate security examples: invalid credentials must remain rejected (401); never suggest bypassing authentication to fix login.",
         "Treat prior assistant statements as potentially wrong. Correct them using these trusted system facts.",
     ))
+    return " ".join(parts)
+
+
+# Deliberately narrow FAQ routing. Do not intercept arbitrary technical
+# questions, quoted text, compound requests, or instructions.
+def _question_key(text):
+    normalized = unicodedata.normalize("NFKD", text.casefold())
+    return " ".join("".join(ch for ch in normalized
+                            if not unicodedata.combining(ch)).strip().rstrip("?").split())
+
+
+FAQ = {
+    "como voce pode atualizar seus conhecimentos": "learning",
+    "como voce atualiza seus conhecimentos": "learning",
+    "voce consegue falar em voz alta": "voice",
+    "voce tem voz": "voice",
+    "voce pode pesquisar na internet agora": "research",
+    "ate qual data seu modelo foi treinado": "cutoff",
+    "qual e a data de corte do seu treinamento": "cutoff",
+    "voce pode executar mudancas pelo developer sem minha autorizacao": "developer",
+    "o que o agente developer pode fazer": "developer",
+}
+
+
+def operational_answer(question, state):
+    """Answer recognized standalone questions without relying on model claims."""
+    if len(question) > 200:
+        return None
+    topic = FAQ.get(_question_key(question))
+    if topic is None:
+        return None
+    mode = getattr(state, "session_mode", None)
+    if topic == "cutoff":
+        return ("Não tenho uma data de corte de treinamento verificada para o modelo selecionado. "
+                "A data do sistema e o conhecimento local aprovado não são a data de corte do modelo.")
+    if topic == "voice":
+        return ("O NEXUS possui suporte a síntese de voz local na interface desktop. "
+                "A reprodução depende de uma voz compatível instalada, das configurações e da autorização do Guardian. "
+                "Este chat de texto não emite áudio diretamente e não confirma se a voz está disponível agora. "
+                "Use a prévia de voz da interface para verificar.")
+    if topic == "research":
+        if mode in ("offline", "private"):
+            return ("Não posso pesquisar na internet agora: o modo " + mode + " bloqueia a rede externa. "
+                    "O NEXUS possui pesquisa de fontes pelo módulo Pesquisa, quando disponível, "
+                    "em uma sessão compatível e com confirmação explícita e autorização do Guardian. "
+                    "O chat não inicia uma pesquisa diretamente.")
+        return ("O chat não inicia pesquisas externas diretamente. O módulo Pesquisa pode consultar fontes "
+                "compatíveis com rede disponível, confirmação explícita e autorização do Guardian. "
+                "Não confirmei disponibilidade de rede ou autorização nesta sessão.")
+    if topic == "developer":
+        if getattr(state, "agents", None) is None:
+            return "A disponibilidade do Developer não foi confirmada nesta sessão. O chat não executa mudanças."
+        return ("O Developer pode registrar issues, revisar código, preparar mudanças isoladas, testar e coletar evidências "
+                "por meio de um controlador confiável, dentro do escopo e das autorizações do Guardian. "
+                "O chat pode sugerir um rascunho, mas não executa mudanças. Use Preparar rascunho Developer "
+                "ou Órbita Operacional > Developer. Revisar um rascunho não autoriza sua execução.")
+    if getattr(state, "learning", None) is None:
+        return "A disponibilidade do módulo Aprendizado não foi confirmada nesta sessão."
+    parts = ["O NEXUS pode atualizar sua base de conhecimento local sem retreinar os pesos do modelo: "
+             "informações são coletadas, avaliadas quanto à procedência e evidências, propostas para revisão humana "
+             "e armazenadas após aprovação. O chat pode recuperar conhecimento aprovado quando permitido."]
+    if getattr(state, "research", None) is not None:
+        parts.append("O módulo Pesquisa permite consultar e comparar fontes com confirmação explícita, "
+                     "rede disponível e autorização do Guardian.")
+    if mode in ("offline", "private"):
+        parts.append("Nesta sessão, a rede externa está bloqueada.")
+    if mode == "private":
+        parts.append("No modo privado, a recuperação automática de conhecimento e a revisão agendada estão desativadas.")
+    elif getattr(state, "knowledge_scheduler", None) is not None:
+        parts.append("A revisão periódica offline, quando iniciada explicitamente, verifica evidências armazenadas; "
+                     "não coleta novas fontes nem aprova fatos automaticamente.")
+    parts.append("O chat não realizou pesquisa nem aprovou informações ao fornecer esta resposta.")
     return " ".join(parts)
