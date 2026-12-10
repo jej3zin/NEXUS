@@ -292,7 +292,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     """
     from nexus.developer_access import ACTION as DEVELOPER_ACTION
     from nexus.developer_endurance_supervisor import authorized_run, _supervise_admitted
-    from nexus.developer_endurance_ledger import record_intent, record_completion, require_pretest
+    from nexus.developer_endurance_ledger import record_intent, record_completion, require_pretest, require_prior_pilot
     from nexus.inference_reservation import endurance_lifecycle, endurance_reservation
     from nexus.managed_guardian import managed_identity
 
@@ -318,6 +318,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
             admission()
 
         check_admission()
+        require_prior_pilot(managed, spec.plan, check=check_admission)
         require_pretest(managed, spec.plan, check=check_admission)
         check_admission()
         # Record intent only once exclusive inference admission is acquired.
@@ -357,6 +358,8 @@ def confirm_reserved(root, guardian, spec, *, confirm, cancelled):
     """
     from nexus.developer_access import managed_operation
     from nexus.developer_endurance import ACTION
+    from nexus.developer_endurance_confirmation import review_document
+    from nexus.developer_endurance_ledger import require_prior_pilot, require_pretest
     from nexus.developer_endurance_supervisor import CONSUMER
     from nexus.guardian import Decision
     from nexus.inference_reservation import endurance_lifecycle
@@ -383,18 +386,9 @@ def confirm_reserved(root, guardian, spec, *, confirm, cancelled):
 
         check()
         plan = spec.plan
-        review = {
-            "run_id": spec.run_id,
-            "release_sha": plan.release_sha,
-            "release_digest": plan.release_digest,
-            "model_store_digest": plan.model_store_digest,
-            "mode": plan.mode,
-            "minimum_seconds": plan.minimum_seconds,
-            "minimum_rounds": plan.minimum_rounds,
-            "timeout_seconds": plan.timeout_seconds,
-            "scope": plan.scope(),
-            "integration_allowed": False,
-        }
+        require_prior_pilot(root.parents[3], plan, check=check)
+        require_pretest(root.parents[3], plan, check=check)
+        review = review_document(plan, spec.run_id)
         if confirm(review) is not True:
             raise PermissionError("G6 confirmation declined")
         check()
