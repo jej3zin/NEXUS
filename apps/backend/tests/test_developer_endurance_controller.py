@@ -38,3 +38,12 @@ def test_exact_pilot_confirmation(monkeypatch, answer, expected):
     monkeypatch.setattr(controller.sys.stdout, "isatty", lambda: True)
     monkeypatch.setattr("builtins.input", lambda prompt: answer)
     assert controller.confirm_pilot({"mode": "pilot"}) is expected
+
+
+@pytest.mark.parametrize("mode,seconds,rounds", [
+    ("pilot", 900, 3), ("8h", 36000, 120), ("72h", 324000, 1080)])
+def test_fixed_mode_spec(profile, mode, seconds, rounds):
+    spec = controller.run_spec(profile[0], "c"*32, "a"*40, "b"*64, "d"*64, mode)
+    assert spec.plan.mode == mode
+    assert spec.plan.timeout_seconds == seconds
+    assert spec.plan.minimum_rounds == rounds

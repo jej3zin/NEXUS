@@ -57,3 +57,28 @@ def test_pilot_denied_on_changed_inputs(pilot_layout, changed):
         (root/"pending-install.json").touch()
     with pytest.raises((PermissionError, RuntimeError)):
         launch.launch_plan(root, sha, models, RUN)
+
+
+@pytest.mark.parametrize("mode,budget", [("pilot", 1200), ("8h", 36300), ("72h", 324300)])
+def test_detached_fixed_command(pilot_layout, mode, budget):
+    root, security, _, _, models = pilot_layout
+    resume(security)
+    cmd = launch.launch_plan(root, SHA, models, RUN, mode=mode, approval_peer=123)
+    assert cmd[:2] == ["/usr/bin/systemd-run", "--user"]
+    assert "--pty" not in cmd and "--wait" not in cmd
+    assert "--property=StandardInput=null" in cmd
+    assert "--property=StandardOutput=journal" in cmd
+    assert "--property=RuntimeMaxSec="+str(budget) in cmd
+    assert cmd[-4:] == ["--mode", mode, "--approval-peer", "123"]
+    assert "--approval" not in cmd
+    if mode != "pilot":
+        with pytest.raises(PermissionError):
+            launch.launch_plan(root, SHA, models, RUN, mode=mode)
+
+
+@pytest.mark.parametrize("mode,peer", [("arbitrary", 123), ("pilot", 1), ("8h", True)])
+def test_bad_detached_plan(pilot_layout, mode, peer):
+    root, security, _, _, models = pilot_layout
+    resume(security)
+    with pytest.raises(ValueError):
+        launch.launch_plan(root, SHA, models, RUN, mode=mode, approval_peer=peer)

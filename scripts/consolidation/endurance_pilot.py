@@ -13,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 import time
 from contextlib import closing
 
@@ -35,6 +36,79 @@ MAX_SUSPEND_GAP = 2
 MIN_PRETEST_ROUNDS = 120
 SOAK_SECONDS = 72 * 3600
 MIN_SOAK_ROUNDS = 9 * MIN_PRETEST_ROUNDS
+
+# Keep every continuous diagnostic byte within an explicit run budget.
+# Each segment stays well below the systemd 128 MiB per-file limit.
+LOG_SEGMENT_BYTES = 32 * MIB
+CONTINUOUS_LOG_BUDGETS = {"ollama": 2048 * MIB, "launcher": 256 * MIB}
+
+
+def write_segments(source, root, label, *, segment_bytes, total_bytes):
+    """Drain binary output into exclusive, private segments, never truncate.
+
+    Exceeding the total budget is a failed run, not silent evidence loss.
+    The first segment keeps the existing <label>.log name.
+    """
+    require(label in CONTINUOUS_LOG_BUDGETS, "Unknown continuous log")
+    require(type(segment_bytes) is int and 0 < segment_bytes <= LOG_SEGMENT_BYTES
+            and type(total_bytes) is int and segment_bytes <= total_bytes
+            <= CONTINUOUS_LOG_BUDGETS[label], "Invalid continuous log budget")
+    count = index = offset = 0
+
+    def open_segment(number):
+        name = label + (f".{number:04d}" if number else "") + ".log"
+        fd = os.open(root / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        return os.fdopen(fd, "wb")
+
+    out = open_segment(index)
+    try:
+        while chunk := source.read(65536):
+            view = memoryview(chunk)
+            while view:
+                require(count < total_bytes, label + " log budget exceeded")
+                if offset == segment_bytes:
+                    out.close()
+                    index += 1
+                    out = open_segment(index)
+                    offset = 0
+                length = min(len(view), segment_bytes-offset, total_bytes-count)
+                out.write(view[:length])
+                offset += length
+                count += length
+                view = view[length:]
+    finally:
+        out.close()
+    return count
+
+
+class LogPump:
+    """Bounded diagnostic drain; never use it for structured runner evidence."""
+    def __init__(self, source, root, label):
+        self.error = None
+
+        def drain():
+            try:
+                with source:
+                    write_segments(source, root, label, segment_bytes=LOG_SEGMENT_BYTES,
+                                   total_bytes=CONTINUOUS_LOG_BUDGETS[label])
+            except Exception as exc:
+                self.error = exc
+
+        self.thread = Thread(target=drain, name="g6-log-"+label, daemon=True)
+        try:
+            self.thread.start()
+        except BaseException:
+            source.close()
+            raise
+
+    def check(self):
+        if self.error is not None:
+            raise RuntimeError("Continuous G6 log failed") from self.error
+
+    def finish(self):
+        self.thread.join(timeout=10)
+        require(not self.thread.is_alive(), "Continuous G6 log drain did not finish")
+        self.check()
 
 
 def require(condition, message):
@@ -460,6 +534,7 @@ def main():
     enforce(initial, initial["swap_used_mib"])
     emit("baseline", **initial)
     processes = []
+    log_pumps = []
     last_clock = None
     last_cpu = cpu_ticks()
     child_identity = None
@@ -470,14 +545,24 @@ def main():
     last_summary_hour = 0
 
     def launch(label, argv, cwd=REPO, *, environment=None):
-        with (root / (label + ".log")).open("xb") as out:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env if environment is None else environment, stdout=out,
-                                    stderr=subprocess.STDOUT, start_new_session=True)
-        processes.append(proc)
+        options = dict(cwd=cwd, env=env if environment is None else environment,
+                       stderr=subprocess.STDOUT, start_new_session=True)
+        if label in CONTINUOUS_LOG_BUDGETS:
+            proc = subprocess.Popen(argv, stdout=subprocess.PIPE, bufsize=0, **options)
+            processes.append(proc)
+            log_pumps.append(LogPump(proc.stdout, root, label))
+        else:
+            # Per-round evidence must remain complete and unsegmented.
+            with (root / (label + ".log")).open("xb") as out:
+                proc = subprocess.Popen(argv, stdout=out, **options)
+            processes.append(proc)
         return proc
 
     def monitor():
         nonlocal last_clock, last_cpu, child_identity, latest_processes, samples
+        for pump in log_pumps:
+            pump.check()
+            require(pump.thread.is_alive(), "Continuous G6 log closed unexpectedly")
         current = clock_sample()
         if last_clock is not None:
             check_clock(last_clock, current)
@@ -598,6 +683,11 @@ def main():
         for proc in reversed(processes):
             try:
                 stop(proc)
+            except Exception as exc:
+                failures.append(str(exc))
+        for pump in log_pumps:
+            try:
+                pump.finish()
             except Exception as exc:
                 failures.append(str(exc))
         require(not failures, "Cleanup failed: " + "; ".join(failures))
