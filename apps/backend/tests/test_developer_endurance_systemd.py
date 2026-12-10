@@ -79,3 +79,38 @@ def test_duplicate_fields_rejected():
     s = spec()
     with pytest.raises(ValueError):
         parse_status(s, status(s)+"\nExecMainStatus=0")
+
+
+@pytest.mark.parametrize("active, sub, code, status_code, result, expected", [
+    ("active", "exited", "1", "0", "success", "succeeded"),
+    ("failed", "failed", "1", "1", "exit-code", "failed"),
+    ("inactive", "dead", "1", "0", "success", "failed"),
+])
+def test_terminal_empty_cgroup_requires_previous_same_invocation(active, sub, code, status_code, result, expected):
+    s = spec()
+    group = "/user.slice/test.slice/" + s.unit
+    raw = status(s, ActiveState=active, SubState=sub, ExecMainCode=code,
+                 ExecMainStatus=status_code, Result=result, ControlGroup="")
+    with pytest.raises(RuntimeError):
+        parse_status(s, raw)
+    with pytest.raises(RuntimeError):
+        parse_status(s, raw, expected_invocation=INV)
+    with pytest.raises(RuntimeError):
+        parse_status(s, raw, expected_cgroup=group)
+    with pytest.raises(PermissionError):
+        parse_status(s, raw, expected_invocation="f"*32, expected_cgroup=group)
+    with pytest.raises(RuntimeError):
+        parse_status(s, raw, expected_invocation=INV, expected_cgroup="/other.service")
+    assert parse_status(s, raw, expected_invocation=INV, expected_cgroup=group) == {
+        "state": expected, "invocation": INV, "cgroup": group}
+
+
+def test_running_empty_or_changed_cgroup_rejected():
+    s = spec()
+    group = "/user.slice/test.slice/" + s.unit
+    with pytest.raises(RuntimeError):
+        parse_status(s, status(s, ControlGroup=""), expected_invocation=INV,
+                     expected_cgroup=group)
+    with pytest.raises(PermissionError):
+        parse_status(s, status(s, ControlGroup="/other.slice/"+s.unit),
+                     expected_invocation=INV, expected_cgroup=group)
