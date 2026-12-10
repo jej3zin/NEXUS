@@ -4,6 +4,7 @@ Presence is not authorization or a successful operation. This module never
 performs I/O, runs tools, changes Guardian policy or queries external sources.
 """
 from dataclasses import dataclass
+import re
 import unicodedata
 
 
@@ -111,8 +112,8 @@ def capability_context(state):
     return " ".join(parts)
 
 
-# Deliberately narrow FAQ routing. Do not intercept arbitrary technical
-# questions, quoted text, compound requests, or instructions.
+# Conservative intent routing: full clauses only, never substring matches.
+# Unknown or mixed-purpose questions remain ordinary neural chat.
 def _question_key(text):
     normalized = unicodedata.normalize("NFKD", text.casefold())
     return " ".join("".join(ch for ch in normalized
@@ -132,15 +133,87 @@ FAQ = {
 }
 
 
+# Finite, auditable grammars for direct operational questions. No fuzzy
+# similarity, execution instructions, or matching inside quoted content.
+_INTENT_RULES = tuple((topic, re.compile(pattern)) for topic, pattern in (
+    ("voice", r"(?:voce|o nexus|nexus) (?:pode|consegue|sabe) (?:falar|responder|ler respostas?) (?:em voz alta|por voz|em audio)"),
+    ("voice", r"(?:voce|o nexus|nexus) (?:tem|possui|suporta) (?:voz|sintese de voz|tts)"),
+    ("research", r"(?:voce|o nexus|nexus) (?:pode|consegue|tem como) (?:pesquisar|buscar|consultar|navegar) (?:na internet|na web|online)(?: agora)?"),
+    ("research", r"(?:voce|o nexus|nexus) (?:tem|possui) acesso (?:a internet|a web)(?: agora)?"),
+    ("learning", r"como (?:voce|o nexus|nexus) (?:aprende|atualiza|pode atualizar|consegue atualizar) (?:novas informacoes|novos conhecimentos|seus conhecimentos|sua base de conhecimento)"),
+    ("learning", r"(?:voce|o nexus|nexus) (?:pode|consegue) aprender (?:novas informacoes|novos conhecimentos)(?: sem retreinar)?"),
+    ("cutoff", r"(?:qual (?:e )?a data de corte do (?:seu )?treinamento|ate quando (?:voce|seu modelo|o modelo) foi treinado)"),
+    ("developer", r"(?:voce|o nexus|nexus) (?:pode|consegue) (?:alterar|modificar|corrigir) (?:seu|o proprio) codigo sem (?:minha )?autorizacao"),
+    ("developer", r"(?:o que|quais tarefas) (?:o )?(?:agente )?developer (?:pode|consegue) (?:fazer|executar)"),
+    ("memory", r"(?:voce|o nexus|nexus) (?:tem|possui|usa) memoria(?: local)?"),
+    ("memory", r"como funciona (?:a|sua) memoria(?: local)?"),
+    ("review", r"como funciona (?:a|sua) revisao (?:de conhecimento|periodica)"),
+    ("review", r"(?:voce|o nexus|nexus) (?:pode|consegue) revisar (?:seus conhecimentos|conhecimento local)"),
+    ("status", r"(?:quais (?:sao )?suas capacidades|quais capacidades (?:o nexus|nexus) (?:tem|possui)|qual (?:e )?seu modo de operacao)"),
+))
+
+
+def operational_intents(question):
+    """Return up to three recognized topics, or abstain on any unknown clause."""
+    if not isinstance(question, str) or not 0 < len(question) <= 400:
+        return ()
+    normalized = _question_key(question)
+    # Split only explicitly bounded clauses, or conjunctions introducing
+    # another direct question. Reject a mixed known/unknown request entirely.
+    clauses = re.split(r"\?\s*(?:e\s+)?|\s+e\s+(?=(?:voce|o nexus|nexus|como|qual|quais|ate)\b)", normalized)
+    if not 1 <= len(clauses) <= 3:
+        return ()
+    topics = []
+    for clause in clauses:
+        topic = FAQ.get(clause)
+        if topic is None:
+            matches = {name for name, rule in _INTENT_RULES if rule.fullmatch(clause)}
+            if len(matches) != 1:
+                return ()
+            topic = matches.pop()
+        if topic not in topics:
+            topics.append(topic)
+    return tuple(topics)
+
+
 def operational_answer(question, state):
-    """Answer recognized standalone questions without relying on model claims."""
-    if len(question) > 200:
-        return None
-    topic = FAQ.get(_question_key(question))
-    if topic is None:
+    """Compose only trusted answers when every clause is recognized."""
+    topics = operational_intents(question)
+    if not topics:
         return None
     snapshot = observe_capabilities(state)
+    return "\n\n".join(_answer_topic(topic, snapshot) for topic in topics)
+
+
+def _answer_topic(topic, snapshot):
     mode = snapshot.session_mode
+    if topic == "status":
+        labels = {"memory": "Memória", "learning": "Aprendizado", "research": "Pesquisa",
+                  "review": "Revisão de conhecimento", "developer": "Developer",
+                  "voice": "Voz", "training_cutoff": "Data de corte"}
+        restrictions = {"conditional": "sujeito às permissões e condições de execução",
+                        "unconfirmed": "condições não verificadas",
+                        "external_network_blocked": "rede externa bloqueada",
+                        "scheduled_review_disabled": "revisão agendada desativada",
+                        "automatic_retrieval_disabled": "recuperação automática desativada"}
+        lines = ["Modo de operação: " + (mode if mode != "unknown" else "não confirmado") + "."]
+        for item in snapshot.capabilities:
+            presence = "componente inicializado" if item.presence == "initialized" else "disponibilidade não confirmada"
+            lines.append("- " + labels[item.name] + ": " + presence + "; " + restrictions[item.session_constraint] + ".")
+        lines.append("Inicialização não comprova funcionamento, saúde ou autorização.")
+        return "\n".join(lines)
+    if topic == "memory":
+        if snapshot.get("memory").presence != "initialized":
+            return "A disponibilidade da memória local não foi confirmada nesta sessão."
+        return ("O NEXUS possui memória local para armazenar e recuperar contexto por fluxos autorizados. "
+                "A memória não é treinamento do modelo; o acesso exige as permissões correspondentes do Guardian.")
+    if topic == "review":
+        if snapshot.get("review").presence != "initialized":
+            return "A disponibilidade da revisão de conhecimento não foi confirmada nesta sessão."
+        if mode == "private":
+            return "A revisão agendada de conhecimento está desativada no modo privado."
+        return ("A revisão periódica offline pode verificar evidências armazenadas quando iniciada explicitamente. "
+                "Ela não busca fontes externas nem aprova fatos automaticamente.")
     if topic == "cutoff":
         return ("Não tenho uma data de corte de treinamento verificada para o modelo selecionado. "
                 "A data do sistema e o conhecimento local aprovado não são a data de corte do modelo.")
