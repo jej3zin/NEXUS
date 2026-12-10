@@ -212,3 +212,78 @@ def test_managed_cuda_loader_is_fixed_and_scoped():
     assert pilot.ollama_environment(
         {**env, "LD_LIBRARY_PATH": "/untrusted"}, managed_cuda=True
     )["LD_LIBRARY_PATH"] == "/usr/lib/ollama:/opt/cuda/lib64"
+
+
+def test_segmented_log_preserves_exact_binary_bytes(tmp_path):
+    import io
+    data = bytes(range(256))*7
+    count = pilot.write_segments(io.BytesIO(data), tmp_path, "ollama",
+                                 segment_bytes=256, total_bytes=2048)
+    paths = [tmp_path/"ollama.log"] + [
+        tmp_path/f"ollama.{i:04d}.log" for i in range(1, 7)]
+    assert count == len(data)
+    assert set(tmp_path.iterdir()) == set(paths)
+    assert all(p.stat().st_size == 256 and p.stat().st_mode & 0o077 == 0 for p in paths)
+    assert b"".join(p.read_bytes() for p in paths) == data
+
+
+def test_log_budget_exact_boundary_and_overflow(tmp_path):
+    import io
+    exact = tmp_path/"exact"
+    exact.mkdir()
+    assert pilot.write_segments(io.BytesIO(b"x"*10), exact, "launcher",
+                                segment_bytes=4, total_bytes=10) == 10
+    assert [p.stat().st_size for p in [
+        exact/"launcher.log", exact/"launcher.0001.log", exact/"launcher.0002.log"]] == [4, 4, 2]
+    with pytest.raises(RuntimeError, match="log budget exceeded"):
+        pilot.write_segments(io.BytesIO(b"x"*11), tmp_path, "ollama",
+                             segment_bytes=4, total_bytes=10)
+    assert sum(p.stat().st_size for p in tmp_path.glob("ollama*.log")) == 10
+
+
+def test_segment_never_overwrites_existing_file(tmp_path):
+    import io
+    path = tmp_path/"ollama.log"
+    path.write_bytes(b"original")
+    with pytest.raises(FileExistsError):
+        pilot.write_segments(io.BytesIO(b"replacement"), tmp_path, "ollama",
+                             segment_bytes=4, total_bytes=20)
+    assert path.read_bytes() == b"original"
+
+
+@pytest.mark.parametrize("segment,budget", [(0, 4), (4, 3), (32*1024**2+1, 64*1024**2),
+                                             (4, 2048*1024**2+1), (True, 4)])
+def test_invalid_log_limits(tmp_path, segment, budget):
+    import io
+    with pytest.raises(RuntimeError, match="log budget"):
+        pilot.write_segments(io.BytesIO(b"x"), tmp_path, "ollama",
+                             segment_bytes=segment, total_bytes=budget)
+    assert not list(tmp_path.iterdir())
+
+
+def test_real_pipe_drain_completes_and_preserves_data(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    monkeypatch.setattr(pilot, "LOG_SEGMENT_BYTES", 4096)
+    monkeypatch.setattr(pilot, "CONTINUOUS_LOG_BUDGETS", {"ollama": 256*1024})
+    data = b"abc"*40000
+    with subprocess.Popen([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'abc'*40000)"],
+                          stdout=subprocess.PIPE, bufsize=0) as proc:
+        pump = pilot.LogPump(proc.stdout, tmp_path, "ollama")
+        assert proc.wait(timeout=10) == 0
+        pump.finish()
+    files = [tmp_path/"ollama.log"] + sorted(tmp_path.glob("ollama.????.log"))
+    assert b"".join(p.read_bytes() for p in files) == data
+    assert max(p.stat().st_size for p in files) <= 4096
+
+
+def test_log_pump_error_is_fatal_even_on_clean_child_exit(tmp_path, monkeypatch):
+    import io
+    monkeypatch.setattr(pilot, "LOG_SEGMENT_BYTES", 4)
+    monkeypatch.setattr(pilot, "CONTINUOUS_LOG_BUDGETS", {"ollama": 8})
+    pump = pilot.LogPump(io.BytesIO(b"x"*9), tmp_path, "ollama")
+    with pytest.raises(RuntimeError, match="Continuous G6 log failed"):
+        pump.finish()
+    with pytest.raises(RuntimeError, match="Continuous G6 log failed"):
+        pump.check()
+    assert sum(p.stat().st_size for p in tmp_path.iterdir()) == 8
