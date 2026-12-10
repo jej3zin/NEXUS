@@ -238,3 +238,44 @@ O proprietário fornece objetivo, critérios de conclusão, diretórios, permiss
 Adicionar ao escopo V2-D01 e V2-X01, com dependências V2-C01/C02, R01, E01, M01, Mission e Universal Adapter. Especificar contratos e critérios no P0 e executar incrementalmente após consolidação V1; a atribuição à V2 é decisão de planejamento para não ampliar o escopo congelado da V1 (#129). Sem alteração da hierarquia A0–A5, nem antecipação de implementação. Nenhuma automação com computador desligado ou garantia de conclusão sem infraestrutura, permissões, competência ou recursos suficientes.
 
 **Estado:** requisito conceitual registrado; implementação, teste prático e homologação pendentes. Nenhum arquivo pessoal acessado ou alterado, nenhum aplicativo criado/instalado, nenhuma PR operacional da V1 modificada.
+
+## Game & Application Intelligence — aprendizado experimental e transferência de competências
+
+**Decisão aprovada pelo proprietário — 10/12/2026.** NEXUS deverá desenvolver competências não somente por leitura e pesquisa, mas também por interação prática, experimentação, avaliação, criação e revisão de resultados em jogos e aplicativos autorizados. Jogar é um ambiente de aprendizado experimental, não um objetivo isolado. Transferir conhecimentos úteis para desenvolver e testar novos jogos, aplicativos e automações, mediante evidências de generalização.
+
+### Arquitetura e ciclo de aprendizado
+
+Reutilizar V2-M01 (percepção multimodal), V2-C01/C02 (cognição, planejamento e aprendizado), V2-D01 (Developer), V2-E01 (Benchmark), V2-R01 (recursos), Neural Lab, Mission, Skills, memória e Universal Adapter/App Control (#37). Game & Application Intelligence é uma capacidade transversal, não um novo núcleo, agente obrigatório, modelo permanente, scheduler ou executor concorrente.
+
+Ciclo: observar → interpretar estado e regras → prever consequências → selecionar ação → executar em interface autorizada → observar resultado → avaliar → registrar experiência → formular hipótese ou habilidade candidata → testar em cenário novo → transferir quando comprovado. Distinguir competência determinística, aprendizado por experiência externa, recuperação de memória e eventual treinamento neural; jogar não modifica automaticamente os pesos dos modelos.
+
+Priorizar captura localizada de janela, visão computacional leve, rastreamento temporal, geometria, planejamento e controladores especializados. O LLM pode interpretar objetivos, estratégias e falhas fora do laço crítico de tempo real; não depender de uma inferência textual a cada quadro ou clique. Usar interfaces oficiais ou de teste quando disponíveis; controle de mouse/teclado autorizado e restrito à janela selecionada quando necessário, respeitando Wayland e as políticas do sistema. Sem contornar isolamento ou consentimento de captura. Medir viabilidade real em RTX 2050/4 GB VRAM e cerca de 16 GB RAM; adaptar frequência de observação, resolução, orçamento e prioridades, sem prometer latência específica antes dos benchmarks.
+
+### Benchmark inicial — Zuma (jogo de bolas coloridas)
+
+- Utilizar instalação local legítima de Zuma Deluxe ou ambiente de teste equivalente com mecânicas originais e recursos licenciados. Distinguir resultado no jogo real de resultado em simulador.
+- Identificar sapo, esfera atual e próxima quando visíveis, cores, posições, trajetória, velocidade, obstáculos e aproximação da condição de derrota. Inferir regras sob incerteza; usar estados conhecidos apenas quando observáveis ou oferecidos por interface de teste legítima.
+- Planejar disparos e combinações de três ou mais bolas da mesma cor, estimar inserção e reações em cadeia, acompanhar mudanças do estado após a ação, corrigir erros e adaptar estratégia a fases novas.
+- Comparar política inicial simples com candidatos aprimorados, registrar precisão de detecção/ações, latência, taxa de conclusão, pontuação, erros e consumo; repetições controladas e fases não usadas no desenvolvimento. Definir amostras, metas e tolerâncias no P0, sem declarar vitória ou aprendizado antecipadamente.
+- Avaliar também outros jogos offline autorizados com regras diferentes, para separar habilidade específica de competência transferível. Limitar duração e recursos; pausar ao perder foco, detectar interferência do proprietário, estado desconhecido ou autorização revogada.
+
+### Transferência para criação de jogos e aplicativos
+
+- Transformar experiências em hipóteses de design, casos de teste, padrões de interação e habilidades candidatas com origem, versão, condições, limitações e resultados reproduzíveis. Guardar somente conteúdo autorizado na memória de experiências; não gravar indiscriminadamente tela, entradas, credenciais ou dados de outros aplicativos.
+- Jogos: aproveitar raciocínio espacial, previsão, planejamento, física observada, equilíbrio de dificuldade, interfaces, comportamento de NPCs e testes de regressão. Developer cria protótipos originais em workspace isolado, com recursos próprios ou licenciados; não copiar código proprietário, arte, áudio, níveis ou outros elementos protegidos.
+- Aplicativos: transferir identificação de controles, navegação, validação de fluxos, acessibilidade, recuperação de falhas e testes de interface para tarefas autorizadas; medir sucesso também em interfaces desconhecidas. Não assumir que habilidade de jogar comprova habilidade de programar.
+- Outbreak Zones é candidato de aplicação prática: jogar protótipos de teste autorizados, verificar navegação, inventário, comportamento de NPCs, dificuldade, regressões e jogabilidade, propondo correções fundamentadas. Qualquer acesso ao projeto, execução, alteração ou integração depende de autorização e validação próprias; este registro no NEXUS não altera o repositório do jogo.
+- Comparar desempenho de desenvolvimento/teste com e sem habilidade experimental recuperada, em tarefas inéditas, com critérios independentes de funcionalidade, qualidade, segurança e eficiência. Promover habilidade apenas após ganho comprovado e revisão conforme governança existente; preservar baseline e rollback. Não confundir correlação ou pontuação alta com transferência causal.
+
+### Segurança, autonomia e critérios de aceite
+
+A3 permite ações pré-autorizadas; A4 coordena objetivos experimentais delimitados; A5 somente para mudanças no próprio NEXUS sob PQD-001. Nenhum nível concede autoridade automática. Preferir jogos offline, ambientes de teste e uso pessoal autorizado. Respeitar licenças, termos de uso e regras de jogos; sem bots em multiplayer competitivo, trapaças, evasão de anti-cheat, manipulação de processos alheios, compras, contas externas ou execução oculta. Não iniciar automaticamente jogos, adquirir licenças, instalar dependências, acessar rede ou publicar alterações. Guardian mantém parada, revogação e escopo; recursos e efeitos não excedem o orçamento aprovado.
+
+- [ ] Captura e controle de janela autorizada testados com perda de foco, entrada concorrente, cancelamento, falha de percepção e proteção de dados.
+- [ ] Demonstrar execução real e mensurável de Zuma ou benchmark equivalente identificado, separando simulador de jogo real; incluir cenário novo.
+- [ ] Demonstrar aprendizado verificável com baseline, avaliação independente, repetição e retenção de experiência aprovada, sem alegar retreinamento implícito.
+- [ ] Produzir e testar protótipo original de jogo e fluxo de aplicativo novo; demonstrar contribuição mensurável das competências transferidas, com comparação controlada e limitações documentadas.
+- [ ] Validar consumo, latência, estabilidade, responsividade sob uso interativo e ausência de efeitos fora do escopo no hardware alvo; preservar autorização e isolamento.
+- [ ] Revisão independente, correções, revalidação e homologação no SHA exato. Integrar à autonomia de ponta a ponta e aos benchmarks da V2 sem duplicar infraestrutura.
+
+**Estado:** conceito aprovado e documentado na V2; implementação, jogos experimentais, aprendizagem, transferência e homologação pendentes. Executar somente após consolidação V1 e planejamento P0. Nenhuma alteração operacional, instalação, acesso a jogos ou modificação do Outbreak Zones autorizada por este registro.
