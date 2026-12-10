@@ -85,6 +85,11 @@ def test_compatible_chat_with_history(tmp_path, monkeypatch):
         response = c.post("/api/v1/chat", json=dict(fact_body, memory_query="reference"))
         assert response.status_code == 200, response.text
         assert json.loads(response.text)["content"] == "Local answer"
+        prompt = calls[-1]["messages"][0]["content"]
+        assert "Verified operational reference facts" in prompt
+        assert "síntese de voz local" in prompt
+        assert "memória local" in prompt
+        assert "not completed actions" in prompt
         assert len(calls) == 2
         body["routing"]["digest"] = "b"*64
         assert c.post("/api/v1/chat", json=body).status_code == 409
