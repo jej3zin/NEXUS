@@ -262,3 +262,37 @@ Decisões a revisar: topologia, limites de conectividade e acesso remoto, protoc
 Fora de escopo: desenvolver um LLM próprio do zero, rede pública autônoma de IAs, federação irrestrita, robótica ofensiva, substituir todos os fornecedores, independência completa de hardware/tecnologia (objetivos a discutir em versões posteriores). Esta PR não autoriza conexões, alianças, downloads, merge de outras PRs, instalação ou release.
 
 **Diretriz final:** cooperar sem dependência, aprender sem ser manipulado, distribuir sem perder controle e defender sem atacar. O proprietário conserva autoridade, privacidade e direito de desligamento.
+
+## Mini-NEXUS — extensão mobile e continuidade entre dispositivos
+
+**Decisão aprovada pelo proprietário — 10/12/2026.** Criar uma extensão mobile do NEXUS, inicialmente com Android como alvo de planejamento, capaz de operar localmente dentro de suas competências e cooperar com o núcleo principal do laptop. A V2 (#126) prepara Device Intelligence, diagnóstico de armazenamento e transferência autorizada por USB; a V3 implementa cliente, pareamento e sincronização. A expansão para outras plataformas na V4 permanece condicionada à independência tecnológica, portabilidade e evidências de viabilidade, sem duplicar Device Engine (#34).
+
+### Arquitetura e capacidades
+
+- Mini-NEXUS é cliente/extensão autorizada, não cópia autônoma integral do núcleo, não instalação invisível, nem nova identidade com acesso herdado. Reutilizar Mesh/Directory, Device Engine V3-P01, Distributed Intelligence V3-D01, Memory Exchange V3-K01, Trust/Quarantine, NIIP, Continuity, Guardian e contratos versionados. Evitar novos schedulers, registros de identidade ou bancos canônicos concorrentes.
+- Interface mobile adaptada à DA001: identidade roxa, espectro e presença memorial ELO ciano quando configurada, chat em pt-BR, agenda, tarefas, notificações, permissões e estado da conexão. Texto local inicialmente; voz e câmera como capacidades opt-in dependentes de hardware e modelos homologados.
+- Modo offline: agenda/memória seletiva e tarefas leves autorizadas, organização de arquivos no escopo concedido, recursos locais disponíveis. Modelos pequenos ou execução determinística somente se viáveis em RAM, armazenamento, bateria, temperatura e latência do telefone. Não presumir mesmo desempenho, recursos ou privilégios do laptop.
+- Modo conectado: trocar contexto mínimo autorizado, encaminhar solicitações pesadas ao núcleo, receber resultados e evidências; identificar onde a tarefa foi executada e se o núcleo está disponível. Sem fallback cloud silencioso. USB ou rede local autorizada mediante transporte suportado; conexão física não garante canal de dados, pareamento ou disponibilidade.
+- Câmera/microfone/sensores exigem permissões próprias, indicação visível e escolha explícita; captura delimitada pela missão, sem gravação contínua ou vigilância oculta. Acesso a arquivos compartilhados pelo mecanismo autorizado do sistema, não leitura arbitrária de dados privados de outros apps.
+- Instalação do cliente por pacote de origem e assinatura verificadas, consentimento explícito no dispositivo e canal legítimo; atualização versionada, compatibilidade, backup, reversão quando suportada e desinstalação pelo proprietário. Não usar ADB para conceder permissões indevidas, contornar controles do Android ou instalar remotamente sem aprovação. Nenhuma replicação automática para telefones conectados.
+
+### Pareamento, sincronização e continuidade
+
+Pareamento presencial com confirmação nos dois dispositivos, identidade criptográfica por dispositivo, canal autenticado e cifrado, escopo de funções/dados, expiração, rotação e revogação. Segredos em armazenamento protegido do sistema quando disponível; não compartilhar chaves do núcleo, token global ou toda a base de memória. Desconectar, revogar ou remover dispositivo deve interromper novas ações e invalida autorizações conforme contrato. A perda de um celular não concede acesso às outras instâncias. Exclusão remota de dados somente se implementada, autorizada e tecnicamente disponível; não garantir remoção de cópias offline.
+
+Sincronizar seletivamente agenda, tarefas, conversas/memórias escolhidas e arquivos autorizados, com versão, origem, revisão, checkpoints, deduplicação, consistência e resolução de conflitos. Não usar último escritor como regra universal para informações críticas. Preservar privacidade entre perfis e permitir seleção por categoria, direção e dispositivo. Registrar transferências, não conteúdo sensível indiscriminado. Manter estado local limitado durante indisponibilidade, filas com validade e orçamento, revalidar permissões após reconexão; não repetir efeitos irreversíveis ou executar solicitações revogadas. O núcleo principal não recebe autoridade sobre o telefone além do escopo consentido, e o telefone não ganha controle amplo do laptop.
+
+### Expansão para outros dispositivos
+
+Usar a mesma arquitetura para tablets, computadores, servidores e periféricos inteligentes autorizados. Cada dispositivo tem manifesto de capacidades, recursos, identidade, limites, localização lógica e estado próprios; não presumir suporte multiplataforma uniforme. Planejar matriz de suporte por sistema, interoperabilidade e acessibilidade; não fundir memórias automaticamente, compartilhar contas, abrir portas públicas ou descobrir/controlar dispositivos de terceiros sem autorização. V4 (#128) pode aperfeiçoar runtime portátil, formatos, eficiência e independência de fornecedores a partir dos resultados homologados da V3.
+
+### Critérios de aceite V3
+
+- [ ] Cliente Android instalado em dispositivo de teste autorizado, pacote/assinatura e permissões verificados, interface e operação offline demonstradas.
+- [ ] Pareamento local seguro via transporte USB e/ou LAN efetivamente suportado, identidade, troca seletiva, revogação, rejeição de dispositivo desconhecido, MITM, replay e acesso fora do escopo testados. Distinguir USB de LAN; não declarar ambos aprovados sem evidência.
+- [ ] Sincronização com conflitos, perda de conexão, reinício, mudança de versão, repetição de eventos, tarefas expiradas e restauração; nenhum dado privado transferido sem autorização.
+- [ ] Tarefa leve executada no telefone e tarefa pesada encaminhada ao laptop com origem de execução, orçamento e resultado verificáveis. Cancelamento, núcleo indisponível e ausência de cloud silencioso.
+- [ ] Permissões de câmera, microfone, arquivos e notificações, isolamento, consumo de bateria/RAM/armazenamento/CPU, limites térmicos e responsividade medidos no aparelho real. Avaliar recursos multimodais apenas quando suportados.
+- [ ] Instalação, atualização, revogação, desinstalação e migração testadas com dados descartáveis. Revisão independente, correções e homologação no SHA exato, após gates V1/V2.
+
+**Estado:** conceito aprovado e registrado; implementação, testes, instalação e pareamento pendentes. Nenhum celular, dispositivo ou arquivo pessoal acessado, APK criado, instalado ou transmitido, credencial coletada ou alteração de runtime realizada.
