@@ -11,6 +11,18 @@ Transformar o Foundation consolidado em uma inteligência local generalista, mul
 
 O sucesso será demonstrado em tarefas reais e reproduzíveis, com qualidade, custo, segurança e resiliência comparados à última versão 1.x estável. Não há meta arbitrária de número de modelos ou promessa de inteligência geral.
 
+### Princípios permanentes de evolução
+
+**Decisão do proprietário — 10/12/2026.** Registrar os seguintes princípios orientadores da evolução do NEXUS, aplicáveis da consolidação da V1 às gerações futuras:
+
+> Primeiro, construir uma inteligência confiável. Depois, torná-la extraordinariamente competente.
+
+> Ser eficiente por necessidade, poderoso por evolução e escalável por arquitetura.
+
+O primeiro define a prioridade: segurança, confiabilidade, transparência, estabilidade e evidências antes de ampliar competências ou autonomia. O segundo define o caminho: aproveitar os recursos disponíveis, medir qualidade e eficiência em tarefas reais, evoluir por incrementos comprovados e preservar a capacidade de expansão modular, sem confundir quantidade de parâmetros com inteligência efetiva.
+
+Esses princípios complementam a Constituição, a governança e o PQD-001; não substituem critérios de homologação, autorização do proprietário, limites do Guardian ou a prioridade da V1. Não implicam metas artificiais de desempenho nem autorização de implementação antecipada. Registro documental para futura consolidação com a documentação permanente do projeto.
+
 ## 2. Contrato de entrada e relação com o Foundation atual
 
 - [ ] Consolidar PRs, issues e correções do ciclo 1.x; itens sobrepostos ou obsoletos devem ser encerrados com justificativa e rastreabilidade. Não iniciar implementação 2.0 antes da aprovação deste gate.
