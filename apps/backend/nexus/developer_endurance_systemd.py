@@ -77,7 +77,7 @@ class ServiceSpec:
         return ("/usr/bin/systemctl", "--user", "stop", self.unit)
 
 
-def parse_status(spec, raw, *, expected_invocation=None):
+def parse_status(spec, raw, *, expected_invocation=None, expected_cgroup=None):
     if type(spec) is not ServiceSpec or type(raw) is not str or len(raw) > 8192:
         raise ValueError("Invalid G6 service observation")
     fields = {}
@@ -95,11 +95,20 @@ def parse_status(spec, raw, *, expected_invocation=None):
         raise RuntimeError("G6 invocation identity unavailable")
     if expected_invocation is not None and invocation != expected_invocation:
         raise PermissionError("G6 invocation replaced")
+    active, sub = fields["ActiveState"], fields["SubState"]
     group = fields["ControlGroup"]
+    # systemd can collect an empty cgroup when the main process exits.
+    # Recover only a previously observed identity of the same invocation,
+    # never synthesize a group or accept a missing identity while running.
+    if not group and expected_invocation is not None and expected_cgroup is not None:
+        if ((active, sub) == ("active", "exited")
+                or active in {"failed", "inactive", "deactivating"}):
+            group = expected_cgroup
     if (not group.startswith("/") or Path(group).name != spec.unit
             or str(Path(group)) != group or ".." in Path(group).parts):
         raise RuntimeError("G6 cgroup identity unavailable")
-    active, sub = fields["ActiveState"], fields["SubState"]
+    if expected_cgroup is not None and group != expected_cgroup:
+        raise PermissionError("G6 cgroup replaced")
     if active == "active" and sub == "exited":
         state = ("succeeded" if fields["Result"] == "success"
                  and fields["ExecMainCode"] == "1"
