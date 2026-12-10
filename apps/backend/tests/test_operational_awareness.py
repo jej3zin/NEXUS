@@ -73,6 +73,7 @@ def test_snapshot_never_invokes_components():
     ("Como funciona sua revisão periódica?", ("review",)),
     ("Quais são suas capacidades?", ("status",)),
     ("Você tem voz? E você possui memória local?", ("voice", "memory")),
+    ("Você tem voz ? E você possui memória local ?", ("voice", "memory")),
     ("Você tem voz e você tem acesso à internet?", ("voice", "research")),
     ("Você tem voz? Você tem voz?", ("voice",)),
     ("Você tem voz? Você tem memória? Qual é seu modo de operação?", ("voice", "memory", "status")),
