@@ -32,6 +32,12 @@ def require_benchmark_quality(report):
 
 
 def run(args):
+    from nexus.inference_reservation import host_diagnostic_inference
+    with host_diagnostic_inference():
+        return _run_admitted(args)
+
+
+def _run_admitted(args):
     root = Path(__file__).resolve().parents[3]
     head = checked_head(root, args.expected_commit)
     print("COMMIT:", head, flush=True)
