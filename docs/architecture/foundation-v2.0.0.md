@@ -369,3 +369,42 @@ O proprietário deseja solicitar futuramente um tema e wallpaper que combinem co
 - [ ] Revisão independente, correção, homologação no SHA exato, conforme PQD-001. Definir metas e amostras P0.
 
 **Estado:** conceito aprovado e registrado no planejamento V2; implementar após a consolidação V1. Nenhum HD acessado, arquivo pessoal importado, modelo treinado, tema aplicado ou alteração operacional realizada.
+
+## Storage Guardian, Knowledge Expansion e Device Intelligence
+
+**Decisão aprovada pelo proprietário — 10/12/2026.** Ampliar as capacidades existentes para preservar o patrimônio digital, expandir a biblioteca de conhecimento autorizada e integrar dispositivos pessoais conectados, incluindo celulares via USB. A V2 entrega os adaptadores locais e fluxos supervisionados; o cliente Mini-NEXUS e a sincronização distribuída pertencem à V3 (#127). Esta aprovação conceitual não concede acesso a arquivos, dispositivos, credenciais ou operações reais.
+
+### Storage Guardian — diagnóstico e proteção de armazenamento
+
+Reutilizar Guardian, Maintenance, Resources, Developer, inventário Linux, backups e Knowledge Vault; não criar outro daemon de manutenção, banco ou autoridade. Detectar e identificar HDs internos/externos, SSD SATA/NVMe, pendrives e cartões de memória autorizados, distinguindo dispositivo físico, partição, volume, sistema de arquivos, ponto de montagem, identidade estável e capacidade observada. Exibir cobertura e limitações por dispositivo, inclusive pontes USB que ocultam telemetria.
+
+- Consultar somente leitura, mediante política e escopo aprovados, espaço, utilização, erros de I/O, temperatura e telemetria SMART/NVMe quando suportada; avaliar tendências de setores realocados/pendentes/incorrigíveis, desgaste, spare, alertas críticos e erros de mídia, conforme fabricante e interface. Não interpretar ausência de suporte como saúde perfeita nem estimar data de falha como certeza.
+- Diferenciar saúde física, consistência do sistema de arquivos e integridade de conteúdo. Comparar hashes com baseline confiável, não confundir novo hash com prova de integridade original. Verificar consistência por ferramenta compatível, somente em condições seguras (inclusive volume desmontado quando necessário), sem reparo implícito.
+- Detectar risco, suspender atividades intensivas de estudo/indexação/download no volume suspeito e recomendar backup/recovery antes de varredura pesada. Não repetir leituras agressivas em mídia degradada. Nunca executar formatação, TRIM manual, testes destrutivos, reparo, remapeamento, limpeza de arquivos, montagem escrita ou comandos privilegiados por iniciativa própria.
+- Propor backups incrementais/versionados e restauração com destino independente autorizado, capacidade livre, retenção, verificação de hashes e teste de recuperação. Não confundir snapshot no mesmo disco com backup independente. Não sobrescrever originais; preservar ACL/metadados quando suportado. Ações de escrita e reparo exigem escopo e aprovação próprios; recuperação de mídia defeituosa deve preservar fonte e, quando adequado, trabalhar sobre imagem/cópia em destino separado.
+- Monitoramento periódico opt-in via Scheduler existente, adaptando frequência, I/O e temperatura ao hardware e ao uso interativo. Notificar alertas relevantes, mostrar histórico, dispositivo, evidências, incertezas e recomendação. Tratar desconexão, suspensão, mudança de identidade, falta de permissões e ferramenta indisponível como estado explícito; nenhum sudo genérico ou instalação automática.
+
+### Knowledge Expansion — expansão supervisionada da biblioteca
+
+Reutilizar Knowledge Vault, Smart Library, Research, Mission, aquisição autorizada de conteúdo e Benchmark. Identificar lacunas a partir de objetivos e avaliações comprovadas, priorizar temas úteis ao proprietário, propor materiais e buscar fontes legítimas nos adaptadores homologados. Consultar primeiro o acervo local para evitar duplicatas; comparar pertinência, procedência, autoria, atualidade, licença, qualidade e custo. Distinguir leitura, acesso restrito, streaming e arquivo transferível.
+
+Após autorização válida de rede, fonte, destino, volume e orçamento, baixar para staging privado, validar integridade e tipo real, verificar espaço e saúde do destino, publicar sem sobrescrita, catalogar metadados, registrar origem e direitos, indexar e estudar pelo pipeline Knowledge Vault. Não executar arquivos recebidos nem burlar direitos, autenticação, paywalls ou DRM. Compras/assinaturas e novo acesso externo exigem aprovação específica. Agendamento e retomada dependem de permissões vigentes; sem ingestão ou expansão ilimitada. Conhecimento candidato não se torna aprovado automaticamente; comparar aprendizado e aplicação em testes independentes. Relatar materiais adicionados, bloqueios, duplicatas, espaço utilizado, conceitos candidatos e competências demonstradas.
+
+### Device Intelligence — celular e outros periféricos via USB
+
+Reutilizar Device Engine (#34), Universal Adapter (#37), inventário, backup, armazenamento e Mission. Identificar dispositivos conectados autorizados, apresentar tipo, modelo e capacidades observáveis, estado de conexão e restrições. Android primeiro como alvo de planejamento; outros sistemas mediante interfaces oficiais e matriz de suporte, sem presumir equivalência.
+
+- Para Android, considerar MTP e APIs oficiais para arquivos compartilhados, e ADB apenas quando disponível, explicitamente habilitado e autorizado pelo proprietário no próprio dispositivo. Não habilitar depuração automaticamente, contornar bloqueio de tela, criptografia, sandbox de aplicativos, contas, permissões ou políticas corporativas; não desbloquear bootloader, fazer root ou usar exploits. USB conectado não implica consentimento de acesso.
+- Transferir fotos, vídeos, músicas e documentos selecionados de/para destinos autorizados, com prévia, espaço disponível, integridade, conflitos, journal e retomada segura; não apagar arquivos originais. Backup e recuperação limitados a dados acessíveis, backups válidos e interfaces permitidas. Arquivos apagados podem ser irrecuperáveis por criptografia, TRIM ou sobrescrita; nunca prometer recuperação. Preservar fonte, usar destino separado e recomendar atendimento especializado quando houver risco físico ou dados inacessíveis.
+- Diagnóstico de bateria, armazenamento, sistema e erros somente quando expostos pelas APIs autorizadas. Gerenciamento de apps por mecanismos oficiais, validação de pacote/assinatura/origem/compatibilidade e confirmação específica; não instalar APKs desconhecidos, conceder permissões amplas ou desinstalar apps automaticamente. Não coletar mensagens, contatos, fotos, identificadores ou outros dados além do escopo escolhido.
+- Preparar contratos versionados para cliente mobile V3, pareamento explícito, transporte local autorizado e troca de dados seletiva, sem instalar cliente nesta etapa. A V2 pode diagnosticar, copiar e restaurar arquivos permitidos sem depender de Mini-NEXUS. Instalação de cliente futuro é ação separada, revogável e visível ao usuário.
+
+### Gates de aceite V2
+
+- [ ] Testar inventário e diagnóstico em HD/SSD SATA/NVMe/USB e mídia sem SMART quando disponíveis; separar simulação de teste físico. Validar desconexão, volume trocado, acesso negado, falta de espaço, telemetria inválida, false positives e carga limitada; comprovar ausência de escrita durante diagnóstico.
+- [ ] Testar backup/restore com fixtures, hashes, destino separado, corrupção, interrupção, ausência de sobrescrita e autorização recusada. Nenhum teste destrutivo em dispositivos pessoais.
+- [ ] Demonstrar lacuna de conhecimento → busca autorizada → aquisição legítima → catalogação/estudo → avaliação com material novo; sem acesso indevido, duplicatas ou autoaprovação. Comprovar ganhos em tarefas independentes e medir I/O, espaço, tempo, RAM/VRAM.
+- [ ] Validar Android real autorizado com MTP e, separadamente, ADB se o proprietário o habilitar; testar transferência, integridade, backup, desconexão/reconexão, recusa de permissão, dispositivo bloqueado e limites de recuperação; não reivindicar suporte universal.
+- [ ] Definir matriz de suporte, limites, dependências/licenças e métricas no P0. Auditoria independente, correções, homologação no SHA exato conforme PQD-001. Não ampliar escopo congelado da V1.
+
+**Estado:** planejamento V2 aprovado, implementação e homologação pendentes. Nenhum dispositivo, HD, telefone ou arquivo pessoal acessado; nenhuma pesquisa externa, download, backup, reparo ou instalação executados por este registro.
