@@ -175,3 +175,31 @@ def test_failed_intent_publication_does_not_create_marker(managed):
     assert not (managed/MARKER).exists()
     with normal_inference(managed):
         pass
+
+
+def test_host_diagnostics_respect_managed_reservation(tmp_path, monkeypatch):
+    from pathlib import Path
+    from nexus.inference_reservation import host_diagnostic_inference
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    managed = tmp_path/".local/share/nexus/managed"
+    managed.mkdir(parents=True, mode=0o700)
+    with host_diagnostic_inference():
+        with pytest.raises(InferenceBusy):
+            with endurance_reservation(managed, RUN):
+                pytest.fail("G6 entered during diagnostic")
+    with endurance_reservation(managed, RUN) as (_, finish):
+        with pytest.raises(InferenceBusy):
+            with host_diagnostic_inference():
+                pytest.fail("Diagnostic entered during G6")
+        finish(cleanup_verified=True)
+
+
+def test_standalone_diagnostic_does_not_create_managed_storage(tmp_path, monkeypatch):
+    from pathlib import Path
+    from nexus.inference_reservation import host_diagnostic_inference
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    with host_diagnostic_inference():
+        pass
+    assert not (tmp_path/".local").exists()
