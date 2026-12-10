@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
-from nexus.operational_capabilities import capability_context, operational_answer, operational_intents, operational_grounding
+from nexus.operational_capabilities import capability_context, operational_answer, operational_intents, operational_grounding, guardian_policy_summary
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
@@ -511,6 +511,17 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         answer = operational_answer(body.message, request.app.state)
         if answer is None:
             raise ValueError("Operational intent changed")
+        if "status" in fact_topics:
+            # Only an authorized diagnostic may expose the fixed policy
+            # categories. Revocation produces no policy observation.
+            try:
+                with guardian.authorized_publication(epoch, ("chat.generate", "guardian.read")):
+                    summary = guardian_policy_summary(guardian.policy)
+                    if interrupted():
+                        raise MediaCanceled()
+                    answer += "\n\n" + summary
+            except PermissionError:
+                answer += "\n\nPolítica do Guardian não consultada: leitura não autorizada ou indisponível."
         if body.routing is not None:
             answer = "Resposta operacional do NEXUS, sem inferência do modelo selecionado.\n\n" + answer
         if interrupted():
