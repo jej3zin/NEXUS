@@ -5,6 +5,7 @@ import errno
 import json
 import math
 import os
+import re
 from pathlib import Path
 import signal
 import socket
@@ -54,6 +55,29 @@ def verify_head(expected):
             "Candidate SHA mismatch")
     require(not command("git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=no"),
             "Tracked worktree is modified")
+
+
+def verify_candidate(expected, release_digest=None):
+    """Git checkout or previously staged, externally approved package.
+
+    The trusted caller must verify the release before executing this script.
+    This check is defense in depth, not a grant issuer.
+    """
+    if release_digest is None:
+        verify_head(expected)
+        return
+    require(re.fullmatch(r"[0-9a-f]{40}", expected) is not None, "Invalid release SHA")
+    require(re.fullmatch(r"[0-9a-f]{64}", release_digest) is not None, "Invalid release digest")
+    require(Path(sys.executable).resolve(strict=True) ==
+            REPO / "runtime/python/bin/python3.12", "Packaged interpreter required")
+    sys.path.insert(0, str(BACKEND))
+    from nexus.startup_integrity import verify_release
+    try:
+        verify_release(REPO, release_digest)
+    finally:
+        sys.path.pop(0)
+    require((REPO / "approved-release").read_bytes() == (expected + "\n").encode("ascii"),
+            "Approved release SHA mismatch")
 
 
 def verify_network():
@@ -364,10 +388,30 @@ def worker_evidence(path, number):
     return events
 
 
+def launcher_environment(env, *, packaged):
+    """Keep packaged software rendering scoped to the desktop/backend pair.
+
+    The Ollama server keeps its own environment. Use fixed reviewed values
+    rather than inheriting arbitrary host graphics overrides.
+    """
+    result = dict(env)
+    if packaged:
+        result.update(
+            GDK_BACKEND="x11",
+            __EGL_VENDOR_LIBRARY_FILENAMES="/usr/share/glvnd/egl_vendor.d/50_mesa.json",
+            __GLX_VENDOR_LIBRARY_NAME="mesa",
+            LIBGL_ALWAYS_SOFTWARE="1",
+            GALLIUM_DRIVER="llvmpipe",
+            LP_NUM_THREADS="2",
+        )
+    return result
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--expected-commit", required=True)
     p.add_argument("--model-store", type=Path, required=True)
+    p.add_argument("--release-digest", help="Externally approved staged release digest; otherwise verify Git checkout")
     p.add_argument("--confirm", action="store_true", required=True)
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
@@ -375,7 +419,7 @@ def main():
     args = p.parse_args()
     duration, minimum, pass_event = run_spec(args.pretest_8h, args.soak_72h)
     os.umask(0o077)
-    verify_head(args.expected_commit)
+    verify_candidate(args.expected_commit, args.release_digest)
     verify_network()
     store = args.model_store.resolve(strict=True)
     require(store.is_dir() and store.stat().st_uid == os.getuid()
@@ -411,9 +455,9 @@ def main():
     samples = 0
     last_summary_hour = 0
 
-    def launch(label, argv, cwd=REPO):
+    def launch(label, argv, cwd=REPO, *, environment=None):
         with (root / (label + ".log")).open("xb") as out:
-            proc = subprocess.Popen(argv, cwd=cwd, env=env, stdout=out,
+            proc = subprocess.Popen(argv, cwd=cwd, env=env if environment is None else environment, stdout=out,
                                     stderr=subprocess.STDOUT, start_new_session=True)
         processes.append(proc)
         return proc
@@ -475,8 +519,10 @@ def main():
                     time.sleep(1)
             else:
                 raise RuntimeError("Ollama readiness timeout")
-        launcher = launch("launcher", [sys.executable, str(REPO / "scripts/start-profile.py"),
-                                      "endurance", "--mode", "offline"])
+        launcher = launch("launcher", [sys.executable, "-I", "-B", str(REPO / "scripts/start-profile.py"),
+                                      "endurance", "--mode", "offline",
+                                      *(["--packaged"] if args.release_digest is not None else [])],
+                          environment=launcher_environment(env, packaged=args.release_digest is not None))
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             require(launcher.poll() is None, "Launcher exited")
@@ -491,7 +537,7 @@ def main():
         number = 0
         while continue_rounds(number, time.monotonic()-run_started, duration):
             number += 1
-            worker = launch(f"round-{number}", [sys.executable, "-I", str(Path(__file__).resolve()),
+            worker = launch(f"round-{number}", [sys.executable, "-I", "-B", str(Path(__file__).resolve()),
                             "_worker", str(root), str(number)])
             deadline = time.monotonic() + ROUND_TIMEOUT
             while worker.poll() is None:
@@ -511,7 +557,7 @@ def main():
             with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
                 require(db.execute("PRAGMA quick_check").fetchall() == [("ok",)], "SQLite quick_check failed")
             monitor()
-            verify_head(args.expected_commit)
+            verify_candidate(args.expected_commit, args.release_digest)
             elapsed_round = time.monotonic() - run_started
             if warm_processes is None:
                 warm_processes = latest_processes
@@ -531,7 +577,7 @@ def main():
         elapsed = time.monotonic() - run_started
         require_completion(elapsed, number, duration, minimum)
         verify_network()
-        verify_head(args.expected_commit)
+        verify_candidate(args.expected_commit, args.release_digest)
     finally:
         failures = []
         for proc in reversed(processes):
