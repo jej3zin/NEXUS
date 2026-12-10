@@ -103,3 +103,25 @@ def test_no_completion_before_success(tmp_path):
     d = driver.SystemdDriver(managed, spec, check_exclusive=lambda: None)
     with pytest.raises(PermissionError):
         d.completion(RUN)
+
+
+def test_poll_preserves_observed_group_on_terminal_failure(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    managed, spec = fixture_spec(tmp_path)
+    d = driver.SystemdDriver(managed, spec, check_exclusive=lambda: None)
+    group = "/user.slice/test.slice/" + spec.unit
+    fields = dict(Id=spec.unit, LoadState="loaded", ActiveState="active",
+                  SubState="running", Result="success", ExecMainCode="0",
+                  ExecMainStatus="0", InvocationID="e"*32, ControlGroup=group)
+    monkeypatch.setattr(driver, "_supervisor", lambda spec: None)
+    monkeypatch.setattr(driver, "_run", lambda *a, **kw: SimpleNamespace(
+        stdout="\n".join(f"{k}={v}" for k, v in fields.items())))
+    assert d.poll(RUN) == "running"
+    fields.update(ActiveState="failed", SubState="failed", Result="exit-code",
+                  ExecMainCode="1", ExecMainStatus="1", ControlGroup="")
+    assert d.poll(RUN) == "failed"
+    assert d.group == group
+    assert not d.succeeded
+    with pytest.raises(PermissionError):
+        d.completion(RUN)
