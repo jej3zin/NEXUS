@@ -69,9 +69,27 @@ def test_compatible_chat_with_history(tmp_path, monkeypatch):
         assert "Current local system date and time:" in calls[0]["messages"][0]["content"]
         assert calls[0]["messages"][-3:] == [{"role":"user","content":"old"},
                {"role":"assistant","content":"answer"},{"role":"user","content":"next"}]
+        # A reviewed route can answer facts without loading the model, but
+        # must not claim neural generation or effective context.
+        fact_body = dict(body, message="Você tem voz? Você tem memória?")
+        response = c.post("/api/v1/chat", json=fact_body)
+        assert response.status_code == 200, response.text
+        frame = json.loads(response.text)
+        assert frame["done"] is True
+        assert "sem inferência do modelo selecionado" in frame["content"]
+        assert "síntese de voz local" in frame["content"]
+        assert "memória local" in frame["content"]
+        assert "effective_context" not in frame
+        assert len(calls) == 1
+        # Explicit memory retrieval must still reach the chosen provider.
+        response = c.post("/api/v1/chat", json=dict(fact_body, memory_query="reference"))
+        assert response.status_code == 200, response.text
+        assert json.loads(response.text)["content"] == "Local answer"
+        assert len(calls) == 2
         body["routing"]["digest"] = "b"*64
         assert c.post("/api/v1/chat", json=body).status_code == 409
-        assert len(calls) == 1
+        assert c.post("/api/v1/chat", json=dict(body, message="Você tem voz?")).status_code == 409
+        assert len(calls) == 2
 
 
 @pytest.mark.parametrize("provider_id", ["llamacpp", "localai"])
