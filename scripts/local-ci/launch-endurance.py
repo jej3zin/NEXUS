@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
-"""Trusted host launcher for the G6 pilot only; never run from unreviewed code."""
+"""Trusted host launcher for fixed G6 modes; never run from unreviewed code."""
 import argparse
+import json
 import os
+import socket
 from pathlib import Path
 import re
 import subprocess
@@ -12,7 +14,16 @@ import managed_services as services
 from release_integrity import verify_release
 
 
-def launch_plan(root, release_sha, model_digest, run_id):
+SUPERVISOR_BUDGETS = {"pilot": 1200, "8h": 36300, "72h": 324300}
+
+
+def launch_plan(root, release_sha, model_digest, run_id, *, mode="pilot", approval_peer=None):
+    if mode not in SUPERVISOR_BUDGETS:
+        raise ValueError("Invalid G6 mode")
+    if approval_peer is None and mode != "pilot":
+        raise PermissionError("Long G6 mode requires detached authorization")
+    if approval_peer is not None and (type(approval_peer) is not int or approval_peer <= 1):
+        raise ValueError("Invalid G6 approval peer")
     if (not re.fullmatch(r"[0-9a-f]{40}", release_sha)
             or not re.fullmatch(r"[0-9a-f]{64}", model_digest)
             or not re.fullmatch(r"[0-9a-f]{32}", run_id)):
@@ -58,9 +69,12 @@ def launch_plan(root, release_sha, model_digest, run_id):
                  "from nexus.developer_endurance_controller import main; "
                  "raise SystemExit(main())")
     home = str(Path.home())
-    return ["/usr/bin/systemd-run", "--user", "--pty", "--wait",
+    transport = (["--pty", "--wait"] if approval_peer is None else [
+        "--property=StandardInput=null", "--property=StandardOutput=journal",
+        "--property=StandardError=journal"])
+    command = ["/usr/bin/systemd-run", "--user", *transport,
             "--unit=nexus-endurance-supervisor-"+run_id+".service",
-            "--property=Type=exec", "--property=RuntimeMaxSec=1200",
+            "--property=Type=exec", "--property=RuntimeMaxSec="+str(SUPERVISOR_BUDGETS[mode]),
             "--property=TimeoutStopSec=30s", "--property=KillMode=control-group",
             "--property=Restart=no", "--property=UMask=0077",
             "--property=NoNewPrivileges=yes", "--",
@@ -73,19 +87,83 @@ def launch_plan(root, release_sha, model_digest, run_id):
             str(python), "-I", "-B", "-c", bootstrap, str(backend),
             "--run-id", run_id, "--release", selected,
             "--release-digest", digest, "--model-store-digest", model_digest]
+    if approval_peer is not None:
+        command.extend(("--mode", mode, "--approval-peer", str(approval_peer)))
+    return command
+
+
+def supervisor_pid(run_id):
+    unit = "nexus-endurance-supervisor-"+run_id+".service"
+    raw = subprocess.run(["/usr/bin/systemctl", "--user", "show", unit,
+                          "--property=Id,LoadState,ActiveState,MainPID"],
+                         capture_output=True, text=True, check=True, timeout=10).stdout
+    fields = {}
+    for line in raw.splitlines():
+        key, sep, value = line.partition("=")
+        if not sep or key in fields:
+            raise ValueError("Invalid G6 supervisor observation")
+        fields[key] = value
+    if (set(fields) != {"Id", "LoadState", "ActiveState", "MainPID"}
+            or fields["Id"] != unit or fields["LoadState"] != "loaded"
+            or fields["ActiveState"] != "active"
+            or not re.fullmatch(r"[1-9][0-9]*", fields["MainPID"])
+            or int(fields["MainPID"]) <= 1):
+        raise PermissionError("Detached G6 supervisor unavailable")
+    return int(fields["MainPID"])
+
+
+def launch_detached(root, args, run_id):
+    command = launch_plan(root, args.release, args.model_store_digest, run_id,
+                          mode=args.mode, approval_peer=os.getpid())
+    # Import only after verifying the selected package, not the worktree.
+    sys.dont_write_bytecode = True
+    sys.path.insert(0, str(root/"releases"/args.release/"apps/backend"))
+    from nexus.developer_endurance import EndurancePlan
+    from nexus.developer_endurance_confirmation import (
+        ANSWERS, REVIEW_TIMEOUT, address, review_document, review_from_supervisor)
+    plan = EndurancePlan(args.release, command[command.index("--release-digest")+1],
+                         args.model_store_digest, args.mode)
+    expected = review_document(plan, run_id)
+
+    def confirm(document):
+        print(json.dumps(document, sort_keys=True, ensure_ascii=True), flush=True)
+        print("G6 isolado; o chat local poderá ficar indisponível durante todo o ensaio.")
+        print("Não autoriza instalação, merge, outro ensaio ou alteração de código.")
+        answer = ANSWERS[args.mode]
+        return input("Digite "+answer+" para autorizar somente esta execução: ") == answer
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as listener:
+        listener.settimeout(REVIEW_TIMEOUT)
+        listener.bind(address(run_id))
+        listener.listen(1)
+        subprocess.run(command, check=True, timeout=20)
+        conn, _ = listener.accept()
+        with conn:
+            approved = review_from_supervisor(conn, expected, supervisor_pid(run_id), confirm=confirm)
+    if not approved:
+        print("G6: autorização recusada", flush=True)
+        return 1
+    print("G6: autorização transmitida; aguarde evidência no ledger, não é confirmação de início ou sucesso.", flush=True)
+    print("RUN_ID:", run_id, flush=True)
+    return 0
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--release", required=True)
     parser.add_argument("--model-store-digest", required=True)
+    parser.add_argument("--mode", choices=tuple(SUPERVISOR_BUDGETS), default="pilot")
+    parser.add_argument("--detached", action="store_true")
     args = parser.parse_args(argv)
     if os.getuid() == 0 or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise PermissionError("Normal-user interactive terminal required")
     if os.environ.get("NEXUS_SESSION_MODE") == "private":
         raise PermissionError("Private session cannot launch managed G6")
     root = Path.home()/".local/share/nexus/managed"
-    command = launch_plan(root, args.release, args.model_store_digest, uuid4().hex)
+    run_id = uuid4().hex
+    if args.detached:
+        return launch_detached(root, args, run_id)
+    command = launch_plan(root, args.release, args.model_store_digest, run_id, mode=args.mode)
     return subprocess.run(command, check=False).returncode
 
 
