@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from nexus.documents import extract_text
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
+from nexus.operational_capabilities import capability_context
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
 
@@ -404,7 +405,8 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if generation.locked():
         raise HTTPException(429, "Generation already running")
     messages = []
-    instructions = [NEXUS_IDENTITY, USER_LANGUAGE_GUIDANCE, temporal_context()]
+    instructions = [NEXUS_IDENTITY, capability_context(request.app.state),
+                    USER_LANGUAGE_GUIDANCE, temporal_context()]
     if body.style in STYLE_GUIDANCE:
         instructions.append(STYLE_GUIDANCE[body.style])
     for turn in body.history:
