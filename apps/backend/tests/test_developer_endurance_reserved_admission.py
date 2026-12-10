@@ -33,11 +33,11 @@ def admission(profile, monkeypatch):
     return root, managed, guardian
 
 
-@pytest.mark.parametrize("reason", ["missing", "wrong_scope", "cancelled", "missing_pretest"])
+@pytest.mark.parametrize("reason", ["missing", "wrong_scope", "cancelled", "missing_pretest", "missing_pilot"])
 def test_rejected_admission_never_reserves_inference(admission, reason):
     root, managed, guardian = admission
     plan = EndurancePlan("a"*40, "b"*64, "c"*64,
-                         "72h" if reason == "missing_pretest" else "pilot")
+                         {"missing_pretest": "72h", "missing_pilot": "8h"}.get(reason, "pilot"))
     spec = ServiceSpec(plan, RUN, "nexus-endurance-supervisor-"+RUN+".service",
                        str(managed/"endurance/runs"/RUN))
     token = None if reason == "missing" else guardian.approve(
@@ -173,3 +173,16 @@ def test_confirm_reserved_revocation_during_review(admission, profile, monkeypat
         driver.confirm_reserved(root, guardian, _spec(managed), confirm=confirm,
                                 cancelled=lambda: False)
     assert not (managed/MARKER).exists()
+
+
+def test_long_mode_refused_before_confirmation_without_prior_pilot(admission):
+    root, managed, guardian = admission
+    plan = EndurancePlan("a"*40, "b"*64, "c"*64, "8h")
+    spec = ServiceSpec(plan, RUN, "nexus-endurance-supervisor-"+RUN+".service",
+                       str(managed/"endurance/runs"/RUN))
+    with pytest.raises(PermissionError, match="pilot prerequisite"):
+        driver.confirm_reserved(root, guardian, spec,
+                                confirm=lambda _: pytest.fail("Ineligible review displayed"),
+                                cancelled=lambda: False)
+    assert not (managed/MARKER).exists()
+    assert not list((managed/"endurance/ledger").iterdir())
