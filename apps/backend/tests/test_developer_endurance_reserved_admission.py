@@ -73,3 +73,28 @@ def test_installation_lock_rejects_supervisor_before_intent(admission):
         assert not list((managed/"endurance/ledger").iterdir())
     finally:
         os.close(fd)
+
+
+@pytest.mark.parametrize("busy", ["inference", "recovery"])
+def test_busy_reservation_does_not_publish_new_intent(admission, busy):
+    from contextlib import nullcontext
+    from nexus.inference_reservation import InferenceBusy, endurance_reservation, recover_reservation
+
+    root, managed, guardian = admission
+    plan = EndurancePlan("a"*40, "b"*64, "c"*64, "pilot")
+    spec = ServiceSpec(plan, RUN, "nexus-endurance-supervisor-"+RUN+".service",
+                       str(managed/"endurance/runs"/RUN))
+    other = "e"*32
+    if busy == "recovery":
+        with endurance_reservation(managed, other):
+            pass
+    token = guardian.approve(ACTION, plan.scope(), consumer=CONSUMER)
+    with normal_inference(managed) if busy == "inference" else nullcontext():
+        with pytest.raises(InferenceBusy):
+            run_reserved(root, guardian, spec, token, cancelled=lambda: False)
+    assert not list((managed/"endurance/ledger").iterdir())
+    if busy == "recovery":
+        assert (managed/MARKER).read_text() == other + "\n"
+        recover_reservation(managed, other, verify_quiescent=lambda key: key == other)
+    else:
+        assert not (managed/MARKER).exists()
