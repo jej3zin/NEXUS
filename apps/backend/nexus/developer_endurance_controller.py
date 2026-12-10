@@ -1,8 +1,8 @@
-"""Pilot-only, interactive entry inside the independently launched G6 unit.
+"""Dedicated G6 supervisor entry; no HTTP endpoint or model tool.
 
-This module is packaged but is not an HTTP endpoint or model tool. The
-trusted host launcher must verify the selected package before importing it.
-No unattended or long-duration execution is enabled by this entry point.
+The trusted host launcher verifies the selected release. Detached execution
+requires a one-shot local confirmation from the interactive launcher.
+Guardian approval is issued and consumed inside this supervisor.
 """
 import argparse
 import json
@@ -13,18 +13,23 @@ import sys
 from threading import Event
 
 from nexus.developer_endurance import ACTION, EndurancePlan
-from nexus.developer_endurance_driver import confirm_reserved
+from nexus.developer_endurance_driver import confirm_reserved, _supervisor
+from nexus.developer_endurance_confirmation import ANSWERS, confirm_from_launcher
 from nexus.developer_endurance_systemd import ServiceSpec
-from nexus.developer_task_controller import open_managed_controller
+from nexus.developer_task_controller import open_managed_controller, _open_managed_controller
 from nexus.managed_guardian import managed_identity
 
 
 def pilot_spec(root, run_id, release_sha, release_digest, model_store_digest):
+    return run_spec(root, run_id, release_sha, release_digest, model_store_digest, "pilot")
+
+
+def run_spec(root, run_id, release_sha, release_digest, model_store_digest, mode):
     root = Path(root)
     identity = managed_identity(root)
     if identity is None or identity.release_sha != release_sha:
         raise PermissionError("Selected managed release required")
-    plan = EndurancePlan(release_sha, release_digest, model_store_digest, "pilot")
+    plan = EndurancePlan(release_sha, release_digest, model_store_digest, mode)
     return ServiceSpec(plan, run_id,
                        "nexus-endurance-supervisor-" + run_id + ".service",
                        str(root.parents[3] / "endurance/runs" / run_id))
@@ -45,13 +50,29 @@ def main(argv=None):
     parser.add_argument("--release", required=True)
     parser.add_argument("--release-digest", required=True)
     parser.add_argument("--model-store-digest", required=True)
+    parser.add_argument("--mode", choices=tuple(ANSWERS), default="pilot")
+    parser.add_argument("--approval-peer", type=int)
     args = parser.parse_args(argv)
-    if (os.getuid() == 0 or not sys.flags.isolated
-            or not sys.stdin.isatty() or not sys.stdout.isatty()):
-        raise PermissionError("Normal-user isolated interactive Python required")
-    root, guardian = open_managed_controller({ACTION})
-    spec = pilot_spec(root, args.run_id, args.release, args.release_digest,
-                      args.model_store_digest)
+    if os.getuid() == 0 or not sys.flags.isolated:
+        raise PermissionError("Normal-user isolated Python required")
+    detached = args.approval_peer is not None
+    if not detached:
+        if args.mode != "pilot" or not sys.stdin.isatty() or not sys.stdout.isatty():
+            raise PermissionError("Interactive entry is pilot-only")
+        root, guardian = open_managed_controller({ACTION})
+        spec = pilot_spec(root, args.run_id, args.release, args.release_digest,
+                          args.model_store_digest)
+    else:
+        if args.approval_peer <= 1:
+            raise PermissionError("Invalid launcher process")
+        plan = EndurancePlan(args.release, args.release_digest, args.model_store_digest, args.mode)
+        selected = Path.home()/".local/share/nexus/managed/state"/plan.release_sha/"nexus/foundation"
+        spec = run_spec(selected, args.run_id, plan.release_sha, plan.release_digest,
+                        plan.model_store_digest, plan.mode)
+        _supervisor(spec)
+        root, guardian = _open_managed_controller({ACTION})
+        if root != selected:
+            raise PermissionError("Managed selection changed")
     cancelled = Event()
     previous = {}
 
@@ -65,7 +86,9 @@ def main(argv=None):
         def review(document):
             if cancelled.is_set():
                 return False
-            return confirm_pilot(document) and not cancelled.is_set()
+            confirmed = (confirm_from_launcher(document, args.approval_peer) if detached
+                         else confirm_pilot(document))
+            return confirmed and not cancelled.is_set()
         result = confirm_reserved(root, guardian, spec, confirm=review,
                                   cancelled=cancelled.is_set)
         print(json.dumps(result, ensure_ascii=True, sort_keys=True), flush=True)
