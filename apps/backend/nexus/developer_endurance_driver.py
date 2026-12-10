@@ -271,7 +271,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     from nexus.developer_access import ACTION as DEVELOPER_ACTION
     from nexus.developer_endurance_supervisor import authorized_run, _supervise_admitted
     from nexus.developer_endurance_ledger import record_intent, record_completion, require_pretest
-    from nexus.inference_reservation import endurance_reservation
+    from nexus.inference_reservation import endurance_lifecycle, endurance_reservation
     from nexus.managed_guardian import managed_identity
 
     if type(spec) is not ServiceSpec:
@@ -285,12 +285,13 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     _supervisor(spec)
     # Consume the exact one-use approval before writing intent or reserving
     # inference. Keep admission alive through result publication.
-    with authorized_run(root, guardian, spec.plan, approval) as admission:
+    with endurance_lifecycle(managed) as lifecycle, authorized_run(root, guardian, spec.plan, approval) as admission:
         epoch = guardian.epoch
 
         def check_admission():
             if cancelled():
                 raise PermissionError("G6 cancelled")
+            lifecycle()
             admission()
 
         check_admission()
@@ -303,7 +304,7 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
         with endurance_reservation(managed, spec.run_id) as (check, finish):
             driver = SystemdDriver(managed, spec, check_exclusive=check)
             result = _supervise_admitted(spec.plan, driver, spec.run_id,
-                                         admission, cancelled=cancelled)
+                                         check_admission, cancelled=cancelled)
             if not driver.quiescent(spec.run_id):
                 raise PermissionError("G6 cleanup unverified")
             # Only the short durable publication holds Guardian control.
