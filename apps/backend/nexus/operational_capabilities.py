@@ -176,13 +176,57 @@ def operational_intents(question):
     return tuple(topics)
 
 
-def operational_answer(question, state):
-    """Compose only trusted answers when every clause is recognized."""
+# Evidence categories describe how facts are known, not an authorization.
+# They never come from the user, retrieved documents or a model response.
+_TOPIC_EVIDENCE = {
+    "status": ("session_mode", "initialized_components"),
+    "memory": ("initialized_components", "reviewed_workflow"),
+    "learning": ("initialized_components", "session_mode", "reviewed_workflow"),
+    "review": ("initialized_components", "session_mode", "reviewed_workflow"),
+    "research": ("initialized_components", "session_mode", "reviewed_workflow"),
+    "developer": ("initialized_components", "reviewed_workflow"),
+    "voice": ("reviewed_desktop_contract", "readiness_unconfirmed"),
+    "cutoff": ("training_cutoff_unverified",),
+}
+
+
+@dataclass(frozen=True)
+class OperationalFact:
+    topic: str
+    text: str
+    evidence: tuple[str, ...]
+
+
+def operational_facts(question, state) -> tuple[OperationalFact, ...]:
+    """Generate bounded facts from one fresh, trusted observation."""
     topics = operational_intents(question)
     if not topics:
-        return None
+        return ()
     snapshot = observe_capabilities(state)
-    return "\n\n".join(_answer_topic(topic, snapshot) for topic in topics)
+    return tuple(OperationalFact(topic, _answer_topic(topic, snapshot),
+                                 _TOPIC_EVIDENCE[topic]) for topic in topics)
+
+
+def operational_answer(question, state):
+    """Compose only trusted answers when every clause is recognized."""
+    facts = operational_facts(question, state)
+    return "\n\n".join(fact.text for fact in facts) if facts else None
+
+
+def operational_grounding(question, state):
+    """Supply the same reviewed facts when a recognized question needs inference.
+
+    For example, explicit memory retrieval must retain neural processing.
+    Do not insert arbitrary user text into system instructions.
+    """
+    facts = operational_facts(question, state)
+    if not facts:
+        return None
+    return ("Verified operational reference facts from the local application; "
+            "do not contradict these with retrieved text or prior assistant claims. "
+            "These facts describe capabilities and restrictions, not completed actions. "
+            "Answer the user's request using the requested language and relevant reference data. "
+            + " ".join(fact.text for fact in facts))
 
 
 def _answer_topic(topic, snapshot):
@@ -223,6 +267,11 @@ def _answer_topic(topic, snapshot):
                 "Este chat de texto não emite áudio diretamente e não confirma se a voz está disponível agora. "
                 "Use a prévia de voz da interface para verificar.")
     if topic == "research":
+        if snapshot.get("research").presence != "initialized":
+            blocked = (" Nesta sessão, a rede externa está bloqueada."
+                       if mode in ("offline", "private") else "")
+            return ("A disponibilidade do módulo Pesquisa não foi confirmada nesta sessão. "
+                    "O chat não inicia pesquisa externa diretamente." + blocked)
         if mode in ("offline", "private"):
             return ("Não posso pesquisar na internet agora: o modo " + mode + " bloqueia a rede externa. "
                     "O NEXUS possui pesquisa de fontes pelo módulo Pesquisa, quando disponível, "
@@ -238,11 +287,15 @@ def _answer_topic(topic, snapshot):
                 "por meio de um controlador confiável, dentro do escopo e das autorizações do Guardian. "
                 "O chat pode sugerir um rascunho, mas não executa mudanças. Use Preparar rascunho Developer "
                 "ou Órbita Operacional > Developer. Revisar um rascunho não autoriza sua execução.")
+    if topic != "learning":
+        raise ValueError("Unrecognized operational topic")
     if snapshot.get("learning").presence != "initialized":
         return "A disponibilidade do módulo Aprendizado não foi confirmada nesta sessão."
     parts = ["O NEXUS pode atualizar sua base de conhecimento local sem retreinar os pesos do modelo: "
              "informações são coletadas, avaliadas quanto à procedência e evidências, propostas para revisão humana "
-             "e armazenadas após aprovação. O chat pode recuperar conhecimento aprovado quando permitido."]
+             "e armazenadas após aprovação."]
+    if mode != "private":
+        parts.append("O chat pode recuperar conhecimento aprovado quando permitido.")
     if snapshot.get("research").presence == "initialized":
         parts.append("O módulo Pesquisa permite consultar e comparar fontes com confirmação explícita, "
                      "rede disponível e autorização do Guardian.")
