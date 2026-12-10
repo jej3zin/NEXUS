@@ -51,3 +51,25 @@ def test_rejected_admission_never_reserves_inference(admission, reason):
     assert not list((managed/"endurance/ledger").iterdir())
     with normal_inference(managed):
         pass
+
+
+def test_installation_lock_rejects_supervisor_before_intent(admission):
+    import fcntl
+    import os
+    from nexus.inference_reservation import InferenceBusy
+
+    root, managed, guardian = admission
+    plan = EndurancePlan("a"*40, "b"*64, "c"*64, "pilot")
+    spec = ServiceSpec(plan, RUN, "nexus-endurance-supervisor-"+RUN+".service",
+                       str(managed/"endurance/runs"/RUN))
+    token = guardian.approve(ACTION, plan.scope(), consumer=CONSUMER)
+    fd = os.open(managed/"install.lock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(InferenceBusy):
+            run_reserved(root, guardian, spec, token, cancelled=lambda: False)
+        assert not (managed/MARKER).exists()
+        assert not (managed/LOCK).exists()
+        assert not list((managed/"endurance/ledger").iterdir())
+    finally:
+        os.close(fd)
