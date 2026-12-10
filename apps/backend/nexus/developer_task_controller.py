@@ -28,6 +28,13 @@ def open_managed_controller(actions):
     """Select the normal-user managed release; caller supplies fixed policy actions."""
     if os.getuid() == 0 or not sys.stdin.isatty() or not sys.stdout.isatty():
         raise PermissionError("Normal-user interactive terminal required")
+    return _open_managed_controller(actions)
+
+
+def _open_managed_controller(actions):
+    """Internal selection primitive; caller must authenticate its entry first."""
+    if os.getuid() == 0:
+        raise PermissionError("Normal-user managed controller required")
     if os.environ.get("NEXUS_SESSION_MODE") == "private":
         raise PermissionError("Private session cannot adopt managed Developer")
     os.umask(0o077)
