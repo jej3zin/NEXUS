@@ -209,6 +209,7 @@ def operational_intents(question):
         return ()
     topics = []
     for clause in clauses:
+        clause = clause.strip()
         topic = FAQ.get(clause)
         if topic is None:
             matches = {name for name, rule in _INTENT_RULES if rule.fullmatch(clause)}
