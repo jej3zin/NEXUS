@@ -26,7 +26,7 @@ def test_exact_one_shot_review(approved):
         assert confirmation.read_frame(left) == confirmation.response(confirmation.frame(DOC), approved)
 
 
-@pytest.mark.parametrize("changed", ["run_id", "release_digest", "mode", "scope", "integration_allowed"])
+@pytest.mark.parametrize("changed", ["run_id", "release_digest", "mode", "scope", "integration_allowed", "sleep_inhibition"])
 def test_changed_review_never_prompts(changed):
     left, right = socket.socketpair()
     with left, right:

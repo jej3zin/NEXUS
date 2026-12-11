@@ -28,6 +28,7 @@ def review_document(plan, run_id):
         "model_store_digest": plan.model_store_digest, "mode": plan.mode,
         "minimum_seconds": plan.minimum_seconds, "minimum_rounds": plan.minimum_rounds,
         "timeout_seconds": plan.timeout_seconds, "scope": plan.scope(),
+        "sleep_inhibition": "sleep:handle-lid-switch (temporary block)",
         "integration_allowed": False,
     }
 

@@ -130,3 +130,62 @@ def test_poll_preserves_observed_group_on_terminal_failure(tmp_path, monkeypatch
     assert not d.succeeded
     with pytest.raises(PermissionError):
         d.completion(RUN)
+
+
+@pytest.fixture
+def inhibitor_pipe(monkeypatch):
+    # Exercise real pipes/process lifetime without taking any host power lock.
+    original = driver.subprocess.Popen
+    children, commands = [], []
+    def spawn(command, **kwargs):
+        commands.append(command)
+        child = original(("/usr/bin/cat",), **kwargs)
+        children.append(child)
+        return child
+    monkeypatch.setattr(driver.subprocess, "Popen", spawn)
+    return children, commands
+
+
+@pytest.mark.parametrize("outcome", ["success", "exception", "lost"])
+def test_sleep_inhibitor_lifetime(inhibitor_pipe, outcome):
+    children, commands = inhibitor_pipe
+    def exercise():
+        with driver.hold_sleep(RUN) as check:
+            assert len(children) == 1
+            check()
+            assert commands == [("/usr/bin/systemd-inhibit",
+                "--what=sleep:handle-lid-switch", "--mode=block",
+                "--who=NEXUS-G6-"+RUN,
+                "--why=Authorized isolated G6 endurance; temporary",
+                "/usr/bin/cat")]
+            if outcome == "exception":
+                raise RuntimeError("cancelled")
+            if outcome == "lost":
+                children[0].kill()
+                children[0].wait(timeout=3)
+                check()
+    if outcome == "success":
+        exercise()
+    else:
+        with pytest.raises(RuntimeError if outcome == "exception" else PermissionError):
+            exercise()
+    assert children[0].poll() is not None
+    assert children[0].stdin.closed and children[0].stdout.closed
+
+
+def test_sleep_inhibitor_timeout_reaps_child(inhibitor_pipe, monkeypatch):
+    children, _ = inhibitor_pipe
+    monkeypatch.setattr(driver.select, "select", lambda *args: ([], [], []))
+    with pytest.raises(PermissionError, match="timed out"):
+        with driver.hold_sleep(RUN):
+            pytest.fail("Inhibitor not acknowledged")
+    assert children[0].poll() is not None
+    assert children[0].stdin.closed and children[0].stdout.closed
+
+
+def test_invalid_sleep_inhibitor_identity_never_spawns(inhibitor_pipe):
+    children, _ = inhibitor_pipe
+    with pytest.raises(ValueError):
+        with driver.hold_sleep("invalid"):
+            pytest.fail("Unexpected inhibitor")
+    assert not children
