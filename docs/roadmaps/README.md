@@ -1,0 +1,20 @@
+# Roadmaps — cópias de continuidade na master
+
+**Registro autorizado pelo proprietário — 11/12/2026.** Preservação documental, local-first, sem antecipar merge ou implantação das PRs de origem.
+
+Começar por [NCP-001](NCP-001.md), que descreve o caminho V1 → V4, as 24 regras NC-R01–NC-R24 e as oito provas de independência. O princípio final de continuidade foi aprovado pelo proprietário: **NEXUS deve poder continuar sem ChatGPT; nunca deve continuar contra a vontade do proprietário.**
+
+| Cópia local | PR de origem | Revisão exata de origem | Blob Git |
+|---|---|---|---|
+| [NCP-001.md](NCP-001.md) | [#39](https://github.com/jej3zin/NEXUS/pull/39) | [b7d5497ea4ca](https://github.com/jej3zin/NEXUS/blob/b7d5497ea4ca760389df1a5b01a266d50dba10d6/docs/governance/NCP-001.md) | `49cf02c23e2d5dafbd5bbb0fde3ae232d64fdb0a` |
+| [foundation-v2.0.0.md](foundation-v2.0.0.md) | [#126](https://github.com/jej3zin/NEXUS/pull/126) | [796c9f5de778](https://github.com/jej3zin/NEXUS/blob/796c9f5de778e1e109a82cb2745f4ceeea20ceeb/docs/architecture/foundation-v2.0.0.md) | `934a628e4ec029e91135d647bb54142f478e4690` |
+| [foundation-v3.0.0.md](foundation-v3.0.0.md) | [#127](https://github.com/jej3zin/NEXUS/pull/127) | [97776a90e6cc](https://github.com/jej3zin/NEXUS/blob/97776a90e6cc2d7cb28413efdfe8e5c65169c99e/docs/architecture/foundation-v3.0.0.md) | `cb82bfac2094311cff15dff313d2ee8bdbb35352` |
+| [foundation-v4.0.0.md](foundation-v4.0.0.md) | [#128](https://github.com/jej3zin/NEXUS/pull/128) | [674c26310af0](https://github.com/jej3zin/NEXUS/blob/674c26310af020709da6988b1be4c14f263c2425/docs/architecture/foundation-v4.0.0.md) | `bd1a968d4df05bf3dc96c7361ad4c639ea3c2613` |
+
+As quatro cópias preservam os blobs originais, inclusive itens pendentes, propostas, critérios não executados e limitações. Não são prova de implementação, homologação, concessão de permissões ou autorização para iniciar V2/V3/V4. A prova de independência como gate adicional da V1 continua pendente de aprovação específica e reconciliação com #129/#39. Sugestões adicionais de defesa contra intrusões na V3 continuam pendentes de aceite específico.
+
+A Constituição ([arquivo local](../../vault/04-Decisions/Constituicao-NEXUS.md)), a autoridade humana e o Guardian prevalecem. Para PQD-001, Mission e consolidação V1, consultar a PR [#129](https://github.com/jej3zin/NEXUS/pull/129) e sua revisão homologada quando disponível. O ELO e sua assinatura estão em [docs/identity/ELO.md](../identity/ELO.md).
+
+**Fonte de verdade e atualização:** estes arquivos são snapshots documentais, não uma segunda linha de implementação. Alterações futuras dos roadmaps devem ser reconciliadas com as PRs/documentos canônicos, revisadas pelo proprietário e refletidas por atualização documental explícita deste índice e dos blobs. Não presumir sincronização automática ou tratar versões divergentes como decisões novas. Links relativos internos dos snapshots conservam o contexto original; para resolvê-los, consultar a revisão de origem indicada na tabela. Os textos estão disponíveis localmente após sincronizar a master; os links GitHub são referências opcionais. Não incluem código candidato, dependências, modelos, segredos ou backup completo de recuperação.
+
+**Limite desta mudança:** apenas documentação em docs/roadmaps/. Nenhuma PR operacional mesclada, rebase, alteração de runtime, pipeline, modelo, permissão ou versão. A mudança do SHA da master deve ser considerada nas futuras reconciliações e verificações PQD, sem invalidar retrospectivamente evidências de candidatos fixados.
