@@ -364,11 +364,12 @@ def fixture_diagnosis(report,outcome,raw):
     matches=[line for line in lines if re.match(r"\s*FAIL\s+",line)]
     if len(matches)!=1 or not failure.fullmatch(matches[0]):
         raise ValueError("Expected unique chat reaction test failure absent")
-    # The reviewed V1 frontend suite contains 100 tests. Fail closed on
+    # The reviewed V126 frontend suite contains 117 tests (V125 R3 evidence).
+    # Update this reviewed count when the frontend suite changes. Fail closed on
     # partial runs, skipped tests, or conflicting/duplicate summaries.
     summaries=[line for line in lines if re.match(r"\s*Tests\s+",line)]
     if len(summaries)!=1 or not re.fullmatch(
-            r"\s*Tests\s+1 failed\s*\|\s*105 passed\s*\(106\)\s*",summaries[0]):
+            r"\s*Tests\s+1 failed\s*\|\s*116 passed\s*\(117\)\s*",summaries[0]):
         raise ValueError("Unexpected frontend failure summary")
     return {"version":1,"kind":"frontend-test-failure","head_sha":outcome["head_sha"],
             "report_sha256":outcome["report_sha256"],"service_unit":outcome["service_unit"],
