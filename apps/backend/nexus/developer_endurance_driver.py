@@ -4,9 +4,11 @@ Requires an independently launched supervisor unit and an exclusive workload
 admission lease supplied by the trusted controller. No caller-controlled argv.
 Native admission and isolation must be homologated before wiring to Developer.
 """
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import re
+import select
 import stat
 import subprocess
 import time
@@ -283,6 +285,63 @@ class SystemdDriver:
                                exit_code=0, check=self.check_exclusive)
 
 
+@contextmanager
+def hold_sleep(run_id):
+    """A fixed, process-lifetime logind inhibitor; no persistent power changes.
+
+    The supervisor owns the input pipe. EOF on normal exit or supervisor
+    death releases cat and hence the inhibitor. The enclosing transient
+    service's cgroup and runtime budget also bound the child lifetime.
+    """
+    if type(run_id) is not str or re.fullmatch(r"[0-9a-f]{32}", run_id) is None:
+        raise ValueError("Invalid G6 inhibitor identity")
+    marker = b"NEXUS-G6-READY\n"
+    command = ("/usr/bin/systemd-inhibit", "--what=sleep:handle-lid-switch",
+               "--mode=block", "--who=NEXUS-G6-"+run_id,
+               "--why=Authorized isolated G6 endurance; temporary",
+               "/usr/bin/cat")
+    process = subprocess.Popen(command, stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, bufsize=0,
+                               close_fds=True)
+    def check():
+        if process.poll() is not None:
+            raise PermissionError("G6 sleep inhibitor lost")
+    try:
+        # systemd-inhibit starts cat only after obtaining the lock. A bounded
+        # pipe round trip distinguishes successful acquisition from mere spawn.
+        process.stdin.write(marker)
+        observed = bytearray()
+        deadline = time.monotonic() + 10
+        while len(observed) < len(marker):
+            remaining = deadline-time.monotonic()
+            if remaining <= 0 or not select.select([process.stdout], [], [], remaining)[0]:
+                raise PermissionError("G6 sleep inhibitor acquisition timed out")
+            part = os.read(process.stdout.fileno(), len(marker)-len(observed))
+            if not part:
+                raise PermissionError("G6 sleep inhibitor unavailable")
+            observed.extend(part)
+        if observed != marker:
+            raise PermissionError("G6 sleep inhibitor handshake invalid")
+        check()
+        yield check
+    finally:
+        try:
+            process.stdin.close()
+        finally:
+            try:
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=3)
+            finally:
+                process.stdout.close()
+
+
 def run_reserved(root, guardian, spec, approval, *, cancelled):
     """Trusted supervisor entry primitive, not yet exposed to Developer.
 
@@ -310,42 +369,46 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
     # inference. Keep admission alive through result publication.
     with endurance_lifecycle(managed) as lifecycle, authorized_run(root, guardian, spec.plan, approval) as admission:
         epoch = guardian.epoch
+        awake = lambda: None
 
         def check_admission():
             if cancelled():
                 raise PermissionError("G6 cancelled")
             lifecycle()
             admission()
+            awake()
 
         check_admission()
         require_prior_pilot(managed, spec.plan, check=check_admission)
         require_pretest(managed, spec.plan, check=check_admission)
         check_admission()
-        # Record intent only once exclusive inference admission is acquired.
-        # A busy lease or existing recovery marker must not create a new
-        # misleading pending run. Intent still precedes marker publication.
-        def publish_intent():
+        with hold_sleep(spec.run_id) as awake:
             check_admission()
-            record_intent(managed, spec.run_id, spec.plan)
-            check_admission()
+            # Record intent only once exclusive inference admission is acquired.
+            # A busy lease or existing recovery marker must not create a new
+            # misleading pending run. Intent still precedes marker publication.
+            def publish_intent():
+                check_admission()
+                record_intent(managed, spec.run_id, spec.plan)
+                check_admission()
 
-        with endurance_reservation(managed, spec.run_id, before_marker=publish_intent) as (check, finish):
-            driver = SystemdDriver(managed, spec, check_exclusive=check)
-            result = _supervise_admitted(spec.plan, driver, spec.run_id,
-                                         check_admission, cancelled=cancelled)
-            if not driver.quiescent(spec.run_id):
-                raise PermissionError("G6 cleanup unverified")
-            # Only the short durable publication holds Guardian control.
-            # The one-use G6 approval and original admission remain required.
-            with guardian.authorized_publication(epoch, (DEVELOPER_ACTION,)):
-                check_admission()
-                check()
+            with endurance_reservation(managed, spec.run_id, before_marker=publish_intent) as (check, finish):
+                driver = SystemdDriver(managed, spec, check_exclusive=check)
+                result = _supervise_admitted(spec.plan, driver, spec.run_id,
+                                             check_admission, cancelled=cancelled)
                 if not driver.quiescent(spec.run_id):
-                    raise PermissionError("G6 cleanup unverified at publication")
-                record_completion(managed, spec.run_id, result)
-                check_admission()
-                finish(cleanup_verified=driver.quiescent(spec.run_id))
-            return result
+                    raise PermissionError("G6 cleanup unverified")
+                # Only the short durable publication holds Guardian control.
+                # The one-use G6 approval and original admission remain required.
+                with guardian.authorized_publication(epoch, (DEVELOPER_ACTION,)):
+                    check_admission()
+                    check()
+                    if not driver.quiescent(spec.run_id):
+                        raise PermissionError("G6 cleanup unverified at publication")
+                    record_completion(managed, spec.run_id, result)
+                    check_admission()
+                    finish(cleanup_verified=driver.quiescent(spec.run_id))
+                return result
 
 
 def confirm_reserved(root, guardian, spec, *, confirm, cancelled):
