@@ -28,6 +28,8 @@ def admission(profile, monkeypatch):
         allowed=frozenset({"developer.execute"}),
         approval_required=frozenset({ACTION})))
     monkeypatch.setattr(driver, "_supervisor", lambda spec: None)
+    monkeypatch.setattr(driver, "hold_sleep",
+                        lambda *a: pytest.fail("Rejected admission requested host inhibitor"))
     monkeypatch.setattr(driver, "SystemdDriver",
                         lambda *a, **kw: pytest.fail("Rejected admission constructed driver"))
     return root, managed, guardian
@@ -186,3 +188,42 @@ def test_long_mode_refused_before_confirmation_without_prior_pilot(admission):
                                 cancelled=lambda: False)
     assert not (managed/MARKER).exists()
     assert not list((managed/"endurance/ledger").iterdir())
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "cancelled"])
+def test_inhibitor_failure_before_intent_releases_inference(admission, monkeypatch, failure):
+    from contextlib import contextmanager
+    from nexus.inference_reservation import InferenceBusy
+
+    root, managed, guardian = admission
+    spec = _spec(managed)
+    events = []
+    cancelled = False
+
+    @contextmanager
+    def inhibit(run_id):
+        nonlocal cancelled
+        assert run_id == RUN
+        assert not (managed/MARKER).exists()
+        assert not list((managed/"endurance/ledger").iterdir())
+        with pytest.raises(InferenceBusy):
+            with normal_inference(managed):
+                pytest.fail("Exclusive lease not held")
+        events.append("acquire")
+        try:
+            if failure == "unavailable":
+                raise PermissionError("Inhibitor unavailable")
+            cancelled = True
+            yield lambda: None
+        finally:
+            events.append("release")
+
+    monkeypatch.setattr(driver, "hold_sleep", inhibit)
+    token = guardian.approve(ACTION, spec.plan.scope(), consumer=CONSUMER)
+    with pytest.raises(PermissionError, match="Inhibitor unavailable|G6 cancelled"):
+        run_reserved(root, guardian, spec, token, cancelled=lambda: cancelled)
+    assert events == ["acquire", "release"]
+    assert not (managed/MARKER).exists()
+    assert not list((managed/"endurance/ledger").iterdir())
+    with normal_inference(managed):
+        pass
