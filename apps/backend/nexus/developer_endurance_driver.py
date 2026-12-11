@@ -4,7 +4,7 @@ Requires an independently launched supervisor unit and an exclusive workload
 admission lease supplied by the trusted controller. No caller-controlled argv.
 Native admission and isolation must be homologated before wiring to Developer.
 """
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import os
 from pathlib import Path
 import re
@@ -382,12 +382,15 @@ def run_reserved(root, guardian, spec, approval, *, cancelled):
         require_prior_pilot(managed, spec.plan, check=check_admission)
         require_pretest(managed, spec.plan, check=check_admission)
         check_admission()
-        with hold_sleep(spec.run_id) as awake:
-            check_admission()
-            # Record intent only once exclusive inference admission is acquired.
-            # A busy lease or existing recovery marker must not create a new
-            # misleading pending run. Intent still precedes marker publication.
+        with ExitStack() as resources:
+            # The callback runs under the exclusive inference lease, after
+            # rejecting an existing recovery marker. No host power action
+            # or intent is permitted for a busy reservation. Keep the
+            # inhibitor alive through cleanup and durable publication.
             def publish_intent():
+                nonlocal awake
+                check_admission()
+                awake = resources.enter_context(hold_sleep(spec.run_id))
                 check_admission()
                 record_intent(managed, spec.run_id, spec.plan)
                 check_admission()
