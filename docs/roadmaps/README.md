@@ -32,3 +32,5 @@ A Constituição ([arquivo local](../../vault/04-Decisions/Constituicao-NEXUS.md
 | [docs/guides/mvp-installation-recovery.md](continuity-snapshots/v1/docs/guides/mvp-installation-recovery.md) | `1906d1970f8b098d6606501770fb3fc6db1682b3` |
 
 Os documentos mantêm seus links originais. O link do transition para README raiz pode ser resolvido pelo [README do repositório](../../README.md); referências a PRs, issues, código e artefatos ainda exigem exportação local própria. O arquivo de consolidação inclui histórico, não certificação do candidato atual. Não assumir que este conjunto é o pacote NCP completo. Verificar hashes com `git hash-object <arquivo>` e comparar com a tabela. Não alterar as cópias sem reconciliar sua fonte. Nenhum efeito de runtime, alteração do gate ou merge operacional.
+
+[NCE-001 — Catálogo de capacidades e seleção independente de modelos](NCE-001.md): diretriz conceitual aprovada em 11/12/2026, avaliação supervisionada de modelos, independência de fornecedores e continuidade legal; sem alteração operacional.
