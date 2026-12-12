@@ -163,3 +163,135 @@ def test_interrupted_publication_requires_review(paths, monkeypatch):
         open_guardian(root, POLICY)
     with pytest.raises(FileExistsError):
         provision(paths)
+
+
+
+def test_delete_contention_fails_closed_and_records_classification(paths, caplog):
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    original = guardian.stop_generation()
+    token = guardian.approve("local_update.validate", "candidate")
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        assert guardian.status()["stopped"]
+        assert guardian.status()["stopped"]
+        writer.rollback()
+    diagnostics = [r for r in caplog.records
+                   if r.getMessage().startswith("Shared Guardian unavailable:")]
+    assert len(diagnostics) == 1
+    assert "OperationalError" in diagnostics[0].getMessage()
+    assert "sqlite_code=5" in diagnostics[0].getMessage()
+    assert not guardian.status()["stopped"]
+    assert guardian.stop_generation() == original
+    with pytest.raises(PermissionError):
+        guardian.require("local_update.validate", scope="candidate", approval=token)
+
+
+def test_wal_without_schema_change_supports_concurrent_snapshot(paths):
+    root, _ = paths
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    original = guardian.stop_generation()
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        assert db.execute("PRAGMA index_list(guardian_audit)").fetchall() == []
+    # Reopen with the unchanged canonical two-table storage validator.
+    peer = open_guardian(root, POLICY)
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        RuntimeGuardian._audit(writer, "memory.read", "allow")
+        assert peer.status() == {"stopped": False}
+        assert peer.stop_generation() == original
+        writer.rollback()
+    assert peer.stop_generation() == original
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+def test_wal_marker_stop_during_uncommitted_writer_revokes_approval(paths):
+    root, _ = paths
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    peer = open_guardian(root, POLICY)
+    token = peer.approve("local_update.validate", "candidate")
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        RuntimeGuardian._audit(writer, "memory.read", "allow")
+        guardian.set_stopped(True)
+        assert (root / "guardian.db.guardian-stop").is_file()
+        assert peer.status()["stopped"]
+        writer.rollback()
+    assert peer.status()["stopped"]
+    # Denial itself is audited; avoid expecting a second concurrent write
+    # to succeed while the test deliberately holds the writer lock.
+    with pytest.raises(PermissionError):
+        peer.require("local_update.validate", scope="candidate", approval=token)
+    guardian.set_stopped(False)
+    assert not peer.status()["stopped"]
+    with pytest.raises(PermissionError):
+        peer.require("local_update.validate", scope="candidate", approval=token)
+
+
+
+def test_explicit_wal_maintenance_preserves_schema_and_audit(paths):
+    from nexus.guardian_storage import enable_wal_quiesced
+    root, _ = paths
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    guardian.require("memory.read")
+    original = guardian.audit()
+    generation = guardian.stop_generation()
+    info = guardian.path.stat()
+    with pytest.raises(PermissionError, match="confirmation"):
+        enable_wal_quiesced(root)
+    result = enable_wal_quiesced(root, confirmed_quiesced=True)
+    assert result == {"previous_mode": "delete", "journal_mode": "wal",
+                      "audit_rows": len(original), "generation": generation,
+                      "integration_allowed": False}
+    new = open_guardian(root, POLICY)
+    assert new.audit() == original
+    assert new.stop_generation() == generation
+    assert not new.status()["stopped"]
+    after = new.path.stat()
+    assert (after.st_dev, after.st_ino) == (info.st_dev, info.st_ino)
+    assert enable_wal_quiesced(root, confirmed_quiesced=True)["previous_mode"] == "wal"
+    with closing(sqlite3.connect(new.path)) as db:
+        assert db.execute("PRAGMA synchronous").fetchone()[0] >= 2
+        assert db.execute("PRAGMA index_list(guardian_audit)").fetchall() == []
+
+
+def test_wal_maintenance_refuses_stopped_or_busy_security(paths):
+    from nexus.guardian_storage import enable_wal_quiesced
+    root, _ = paths
+    guardian = provision(paths)
+    with pytest.raises(PermissionError, match="stopped"):
+        enable_wal_quiesced(root, confirmed_quiesced=True)
+    guardian.set_stopped(False)
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        with pytest.raises(sqlite3.OperationalError):
+            enable_wal_quiesced(root, confirmed_quiesced=True)
+        writer.rollback()
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+    assert not guardian.status()["stopped"]
+
+
+def test_wal_maintenance_rejects_unknown_schema_and_sidecars(paths):
+    from nexus.guardian_storage import enable_wal_quiesced
+    root, _ = paths
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    sidecar = root / "guardian.db-wal"
+    sidecar.symlink_to(guardian.path)
+    with pytest.raises(ValueError, match="Canonical"):
+        enable_wal_quiesced(root, confirmed_quiesced=True)
+    sidecar.unlink()
+    with closing(sqlite3.connect(guardian.path)) as db, db:
+        db.execute("CREATE INDEX unexpected ON guardian_audit(id)")
+    with pytest.raises(ValueError, match="Unexpected"):
+        enable_wal_quiesced(root, confirmed_quiesced=True)
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == ("delete",)

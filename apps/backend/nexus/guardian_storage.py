@@ -52,7 +52,7 @@ def _directory(path):
 
 
 @contextmanager
-def _migration_lock(directory, *, create):
+def _migration_lock(directory, *, create, exclusive=False):
     flags = os.O_RDWR | os.O_CREAT if create else os.O_RDONLY
     fd = os.open(MARKER, flags | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600, dir_fd=directory)
     try:
@@ -60,7 +60,7 @@ def _migration_lock(directory, *, create):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_mode & 0o077 or info.st_nlink != 1):
             raise PermissionError("Unsafe Guardian migration marker")
-        fcntl.flock(fd, (fcntl.LOCK_EX if create else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        fcntl.flock(fd, (fcntl.LOCK_EX if create or exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
         marker = os.read(fd, 2)
         if marker not in (b"", b"1"):
             raise ValueError("Invalid Guardian migration marker")
@@ -185,3 +185,79 @@ def provision_guardian(security_root, legacy, policy, *, confirmed_quiesced=Fals
             finally:
                 stage.unlink(missing_ok=True)
     return open_guardian(security_root, policy)
+
+
+
+def enable_wal_quiesced(security_root, *, confirmed_quiesced=False):
+    """Explicit journal-only maintenance; caller must quiesce ALL users.
+
+    The migration lock excludes cooperating provisioning/open operations,
+    not existing RuntimeGuardian instances. The operator/controller must
+    independently establish quiescence. Never replace or restore the
+    security DB, alter its schema, clear STOP, or resume an operation.
+    """
+    if confirmed_quiesced is not True:
+        raise PermissionError("Explicit Guardian quiescence confirmation required")
+    path = security_root / DB
+    stop = path.with_name(DB + ".guardian-stop")
+
+    def identity():
+        info = _canonical(path)
+        return info.st_dev, info.st_ino
+
+    def snapshot(db):
+        return (
+            _state(db),
+            db.execute("SELECT COUNT(*),COALESCE(MAX(id),0) FROM guardian_audit").fetchone(),
+            db.execute("SELECT COALESCE(MAX(id),0) FROM guardian_audit "
+                       "WHERE action IN ('guardian.stop','guardian.resume') AND decision='allow'").fetchone()[0],
+        )
+
+    def check(expected):
+        if identity() != expected or os.path.lexists(stop):
+            raise PermissionError("Guardian identity or STOP state changed")
+        for suffix in ("-wal", "-shm", "-journal"):
+            sidecar = path.with_name(DB + suffix)
+            if os.path.lexists(sidecar):
+                _canonical(sidecar)
+
+    with _directory(security_root) as directory, _migration_lock(
+        directory, create=False, exclusive=True
+    ) as (_, marker):
+        if marker != b"1":
+            raise PermissionError("Guardian migration incomplete")
+        expected = identity()
+        check(expected)
+        _validate(path)
+        with closing(_connect(path, "rw")) as db:
+            before = snapshot(db)
+            if before[0] != 0:
+                raise PermissionError("Guardian stopped")
+            original = db.execute("PRAGMA journal_mode").fetchone()[0]
+            if original not in {"delete", "wal"}:
+                raise ValueError("Unexpected Guardian journal mode")
+            # A runtime with weaker default WAL durability must not be
+            # silently accepted, especially for STOP/RESUME transactions.
+            options = {row[0] for row in db.execute("PRAGMA compile_options")}
+            defaults = [opt for opt in options if opt.startswith("DEFAULT_WAL_SYNCHRONOUS=")]
+            if any(opt not in {"DEFAULT_WAL_SYNCHRONOUS=2", "DEFAULT_WAL_SYNCHRONOUS=3"} for opt in defaults):
+                raise PermissionError("Unsafe default WAL synchronous setting")
+            if db.execute("PRAGMA synchronous").fetchone()[0] < 2:
+                raise PermissionError("Unsafe Guardian synchronous setting")
+            check(expected)
+            if db.execute("PRAGMA journal_mode=WAL").fetchone() != ("wal",):
+                raise RuntimeError("Guardian WAL transition refused")
+        # A fresh connection checks the effective default, not a temporary
+        # per-connection PRAGMA that older rollback releases would ignore.
+        with closing(_connect(path, "rw")) as db:
+            if (db.execute("PRAGMA journal_mode").fetchone() != ("wal",)
+                    or db.execute("PRAGMA synchronous").fetchone()[0] < 2):
+                raise PermissionError("Guardian WAL durability not verified")
+            if snapshot(db) != before:
+                raise PermissionError("Guardian audit or state changed during maintenance")
+        check(expected)
+        _validate(path)
+        os.fsync(directory)
+        return {"previous_mode": original, "journal_mode": "wal",
+                "audit_rows": before[1][0], "generation": before[2],
+                "integration_allowed": False}
