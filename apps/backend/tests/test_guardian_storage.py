@@ -222,10 +222,12 @@ def test_wal_marker_stop_during_uncommitted_writer_revokes_approval(paths):
         guardian.set_stopped(True)
         assert (root / "guardian.db.guardian-stop").is_file()
         assert peer.status()["stopped"]
-        with pytest.raises(PermissionError):
-            peer.require("local_update.validate", scope="candidate", approval=token)
         writer.rollback()
     assert peer.status()["stopped"]
+    # Denial itself is audited; avoid expecting a second concurrent write
+    # to succeed while the test deliberately holds the writer lock.
+    with pytest.raises(PermissionError):
+        peer.require("local_update.validate", scope="candidate", approval=token)
     guardian.set_stopped(False)
     assert not peer.status()["stopped"]
     with pytest.raises(PermissionError):
