@@ -163,3 +163,70 @@ def test_interrupted_publication_requires_review(paths, monkeypatch):
         open_guardian(root, POLICY)
     with pytest.raises(FileExistsError):
         provision(paths)
+
+
+
+def test_delete_contention_fails_closed_and_records_classification(paths, caplog):
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    original = guardian.stop_generation()
+    token = guardian.approve("local_update.validate", "candidate")
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        assert guardian.status()["stopped"]
+        assert guardian.status()["stopped"]
+        writer.rollback()
+    diagnostics = [r for r in caplog.records
+                   if r.getMessage().startswith("Shared Guardian unavailable:")]
+    assert len(diagnostics) == 1
+    assert "OperationalError" in diagnostics[0].getMessage()
+    assert "sqlite_code=5" in diagnostics[0].getMessage()
+    assert not guardian.status()["stopped"]
+    assert guardian.stop_generation() == original
+    with pytest.raises(PermissionError):
+        guardian.require("local_update.validate", scope="candidate", approval=token)
+
+
+def test_wal_without_schema_change_supports_concurrent_snapshot(paths):
+    root, _ = paths
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    original = guardian.stop_generation()
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+        assert db.execute("PRAGMA index_list(guardian_audit)").fetchall() == []
+    # Reopen with the unchanged canonical two-table storage validator.
+    peer = open_guardian(root, POLICY)
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN EXCLUSIVE")
+        RuntimeGuardian._audit(writer, "memory.read", "allow")
+        assert peer.status() == {"stopped": False}
+        assert peer.stop_generation() == original
+        writer.rollback()
+    assert peer.stop_generation() == original
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+def test_wal_marker_stop_during_uncommitted_writer_revokes_approval(paths):
+    root, _ = paths
+    guardian = provision(paths)
+    guardian.set_stopped(False)
+    with closing(sqlite3.connect(guardian.path)) as db:
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    peer = open_guardian(root, POLICY)
+    token = peer.approve("local_update.validate", "candidate")
+    with closing(sqlite3.connect(guardian.path)) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        RuntimeGuardian._audit(writer, "memory.read", "allow")
+        guardian.set_stopped(True)
+        assert (root / "guardian.db.guardian-stop").is_file()
+        assert peer.status()["stopped"]
+        with pytest.raises(PermissionError):
+            peer.require("local_update.validate", scope="candidate", approval=token)
+        writer.rollback()
+    assert peer.status()["stopped"]
+    guardian.set_stopped(False)
+    assert not peer.status()["stopped"]
+    with pytest.raises(PermissionError):
+        peer.require("local_update.validate", scope="candidate", approval=token)
