@@ -34,3 +34,17 @@ A Constituição ([arquivo local](../../vault/04-Decisions/Constituicao-NEXUS.md
 Os documentos mantêm seus links originais. O link do transition para README raiz pode ser resolvido pelo [README do repositório](../../README.md); referências a PRs, issues, código e artefatos ainda exigem exportação local própria. O arquivo de consolidação inclui histórico, não certificação do candidato atual. Não assumir que este conjunto é o pacote NCP completo. Verificar hashes com `git hash-object <arquivo>` e comparar com a tabela. Não alterar as cópias sem reconciliar sua fonte. Nenhum efeito de runtime, alteração do gate ou merge operacional.
 
 [NCE-001 — Catálogo de capacidades e seleção independente de modelos](NCE-001.md): diretriz conceitual aprovada em 11/12/2026, avaliação supervisionada de modelos, independência de fornecedores e continuidade legal; sem alteração operacional.
+
+
+## Decisão do proprietário — encerramento da expansão conceitual
+
+**Aprovada pelo proprietário nesta rodada.** A arquitetura e os roadmaps já definidos são suficientes para avançar. Congelar a inclusão de novas funcionalidades conceituais; priorizar a finalização das implementações aprovadas, integração, correções, auditoria, otimização, testes e homologação. Ideias futuras devem ser registradas para revisão posterior, não incorporadas automaticamente ao escopo atual. Exceções: defeitos, segurança, regressões e requisitos indispensáveis identificados por evidência, sujeitos ao controle de mudanças e às autorizações vigentes.
+
+Ordem de trabalho: reconciliar backlog e dependências → finalizar implementação → validar componentes e integração frontend/backend → auditar e corrigir → repetir regressões → homologar → merge/release autorizados. Comprovar autoconhecimento funcional, aprendizado, autodesenvolvimento supervisionado, resistência (8h/24h/72h conforme critérios aplicáveis e aprovação), independência offline, recuperação e eficiência. Preservar os gates PQD existentes e distinguir testes adicionais propostos de requisitos já homologados; não antecipar V2–V4 nem impor novos gates por este registro. Nunca declarar conclusão sem evidência do candidato exato.
+
+Princípios permanentes de direção:
+- Primeiro, construir uma inteligência confiável. Depois, torná-la extraordinariamente competente.
+- Ser eficiente por necessidade, poderoso por evolução e escalável por arquitetura.
+- **Menos promessas, mais capacidades demonstradas.**
+
+Este registro não concede autorização de merge, implantação, treinamento, alteração de permissões ou início de versões futuras. Reconciliar com #129, #39, #126 e NCP/NPE/NCE. Nenhum código ou candidato ativo é alterado.
