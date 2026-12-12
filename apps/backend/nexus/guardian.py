@@ -127,6 +127,11 @@ class RuntimeGuardian:
             except (OSError, sqlite3.Error, ValueError) as error:
                 if self._shared_state != "unavailable":
                     self._epoch += 1
+                    # Log the bounded failure classification, never database paths,
+                    # raw exception text, approvals or user content.
+                    logger.warning("Shared Guardian unavailable: %s sqlite_code=%s",
+                                   type(error).__name__,
+                                   getattr(error, "sqlite_errorcode", None))
                 self._shared_state = "unavailable"
                 if strict:
                     raise PermissionError("Shared Guardian state unavailable") from error
