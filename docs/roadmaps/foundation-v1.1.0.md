@@ -55,3 +55,12 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Leitura limitada do corpo (8 MiB, prazo 15 s, sem compressão); autorização antes da leitura e epoch conferido na publicação. Confirmação vinculada ao manifesto e revisão vinculada ao conteúdo/IDs pendentes.
 - Aprovação transacional de até 100 propostas da mesma origem para memories, com proveniência learning:<id>, timestamp e nota. Nenhum dado é promovido sem confirmação. Prefixo knowledge-import: reservado para o importador.
 - 72 testes aprovados e 1 pulado na suíte isolada Python 3.13.5, incluindo seis novos testes HTTP com FastAPI, SQLite real e fixtures de Guardian/LearningStore. Teste com RuntimeGuardian, LearningStore, MemoryStore e schema completos adicionado; execução na árvore completa ainda pendente. Bubblewrap real, autenticação do app completo, IPC, UI, lotes maiores, retomada, indexação e homologação continuam pendentes.
+
+## R5.1 — atualização incremental do índice
+
+- Regressão isolada R1–R4.2 reexecutada: 72 aprovados, 1 pulado (Bubblewrap). Teste integrado com RuntimeGuardian/LearningStore e esquema completo continua pendente; não confundir testes de fixtures com homologação.
+- Reaproveita routed_memory_vectors, o roteador de modelos local, controle de recursos e a janela de 64 memórias ativas da Foundation; sem novo banco ou migração.
+- Endpoint POST /api/v1/advanced-memory/index/refresh, exige confirmação, digest do modelo revisado, dimensão explícita (1–2048) e lote de 1–8 inferências.
+- Preserva vetores válidos, reprocessa somente os faltantes/inválidos, elimina obsoletos no espaço selecionado, preserva outros espaços. Retomada por chamadas repetidas, sem reconstruir todo o cache. Snapshot e cache são reconferidos na transação; publicação sob lease Guardian.
+- Limitações mantidas: 64 memórias recentes, prefixo de 4.000 caracteres por memória, até 4 espaços; ainda não há indexação de toda a biblioteca, fila automática ou embeddings de todos os blocos. Prioridade seguinte: integração real, planejamento de indexação de documentos longos, fila persistente/automática e expansão paginada do índice.
+- Testes do núcleo: 85 aprovados, 1 pulado (Python 3.13.5, SQLite real e vetores/Guardian simulados). Endpoint e roteamento com modelo local real ainda não executados na árvore completa. Sem merge.

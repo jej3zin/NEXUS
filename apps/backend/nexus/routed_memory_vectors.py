@@ -144,3 +144,17 @@ async def hybrid(g, store, catalog, provider, name, model_digest, context, query
                     "cached_candidates": len(cached), "semantic_window": WINDOW,
                     "lexical_window": 500, "verified": False}
     return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation)
+
+
+async def refresh(g, store, catalog, provider, name, model_digest, context, dimensions, batch_size, confirmed):
+    from nexus.knowledge_index import refresh_window
+    integer(dimensions, 1, 2048)
+    integer(batch_size, 1, 8)
+
+    async def operation(vector, space, check, admit):
+        return await refresh_window(g, store, vector, space, check, admit,
+                                    snapshot=snapshot, normalize=normalized,
+                                    dimensions=dimensions, batch_size=batch_size,
+                                    window=WINDOW, prefix=PREFIX, max_spaces=MAX_SPACES)
+
+    return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, True)

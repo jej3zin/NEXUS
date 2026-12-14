@@ -217,6 +217,17 @@ async def rebuild(body: Model,request: Request):
     return await vector_call(request,memory_vectors.rebuild,body.model,body.confirmed)
 
 
+class IncrementalIndex(Model):
+    dimensions: int = Field(ge=1, le=2048, strict=True)
+    batch_size: int = Field(default=4, ge=1, le=8, strict=True)
+
+
+@router.post("/index/refresh")
+async def refresh(body: IncrementalIndex, request: Request):
+    from nexus.routed_memory_vectors import refresh as incremental
+    return await routed_vector_call(request, body, incremental, body.dimensions, body.batch_size)
+
+
 @router.post("/hybrid")
 async def hybrid(body: Hybrid,request: Request):
     if body.digest is not None or body.provider!="ollama":
