@@ -13,6 +13,10 @@ TIMEOUT = 2.0
 ACTIONS = ("learning.read", "memory.read")
 
 
+class SnapshotLimitError(ValueError):
+    """A complete snapshot exceeds the configured quota."""
+
+
 def audit(store, *, limit=25, now=None):
     if type(limit) is not int or not 1 <= limit <= 50:
         raise ValueError("Invalid review limit")
@@ -38,7 +42,7 @@ def audit(store, *, limit=25, now=None):
                 raise TimeoutError("Import review timed out")
             counts["scanned"] += 1
             if counts["scanned"] > MAX_RECORDS:
-                raise ValueError("Import review exceeds snapshot limit")
+                raise SnapshotLimitError("Import review exceeds snapshot limit")
             parsed = reference(content, source)
             if parsed is None:
                 counts["generic"] += 1

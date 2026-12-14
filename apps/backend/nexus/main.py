@@ -36,6 +36,7 @@ from nexus.resources_api import router as resources_router, recent_gpu_devices
 from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
 from nexus.knowledge_scheduler import KnowledgeReviewScheduler
+from nexus.knowledge_review_summary import summarize as summarize_import_review
 from nexus.knowledge_index_scheduler import IndexScheduler
 from nexus.learning_api import router as learning_router
 from nexus.knowledge_import_api import router as knowledge_import_router
@@ -126,7 +127,8 @@ async def foundation_services(app, root, *, managed=None):
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
         app.state.release_sha, enabled=mode != "private", recurring=True)
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
-        app.state.learning, app.state.core.guardian, enabled=mode != "private")
+        app.state.learning, app.state.core.guardian, enabled=mode != "private",
+        import_audit=summarize_import_review)
     from nexus.knowledge_index_runtime import run_refresh
     from nexus.intelligence import background_busy, active_generations
     app.state.knowledge_index_scheduler = IndexScheduler(
