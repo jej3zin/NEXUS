@@ -258,3 +258,14 @@ pub(crate) async fn backend_operational_alerts() -> Result<serde_json::Value, St
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid operational alerts".into())
 }
+
+
+#[tauri::command]
+pub(crate) fn client_platform() -> serde_json::Value {
+ serde_json::json!({
+  "version": 1,
+  "platform": std::env::consts::OS,
+  "architecture": std::env::consts::ARCH,
+  "linuxVoiceAdapter": cfg!(target_os = "linux")
+ })
+}

@@ -62,7 +62,7 @@ def resume(request: Request):
     request.app.state.core.guardian.set_stopped(False)
     return {"stopped": False}
 
-LocalAction = Literal["voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview"]
+LocalAction = Literal["voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview", "sensor.environment.read"]
 
 
 class LocalInput(BaseModel):
