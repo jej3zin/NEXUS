@@ -22,6 +22,7 @@ pub(crate) async fn backend_integrations(action: String, enabled: bool, query: S
  let base="http://127.0.0.1:8765/api/v1/integrations";
  let req=match action.as_str(){
  "list"=>client.get(base),
+ "technologies" if !enabled && query.is_empty()=>client.get(format!("{base}/technologies")),
  "toggle"=>client.post(format!("{base}/memory-search/toggle")).json(&serde_json::json!({"enabled":enabled})),
  "github"=>client.post(format!("{base}/github-public/read")).json(&serde_json::json!({"confirmed":enabled})),
  "invoke"=>client.post(format!("{base}/memory-search/invoke")).json(&serde_json::json!({"query":query})),

@@ -74,3 +74,19 @@ async def github_public(request: Request,body: ExternalConfirmation):
         raise HTTPException(403,"External access denied")
     except (OSError,ValueError,httpx.HTTPError,TimeoutError):
         raise HTTPException(503,"External service unavailable")
+
+
+@router.get("/technologies")
+def technology_catalog(request: Request):
+    from nexus.technology_registry import inventory
+
+    authorize(request, "integrations.read")
+
+    try:
+        result = inventory()
+    except (OSError, ValueError):
+        raise HTTPException(503, "Technology inventory unavailable")
+
+    authorize(request, "integrations.read")
+
+    return result
