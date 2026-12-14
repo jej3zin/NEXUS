@@ -37,6 +37,7 @@ from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
 from nexus.knowledge_scheduler import KnowledgeReviewScheduler
 from nexus.learning_api import router as learning_router
+from nexus.knowledge_import_api import router as knowledge_import_router
 from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
@@ -190,6 +191,7 @@ app.include_router(guardian_router)
 app.include_router(agents_router)
 
 app.include_router(learning_router)
+app.include_router(knowledge_import_router)
 
 app.include_router(resources_router)
 app.include_router(agenda_reminder_router)

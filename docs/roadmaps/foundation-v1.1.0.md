@@ -48,3 +48,10 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Transação atômica por lote de até 100 registros (ainda 8 MiB de entrada); duplicatas exatas dentro do mesmo arquivo e formato são ignoradas, incluindo registros rejeitados. Fontes distintas conservam proveniência separada. Cancelamento/falha desfazem o lote.
 - Teste isolado com contrato simulado de LearningStore/Guardian e SQLite real: 66 aprovados, 1 pulado (Bubblewrap). Base 2024–2026: 56 propostas pendentes, repetição 56 ignoradas, zero memórias aprovadas.
 - Antes de expor HTTP: reservar namespace knowledge-import:v1: contra propostas externas, testar Guardian/LearningStore reais, implementar leitura limitada do corpo, paginação de revisão e aprovação em lote autorizada. Retomada de arquivos grandes, streaming, UI, indexação e homologação seguem pendentes.
+
+## R4.2 — API e aprovação coletiva (14/12/2026)
+
+- API local sob /api/v1/learning/knowledge/imports: POST preview e stage (bytes), GET review (registros pendentes e digest), POST review (aprovação explícita).
+- Leitura limitada do corpo (8 MiB, prazo 15 s, sem compressão); autorização antes da leitura e epoch conferido na publicação. Confirmação vinculada ao manifesto e revisão vinculada ao conteúdo/IDs pendentes.
+- Aprovação transacional de até 100 propostas da mesma origem para memories, com proveniência learning:<id>, timestamp e nota. Nenhum dado é promovido sem confirmação. Prefixo knowledge-import: reservado para o importador.
+- 72 testes aprovados e 1 pulado na suíte isolada Python 3.13.5, incluindo seis novos testes HTTP com FastAPI, SQLite real e fixtures de Guardian/LearningStore. Teste com RuntimeGuardian, LearningStore, MemoryStore e schema completos adicionado; execução na árvore completa ainda pendente. Bubblewrap real, autenticação do app completo, IPC, UI, lotes maiores, retomada, indexação e homologação continuam pendentes.

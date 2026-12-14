@@ -28,7 +28,7 @@ def manifest(kind, data):
     return {"digest": digest, "file_digest": file_digest, "count": len(records)}, records
 
 
-def stage(store, guardian, kind, data, expected_digest, *, confirmed, cancelled=lambda: False):
+def stage(store, guardian, kind, data, expected_digest, *, confirmed, cancelled=lambda: False, expected_epoch=None):
     """Atomically stage pending proposals, never write approved knowledge.
 
     Duplicate content is skipped only within the same file and format. Distinct
@@ -43,6 +43,8 @@ def stage(store, guardian, kind, data, expected_digest, *, confirmed, cancelled=
         for action in ACTIONS:
             guardian.require(action)
         epoch = guardian.epoch
+        if expected_epoch is not None and expected_epoch != epoch:
+            raise PermissionError("Import authorization revoked")
     if cancelled():
         raise ImportCancelled()
     meta, records = manifest(kind, data)
