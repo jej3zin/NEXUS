@@ -20,6 +20,8 @@ mod native_music;
 #[cfg(target_os = "linux")]
 mod lifecycle;
 #[cfg(target_os = "linux")]
+mod tray;
+#[cfg(target_os = "linux")]
 mod voice_linux;
 
 #[cfg(target_os = "linux")]
@@ -46,6 +48,18 @@ fn configure_webkit(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Erro
 fn main() {
  let builder = tauri::Builder::default();
  #[cfg(target_os = "linux")]
- let builder = builder.setup(configure_webkit).on_window_event(lifecycle::handle);
+ let builder = builder.setup(|app| {
+     configure_webkit(app)?;
+
+     if lifecycle::in_managed_unit()
+         || std::env::var("NEXUS_ENABLE_TRAY").as_deref() == Ok("1")
+     {
+         if let Err(error) = tray::install(app) {
+             eprintln!("NEXUS tray unavailable: {error}");
+         }
+     }
+
+     Ok(())
+ }).on_window_event(lifecycle::handle);
  builder.manage(voice::VoiceJob::default()).manage(camera::CameraPermission::default()).manage(native_camera::NativeCamera::default()).manage(native_music::NativeMusic::default()).on_permission_request(camera::handle_permission).invoke_handler(tauri::generate_handler![system::backend_health, system::backend_update_timeline, system::backend_update_status, system::backend_home_timeline, system::desktop_notification, chat::backend_models, chat::backend_chat, chat::backend_chat_cancel, memory::backend_memory, guardian::backend_guardian, guardian::guardian_check_local_input, guardian::guardian_verify_local_input, agents::backend_agents, developer::backend_developer, agents::backend_agent_controls, agents::backend_agent_profile, agents::backend_specialist_consult, agents::backend_specialist_evaluation, agents::backend_learning, system::backend_resources, system::backend_compute, system::backend_database_check, system::backend_maintenance_report, system::backend_operational_alerts, system::backend_database_backup, system::backend_database_backups, system::backend_database_recovery, system::backend_linux_diagnostics, system::backend_integrations, research::backend_research, agents::backend_skills, agents::backend_projects, research::backend_cognition, research::backend_metacognition, memory::backend_advanced_memory, chat::backend_model_router, voice::voice_capabilities, voice::voice_control, voice::voice_transcribe, voice::voice_speak, camera::camera_preview_permission, native_camera::camera_native_start, native_camera::camera_native_frame, native_camera::camera_native_stop, native_music::music_native_start, native_music::music_native_status, native_music::music_native_stop, workspace::backend_workspace_export, workspace::backend_workspace_preview, workspace::backend_agenda_reminders, workspace::backend_agenda_import, workspace::backend_workspace_collection, workspace::backend_workspace_vault_history]).run(tauri::generate_context!()).expect("NEXUS desktop failed");
 }

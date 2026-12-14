@@ -12,6 +12,12 @@ fn managed_context(release:&str,cgroup:&str)->bool{
             path.split('/').last()==Some("nexus-managed-desktop.service")))
 }
 
+pub fn in_managed_unit() -> bool {
+    let release = std::env::var("NEXUS_MANAGED_RELEASE").unwrap_or_default();
+    let cgroup = std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default();
+    managed_context(&release, &cgroup)
+}
+
 fn queue_stop()->std::io::Result<()>{
     let mut child=Command::new("/usr/bin/systemctl").args(STOP_ARGS)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()?;
