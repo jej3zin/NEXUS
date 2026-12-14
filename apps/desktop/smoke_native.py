@@ -304,8 +304,10 @@ def main():
                         help="Verify fail-closed admission in the isolated CI sandbox")
     parser.add_argument("--developer-sha", help="Run focused native Developer E2E in a disposable managed profile")
     parser.add_argument("--project-recovery", action="store_true", help="Run focused native project recovery E2E")
+    parser.add_argument("--local-ci-status", action="store_true")
     args = parser.parse_args()
-    if args.project_recovery and args.developer_sha:
+    if sum(map(bool, (args.project_recovery, args.developer_sha,
+                      args.local_ci_status))) > 1:
         parser.error("Choose one focused mode")
     application = args.application.resolve(strict=True)
     with socket.socket() as proxy_socket, socket.socket() as native_socket:
@@ -317,6 +319,44 @@ def main():
 
     with TemporaryDirectory() as data, ExitStack() as stack:
         environment = dict(os.environ, XDG_DATA_HOME=data, GDK_BACKEND="x11")
+        if args.local_ci_status:
+            from datetime import datetime, timedelta, timezone
+
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 8765))
+
+            state_home = Path(data) / "state"
+            state_home.mkdir(mode=0o700)
+
+            monitor = state_home / "nexus-local-ci"
+            monitor.mkdir(mode=0o700)
+
+            environment.update(
+                XDG_STATE_HOME=str(state_home),
+                NEXUS_SESSION_MODE="offline"
+            )
+
+            for remote in (False, True):
+                row = {
+                    "state": "review_required",
+                    "checked_at": (
+                        datetime.now(timezone.utc) -
+                        timedelta(hours=2 if remote else 0)
+                    ).isoformat(),
+                    "base_sha": "a" * 40,
+                    "head_sha": "b" * 40,
+                    "dirty": False,
+                    "network_requested": remote,
+                    "update_available": True,
+                }
+
+                target = monitor / (
+                    "remote-status.json" if remote else "status.json"
+                )
+
+                target.write_text(json.dumps(row))
+                target.chmod(0o600)
+
         if args.developer_sha:
             # Fail rather than use an existing backend on the fixed IPC port.
             with socket.socket() as probe:
@@ -448,6 +488,65 @@ def main():
                 assert json.load(response)["release_sha"] == args.developer_sha
             developer_smoke(browser, wait, click, navigate, authorization, db)
             return
+        if args.local_ci_status:
+            panel = "//section[@aria-label='Descoberta Local CI']"
+            locator = (By.XPATH, panel)
+
+            navigate("Forja Evolutiva")
+
+            wait.until(conditions.text_to_be_present_in_element(
+                locator, "Candidata identificada"))
+
+            wait.until(conditions.text_to_be_present_in_element(
+                locator, "Relatório vencido"))
+
+            text = browser.find_element(*locator).text
+
+            assert "a" * 40 in text and "b" * 40 in text
+            assert "Somente leitura" in text
+
+            url = "http://127.0.0.1:8765/api/v1/local-update/status"
+            opener = build_opener(ProxyHandler({}))
+
+            with opener.open(
+                Request(url, headers=authorization), timeout=5
+            ) as response:
+                result = json.load(response)
+
+            assert result["automatic_installation_enabled"] is False
+            assert result["local"]["stale"] is False
+            assert result["remote"]["stale"] is True
+
+            try:
+                with opener.open(Request(url), timeout=5):
+                    raise AssertionError("Unauthenticated status accepted")
+            except HTTPError as error:
+                with error:
+                    assert error.code == 401
+
+            print("NATIVE LOCAL CI IPC: PASS", flush=True)
+            print("STALE OBSERVATION: PASS", flush=True)
+            print("AUTHENTICATION: PASS", flush=True)
+
+            navigate("Início")
+
+            wait.until(conditions.invisibility_of_element_located(locator))
+
+            (monitor / "status.json").write_text("invalid JSON")
+
+            navigate("Forja Evolutiva")
+
+            WebDriverWait(browser, 45).until(
+                conditions.text_to_be_present_in_element(
+                    locator, "Estado indisponível ou inválido"))
+
+            assert "b" * 40 not in browser.find_element(*locator).text
+
+            print("INVALID OBSERVATION: PASS", flush=True)
+            print("NATIVE LOCAL CI READ-ONLY: PASS", flush=True)
+
+            return
+
         composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
         wait.until(conditions.element_to_be_clickable(composer)).send_keys("Rascunho do smoke")
         navigate("Configurações")
