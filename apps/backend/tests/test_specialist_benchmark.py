@@ -109,3 +109,35 @@ def test_unknown_suite_rejected_before_inference(setup):
         asyncio.run(compare(store, guardian, "planner", "base", "next", provider=p, suite="unknown"))
     p.installed.assert_not_called()
     assert history(store, "planner") == []
+
+
+def test_measurements_persist_with_evaluation(setup):
+    store, guardian = setup
+
+    def handler(request):
+        return httpx.Response(200, json={
+            "done": True,
+            "done_reason": "stop",
+            "eval_count": 20,
+            "eval_duration": 2000000000,
+            "message": {"content": "ABC"},
+        })
+
+    result = asyncio.run(compare(
+        store, guardian, "planner",
+        "base", "next", provider=provider(handler)
+    ))
+
+    metrics = result["metrics"]
+
+    assert metrics["version"] == 1
+
+    for key in ("baseline", "candidate"):
+        row = metrics[key]
+        assert len(row["samples"]) == 3
+        assert row["samples_with_token_counters"] == 3
+        assert row["reported_tokens_per_second"] == 10
+        assert 0 <= row["min_wall_ms"] <= row["median_wall_ms"] <= row["max_wall_ms"]
+
+    assert history(store, "planner") == [result]
+    assert result["model_improvement_verified"] is False
