@@ -61,6 +61,26 @@ def knowledge_review_plan(request: Request, offset: int = Query(0, ge=0, le=1000
         raise HTTPException(403, "Knowledge review revoked")
 
 
+@router.get("/knowledge/import-review")
+def imported_knowledge_review(request: Request, limit: int = Query(25, ge=1, le=50)):
+    from nexus.knowledge_import_review import ACTIONS, audit
+    guardian = request.app.state.core.guardian
+    with guardian.lock:
+        for action in ACTIONS:
+            authorize(request, action)
+        epoch = guardian.epoch
+    try:
+        result = audit(request.app.state.learning, limit=limit)
+        with guardian.authorized_publication(epoch, ACTIONS):
+            return result
+    except PermissionError:
+        raise HTTPException(403, "Import review revoked")
+    except ValueError:
+        raise HTTPException(422, "Import review exceeds supported snapshot or invalid input")
+    except (sqlite3.Error, TimeoutError, OSError, RuntimeError):
+        raise HTTPException(503, "Import review temporarily unavailable")
+
+
 class ReviewScheduleStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmed: StrictBool
