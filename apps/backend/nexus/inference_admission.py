@@ -16,7 +16,7 @@ from nexus.managed_guardian import managed_identity
 PREFIX = "/api/v1"
 POST_EXACT = frozenset({
     "/chat", "/compute/jobs", "/model-router/generate", "/model-router/embed",
-    "/advanced-memory/index/rebuild", "/advanced-memory/hybrid",
+    "/advanced-memory/index/rebuild", "/advanced-memory/index/refresh", "/advanced-memory/hybrid",
     "/cognition/propose", "/projects/preview", "/skills/suggest",
     "/metacognition/critique", "/developer/proposals",
 })

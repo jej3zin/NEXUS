@@ -36,6 +36,7 @@ from nexus.resources_api import router as resources_router, recent_gpu_devices
 from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
 from nexus.knowledge_scheduler import KnowledgeReviewScheduler
+from nexus.knowledge_index_scheduler import IndexScheduler
 from nexus.learning_api import router as learning_router
 from nexus.knowledge_import_api import router as knowledge_import_router
 from nexus.agents import AgentTasks
@@ -126,6 +127,12 @@ async def foundation_services(app, root, *, managed=None):
         app.state.release_sha, enabled=mode != "private", recurring=True)
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
         app.state.learning, app.state.core.guardian, enabled=mode != "private")
+    from nexus.knowledge_index_runtime import run_refresh
+    from nexus.intelligence import background_busy, active_generations
+    app.state.knowledge_index_scheduler = IndexScheduler(
+        app.state.core.guardian, lambda config, epoch: run_refresh(app, config, epoch),
+        background_busy, lambda: bool(active_generations),
+        enabled=mode not in {"private", "economy"})
     try:
         if app.state.knowledge_scheduler.enabled:
             app.state.knowledge_scheduler.thread.start()
@@ -134,6 +141,7 @@ async def foundation_services(app, root, *, managed=None):
             app.state.operational_monitor.thread.start()
         yield
     finally:
+        await app.state.knowledge_index_scheduler.close()
         app.state.knowledge_scheduler.close()
         app.state.developer_startup.close()
         app.state.operational_monitor.closed.set()

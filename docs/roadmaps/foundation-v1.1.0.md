@@ -64,3 +64,12 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Preserva vetores válidos, reprocessa somente os faltantes/inválidos, elimina obsoletos no espaço selecionado, preserva outros espaços. Retomada por chamadas repetidas, sem reconstruir todo o cache. Snapshot e cache são reconferidos na transação; publicação sob lease Guardian.
 - Limitações mantidas: 64 memórias recentes, prefixo de 4.000 caracteres por memória, até 4 espaços; ainda não há indexação de toda a biblioteca, fila automática ou embeddings de todos os blocos. Prioridade seguinte: integração real, planejamento de indexação de documentos longos, fila persistente/automática e expansão paginada do índice.
 - Testes do núcleo: 85 aprovados, 1 pulado (Python 3.13.5, SQLite real e vetores/Guardian simulados). Endpoint e roteamento com modelo local real ainda não executados na árvore completa. Sem merge.
+
+## R5.2 — agendador de indexação da sessão
+
+- Agendador assíncrono com autorização explícita, modelo/digest/dimensões definidos, um embedding por rodada; espera 60 s entre lotes e 300 s após conclusão ou indisponibilidade. Desativado em private/economy.
+- Prioridade ao chat: não inicia com inferência ocupada; cancela a tarefa local ao observar chat ativo. Cancelamento HTTP não garante encerramento imediato de computação interna do provedor.
+- Revogação Guardian interrompe o agendamento; pausa e shutdown aguardam cancelamento. Autorização não sobrevive a reinício; cache existente sobrevive e é reaproveitado quando o operador reativa.
+- Usa a reserva gerenciada normal_inference e corrige a cobertura do endpoint manual /index/refresh no middleware. Epoch vinculado ao agendamento no roteador.
+- Endpoints start/pause/status sob /api/v1/advanced-memory/index/schedule. Nenhum download de modelos.
+- Teste isolado do agendador com fixtures: 9 aprovados (Python 3.13.5). Integração de API, lifecycle, reserva real, provider e regressão completa pendentes. Janela de 64 memórias e prefixo de 4.000 caracteres mantidos; expansão da biblioteca é próxima etapa.

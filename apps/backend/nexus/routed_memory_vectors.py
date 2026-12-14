@@ -12,7 +12,7 @@ from nexus.model_router_runtime import candidates, guarded, check as check_infer
 MAX_SPACES = 4
 
 
-async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False):
+async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False, *, expected_epoch=None):
     ident = identity(name, model_digest)
     if provider.provider_id not in ("ollama","llamacpp","localai"):
         raise ValueError("Unknown embedding provider")
@@ -21,6 +21,8 @@ async def run(g, store, catalog, provider, name, model_digest, context, confirme
         raise PermissionError("Explicit local embedding request required")
     with g.lock:
         epoch = g.epoch
+        if expected_epoch is not None and epoch != expected_epoch:
+            raise PermissionError("Index schedule revoked")
         g.require("memory.read")
         if write:
             g.require("memory.write")
@@ -146,7 +148,7 @@ async def hybrid(g, store, catalog, provider, name, model_digest, context, query
     return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation)
 
 
-async def refresh(g, store, catalog, provider, name, model_digest, context, dimensions, batch_size, confirmed):
+async def refresh(g, store, catalog, provider, name, model_digest, context, dimensions, batch_size, confirmed, *, expected_epoch=None):
     from nexus.knowledge_index import refresh_window
     integer(dimensions, 1, 2048)
     integer(batch_size, 1, 8)
@@ -157,4 +159,4 @@ async def refresh(g, store, catalog, provider, name, model_digest, context, dime
                                     dimensions=dimensions, batch_size=batch_size,
                                     window=WINDOW, prefix=PREFIX, max_spaces=MAX_SPACES)
 
-    return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, True)
+    return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, True, expected_epoch=expected_epoch)

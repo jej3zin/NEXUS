@@ -228,6 +228,37 @@ async def refresh(body: IncrementalIndex, request: Request):
     return await routed_vector_call(request, body, incremental, body.dimensions, body.batch_size)
 
 
+class IndexSchedule(Model):
+    dimensions: int = Field(ge=1, le=2048, strict=True)
+
+
+@router.post("/index/schedule/start")
+async def start_index_schedule(body: IndexSchedule, request: Request):
+    from nexus.model_router import identity
+    try:
+        if body.digest is None:
+            raise ValueError("Exact reviewed model digest required")
+        identity(body.model, body.digest)
+        return await request.app.state.knowledge_index_scheduler.start(
+            body.model_dump(exclude={"confirmed"}), body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Index schedule not authorized")
+    except ValueError:
+        raise HTTPException(422, "Invalid index schedule or schedule already active")
+
+
+@router.post("/index/schedule/pause")
+async def pause_index_schedule(request: Request):
+    return await request.app.state.knowledge_index_scheduler.pause()
+
+
+@router.get("/index/schedule")
+async def index_schedule_status(request: Request):
+    from nexus.intelligence import authorize
+    authorize(request, "memory.read")
+    return request.app.state.knowledge_index_scheduler.status()
+
+
 @router.post("/hybrid")
 async def hybrid(body: Hybrid,request: Request):
     if body.digest is not None or body.provider!="ollama":
