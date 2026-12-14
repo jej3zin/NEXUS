@@ -65,7 +65,7 @@ python -m nexus.developer_bundle import /caminho/history.bundle SHA256 BRANCH HE
 python -m nexus.developer_bundle inspect WORKSPACE HEAD --base BASE
 ```
 
-A importação de bundles maiores, SHA-256/v3, tags anotadas, históricos com pré-requisitos, repositórios arbitrários in-place, edição gráfica e criação automática de source draft não fazem parte deste perfil. A preparação de source draft continua pelo fluxo TAR separado. Sem schema novo, acesso remoto, instalação, merge ou publicação gráfica. Adicionados 19 casos de teste, incluindo parser nativo, seleção de branch, limite expandido e recuperação; ainda pendentes de execução no host. 
+A importação de bundles maiores, SHA-256/v3, tags anotadas, históricos com pré-requisitos, repositórios arbitrários in-place, edição gráfica e criação automática de source draft não fazem parte deste perfil. A preparação de source draft continua pelo fluxo TAR separado. Sem schema novo, acesso remoto, instalação, merge ou publicação gráfica. Adicionados 19 casos de teste, incluindo parser nativo, seleção de branch, limite expandido e recuperação; ainda pendentes de execução no host.
 
 
 ## v91 — Editor de conflitos e revisão gráfica independente

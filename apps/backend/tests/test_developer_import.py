@@ -173,7 +173,7 @@ def test_import_survives_real_managed_backup_and_recovery(importer):
     from nexus.local_update_state import inventory, prepare_state
     from nexus.local_update_release import selected
     root, owner, _, path = importer
-    digest = archive(path, [("src/main.py", tarfile.REGTYPE, b"fixture"), 
+    digest = archive(path, [("src/main.py", tarfile.REGTYPE, b"fixture"),
                             ("empty", tarfile.DIRTYPE, b"")])
     receipt = invoke(importer, digest)
     state = root.parents[1]

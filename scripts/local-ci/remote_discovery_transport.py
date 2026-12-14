@@ -79,4 +79,3 @@ def worker(connection, base):
         connection.send(("blocked", None))
     finally:
         connection.close()
-
