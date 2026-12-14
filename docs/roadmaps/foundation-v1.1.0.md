@@ -96,3 +96,11 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Limites: até 20.000 blocos, leitura de 32 por vez, vetor serializado até 65.536 caracteres, prazo cooperativo de 5 s para ranking (não inclui embedding). Ao exceder limite, interrompe sem retornar ranking parcial como global; cliente pode usar busca paginada. Não foi medido desempenho na quota máxima.
 - Ranking fora do event loop e da lease de publicação; cancelamento cooperativo e checagem Guardian antes da entrega. Resultado representa snapshot, não uma garantia de atualidade após sua leitura. Não escreve memória nem cache.
 - Suíte isolada R5.5: 34 testes aprovados (10 novos), Python 3.13.5, SQLite real, roteamento/Guardian/embeddings simulados. Teste com 140 blocos encontrou o melhor resultado além da primeira página. Integração HTTP completa, middleware, provedor real, migração/backup, Bubblewrap e Python 3.12 pendentes. R6 deverá integrar recuperação ao chat com proveniência e orçamento de contexto. Sem merge.
+
+## R6.1 — recuperação compartilhada de referências importadas
+
+- R5.5 já publicada no commit 9d5e116; reexecução isolada nesta rodada: 34 testes aprovados.
+- Esquema de importação 1.0 (JSON/JSONL/SQLite): título, corpo e data de evento passam ao recuperador lexical comum da Foundation; metadados de origem declarada são separados do trecho. Formatos/desenhos desconhecidos conservam o caminho genérico.
+- Datas verificadas apenas sintaticamente (dia, mês, ano, intervalo); até quatro URLs HTTP(S) declaradas, sem credenciais ou caracteres de controle. Não há acesso à rede nem validação factual. O identificador de importação permanece como proveniência interna; aprovação local não significa verificação da fonte original.
+- O chat continua restrito a conhecimento aprovado com cópia ativa, permissões de memória/aprendizagem e fora do modo privado; nenhum modelo recebe novos privilégios. Recuperação semântica automática no chat e cobertura de rotas externas ao chat ainda pendentes.
+- 16 novos testes isolados aprovados (Python 3.13.5, pytest 9.0.2). Conferência dos 56 registros da base original: título/texto, data, URLs e status preservados na projeção. Teste completo de chat, Guardian, Ollama e regressão Python 3.12 pendentes. Sem merge.

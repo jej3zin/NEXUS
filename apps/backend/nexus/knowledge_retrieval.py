@@ -2,6 +2,8 @@
 import re
 import unicodedata
 
+from nexus.knowledge_import_reference import reference
+
 IGNORED = frozenset({
     "about", "what", "when", "where", "which", "with", "this", "that",
     "como", "qual", "quais", "quando", "onde", "sobre", "para", "isso",
@@ -23,6 +25,9 @@ def terms_for(query):
 
 
 def reviewed_text(content, source):
+    imported = reference(content, source)
+    if imported is not None:
+        return imported[0]
     # Research wrappers carry provenance before the human summary. Do not
     # let generic header terms displace that summary in the retrieved excerpt.
     if content.startswith(RESEARCH_PREFIX + source + "\n") and SUMMARY_MARKER in content:
@@ -51,6 +56,9 @@ def excerpt(content, source, terms):
 
 def reported_metadata(content, source):
     """Bounded reported dates/version from the reviewed wrapper, not verified facts."""
+    imported = reference(content, source)
+    if imported is not None:
+        return imported[1]
     if reviewed_text(content, source) == content:
         return {}
     header = content.partition(SUMMARY_MARKER)[0]

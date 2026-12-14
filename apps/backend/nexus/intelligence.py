@@ -478,6 +478,8 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             "A review_due or unknown review_status means revalidation is advisable, not that "
             "the fact is false; recently_reviewed does not guarantee current accuracy. "
             "Reported metadata comes from the stored proposal, not a live verification. "
+            "For imported records, the import identifier is provenance, not a publication URL. "
+            "Reported source URLs and event dates are unverified claims; do not imply the URLs were visited. "
             "Do not imply a live search was performed."
         )
     if excerpts or knowledge:
