@@ -32,3 +32,11 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Limites: 8 MiB de entrada, 16 MiB de saída UTF-8, 10.000 registros, 12.000 caracteres por registro; XML até 32 níveis e 100.000 elementos. Exceder limite rejeita a prévia completa.
 - SQLite continua pendente de worker isolado e testes de segurança; não abrir bancos externos no processo principal.
 - Persistência, UI, indexação e aprovação Guardian continuam pendentes.
+
+## R3 — SQLite (14/12/2026)
+
+- Leitura inicial de banco independente em modo rollback-journal, tabela comum main.records, campos escalares JSON. Bancos WAL, views, colunas geradas/ocultas e BLOBs não são suportados.
+- SQL fixo, modo somente leitura/immutable, trusted_schema=OFF, authorizer restrito, sem consultas fornecidas pelo usuário ou arquivo.
+- Worker Python em Bubblewrap sem rede, sem acesso ao HOME ou à memória principal; limites de CPU, memória, saída, tempo, passos SQLite e registros. Falha ou ausência do sandbox impede a leitura; nenhum fallback inseguro.
+- Testes isolados do worker com bancos sintéticos: 11 aprovados, 1 pulado (Bubblewrap ausente). Integração real com sandbox e regressão de toda a V1 ainda pendentes.
+- Propostas de limites maiores de anexos: imagens 50 MiB, documentos 100 MiB, código 50 MiB, áudio 250 MiB, vídeo 2 GiB, conhecimento 1 GiB e SQLite 5 GiB. São metas a avaliar após ingestão streaming, quotas e testes de recursos, não limites ativos. R3 mantém 8 MiB por entrada.

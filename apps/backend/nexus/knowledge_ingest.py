@@ -3,13 +3,13 @@ from dataclasses import dataclass
 from hashlib import sha256
 import json
 
-from nexus import knowledge_formats
+from nexus import knowledge_formats, knowledge_sqlite
 
 MAX_BYTES = 8 * 1024 * 1024
 MAX_RECORDS = 10_000
 MAX_RECORD_CHARS = 12_000
 MAX_OUTPUT_BYTES = 16 * 1024 * 1024
-SUPPORTED_KINDS = frozenset({"txt", "jsonl", "json", "csv", "xml"})
+SUPPORTED_KINDS = frozenset({"txt", "jsonl", "json", "csv", "xml", "sqlite"})
 
 
 @dataclass(frozen=True)
@@ -78,6 +78,8 @@ def preview(kind: str, data: bytes) -> tuple[Record, ...]:
         raise ValueError("Unsupported knowledge format")
     if not isinstance(data, bytes) or not 0 < len(data) <= MAX_BYTES:
         raise ValueError("Knowledge file size exceeds limits or is empty")
+    if kind == "sqlite":
+        return _collect(_jsonl_records(knowledge_sqlite.preview_bytes(data).decode("utf-8")))
     try:
         text = data.decode("utf-8-sig")
     except UnicodeError as error:
