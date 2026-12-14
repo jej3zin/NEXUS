@@ -10,7 +10,7 @@ FETCH = 32
 MAX_VECTOR_CHARS = 65536
 
 
-def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False):
+def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False, approved_only=False):
     dimensions = len(query_vector)
     _limits(key, dimensions)
     if type(limit) is not int or not 1 <= limit <= 50:
@@ -41,6 +41,10 @@ def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False):
             top.sort(key=order)
             del top[limit:]
 
+    approved_join = ("JOIN learning_proposals p ON p.id=m.id AND p.kind='knowledge' "
+                     "AND p.state='approved' AND p.reviewed_at IS NOT NULL "
+                     "AND m.source='learning:'||p.id AND m.content=p.content "
+                     if approved_only else "")
     with closing(store.connect()) as db:
         db.execute("PRAGMA busy_timeout=100")
         db.execute("PRAGMA query_only=ON")
@@ -52,6 +56,7 @@ def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False):
             "CASE WHEN length(v.vector)<=? THEN v.vector END,m.content "
             "FROM knowledge_chunk_vectors v JOIN memories m ON m.id=v.memory_id "
             "LEFT JOIN memory_metadata a ON a.memory_id=m.id "
+            + approved_join +
             "WHERE v.space=? AND coalesce(a.layer,'unclassified')!='archived' "
             "ORDER BY v.memory_id,v.part LIMIT ?", (MAX_VECTOR_CHARS, key, MAX_CHUNKS+1))
         while batch := rows.fetchmany(FETCH):
@@ -73,6 +78,8 @@ def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False):
                 valid += 1
                 item = {"memory_id": ident, "part": part, "text": text,
                         "score": sum(a*b for a, b in zip(q, value))}
+                if approved_only:
+                    item["content_digest"] = digest
                 if best is None or order(item) < order(best):
                     best = item
         retain(best)

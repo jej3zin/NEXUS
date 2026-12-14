@@ -10,7 +10,7 @@ from typing import Literal
 from uuid import UUID, uuid4
 from threading import Event
 from base64 import b64encode
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from nexus.documents import extract_text
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
@@ -109,12 +109,22 @@ class ChatAttachment(BaseModel):
     data: str = Field(max_length=MAX_ATTACHMENT_BASE64)
 
 
+class KnowledgeEmbedding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    model: str = Field(min_length=1, max_length=200)
+    provider: Literal["ollama", "llamacpp", "localai"] = "ollama"
+    digest: str = Field(min_length=64, max_length=71)
+    context_tokens: int = Field(default=4096, ge=256, le=1048576, strict=True)
+    confirmed: StrictBool
+
+
 class ChatInput(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=16000)
     history: list[ChatTurn] = Field(default_factory=list, max_length=3)
     routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
+    knowledge_embedding: KnowledgeEmbedding | None = None
     attachment: ChatAttachment | None = None
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=4)
     request_id: UUID | None = None
@@ -452,6 +462,29 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         except sqlite3.Error:
             # Optional retrieval must not make ordinary offline chat unavailable.
             instructions.append("Approved local knowledge could not be retrieved. Do not imply it was checked.")
+        if interrupted():
+            raise MediaCanceled()
+    semantic_choice = body.knowledge_embedding
+    if (knowledge_allowed and not fact_topics and not attachments and len(knowledge) < 2
+            and request.app.state.session_mode != "economy"
+            and semantic_choice is not None and semantic_choice.confirmed is True):
+        from nexus.knowledge_chat_semantic import ACTIONS, combine, retrieve
+        from nexus.model_router_api import local_provider, model_catalog
+        try:
+            semantic = await await_interruptible(retrieve(
+                guardian, request.app.state.advanced_memory,
+                model_catalog(request, semantic_choice.provider),
+                local_provider(request, semantic_choice.provider, True),
+                semantic_choice.model, semantic_choice.digest, semantic_choice.context_tokens,
+                body.memory_query or body.message, epoch), interrupted)
+            if semantic:
+                knowledge = combine(knowledge, semantic)
+                required.extend(action for action in ACTIONS if action not in required)
+        except MediaCanceled:
+            raise
+        except (PermissionError, sqlite3.Error, httpx.HTTPError, OSError, RuntimeError,
+                ValueError, KeyError, TypeError, AttributeError, OverflowError):
+            instructions.append("Optional semantic retrieval was unavailable. Do not imply a complete search.")
         if interrupted():
             raise MediaCanceled()
     if knowledge:

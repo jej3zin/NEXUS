@@ -12,7 +12,10 @@ from nexus.model_router_runtime import candidates, guarded, check as check_infer
 MAX_SPACES = 4
 
 
-async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False, *, expected_epoch=None):
+async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False, *, expected_epoch=None,
+              chat_preparation=False, extra_actions=()):
+    if (chat_preparation and (write or extra_actions != ("learning.read",))) or (not chat_preparation and extra_actions):
+        raise ValueError("Invalid internal retrieval scope")
     ident = identity(name, model_digest)
     if provider.provider_id not in ("ollama","llamacpp","localai"):
         raise ValueError("Unknown embedding provider")
@@ -27,12 +30,20 @@ async def run(g, store, catalog, provider, name, model_digest, context, confirme
         if write:
             g.require("memory.write")
         check_inference(g, epoch, "models.embed")
-    if background_busy(generation):
+        for action in extra_actions:
+            g.require(action)
+
+    def busy():
+        return generation.locked() if chat_preparation else background_busy(generation)
+
+    if busy():
         raise RuntimeError("Local inference busy")
 
     def check():
         with g.lock:
             check_inference(g, epoch, "models.embed")
+            for action in extra_actions:
+                g.require(action)
             g.require("memory.read")
             if write:
                 g.require("memory.write")
@@ -56,7 +67,7 @@ async def run(g, store, catalog, provider, name, model_digest, context, confirme
 
     # Poll all relevant permissions (including memory scopes) while I/O is pending.
     async def work():
-        if background_busy(generation):
+        if busy():
             raise RuntimeError("Local inference busy")
         async with generation:
             await admit()

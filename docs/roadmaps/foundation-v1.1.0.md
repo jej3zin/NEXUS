@@ -104,3 +104,11 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Datas verificadas apenas sintaticamente (dia, mês, ano, intervalo); até quatro URLs HTTP(S) declaradas, sem credenciais ou caracteres de controle. Não há acesso à rede nem validação factual. O identificador de importação permanece como proveniência interna; aprovação local não significa verificação da fonte original.
 - O chat continua restrito a conhecimento aprovado com cópia ativa, permissões de memória/aprendizagem e fora do modo privado; nenhum modelo recebe novos privilégios. Recuperação semântica automática no chat e cobertura de rotas externas ao chat ainda pendentes.
 - 16 novos testes isolados aprovados (Python 3.13.5, pytest 9.0.2). Conferência dos 56 registros da base original: título/texto, data, URLs e status preservados na projeção. Teste completo de chat, Guardian, Ollama e regressão Python 3.12 pendentes. Sem merge.
+
+## R6.2 — recuperação semântica de conhecimento aprovado no chat
+
+- ChatInput aceita knowledge_embedding opcional, com provedor local, modelo, digest revisado, contexto e confirmação estrita. Sem seleção explícita, modo privado/econômico, anexos, respostas operacionais ou dois resultados lexicais, mantém o comportamento anterior.
+- Complementa a busca lexical até dois registros, sem duplicação. Uma inferência de consulta, deadline de 12 s, ranking de cache limitado, limiar provisório de similaridade 0,55 (não confiança factual).
+- Ranking filtra conhecimento aprovado com cópia canônica ativa antes de selecionar resultados. Reconfere estado e digest depois do snapshot; exclui pendentes, rejeitados, feedback e arquivados. Mantém origem e metadados declarados. Nenhuma escrita ou acesso externo.
+- Usa o roteador local revisado, slot de inferência compartilhado, lease HTTP existente do chat, epoch e escopo adicional learning.read; não usa o agendador como autorização implícita. Falhas opcionais preservam fallback lexical.
+- Testes isolados: 55 aprovados (5 novos, 50 regressões), Python 3.13.5, SQLite real, roteamento/embeddings/Guardian simulados. Alterações no ChatInput e no roteador ainda não testadas no backend completo. Limiar de relevância, latência e integração real pendentes de homologação. UI, configuração persistente e outras rotas de geração ainda não integradas. Sem merge.
