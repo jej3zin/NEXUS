@@ -1,8 +1,7 @@
 fn main() {
-    let icon = std::path::Path::new("icons/icon.png");
-    if !icon.exists() {
-        std::fs::create_dir_all("icons").expect("icon directory");
-        std::fs::write(icon, [137u8,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,32,0,0,0,32,8,6,0,0,0,115,122,122,244,0,0,0,53,73,68,65,84,120,156,237,206,65,1,0,48,8,196,176,99,46,230,96,34,240,111,107,200,224,147,26,104,234,190,254,89,236,108,206,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,146,100,0,0,13,1,188,138,170,183,99,0,0,0,0,73,69,78,68,174,66,96,130]).expect("write icon");
-    }
+    println!("cargo:rerun-if-changed=icons/icon.png");
+    println!("cargo:rerun-if-changed=icons/tray/32x32.rgba");
+    assert!(std::path::Path::new("icons/icon.png").is_file(), "missing approved NEXUS icon");
+    assert_eq!(std::fs::metadata("icons/tray/32x32.rgba").expect("missing tray icon").len(), 4096);
     tauri_build::build();
 }

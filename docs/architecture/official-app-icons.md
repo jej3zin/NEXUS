@@ -1,3 +1,21 @@
+# NEXUS — ícones oficiais
+
+## 14/12/2026 — identidade vigente
+
+Aprovada pelo proprietário: Anel Espectral Neon em Violeta, sem núcleo, sem texto e sem moldura. A mesma arte transparente é utilizada no Desktop e Tray, independentemente do avatar selecionado.
+
+- Original WebP RGBA 1254 × 1254: `apps/desktop/src-tauri/icons/original/nexus-spectral.webp`.
+- SHA-256 do original: `d6883cf459cac213d40bd5c8dd3c07309844529e6d1ec4666126b2b8d9efab1e`.
+- Derivados PNG desktop e tray preservados; ícone padrão Tauri 512 × 512.
+- Tray usa o derivado RGBA 32 × 32 embutido no binário, sem rede nem dependência de arquivo externo.
+- Ícone PNG para o lançador incluído em `apps/backend/nexus/assets/nexus-desktop.png`, copiado pelo exportador confiável junto com o pacote backend.
+- Instalação do lançador Linux e validação visual em sessão real ainda pendentes. O pacote não altera serviços automaticamente.
+- A arte e seus derivados não implicam homologação do binário: o commit precisa passar pela validação integrada.
+
+## Registro histórico — decisão anterior substituída
+
+As referências de 01/12/2026 abaixo são mantidas apenas para histórico; não são os ícones vigentes.
+
 # NEXUS — logos oficiais do aplicativo e da bandeja
 
 ## Decisão aprovada pelo fundador

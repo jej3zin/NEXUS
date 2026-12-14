@@ -25,7 +25,7 @@ pub fn install(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         .clone();
 
     TrayIconBuilder::with_id("nexus-tray")
-        .icon(icon)
+        .icon({ let _default_icon = icon; tauri::image::Image::new(include_bytes!("../icons/tray/32x32.rgba"), 32, 32) })
         .tooltip("NEXUS")
         .menu(&menu)
         .on_menu_event(|app, event| {
