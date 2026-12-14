@@ -90,3 +90,27 @@ Nao certifica equivalencia individual de todos os casos historicos.
 
 Nenhum arquivo legado ou dado pessoal foi removido nesta etapa.
 Os testes prolongados de 8h e 72h permanecem adiados.
+
+## R37 - Revisao residual de agentes e memoria
+
+- Recuperacao de tarefas interrompidas: validada.
+- Dependencias e aceite de resultados: validados.
+- Reivindicacao concorrente exclusiva: validada.
+- Revogacao e controle dos agentes: validados.
+- Revisao, duplicatas e protecao de memorias: validadas.
+
+A arquitetura atual substitui a fila e o worker legados
+por tarefas supervisionadas, projetos e revisao de memoria.
+
+Diferencas que exigem aceite do proprietario:
+
+- Nao restaurar o worker legado de tres segundos.
+- Nao restaurar a reserva antiga por heartbeat de 120 segundos.
+- A prioridade numerica da fila antiga nao foi portada.
+- A analise automatica de pares do Archivist legado nao
+  constitui paridade integral com AdvancedMemory.
+
+Nenhum desses comportamentos deve ser declarado implementado
+quando apenas substituido ou parcialmente equivalente.
+
+A retirada do legado continua condicionada ao aceite.
