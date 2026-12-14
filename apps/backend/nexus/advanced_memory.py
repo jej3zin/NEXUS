@@ -42,6 +42,7 @@ class AdvancedMemory:
             initialize_domain(db, "advanced_memory")
             initialize_domain(db, "routed_memory")
             initialize_domain(db, "knowledge_chunks")
+            initialize_domain(db, "knowledge_embedding_settings")
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)

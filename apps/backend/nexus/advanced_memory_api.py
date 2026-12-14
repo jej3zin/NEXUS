@@ -255,6 +255,46 @@ async def search_chunks_global(body: Hybrid, request: Request):
     return await routed_vector_call(request, body, search_global, body.query, body.limit)
 
 
+class EmbeddingPreference(Body):
+    provider: Literal["ollama", "llamacpp", "localai"] = "ollama"
+    model: str = Field(min_length=1, max_length=200)
+    digest: str = Field(min_length=64, max_length=71)
+    context_tokens: int = Field(default=4096, ge=256, le=1048576, strict=True)
+
+
+class EmbeddingPreferenceUpdate(Confirm):
+    preference: EmbeddingPreference | None
+    expected_revision: int = Field(ge=0, le=2147483646, strict=True)
+
+
+@router.get("/index/preference")
+def embedding_preference(request: Request):
+    from nexus import knowledge_embedding_settings as settings
+    try:
+        return settings.read(request.app.state.advanced_memory, request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403, "Embedding preference denied")
+    except ValueError:
+        raise HTTPException(422, "Invalid stored embedding preference")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Local preference unavailable")
+
+
+@router.post("/index/preference")
+def update_embedding_preference(body: EmbeddingPreferenceUpdate, request: Request):
+    from nexus import knowledge_embedding_settings as settings
+    try:
+        value = body.preference.model_dump() if body.preference is not None else None
+        return settings.save(request.app.state.advanced_memory, request.app.state.core.guardian,
+                             value, body.expected_revision, body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Embedding preference denied")
+    except ValueError:
+        raise HTTPException(422, "Invalid or stale embedding preference")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Local preference unavailable")
+
+
 class IndexSchedule(Model):
     dimensions: int = Field(ge=1, le=2048, strict=True)
     scope: Literal["window", "chunks"] = "chunks"

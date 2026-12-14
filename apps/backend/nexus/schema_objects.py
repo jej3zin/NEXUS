@@ -1,6 +1,7 @@
 """Version 3 persistent SQLite objects, in dependency order."""
 
 from nexus.knowledge_chunks import DDL as KNOWLEDGE_CHUNK_DDL
+from nexus.knowledge_embedding_settings import DDL as KNOWLEDGE_EMBEDDING_DDL
 
 SCHEMA_OBJECTS = {
     "agenda": (
@@ -236,6 +237,7 @@ SCHEMA_OBJECTS = {
         END""",
     ),
     "knowledge_chunks": KNOWLEDGE_CHUNK_DDL,
+    "knowledge_embedding_settings": KNOWLEDGE_EMBEDDING_DDL,
     "routed_memory": (
         """CREATE TABLE IF NOT EXISTS routed_memory_vectors (
         space TEXT NOT NULL, memory_id TEXT NOT NULL, digest TEXT NOT NULL,

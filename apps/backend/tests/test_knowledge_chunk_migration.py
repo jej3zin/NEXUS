@@ -19,6 +19,22 @@ def test_chunk_migration_preserves_memory(tmp_path):
     initialize_schema(path)
     check_schema(path)
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("SELECT version FROM schema_version").fetchone() == (17,)
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (18,)
         assert db.execute("SELECT content FROM memories").fetchone() == ("original",)
         assert db.execute("SELECT count(*) FROM knowledge_chunk_vectors").fetchone() == (0,)
+
+
+def test_embedding_preference_migration_from_17(tmp_path):
+    from nexus import knowledge_embedding_settings as settings
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("DROP TABLE knowledge_embedding_settings")
+        db.execute("UPDATE schema_version SET version=17")
+        db.execute("INSERT INTO memories VALUES ('00000000-0000-0000-0000-000000000001','original','user','2026-12-14')")
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (18,)
+        assert db.execute("SELECT content FROM memories").fetchone() == ("original",)
+        assert settings._current(db) == {"revision": 0, "preference": None}

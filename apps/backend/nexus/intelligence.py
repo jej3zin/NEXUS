@@ -118,6 +118,12 @@ class KnowledgeEmbedding(BaseModel):
     confirmed: StrictBool
 
 
+class SavedKnowledgeEmbedding(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    revision: int = Field(ge=1, le=2147483647, strict=True)
+    confirmed: StrictBool
+
+
 class ChatInput(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=16000)
@@ -125,6 +131,7 @@ class ChatInput(BaseModel):
     routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
     knowledge_embedding: KnowledgeEmbedding | None = None
+    saved_knowledge_embedding: SavedKnowledgeEmbedding | None = None
     attachment: ChatAttachment | None = None
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=4)
     request_id: UUID | None = None
@@ -244,6 +251,8 @@ async def await_interruptible(awaitable, interrupted):
 
 async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     guardian = request.app.state.core.guardian
+    if body.knowledge_embedding is not None and body.saved_knowledge_embedding is not None:
+        raise HTTPException(422, "Choose one knowledge embedding selection")
     provider_id = body.routing.provider if body.routing is not None else "ollama"
     alternate = provider_id != "ollama"
     if body.attachment is not None and body.attachments:
@@ -465,9 +474,17 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         if interrupted():
             raise MediaCanceled()
     semantic_choice = body.knowledge_embedding
-    if (knowledge_allowed and not fact_topics and not attachments and len(knowledge) < 2
-            and request.app.state.session_mode != "economy"
-            and semantic_choice is not None and semantic_choice.confirmed is True):
+    saved_choice = body.saved_knowledge_embedding
+    eligible = (knowledge_allowed and not fact_topics and not attachments and len(knowledge) < 2
+                and request.app.state.session_mode != "economy")
+    if eligible and saved_choice is not None and saved_choice.confirmed is True:
+        from nexus.knowledge_embedding_settings import resolve
+        try:
+            preference = resolve(request.app.state.advanced_memory, guardian, saved_choice.revision, True)
+            semantic_choice = KnowledgeEmbedding(**preference, confirmed=True)
+        except (PermissionError, ValueError, sqlite3.Error, OSError, RuntimeError):
+            instructions.append("Saved embedding preference unavailable or changed. Use lexical evidence only.")
+    if eligible and semantic_choice is not None and semantic_choice.confirmed is True:
         from nexus.knowledge_chat_semantic import ACTIONS, combine, retrieve
         from nexus.model_router_api import local_provider, model_catalog
         try:
@@ -477,6 +494,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                 local_provider(request, semantic_choice.provider, True),
                 semantic_choice.model, semantic_choice.digest, semantic_choice.context_tokens,
                 body.memory_query or body.message, epoch), interrupted)
+            if saved_choice is not None:
+                from nexus.knowledge_embedding_settings import resolve
+                resolve(request.app.state.advanced_memory, guardian, saved_choice.revision, True)
             if semantic:
                 knowledge = combine(knowledge, semantic)
                 required.extend(action for action in ACTIONS if action not in required)
