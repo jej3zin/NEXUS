@@ -249,6 +249,12 @@ async def search_chunks(body: ChunkSearch, request: Request):
     return await routed_vector_call(request, body, search, body.query, body.after_id, body.after_part, body.limit)
 
 
+@router.post("/index/chunks/search-global")
+async def search_chunks_global(body: Hybrid, request: Request):
+    from nexus.knowledge_chunk_service import search_global
+    return await routed_vector_call(request, body, search_global, body.query, body.limit)
+
+
 class IndexSchedule(Model):
     dimensions: int = Field(ge=1, le=2048, strict=True)
     scope: Literal["window", "chunks"] = "chunks"

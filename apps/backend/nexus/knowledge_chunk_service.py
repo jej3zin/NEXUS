@@ -43,3 +43,38 @@ async def search(g, store, catalog, provider, name, model_digest, context,
 
     return await _route(g, store, catalog, provider, name, model_digest, context,
                         confirmed, operation)
+
+
+async def search_global(g, store, catalog, provider, name, model_digest, context,
+                        query, limit, confirmed):
+    import asyncio
+    from threading import Event
+    from nexus.knowledge_global_rank import rank_global
+
+    if not isinstance(query, str) or not query.strip() or len(query) > 500:
+        raise ValueError("Invalid search query")
+    if type(limit) is not int or not 1 <= limit <= 50:
+        raise ValueError("Invalid global search limit")
+
+    async def operation(vector, space, check, admit):
+        with g.lock:
+            check()
+            epoch = g.epoch
+        query_vector = await vector(query)
+        key = "chunks:v1:" + space(len(query_vector))
+        await admit()
+        check()
+        cancelled = Event()
+        task = asyncio.create_task(asyncio.to_thread(
+            rank_global, store, key, query_vector, limit, cancelled=cancelled.is_set))
+        try:
+            result = await asyncio.shield(task)
+        finally:
+            cancelled.set()
+            await asyncio.gather(task, return_exceptions=True)
+        check()
+        with g.authorized_publication(epoch, READ_ACTIONS):
+            return {**result, "space": key}
+
+    return await _route(g, store, catalog, provider, name, model_digest, context,
+                        confirmed, operation)

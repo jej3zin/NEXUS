@@ -88,3 +88,11 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Busca usa ranking de até 128 blocos por página, não ranking global. Quota de 20.000 blocos por espaço e quatro espaços continua ativa. Limpeza explícita existente também remove cache por blocos.
 - 24 testes isolados executados em Python 3.13.5 / pytest 9.0.2 (11 do núcleo R5.3, 9 do agendador e 4 novos de integração de serviço com roteamento simulado). SQLite real; Guardian/provedor simulados. Teste de cobertura de reserva HTTP adicionado, não executado na árvore completa.
 - Revisão estática: database_backup.py consulta SCHEMA_VERSION dinamicamente, mas migração 16→17 e recuperação real de snapshots ainda não homologadas. Testes de API completa, reserva, Ollama real, Python 3.12, regressão de backup/release e ranking global permanecem pendentes. Sem merge.
+
+## R5.5 — ranking global do cache por blocos
+
+- POST /api/v1/advanced-memory/index/chunks/search-global via roteador revisado e reserva de inferência gerenciada. Busca paginada permanece disponível.
+- Ranking exato por similaridade cosseno dos blocos válidos de um espaço de embeddings em snapshot SQLite de leitura. Retém o melhor bloco por memória e os 1–50 melhores resultados; empates determinísticos. Não afirma cobertura de memórias ainda não indexadas.
+- Limites: até 20.000 blocos, leitura de 32 por vez, vetor serializado até 65.536 caracteres, prazo cooperativo de 5 s para ranking (não inclui embedding). Ao exceder limite, interrompe sem retornar ranking parcial como global; cliente pode usar busca paginada. Não foi medido desempenho na quota máxima.
+- Ranking fora do event loop e da lease de publicação; cancelamento cooperativo e checagem Guardian antes da entrega. Resultado representa snapshot, não uma garantia de atualidade após sua leitura. Não escreve memória nem cache.
+- Suíte isolada R5.5: 34 testes aprovados (10 novos), Python 3.13.5, SQLite real, roteamento/Guardian/embeddings simulados. Teste com 140 blocos encontrou o melhor resultado além da primeira página. Integração HTTP completa, middleware, provedor real, migração/backup, Bubblewrap e Python 3.12 pendentes. R6 deverá integrar recuperação ao chat com proveniência e orçamento de contexto. Sem merge.

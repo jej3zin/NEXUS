@@ -18,6 +18,7 @@ POST_EXACT = frozenset({
     "/chat", "/compute/jobs", "/model-router/generate", "/model-router/embed",
     "/advanced-memory/index/rebuild", "/advanced-memory/index/refresh", "/advanced-memory/hybrid",
     "/advanced-memory/index/chunks/refresh", "/advanced-memory/index/chunks/search",
+    "/advanced-memory/index/chunks/search-global",
     "/cognition/propose", "/projects/preview", "/skills/suggest",
     "/metacognition/critique", "/developer/proposals",
 })

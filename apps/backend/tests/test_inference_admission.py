@@ -119,5 +119,5 @@ def test_disposable_guest_never_adopts_host_lease(profile):
 
 def test_chunk_routes_require_managed_inference_lease():
     from nexus.inference_admission import requires_inference_lease
-    for suffix in ("refresh", "search"):
+    for suffix in ("refresh", "search", "search-global"):
         assert requires_inference_lease("POST", "/api/v1/advanced-memory/index/chunks/" + suffix)
