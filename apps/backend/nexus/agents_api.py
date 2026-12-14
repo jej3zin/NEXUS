@@ -103,6 +103,7 @@ class PlanInput(BaseModel):
     model: str | None = Field(default=None,min_length=1,max_length=200)
     provider: Literal["ollama","llamacpp","localai"]="ollama"
     conversation: StrictBool=False
+    knowledge_context: StrictBool=False
     history: list[ConsultationTurn]=Field(default_factory=list,max_length=3)
     confirmed: StrictBool=False
 
@@ -110,7 +111,7 @@ class PlanInput(BaseModel):
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
     check_resources(request)
-    if (body.conversation or body.model is None or body.provider!="ollama") and not body.confirmed:
+    if (body.conversation or body.knowledge_context or body.model is None or body.provider!="ollama") and not body.confirmed:
         raise HTTPException(403,"Explicit consultation required")
     if body.conversation:
         authorize(request,"agents.read")
@@ -128,7 +129,7 @@ async def plan(task: UUID, body: PlanInput, request: Request):
         return await execute(request.app.state.agents, request.app.state.memory,
                              request.app.state.core.guardian, str(task), body.model, request.app.state.skills, request.app.state.advanced_memory,
                              conversation=body.conversation,history=[t.model_dump() for t in body.history],
-                              awareness_state=request.app.state,**options)
+                              awareness_state=request.app.state,knowledge_context=body.knowledge_context,**options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
     except ValueError:
