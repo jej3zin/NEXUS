@@ -125,3 +125,10 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Reutiliza LearningStore.search_approved_knowledge, revisão de metadados, até dois registros e 4 KiB de contexto serializado. Sem inferências adicionais, alterações de memória ou rede. Dados seguem separados do objetivo, inclusive na síntese de recuperação.
 - Exige memory.read/learning.read além das permissões existentes; epoch e permissões continuam no check do workflow. Sem opt-in, contratos anteriores permanecem. Falha de SQLite produz status indisponível sem referências inventadas.
 - 11 testes isolados executados no helper com fixtures de store e Guardian e a função review_hint da Foundation; integração real da API e dos agentes ainda não executada. Model Router genérico e outras rotas ficam para etapa seguinte, sem injetar contexto em contratos estruturados. Sem merge.
+
+## R6.4 — conhecimento aprovado no Model Router genérico
+
+- POST /api/v1/model-router/generate aceita knowledge_context (booleano estrito, opt-in). Restrito a chat/reasoning não privados e sem contratos estruturados. Planning, coding, Developer e chamadas sem seleção mantêm o contrato anterior.
+- Reutiliza consulta lexical aprovada, até dois registros, sem nova inferência de embeddings ou acesso externo. Referências em JSON separado do prompt e tratadas como dados não confiáveis; orçamento conservador em bytes, sem truncar o pedido original. Resposta indica matched/no_match/unavailable/budget_exceeded e número de referências.
+- Permissões memory.read/learning.read, epoch e publicação rechecados antes, durante e depois da chamada ao provedor; revogação cancela a tarefa local. Mantém admissão, reserva e fallback do roteador.
+- 25 testes isolados efetivamente executados em Python 3.13.5: 14 novos e 11 regressões, fixtures de Guardian/LearningStore e reprodução de review_hint. Não houve execução da integração API/runtime completa nem do provedor real. Sem merge. Próximo: R7 revisão de conhecimento e depois homologação integrada da R6.
