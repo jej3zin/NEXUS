@@ -1,9 +1,10 @@
+import { ImportedAgenda } from "./ImportedAgenda";
 import { useEffect, useRef, useState } from "react";
+import { DailyJournalPanel } from "./DailyJournalPanel";
 import { AgendaSessionReminders, type useAgendaReminders } from "./AgendaSessionReminders";
 import { agendaCalendar, eventCalendarUid, readAgendaCalendar } from "./agendaCalendar";
 import { getWorkspaceProject, listWorkspaceProjects, type ProjectSummary } from "./ProjectsPanel";
 import { useWorkspaceCollection } from "./workspaceCollection";
-import { ImportedAgenda } from "./ImportedAgenda";
 
 const firstDate = "2000-01-01";
 const lastDate = "2099-12-31";
@@ -16,6 +17,10 @@ type AgendaItem = {
   timezone: string;
   projectId?: string;
   taskKey?: string;
+  intention?: string;
+  origin?: "local_user" | "calendar_import" | "unspecified";
+  state?: "open" | "completed" | "cancelled";
+  dependencies?: string[];
   calendarUid?: string;
   reminder?: boolean;
   notify?: boolean;
@@ -47,6 +52,12 @@ function isAgendaItem(value: unknown): value is AgendaItem {
       value.taskKey.length > 64 || !("projectId" in value && value.projectId))) return false;
   if ("calendarUid" in value && (typeof value.calendarUid !== "string" ||
       !value.calendarUid || value.calendarUid.length > 255 || /[\x00-\x1f\x7f]/.test(value.calendarUid))) return false;
+  if ("intention" in value && (typeof value.intention !== "string" || value.intention.length > 500)) return false;
+  if ("origin" in value && !["local_user", "calendar_import", "unspecified"].includes(String(value.origin))) return false;
+  if ("state" in value && !["open", "completed", "cancelled"].includes(String(value.state))) return false;
+  if ("dependencies" in value && (!Array.isArray(value.dependencies) || value.dependencies.length > 4 ||
+      !value.dependencies.every(id => typeof id === "string" && id && id.length <= 64 && id !== value.id) ||
+      new Set(value.dependencies).size !== value.dependencies.length)) return false;
   if ("priority" in value && !["high","normal","low"].some(item => item === value.priority)) return false;
   if ("notify" in value && typeof value.notify !== "boolean") return false;
   if ("reminder" in value && typeof value.reminder !== "boolean") return false;
@@ -148,6 +159,9 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
   const [frequency, setFrequency] = useState<Recurrence>("once");
   const [notification, setNotification] = useState(false);
   const [priority, setPriority] = useState<NonNullable<AgendaItem["priority"]>>("normal");
+  const [intention, setIntention] = useState("");
+  const [dependencies, setDependencies] = useState<string[]>([]);
+  const [commitmentState, setCommitmentState] = useState<NonNullable<AgendaItem["state"]>>("open");
   const [reminder, setReminder] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
@@ -177,7 +191,23 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
   }
   const filteredEvents = sorted.filter(item =>
     projectFilter === ":all" || (item.projectId ?? "") === projectFilter);
+  const byId = new Map(items.map(item => [item.id, item]));
+  const completed = new Set(items.filter(item => item.state === "completed").map(item => item.id));
+  function canDependOn(candidate: string, selected: string) {
+    if (!selected) return true;
+    const queue = [candidate];
+    const seen = new Set<string>();
+    while (queue.length) {
+      const id = queue.pop()!;
+      if (id === selected) return false;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      queue.push(...(byId.get(id)?.dependencies ?? []));
+    }
+    return true;
+  }
   const reminders = visible ? sorted.flatMap(item => {
+    if ((item.state ?? "open") !== "open" || item.dependencies?.some(id => !completed.has(id))) return [];
     const date = reminderDate(item, now);
     return date ? [{ item, date }] : [];
   }) : [];
@@ -197,6 +227,9 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
     setReminder(false);
     setNotification(false);
     setPriority("normal");
+    setIntention("");
+    setDependencies([]);
+    setCommitmentState("open");
   }
 
   function editEvent(item: AgendaItem) {
@@ -212,6 +245,9 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
     setReminder(Boolean(item.reminder));
     setNotification(Boolean(item.notify));
     setPriority(item.priority ?? "normal");
+    setIntention(item.intention ?? "");
+    setDependencies(item.dependencies ?? []);
+    setCommitmentState(item.state ?? "open");
     titleInput.current?.focus();
   }
 
@@ -221,8 +257,20 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
     const existing = items.find(item => item.id === editingId);
     if (editingId && !existing) return;
     const item: AgendaItem = {
-      id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, reminder, notify: notification, priority,
+      id: existing?.id ?? crypto.randomUUID(), title: title.trim(), date, timezone: eventTimezone, priority,
+      reminder: commitmentState === "open" && reminder, notify: commitmentState === "open" && reminder && notification,
+      origin: existing ? existing.origin ?? "unspecified" : "local_user",
+      intention: intention.trim(), dependencies, state: commitmentState,
     };
+    if (commitmentState === "completed" && dependencies.some(id => !completed.has(id))) {
+      setFormStatus("Conclua os compromissos vinculados antes de finalizar este.");
+      return;
+    }
+    if (existing?.state === "completed" && commitmentState !== "completed" &&
+        items.some(event => event.state === "completed" && event.dependencies?.includes(existing.id))) {
+      setFormStatus("Reabra primeiro os compromissos concluídos que dependem deste.");
+      return;
+    }
     if (projectId) {
       item.projectId = projectId;
       if (taskKey) item.taskKey = taskKey;
@@ -260,7 +308,7 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
       const source = new TextDecoder("utf-8", { fatal: true }).decode(await file.arrayBuffer());
       const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
       const events = readAgendaCalendar(source).map(event => ({
-        ...event, timezone, id: crypto.randomUUID(),
+        ...event, timezone, origin: "calendar_import" as const, id: crypto.randomUUID(),
       }));
       if (!events.every(isAgendaItem)) throw new Error("O arquivo excede os limites de título, data ou recorrência da Agenda.");
       setPendingImport(events);
@@ -288,8 +336,9 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
     }
   }
 
+  const scheduled = sorted.filter(event => (event.state ?? "open") === "open");
   function downloadCalendar() {
-    const calendar = new Blob([agendaCalendar(sorted, new Date())], { type: "text/calendar;charset=utf-8" });
+    const calendar = new Blob([agendaCalendar(scheduled, new Date())], { type: "text/calendar;charset=utf-8" });
     const url = URL.createObjectURL(calendar);
     const link = document.createElement("a");
     link.href = url;
@@ -305,11 +354,12 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
     <p>Eventos de dia inteiro</p>
     <AgendaSessionReminders events={items} controls={remindersControl}/>
     {visible && <ImportedAgenda/>}
+    <DailyJournalPanel/>
     {loading && <p role="status">Carregando a Agenda…</p>}
     {migrationCount > 0 && <div><p>{migrationCount} eventos encontrados nesta janela.</p>
       <button disabled={saving || loading || conflict} onClick={() => void migrate()}>Importar eventos para SQLite</button>
     </div>}
-    <button type="button" disabled={saving || !items.length} onClick={downloadCalendar}>Exportar calendário (.ics)</button>
+    <button type="button" disabled={saving || !scheduled.length} onClick={downloadCalendar}>Exportar eventos abertos (.ics)</button>
     <input ref={calendarInput} type="file" accept=".ics,text/calendar" hidden onChange={event => {
       const file = event.target.files?.[0];
       event.target.value = "";
@@ -369,6 +419,20 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
         {currentTasks?.failed && <p role="status">Tarefas indisponíveis. O vínculo salvo pode ser mantido ou removido.</p>}
       </>}
       {projectLoadFailed && <p role="status">Lista de projetos indisponível. Os vínculos salvos continuam na Agenda.</p>}
+      <label>Intenção <textarea maxLength={500} value={intention} onChange={e => setIntention(e.target.value)}/></label>
+      <label>Compromissos que precisam terminar primeiro <select value="" disabled={dependencies.length >= 4}
+        onChange={e => setDependencies([...dependencies, e.target.value])}>
+        <option value="">Vincular compromisso</option>
+        {sorted.filter(event => !dependencies.includes(event.id) && canDependOn(event.id, editingId))
+          .map(event => <option key={event.id} value={event.id}>{event.title}</option>)}
+      </select></label>
+      <ul>{dependencies.map(id => <li key={id}>{byId.get(id)?.title ?? id}{" "}
+        <button type="button" onClick={() => setDependencies(dependencies.filter(other => other !== id))}>Desvincular</button>
+      </li>)}</ul>
+      <label>Estado do compromisso <select value={commitmentState} onChange={e => {
+        setCommitmentState(e.target.value as typeof commitmentState);
+        if (e.target.value !== "open") { setReminder(false); setNotification(false); }
+      }}><option value="open">Aberto</option><option value="completed">Concluído</option><option value="cancelled">Cancelado</option></select></label>
       <label>Prioridade <select value={priority} onChange={event => setPriority(event.target.value as typeof priority)}>
         <option value="high">Alta</option><option value="normal">Normal</option><option value="low">Baixa</option>
       </select></label>
@@ -379,9 +443,9 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
       </select></label>
       {frequency !== "once" && <label>Total de ocorrências <input type="number" required min={2} max={maxOccurrences}
         value={count} onChange={event => setCount(event.target.value)}/></label>}
-      <label><input type="checkbox" checked={reminder}
+      <label><input type="checkbox" disabled={commitmentState !== "open"} checked={reminder}
         onChange={event => setReminder(event.target.checked)}/> Lembrar na Agenda no dia do evento</label>
-      <label><input type="checkbox" checked={notification} disabled={!reminder}
+      <label><input type="checkbox" checked={notification} disabled={!reminder || commitmentState !== "open"}
         onChange={event => setNotification(event.target.checked)}/> Avisar também na central enquanto o NEXUS estiver aberto</label>
       <button disabled={unavailable || !title.trim() || !date || !timezoneValid}>{editingId ? "Salvar alterações" : "Adicionar evento"}</button>
       {editingId && <button type="button" onClick={() => { resetForm(); setFormStatus(""); }}>Cancelar edição</button>}
@@ -403,6 +467,10 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
       const repeat = item.repeat;
       return <li key={item.id}>
         <time dateTime={item.date}>{item.date}</time> · {item.title} · {item.timezone}
+        {item.state === "completed" && " · Concluído"}{item.state === "cancelled" && " · Cancelado"}
+        {item.intention && <p>{item.intention}</p>}
+        {item.origin && item.origin !== "unspecified" && <small>{item.origin === "local_user" ? "Registrado pelo usuário local" : "Importado do calendário"}</small>}
+        {item.dependencies?.length ? <p>Depende de {item.dependencies.map(id => byId.get(id)?.title ?? id).join(", ")}</p> : null}
         {item.priority && item.priority !== "normal" && <> · Prioridade {item.priority === "high" ? "alta" : "baixa"}</>}
         {item.projectId && <> · {projectOptions.get(item.projectId)}</>}
         {item.taskKey && <> · Tarefa {item.taskKey}</>}
@@ -415,11 +483,11 @@ export function AgendaPanel({ visible, remindersControl }: { visible: boolean; r
         </details>}
         <button disabled={saving || Boolean(editingId)} aria-label={`Editar ${item.title}`}
           onClick={() => editEvent(item)}>Editar</button>
-        <button disabled={saving || editingId === item.id} aria-label={`${item.reminder ? "Pausar" : "Ativar"} lembretes de ${item.title}`}
+        <button disabled={unavailable || editingId === item.id || (item.state ?? "open") !== "open"} aria-label={`${item.reminder ? "Pausar" : "Ativar"} lembretes de ${item.title}`}
           onClick={() => void updateEvent({ ...item, reminder: !item.reminder })}>
           {item.reminder ? "Pausar lembretes" : "Ativar lembretes"}
         </button>
-        <button disabled={saving || editingId === item.id} aria-label={`Remover ${item.repeat ? "série" : "evento"} ${item.title}`}
+        <button disabled={unavailable || editingId === item.id || items.some(event => event.dependencies?.includes(item.id))} aria-label={`Remover ${item.repeat ? "série" : "evento"} ${item.title}`}
           onClick={() => void save(items.filter(event => event.id !== item.id))}>
           {item.repeat ? "Remover série" : "Remover"}
         </button>

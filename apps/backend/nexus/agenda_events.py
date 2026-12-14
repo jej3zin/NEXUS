@@ -24,6 +24,10 @@ class AgendaEvent(AgendaContract):
     title: str = Field(min_length=1, max_length=100)
     date: DateText
     timezone: str = Field(min_length=1, max_length=100)
+    intention: str = Field(default="", max_length=500)
+    origin: Literal["local_user", "calendar_import", "unspecified"] = "unspecified"
+    state: Literal["open", "completed", "cancelled"] = "open"
+    dependencies: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(default_factory=list, max_length=4)
     projectId: str = Field(default="", max_length=64)
     taskKey: str = Field(default="", max_length=64)
     calendarUid: str = Field(default="", max_length=255)
@@ -37,6 +41,12 @@ class AgendaEvent(AgendaContract):
     def validate_event(self):
         if not self.title.strip() or len(self.title.encode("utf-16-le")) > 200 or (self.taskKey and not self.projectId):
             raise ValueError("Invalid event title or task link")
+        if self.id in self.dependencies or len(set(self.dependencies)) != len(self.dependencies):
+            raise ValueError("Invalid event dependencies")
+        if self.state != "open" and (self.notify or self.reminder):
+            raise ValueError("Closed commitments cannot notify")
+        if len(self.intention.encode("utf-16-le")) > 1000:
+            raise ValueError("Intention exceeds desktop limit")
         if self.calendarUid and re.search(r"[\x00-\x1f\x7f]", self.calendarUid):
             raise ValueError("Invalid calendar UID")
         try:
@@ -52,13 +62,17 @@ class AgendaEvent(AgendaContract):
             CivilDate.fromisoformat(text)
         return self
 
-    def due(self, instant: datetime):
+    def due(self, instant: datetime, completed=frozenset()):
         today = instant.astimezone(ZoneInfo(self.timezone)).date()
-        return self.due_on(today)
+        return self.due_on(today, completed)
 
-    def due_on(self, today: CivilDate):
+    def due_on(self, today: CivilDate, completed=frozenset()):
         day = today.isoformat()
-        if not self.reminder or not self.notify or day in self.acknowledged:
+        if (self.state != "open"
+                or not completed.issuperset(self.dependencies)
+                or not self.reminder
+                or not self.notify
+                or day in self.acknowledged):
             return None
         delta = (today - CivilDate.fromisoformat(self.date)).days
         step = 7 if self.repeat and self.repeat.frequency == "weekly" else 1
@@ -66,3 +80,18 @@ class AgendaEvent(AgendaContract):
         if 0 <= delta < count * step and delta % step == 0:
             return day
         return None
+
+
+def validate_dependencies(events):
+    by_id = {event.id: event for event in events}
+    remaining = {event.id: set(event.dependencies) for event in events}
+    for event in events:
+        if any(dep not in by_id for dep in event.dependencies):
+            raise ValueError("A referenced commitment is missing")
+        if event.state == "completed" and any(by_id[dep].state != "completed" for dep in event.dependencies):
+            raise ValueError("Finish prerequisites first")
+    while remaining:
+        ready = {identifier for identifier, dependencies in remaining.items() if not dependencies}
+        if not ready:
+            raise ValueError("Cyclic commitment dependencies")
+        remaining = {identifier: deps - ready for identifier, deps in remaining.items() if identifier not in ready}

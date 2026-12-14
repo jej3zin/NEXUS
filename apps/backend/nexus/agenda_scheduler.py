@@ -48,6 +48,10 @@ def eligible_tasks(db, project_id):
 
 def claim_due(db, now, lookback=0, *, allow_projects=True):
     items = snapshot(db, "agenda")["items"]
+    completed = {
+        item["id"] for item in items
+        if item.get("state") == "completed"
+    }
     db.execute("DELETE FROM agenda_deliveries WHERE claimed_at < ?", ((now - timedelta(days=60)).isoformat(),))
     count = 0
     projects = {}
@@ -64,7 +68,7 @@ def claim_due(db, now, lookback=0, *, allow_projects=True):
                 continue
         today = now.astimezone(ZoneInfo(event.timezone)).date()
         for offset in range(lookback, -1, -1):
-            day = event.due_on(today - timedelta(days=offset))
+            day = event.due_on(today - timedelta(days=offset), completed)
             if day is not None:
                 inserted = db.execute(
                     "INSERT OR IGNORE INTO agenda_deliveries(event,day,zone,claimed_at) VALUES(?,?,?,?)",

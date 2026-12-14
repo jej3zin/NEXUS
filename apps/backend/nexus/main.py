@@ -23,6 +23,7 @@ from nexus.cognition_api import router as cognition_router
 from nexus.projects import ProjectStore
 from nexus.projects_api import router as projects_router
 from nexus.strategic_alignment import router as strategy_router
+from nexus.daily_journal import router as journal_router, startup_retention
 from nexus.skills import SkillStore
 from nexus.skills_api import router as skills_router
 from nexus.research import ResearchEngine, ResearchStore
@@ -78,6 +79,7 @@ async def foundation_services(app, root, *, managed=None):
     app.state.compute_jobs = {}
     app.state.maintenance_instance = secrets.token_hex(16)
     app.state.strategy_session = secrets.token_hex(16)
+    app.state.journal_session = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     policy = Policy(
         allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune",
@@ -103,6 +105,7 @@ async def foundation_services(app, root, *, managed=None):
     app.state.learning = LearningStore(app.state.db)
     app.state.skills = SkillStore(app.state.db)
     app.state.projects = ProjectStore(app.state.db)
+    startup_retention(app.state.db)
     app.state.cognition = CognitionStore(app.state.db)
     app.state.metacognition = ReviewSessions()
     app.state.research = ResearchEngine(ResearchStore(app.state.db))
@@ -201,6 +204,7 @@ app.include_router(skills_router)
 
 app.include_router(projects_router)
 app.include_router(strategy_router)
+app.include_router(journal_router)
 
 app.include_router(cognition_router)
 

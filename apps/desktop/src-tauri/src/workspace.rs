@@ -172,3 +172,20 @@ pub(crate) async fn backend_strategic_alignment(
     }
     response.json().await.map_err(|_| "Resposta da Bússola inválida.".into())
 }
+
+#[tauri::command]
+pub(crate) async fn backend_daily_journal(
+    action: String, payload: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    if !matches!(action.as_str(), "preview" | "save" | "forget") || payload.to_string().len() > 2048 {
+        return Err("Pedido de diário inválido.".into());
+    }
+    let response = intelligence_client()?
+        .post(format!("http://127.0.0.1:8765/api/v1/agenda/journal/{action}"))
+        .bearer_auth(local_token()?).timeout(Duration::from_secs(10)).json(&payload)
+        .send().await.map_err(|_| "Diário indisponível.")?;
+    if !response.status().is_success() {
+        return Err(format!("Consulta do diário recusada (HTTP {}).", response.status().as_u16()));
+    }
+    response.json().await.map_err(|_| "Resposta de diário inválida.".into())
+}

@@ -98,6 +98,16 @@ SCHEMA_OBJECTS = {
     "specialist_evaluations": (
         """CREATE TABLE IF NOT EXISTS specialist_evaluations (id TEXT PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, report TEXT NOT NULL)""",
     ),
+    "daily_journals": (
+        """CREATE TABLE IF NOT EXISTS daily_journal_control (
+        id INTEGER PRIMARY KEY CHECK(id=1), generation INTEGER NOT NULL)""",
+        """INSERT OR IGNORE INTO daily_journal_control VALUES (1,0)""",
+        """CREATE TABLE IF NOT EXISTS daily_journals (
+        day TEXT NOT NULL, zone TEXT NOT NULL,
+        entry_id TEXT NOT NULL, summary TEXT NOT NULL,
+        created_at TEXT NOT NULL, expires_at TEXT NOT NULL,
+        PRIMARY KEY(day,zone))""",
+    ),
     "strategic_reviews": (
         """CREATE TABLE IF NOT EXISTS strategic_reviews (
         project_id TEXT NOT NULL,
