@@ -126,6 +126,8 @@ async def foundation_services(app, root, *, managed=None):
         history_version=VERSION)
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
         app.state.release_sha, enabled=mode != "private", recurring=True)
+    from nexus.knowledge_upload import Uploads
+    app.state.knowledge_uploads = Uploads(app.state.core.guardian)
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
         app.state.learning, app.state.core.guardian, enabled=mode != "private",
         import_audit=summarize_import_review)
@@ -143,6 +145,7 @@ async def foundation_services(app, root, *, managed=None):
             app.state.operational_monitor.thread.start()
         yield
     finally:
+        app.state.knowledge_uploads.close()
         await app.state.knowledge_index_scheduler.close()
         app.state.knowledge_scheduler.close()
         app.state.developer_startup.close()

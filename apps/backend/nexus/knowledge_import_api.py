@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, ValidationError
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import ClientDisconnect
 
-from nexus import knowledge_ingest, knowledge_stage, knowledge_batch_review as review
+from nexus import knowledge_ingest, knowledge_stage, knowledge_batch_review as review, knowledge_upload
 
 router = APIRouter(prefix="/api/v1/learning/knowledge/imports")
 Kind = Literal["txt", "jsonl", "json", "csv", "xml", "sqlite"]
@@ -106,3 +106,55 @@ async def approve(request: Request):
         raise HTTPException(422, "Invalid knowledge review") from error
     return await call(review.approve_batch, store, guardian, body.source, body.digest,
                       body.note, confirmed=body.confirmed, expected_epoch=epoch)
+
+
+@router.post("/uploads", status_code=201)
+async def begin_upload(request: Request, kind: Kind, size: int = Query(ge=1, le=knowledge_upload.MAX_BYTES),
+                       file_digest: str = Query(pattern=r"^[0-9a-f]{64}$")):
+    return await call(request.app.state.knowledge_uploads.begin, kind, size, file_digest)
+
+
+@router.get("/uploads/{upload_id}")
+async def upload_status(request: Request, upload_id: str):
+    return await call(request.app.state.knowledge_uploads.status, upload_id)
+
+
+@router.put("/uploads/{upload_id}/chunk")
+async def append_upload(request: Request, upload_id: str, offset: int = Query(ge=0, le=knowledge_upload.MAX_BYTES)):
+    uploads = request.app.state.knowledge_uploads
+    await call(uploads.status, upload_id)
+    data = await bounded_body(request, knowledge_upload.CHUNK_BYTES, "application/octet-stream")
+    return await call(uploads.append, upload_id, offset, data)
+
+
+@router.delete("/uploads/{upload_id}")
+async def discard_upload(request: Request, upload_id: str):
+    return await call(request.app.state.knowledge_uploads.discard, upload_id)
+
+
+def _upload_preview(uploads, upload_id):
+    with uploads.complete(upload_id) as (kind, data, epoch):
+        meta, records = knowledge_stage.manifest(kind, data)
+        with uploads.guardian.authorized_publication(epoch, review.READ_ACTIONS):
+            if uploads.cancelled(upload_id, epoch):
+                raise knowledge_stage.ImportCancelled()
+            return {**meta, "records": [{"ordinal": r.ordinal, "content": r.content,
+                                         "digest": r.digest} for r in records]}
+
+
+@router.post("/uploads/{upload_id}/preview")
+async def preview_upload(request: Request, upload_id: str):
+    return await call(_upload_preview, request.app.state.knowledge_uploads, upload_id)
+
+
+def _upload_stage(store, uploads, upload_id, digest):
+    with uploads.complete(upload_id) as (kind, data, epoch):
+        return knowledge_stage.stage(store, uploads.guardian, kind, data, digest,
+                                     confirmed=True, expected_epoch=epoch,
+                                     cancelled=lambda: uploads.cancelled(upload_id, epoch))
+
+
+@router.post("/uploads/{upload_id}/stage", status_code=201)
+async def stage_upload(request: Request, upload_id: str, digest: str = Query(pattern=r"^[0-9a-f]{64}$"),
+                       confirmed: Literal["true"] = Query()):
+    return await call(_upload_stage, request.app.state.learning, request.app.state.knowledge_uploads, upload_id, digest)
