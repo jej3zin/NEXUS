@@ -23,6 +23,35 @@ pub(crate) async fn backend_integrations(action: String, enabled: bool, query: S
  let req=match action.as_str(){
  "list"=>client.get(base),
  "technologies" if !enabled && query.is_empty()=>client.get(format!("{base}/technologies")),
+ "technology_history" if !enabled && query.len()<=512=>{
+  let body:serde_json::Value=serde_json::from_str(&query)
+   .map_err(|_|"Invalid history request")?;
+  let id=body["technology"].as_str()
+   .ok_or("Missing technology")?;
+  if id.is_empty() || id.len()>48 ||
+   !id.bytes().all(|b| b.is_ascii_lowercase() ||
+    b.is_ascii_digit() || b==b'-'){
+   return Err("Invalid technology".into());
+  }
+  let req=client.get(format!("{base}/technologies/{id}/history"));
+  match body.get("before"){
+   None | Some(serde_json::Value::Null)=>req,
+   Some(value)=>{
+    let cursor=value.as_u64()
+     .filter(|v| *v>0 && *v<=i64::MAX as u64)
+     .ok_or("Invalid history cursor")?;
+    req.query(&[("before",cursor)])
+   }
+  }
+ },
+ "technology_review" if enabled && query.len()<=4096=>{
+  let body:serde_json::Value=serde_json::from_str(&query)
+   .map_err(|_|"Invalid review request")?;
+  if body["confirmed"].as_bool()!=Some(true){
+   return Err("Review confirmation required".into());
+  }
+  client.post(format!("{base}/technologies/review")).json(&body)
+ },
  "toggle"=>client.post(format!("{base}/memory-search/toggle")).json(&serde_json::json!({"enabled":enabled})),
  "github"=>client.post(format!("{base}/github-public/read")).json(&serde_json::json!({"confirmed":enabled})),
  "invoke"=>client.post(format!("{base}/memory-search/invoke")).json(&serde_json::json!({"query":query})),
