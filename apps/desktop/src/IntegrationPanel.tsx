@@ -1,4 +1,5 @@
 import {TechnologyRegistryPanel} from "./TechnologyRegistryPanel";
+import {GridSimulationPanel} from "./GridSimulationPanel";
 import React, {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 export function IntegrationPanel(){
@@ -16,5 +17,10 @@ export function IntegrationPanel(){
  }
  return <section><h2>Integrações</h2>
  <details><summary>Catálogo de tecnologias</summary><TechnologyRegistryPanel/></details>
+<details>
+ <summary>Simulador de robótica</summary>
+ <p>Ambiente exclusivamente virtual, sem controle de dispositivos físicos.</p>
+ <GridSimulationPanel/>
+</details>
 <button disabled={busy} onClick={()=>run("list")}>Atualizar plugins</button>{items.map(p=><article key={p.id}><p>{p.id} · {p.version} · {p.protocol} · {p.enabled?"Ativo":"Desativado"}</p>{p.id==="memory-search"&&<button disabled={busy} onClick={()=>{if(p.enabled||window.confirm("Ativar pesquisa local de memória?"))run("toggle",!p.enabled);}}>{p.enabled?"Desativar":"Ativar"}</button>}</article>)}<label>Consulta <input value={query} maxLength={200} onChange={e=>setQuery(e.target.value)}/></label><button disabled={busy||!query.trim()||!items.some(p=>p.id==="memory-search"&&p.enabled)} onClick={()=>run("invoke")}>Pesquisar com plugin</button><button disabled={busy} onClick={()=>{if(window.confirm("Permitir uma consulta HTTPS à API pública do GitHub?"))run("github",true);}}>Consultar GitHub</button><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{result}</pre></section>;
 }

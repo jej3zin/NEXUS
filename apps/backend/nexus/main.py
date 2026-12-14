@@ -29,6 +29,7 @@ from nexus.research_api import router as research_router
 from nexus.schema import check_schema, initialize_schema
 from nexus.integrations import Registry
 from nexus.integrations_api import router as integrations_router
+from nexus.robotics_simulation import router as robotics_router
 from nexus.resources_api import router as resources_router, recent_gpu_devices
 from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
@@ -79,7 +80,7 @@ async def foundation_services(app, root, *, managed=None):
     policy = Policy(
         allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune",
                            "health.read", "models.read", "models.configure", "models.embed", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview",
-                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review", "developer.read", "developer.records.write"}),
+                           "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "robotics.simulate", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review", "developer.read", "developer.records.write"}),
         approval_required=frozenset(approvals)
     )
     # Open the authoritative, pre-provisioned security store before touching
@@ -190,6 +191,7 @@ app.include_router(agenda_reminder_router)
 app.include_router(legacy_agenda_router)
 
 app.include_router(integrations_router)
+app.include_router(robotics_router)
 
 app.include_router(research_router)
 
