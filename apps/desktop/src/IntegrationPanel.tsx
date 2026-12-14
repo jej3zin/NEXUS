@@ -1,6 +1,7 @@
 import {TechnologyRegistryPanel} from "./TechnologyRegistryPanel";
 import {GridSimulationPanel} from "./GridSimulationPanel";
 import {DeviceCapabilitiesPanel} from "./DeviceCapabilitiesPanel";
+import {FederationExchangePanel} from "./FederationExchangePanel";
 import React, {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 export function IntegrationPanel(){
@@ -18,6 +19,10 @@ export function IntegrationPanel(){
   finally{setBusy(false);}
  }
  return <section><h2>Integrações</h2>
+    <details>
+      <summary>Intercâmbio entre instâncias</summary>
+      <FederationExchangePanel/>
+    </details>
  <details><summary>Catálogo de tecnologias</summary><TechnologyRegistryPanel/></details>
 <details>
  <summary>Simulador de robótica</summary>
