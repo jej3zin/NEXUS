@@ -40,3 +40,11 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Worker Python em Bubblewrap sem rede, sem acesso ao HOME ou à memória principal; limites de CPU, memória, saída, tempo, passos SQLite e registros. Falha ou ausência do sandbox impede a leitura; nenhum fallback inseguro.
 - Testes isolados do worker com bancos sintéticos: 11 aprovados, 1 pulado (Bubblewrap ausente). Integração real com sandbox e regressão de toda a V1 ainda pendentes.
 - Propostas de limites maiores de anexos: imagens 50 MiB, documentos 100 MiB, código 50 MiB, áudio 250 MiB, vídeo 2 GiB, conhecimento 1 GiB e SQLite 5 GiB. São metas a avaliar após ingestão streaming, quotas e testes de recursos, não limites ativos. R3 mantém 8 MiB por entrada.
+
+## R4.1 — persistência de propostas (14/12/2026)
+
+- Serviço interno de staging na tabela learning_proposals existente, sem esquema paralelo ou promoção automática de dados para memories.
+- Manifesto vincula formato, SHA-256 do arquivo e sequência de hashes de registros. Confirmação explícita e permissões learning.read/write obrigatórias; publicação vinculada ao epoch do Guardian.
+- Transação atômica por lote de até 100 registros (ainda 8 MiB de entrada); duplicatas exatas dentro do mesmo arquivo e formato são ignoradas, incluindo registros rejeitados. Fontes distintas conservam proveniência separada. Cancelamento/falha desfazem o lote.
+- Teste isolado com contrato simulado de LearningStore/Guardian e SQLite real: 66 aprovados, 1 pulado (Bubblewrap). Base 2024–2026: 56 propostas pendentes, repetição 56 ignoradas, zero memórias aprovadas.
+- Antes de expor HTTP: reservar namespace knowledge-import:v1: contra propostas externas, testar Guardian/LearningStore reais, implementar leitura limitada do corpo, paginação de revisão e aprovação em lote autorizada. Retomada de arquivos grandes, streaming, UI, indexação e homologação seguem pendentes.
