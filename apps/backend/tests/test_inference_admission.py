@@ -115,3 +115,9 @@ def test_disposable_guest_never_adopts_host_lease(profile):
     with endurance_reservation(managed, RUN) as (_, finish):
         assert call(app, scope)[0]["status"] == 200
         finish(cleanup_verified=True)
+
+
+def test_chunk_routes_require_managed_inference_lease():
+    from nexus.inference_admission import requires_inference_lease
+    for suffix in ("refresh", "search"):
+        assert requires_inference_lease("POST", "/api/v1/advanced-memory/index/chunks/" + suffix)

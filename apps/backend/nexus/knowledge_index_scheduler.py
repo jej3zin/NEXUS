@@ -20,6 +20,7 @@ class IndexScheduler:
         self.poll = poll
         self.task = None
         self.epoch = None
+        self.scope = None
         self.report = None
         self.closed = False
         self.lock = asyncio.Lock()
@@ -36,7 +37,8 @@ class IndexScheduler:
         return {"available": self.enabled and not self.closed,
                 "active": self.task is not None and not self.task.done(),
                 "report": self.report, "session_only": True,
-                "batch_size": 1, "window": 64}
+                "batch_size": 1, "scope": self.scope,
+                "window": None if self.scope == "chunks" else 64}
 
     async def start(self, config, confirmed):
         async with self.lock:
@@ -49,9 +51,16 @@ class IndexScheduler:
                 self._check(epoch)
             if self.task is not None and not self.task.done():
                 raise ValueError("Pause current index schedule first")
+            scope = config.get("scope", "window")
+            if scope not in {"window", "chunks"}:
+                raise ValueError("Invalid index scope")
             self.epoch = epoch
+            self.scope = scope
             self.report = {"state": "waiting"}
-            self.task = asyncio.create_task(self._run(dict(config), epoch))
+            config = dict(config)
+            if scope == "chunks":
+                config["cursor"] = ""
+            self.task = asyncio.create_task(self._run(config, epoch))
             return self.status()
 
     async def _one(self, config, epoch):
@@ -84,10 +93,18 @@ class IndexScheduler:
                             self.report = {"state": "yielded_to_chat"}
                         else:
                             with self.guardian.authorized_publication(epoch, ACTIONS):
-                                self.report = {"state": "ok", **{key: result[key] for key in
-                                               ("eligible", "indexed", "processed", "remaining")}}
-                            if not result["remaining"]:
-                                delay = self.idle_interval
+                                if config.get("scope") == "chunks":
+                                    self.report = {"state": "ok", "scope": "chunks",
+                                                   **{key: result[key] for key in
+                                                      ("processed", "reused", "completed_memories", "done")}}
+                                    config["cursor"] = "" if result["done"] else result["next_cursor"]
+                                    if result["done"]:
+                                        delay = self.idle_interval
+                                else:
+                                    self.report = {"state": "ok", **{key: result[key] for key in
+                                                   ("eligible", "indexed", "processed", "remaining")}}
+                                    if not result["remaining"]:
+                                        delay = self.idle_interval
                     except PermissionError:
                         raise
                     except (OSError, RuntimeError, ValueError, TimeoutError):
@@ -109,6 +126,7 @@ class IndexScheduler:
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
         self.epoch = None
+        self.scope = None
         self.report = {"state": "paused"}
         return self.status()
 

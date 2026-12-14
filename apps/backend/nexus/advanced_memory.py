@@ -41,6 +41,7 @@ class AdvancedMemory:
         with closing(self.connect()) as db,db:
             initialize_domain(db, "advanced_memory")
             initialize_domain(db, "routed_memory")
+            initialize_domain(db, "knowledge_chunks")
 
     def connect(self):
         db=sqlite3.connect(self.path.absolute().as_uri()+"?mode=rw",uri=True,timeout=0.5)
@@ -294,6 +295,7 @@ class AdvancedMemory:
             db.execute("BEGIN IMMEDIATE")
             count=db.execute("DELETE FROM memory_vectors").rowcount
             count+=db.execute("DELETE FROM routed_memory_vectors").rowcount
+            count+=db.execute("DELETE FROM knowledge_chunk_vectors").rowcount
             return {"removed":count}
 
     def delete(self,g,memory_id,expected_digest,expected_revision,confirmed):

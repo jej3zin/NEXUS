@@ -8,6 +8,7 @@ from nexus.inference_reservation import normal_inference
 from nexus.managed_guardian import managed_identity
 from nexus.model_router_api import local_provider, model_catalog
 from nexus.routed_memory_vectors import refresh
+from nexus.knowledge_chunk_service import refresh as refresh_chunks
 
 
 async def run_refresh(app, config, epoch):
@@ -21,6 +22,11 @@ async def run_refresh(app, config, epoch):
     provider = config["provider"]
     try:
         with lease:
+            if config.get("scope") == "chunks":
+                return await refresh_chunks(state.core.guardian, state.advanced_memory,
+                                            model_catalog(request, provider), local_provider(request, provider, True),
+                                            config["model"], config["digest"], config["context_tokens"],
+                                            config["dimensions"], config["cursor"], 1, True, expected_epoch=epoch)
             return await refresh(state.core.guardian, state.advanced_memory,
                                  model_catalog(request, provider), local_provider(request, provider, True),
                                  config["model"], config["digest"], config["context_tokens"],
