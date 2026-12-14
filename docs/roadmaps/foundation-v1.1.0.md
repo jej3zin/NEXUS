@@ -24,3 +24,11 @@ Aprovado pelo proprietário em 14/12/2026. Base: v1.0.0 (9266bb6). Desenvolvimen
 ## Gate
 
 Sem merge até validação, auditoria, correção, otimização e homologação. Parser inicial não é uma importação persistente e não altera anexos existentes. Limites iniciais de 8 MiB / 10 mil registros por prévia são conservadores e poderão evoluir após testes de recursos. Arquivos maiores devem usar ingestão streaming em etapa futura. Não é necessário retreinar modelos.
+
+## R2 — formatos estruturados (14/12/2026)
+
+- Prévia offline de TXT, JSONL, JSON, CSV e XML, sem geração por modelo.
+- JSON: objeto não vazio ou lista de objetos não vazios; CSV: UTF-8, delimitador vírgula, cabeçalhos únicos, campos textuais; XML: raiz records sem atributos, filhos record, sem namespaces, DTD, entidades declaradas, comentários ou instruções de processamento.
+- Limites: 8 MiB de entrada, 16 MiB de saída UTF-8, 10.000 registros, 12.000 caracteres por registro; XML até 32 níveis e 100.000 elementos. Exceder limite rejeita a prévia completa.
+- SQLite continua pendente de worker isolado e testes de segurança; não abrir bancos externos no processo principal.
+- Persistência, UI, indexação e aprovação Guardian continuam pendentes.

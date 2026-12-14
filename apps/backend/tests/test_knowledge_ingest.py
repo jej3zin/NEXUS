@@ -55,3 +55,66 @@ def test_limits(monkeypatch):
     monkeypatch.setattr(ingest, "MAX_RECORD_CHARS", 5)
     with pytest.raises(ValueError):
         ingest.preview("jsonl", b'{"a":1}')
+
+
+def test_json_matches_jsonl():
+    records = [{"id": 1, "title": "Ciência"}, {"id": 2, "sources": ["https://example.org"]}]
+    data = json.dumps(records, ensure_ascii=False).encode()
+    lines = "\n".join(json.dumps(r) for r in records).encode()
+    assert ingest.preview("json", data) == ingest.preview("jsonl", lines)
+    assert ingest.preview("json", b'{"id":1}') == ingest.preview("jsonl", b'{"id":1}')
+
+
+def test_csv_preserves_text_and_multiline():
+    data = 'id,text,source\r\n1,"A, B\r\nC",https://example.org\r\n2,=SUM(1),\r\n'.encode()
+    rows = [json.loads(r.content) for r in ingest.preview("csv", data)]
+    assert rows == [dict(id="1", text="A, B\r\nC", source="https://example.org"),
+                    dict(id="2", text="=SUM(1)", source="")]
+
+
+def test_xml_preserves_record_content():
+    from xml.etree import ElementTree as ET
+    data = b'<records>\n<record id="1"><source>https://example.org</source><text>A &amp; B</text></record>\n<record id="2">C</record></records>'
+    records = ingest.preview("xml", data)
+    assert len(records) == 2
+    first = ET.fromstring(records[0].content)
+    assert first.attrib == {"id": "1"}
+    assert first.findtext("source") == "https://example.org"
+    assert first.findtext("text") == "A & B"
+    assert ET.fromstring(records[1].content).text == "C"
+
+
+@pytest.mark.parametrize(("kind", "data"), [
+    ("json", b'[]'), ("json", b'[{}, {"id":1}]'), ("json", b'[1]'),
+    ("json", b'{"id":1,"id":2}'), ("json", b'{"x":Infinity}'),
+    ("csv", b'a,a\n1,2'), ("csv", b'a, \n1,2'), ("csv", b'a,b\n1'),
+    ("csv", b'a\n"unterminated'), ("csv", b'a\n'), ("csv", b'a\n1,2'),
+    ("xml", b'<!DOCTYPE records SYSTEM "file:///etc/passwd"><records/>'),
+    ("xml", b'<!DOCTYPE records [<!ENTITY x "hello">]><records><record>&x;</record></records>'),
+    ("xml", b'<records><other/></records>'), ("xml", b'<records/>'),
+    ("xml", b'<records>lost<record/></records>'), ("xml", b'<records><record/>lost</records>'),
+    ("xml", b'<records attr="lost"><record/></records>'),
+    ("xml", b'<records><?process data?><record/></records>'),
+    ("xml", b'<records><record><!-- comment --></record></records>'),
+    ("xml", b'<records><record></records>'),
+    ("xml", b'<records xmlns:x="urn:example"><record>x:name</record></records>'),
+])
+def test_structured_invalid_inputs(kind, data):
+    with pytest.raises(ValueError):
+        ingest.preview(kind, data)
+
+
+def test_aggregate_output_limit(monkeypatch):
+    monkeypatch.setattr(ingest, "MAX_OUTPUT_BYTES", 15)
+    with pytest.raises(ValueError):
+        ingest.preview("csv", b'abcdefgh\n1\n2')
+
+
+def test_xml_complexity(monkeypatch):
+    from nexus import knowledge_formats as formats
+    monkeypatch.setattr(formats, "MAX_XML_DEPTH", 2)
+    with pytest.raises(ValueError):
+        ingest.preview("xml", b'<records><record><nested/></record></records>')
+    monkeypatch.setattr(formats, "MAX_XML_NODES", 2)
+    with pytest.raises(ValueError):
+        ingest.preview("xml", b'<records><record/><record/></records>')
