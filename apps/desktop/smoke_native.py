@@ -1013,13 +1013,23 @@ def main():
         agenda = "//section[h2='Agenda local']"
         title = (By.XPATH, agenda + "//form[not(@inert)]//label[starts-with(., 'Evento')]/input")
         wait.until(conditions.element_to_be_clickable(title)).send_keys("Revisão da Agenda")
-        date_field = browser.find_element(By.XPATH, agenda + "//input[@type='date']")
+        event_date_locator = (
+            By.XPATH,
+            agenda + "//form[not(@inert)]//input[@type='date']",
+        )
+        date_field = wait.until(
+            conditions.element_to_be_clickable(event_date_locator)
+        )
+        assert len(browser.find_elements(*event_date_locator)) == 1
         browser.execute_script("""
             const field = arguments[0];
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(field, "2030-05-20");
             field.dispatchEvent(new Event("input", {bubbles: true}));
             field.dispatchEvent(new Event("change", {bubbles: true}));
         """, date_field)
+        wait.until(lambda _: browser.find_element(
+            *event_date_locator
+        ).get_property("value") == "2030-05-20")
         click((By.XPATH, agenda + "//button[.='Adicionar evento']"))
         wait.until(lambda _: any(item["title"] == "Revisão da Agenda" for item in workspace_snapshot("agenda")["items"]))
         browser.refresh()
