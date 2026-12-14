@@ -24,7 +24,7 @@ export function parseStartup(value:unknown):StartupReport{
  return r as StartupReport;
 }
 export function startupNotice(report:StartupReport){
- if(!report.session||!["passed","failed","incomplete","cancelled"].includes(report.state))return null;
- return {source:"developer-startup:"+report.session,category:report.state==="passed"?"success" as const:report.state==="failed"?"error" as const:"warning" as const,
+ if(!report.session||!["failed","incomplete","cancelled"].includes(report.state))return null;
+ return {source:"developer-startup:"+report.session,category:report.state==="failed"?"error" as const:"warning" as const,
  title:"Diagnóstico de inicialização do NEXUS",message:startupLabels[report.state]+". Não substitui testes funcionais nem autoriza atualização."};
 }

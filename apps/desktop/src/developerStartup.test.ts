@@ -7,11 +7,8 @@ const report={session,release_sha,state:"passed",result,authorization_to_execute
 describe("startup evidence",()=>{
  it("parses complete evidence and maps a stable notification",()=>{
   const parsed=parseStartup(report);
-  expect(startupNotice(parsed)?.category).toBe("success");
-  expect(startupNotice(parsed)?.title).toBe("Diagnóstico de inicialização do NEXUS");
-  expect(startupNotice(parsed)?.message).toContain("Não substitui testes funcionais");
-
-  expect(startupNotice(parsed)?.source).toBe("developer-startup:"+session);
+  expect(parsed.state).toBe("passed");
+  expect(startupNotice(parsed)).toBeNull();
  });
  it("never announces pending or disabled as success",()=>{
   expect(startupNotice(parseStartup({...report,state:"pending",result:null}))).toBeNull();
@@ -27,4 +24,16 @@ describe("startup evidence",()=>{
   expect(startupNotice(parseStartup({...report,state:"cancelled",result:null}))?.category).toBe("warning");
   expect(startupNotice(parseStartup({...report,state:"incomplete",result:null}))?.category).toBe("warning");
  });
+ it("notifies actionable integrity failures",()=>{
+  const failure=parseStartup({
+   ...report,state:"failed",
+   result:{
+    ...result,state:"failed",
+    checks:{...checks,database:"failed"}
+   }
+  });
+  expect(startupNotice(failure)?.category).toBe("error");
+  expect(startupNotice(failure)?.source).toBe("developer-startup:"+session);
+ });
+
 });

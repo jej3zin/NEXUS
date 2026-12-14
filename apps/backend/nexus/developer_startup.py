@@ -1,4 +1,4 @@
-"""One bounded, read-only diagnostic per managed backend session.
+"""Bounded, read-only startup and periodic integrity diagnostics.
 
 Historical reports never authorize execution, installation or promotion.
 The trusted launcher remains the pre-execution release integrity boundary.
