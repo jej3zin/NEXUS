@@ -126,6 +126,8 @@ def test_local_vector_rebuild_and_invalidation(setup,monkeypatch,mode):
     def handler(request):
         calls.append(request.url.path)
         assert request.url.host=="127.0.0.1"
+        if request.url.path=="/api/show":
+            return httpx.Response(200,json={})
         if request.url.path=="/api/tags":
             return httpx.Response(200,json={"models":[{"name":"local","digest":"a"*64}]})
         payload=json.loads(request.content)

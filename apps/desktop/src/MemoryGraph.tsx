@@ -6,7 +6,7 @@ import "./memoryUniverse.css";
 type Node = GraphNode;
 type Edge = GraphEdge;
 type Overview = { nodes: Node[]; edges: Edge[]; next_offset: number | null; partial_edges: boolean };
-type Detail = { id: string; content: string; source: string; created_at: string; topics: string[]; pinned?:boolean;revision?:number;layer?:string;declared_confidence?:number|null };
+type Detail = { id: string; content: string; source: string; created_at: string; topics: string[]; pinned?:boolean;revision?:number;layer?:string;reviewed_origin?:boolean;review_reason?:string|null;reviewed_at?:string|null;declared_confidence?:number|null };
 
 const relationNames: Record<string, string> = {
   supports: "Apoia", contradicts: "Contradiz", relates: "Relaciona-se", duplicates: "Duplica",
@@ -135,7 +135,7 @@ export function MemoryGraph({ revision,onManage,visible=true }: { revision: numb
                 <button aria-label="Mover para cima" onClick={() => viewport.current?.scrollBy(0, -spacing)}>↑</button>
                 <button aria-label="Mover para baixo" onClick={() => viewport.current?.scrollBy(0, spacing)}>↓</button>
               </div>
-              <p className="memory-graph-legend"><span>Relação registrada</span><span>Tema compartilhado</span></p><p className="universe-origin-legend">Círculo sólido: usuário · contorno duplo: aprendizado aprovado/NEXUS · tracejado: origem não classificada. Tamanho: relevância por uso, proteção e conexões, não confiança.</p>
+              <p className="memory-graph-legend"><span>Relação registrada</span><span>Tema compartilhado</span></p><p className="universe-origin-legend">Círculo sólido: usuário · contorno duplo: aprendizado aprovado · tracejado: origem não classificada. Tamanho: relevância por uso, proteção e conexões, não confiança.</p>
               <div className="memory-graph-viewport universe-viewport" ref={viewport} tabIndex={0} aria-label="Área rolável do grafo" onScroll={e=>{viewportPosition.current={left:e.currentTarget.scrollLeft,top:e.currentTarget.scrollTop};}} onPointerDown={e=>{if(e.button!==0||(e.target as HTMLElement).closest("button"))return;const el=e.currentTarget;drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:el.scrollLeft,top:el.scrollTop};el.setPointerCapture(e.pointerId);}} onPointerMove={e=>{const d=drag.current;if(!d||d.id!==e.pointerId)return;e.currentTarget.scrollLeft=d.left+d.x-e.clientX;e.currentTarget.scrollTop=d.top+d.y-e.clientY;}} onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}}>
                 <div className="memory-graph-stage" style={{ width: layout.width*zoom, height: layout.height*zoom }}>
                   {graph.edges.map((edge, index) => {
@@ -149,9 +149,9 @@ export function MemoryGraph({ revision,onManage,visible=true }: { revision: numb
                   })}
                   {nodes.map((node, index) => {
                     const point = position(node.id);if(!point)return null;
-                    const source=provenance(node.source);const age=Date.now()-Date.parse(node.created_at??"");
+                    const source=provenance(node.source,node.reviewed_origin);const age=Date.now()-Date.parse(node.created_at??"");
                     return <button key={node.id} className="memory-node" aria-pressed={selected === node.id}
-                      data-neighbor={neighbors.has(node.id)} data-source={source==="Usuário"?"user":source==="Aprendizado aprovado"?"learning":source==="NEXUS"?"nexus":"unknown"} data-recent={age>=0&&age<60000} aria-label={node.excerpt+" · "+source} title={node.excerpt+" · "+source}
+                      data-neighbor={neighbors.has(node.id)} data-source={source==="Usuário"?"user":source==="Aprendizado aprovado"?"learning":"unknown"} data-recent={age>=0&&age<60000} aria-label={node.excerpt+" · "+source} title={node.excerpt+" · "+source}
                       style={{ left: point.x, top: point.y,width:point.radius*2,height:point.radius*2 }} onClick={() => void open(node.id)}><span className="universe-node-number">{offset + index + 1}</span></button>;
                   })}
                 </div>
@@ -174,7 +174,7 @@ export function MemoryGraph({ revision,onManage,visible=true }: { revision: numb
         <aside className="memory-graph-detail" aria-label="Detalhes da memória">
           <h3>Memória selecionada</h3>
           <p className="memory-graph-content">{detail.content}</p>
-          <p>Origem: {provenance(detail.source)} ({detail.source}) · {new Date(detail.created_at).toLocaleString("pt-BR")}</p><p>Revisão: {detail.revision??"não registrada"} · {detail.pinned?"Protegida":"Sem proteção registrada"} · Camada: {detail.layer??"não classificada"}</p><p>Confiança declarada: {typeof detail.declared_confidence==="number"&&Number.isFinite(detail.declared_confidence)?detail.declared_confidence.toLocaleString("pt-BR",{style:"percent",maximumFractionDigits:1})+" (proposta aprovada; não é verificação factual)":"não informada neste registro."}</p>{onManage&&<button onClick={()=>onManage(detail.id)}>Gerenciar memória selecionada</button>}
+          <p>Origem: {provenance(detail.source,detail.reviewed_origin)} ({detail.source}) · {new Date(detail.created_at).toLocaleString("pt-BR")}</p><p>Revisão: {detail.revision??"não registrada"} · {detail.pinned?"Protegida":"Sem proteção registrada"} · Camada: {detail.layer??"não classificada"}</p><p>Confiança declarada: {typeof detail.declared_confidence==="number"&&Number.isFinite(detail.declared_confidence)?detail.declared_confidence.toLocaleString("pt-BR",{style:"percent",maximumFractionDigits:1})+" (proposta aprovada; não é verificação factual)":"não informada neste registro."}</p>{detail.review_reason && <p>Justificativa da revisão · {detail.review_reason}</p>}{onManage&&<button onClick={()=>onManage(detail.id)}>Gerenciar memória selecionada</button>}
           {detail.topics.length > 0 && <p>Temas: {detail.topics.join(", ")}</p>}
           <h4>Conexões nesta página</h4>
           {adjacent.length ? <ul>{adjacent.map((edge, index) => {

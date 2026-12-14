@@ -6,6 +6,7 @@ import sqlite3
 import re
 from uuid import UUID
 from nexus import memory_graph
+from nexus.guardian import Decision
 from nexus.schema_objects import initialize_domain
 
 LAYERS=("episodic","semantic","personal","operational","procedural","archived")
@@ -110,17 +111,24 @@ class AdvancedMemory:
             db.execute("INSERT INTO memory_links VALUES (?,?,?,?,?)",(left,right,relation,provenance,now()))
             return {"left_id":left,"right_id":right,"relation":relation,"verified":False}
 
-    def graph_overview(self, guardian, query, offset, limit):
-        with guardian.lock, closing(self.connect()) as db, db:
+    def graph_projection(self, guardian, query, *args):
+        with guardian.lock, closing(self.connect()) as db:
+            epoch = guardian.epoch
             guardian.require("memory.read")
+            learning_access = guardian.policy.evaluate("learning.read") == Decision.ALLOW
+            if learning_access:
+                guardian.require("learning.read")
             db.execute("BEGIN")
-            return memory_graph.overview(db, query, offset, limit)
+            result = query(db, *args, learning_access=learning_access)
+            if guardian.epoch != epoch or guardian.status()["stopped"]:
+                raise PermissionError("Graph access revoked")
+            return result
+
+    def graph_overview(self, guardian, query, offset, limit):
+        return self.graph_projection(guardian, memory_graph.overview, query, offset, limit)
 
     def graph_detail(self, guardian, memory_id):
-        with guardian.lock, closing(self.connect()) as db, db:
-            guardian.require("memory.read")
-            db.execute("BEGIN")
-            return memory_graph.detail(db, ident(memory_id))
+        return self.graph_projection(guardian, memory_graph.detail, ident(memory_id))
 
     def graph(self,g,memory_id):
         with g.lock,closing(self.connect()) as db:

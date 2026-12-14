@@ -51,9 +51,10 @@ class LearningStore:
         if decision not in {"approved","rejected"} or not note.strip() or len(note)>2000:
             raise ValueError("Invalid review")
         with closing(self.connect()) as db, db:
-            if db.execute("UPDATE learning_proposals SET state=?,reviewed_at=?,review_note=? WHERE id=? AND state='pending'",(decision,now(),note,item)).rowcount != 1:
+            reviewed_at = now()
+            if db.execute("UPDATE learning_proposals SET state=?,reviewed_at=?,review_note=? WHERE id=? AND state='pending'",(decision,reviewed_at,note,item)).rowcount != 1:
                 raise ValueError("Proposal not pending")
             if decision == "approved":
                 row = db.execute("SELECT content FROM learning_proposals WHERE id=?",(item,)).fetchone()
-                db.execute("INSERT INTO memories(id,content,source,created_at) VALUES (?,?,?,?)",(str(uuid4()),row["content"],"learning:"+item,now()))
+                db.execute("INSERT INTO memories(id,content,source,created_at) VALUES (?,?,?,?)",(item,row["content"],"learning:"+item,reviewed_at))
         return self.get(item)

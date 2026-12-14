@@ -1,28 +1,32 @@
-import math
-from nexus.intelligence import client
+"""Direct local semantic search over the existing bounded active-memory window."""
+from nexus.memory_vectors import embed, model_identity, run_bounded
 
-async def semantic_search(store, query, model, limit):
-    items = store.export(100,active_only=True)
-    if not items:
-        return []
-    async with client() as c:
-        response = await c.post("/api/embed", json={"model": model, "input": [query] + [i["content"] for i in items], "truncate": False, "keep_alive": 0})
-        response.raise_for_status()
-        vectors = response.json()["embeddings"]
-    if len(vectors) != len(items) + 1:
-        raise ValueError("Invalid embeddings")
-    def normalize(v):
-        if not isinstance(v, list) or not v or len(v) > 16384 or not all(isinstance(x, (int,float)) and math.isfinite(x) for x in v):
-            raise ValueError("Invalid vector")
-        norm = math.hypot(*v)
-        if not norm:
-            raise ValueError("Zero vector")
-        return [x/norm for x in v]
-    q = normalize(vectors[0])
-    ranked = []
-    for item, vector in zip(items, vectors[1:]):
-        v = normalize(vector)
-        if len(v) != len(q):
-            raise ValueError("Incompatible dimensions")
-        ranked.append((sum(a*b for a,b in zip(q,v)), item))
-    return [dict(item, score=score) for score,item in sorted(ranked,key=lambda x:x[0],reverse=True)[:limit]]
+
+async def semantic_search(store, query, model, limit, guardian):
+    async def rank(provider, identity, check):
+        items = store.export(100, active_only=True)
+        if not items:
+            return []
+        texts = [query, *(item["content"] for item in items)]
+        vectors = []
+        for offset in range(0, len(texts), 4):
+            check()
+            if store.export(100, active_only=True) != items:
+                raise ValueError("Active memory changed during search")
+            vectors.extend(await embed(provider, model, texts[offset:offset + 4],
+                                       dimensions=16384, max_bytes=4 * 1024 * 1024))
+        query_vector = vectors[0]
+        if any(len(vector) != len(query_vector) for vector in vectors):
+            raise ValueError("Incompatible embedding dimensions")
+        if await model_identity(provider, model) != identity:
+            raise ValueError("Embedding model changed")
+        with guardian.lock:
+            check()
+            guardian.require("memory.read")
+            if store.export(100, active_only=True) != items:
+                raise ValueError("Active memory changed during search")
+            scored = [dict(item, score=sum(x*y for x, y in zip(query_vector, vector)))
+                      for item, vector in zip(items, vectors[1:])]
+            return sorted(scored, key=lambda item: item["score"], reverse=True)[:limit]
+
+    return await run_bounded(guardian, store, model, True, rank)
