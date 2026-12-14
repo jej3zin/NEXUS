@@ -116,7 +116,7 @@ async def foundation_services(app, root, *, managed=None):
         app.state.db, app.state.core.guardian, recent_gpu_devices, enabled=mode != "private",
         history_version=VERSION)
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
-        app.state.release_sha, enabled=mode != "private")
+        app.state.release_sha, enabled=mode != "private", recurring=True)
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
         app.state.learning, app.state.core.guardian, enabled=mode != "private")
     try:

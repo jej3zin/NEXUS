@@ -26,6 +26,7 @@ LOCK=".developer-startup.lock"
 MAX_ROWS=64
 MAX_BYTES=65536
 BUDGET=15
+RECHECK_INTERVAL=6*60*60
 STATES={"passed","failed","incomplete"}
 CHECKS={"release_tree","backend","desktop","database"}
 
@@ -170,8 +171,9 @@ def probe(root,sha,checks,check):
 
 
 class StartupValidation:
-    def __init__(self,root,guardian,release_sha,*,enabled):
+    def __init__(self,root,guardian,release_sha,*,enabled,recurring=False):
         self.root=Path(root)
+        self.recurring=recurring
         self.guardian=guardian
         self.release_sha=release_sha
         self.enabled=enabled and release_sha is not None
@@ -180,7 +182,7 @@ class StartupValidation:
         self.lock=Lock()
         self.state="pending" if self.enabled else "disabled"
         self.row=None
-        self.thread=Thread(target=self.run,name="nexus-startup-validation",daemon=True)
+        self.thread=Thread(target=self.run_periodic,name="nexus-startup-validation",daemon=True)
 
     def start(self):
         if self.enabled:
@@ -197,6 +199,17 @@ class StartupValidation:
                     "state":self.state,"result":None if self.row is None else
                     {**self.row,"checks":dict(self.row["checks"])},
                     "authorization_to_execute":False}
+
+    def run_periodic(self):
+        self.run()
+        while self.recurring and not self.closed.wait(RECHECK_INTERVAL):
+            if self.closed.is_set():
+                break
+            with self.lock:
+                self.session=secrets.token_hex(16)
+                self.state="pending"
+                self.row=None
+            self.run()
 
     def run(self):
         checks={k:"incomplete" for k in CHECKS}

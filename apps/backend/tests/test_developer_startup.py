@@ -250,3 +250,44 @@ def test_invalid_startup_types_fail_as_value_error(prepared):
     for changes in ({"state":[]},{"timestamp":None},{"checks":{**row["checks"],"database":[]}}):
         with pytest.raises(ValueError):
             startup.validate({**row,**changes})
+
+
+def test_recurring_integrity_diagnostics(prepared, monkeypatch):
+    root, _, _, guardian, _ = prepared
+
+    worker = startup.StartupValidation(
+        root, guardian, SHA, enabled=True, recurring=True
+    )
+
+    waits = []
+
+    def wait(interval):
+        waits.append(interval)
+        return len(waits) > 1
+
+    monkeypatch.setattr(worker.closed, "wait", wait)
+
+    worker.start()
+    worker.thread.join(timeout=20)
+
+    assert not worker.thread.is_alive()
+    assert waits == [21600, 21600]
+
+    rows = startup.recent(root)
+    assert len(rows) == 2
+    assert len({row["session"] for row in rows}) == 2
+    assert all(row["state"] == "passed" for row in rows)
+    assert worker.report()["authorization_to_execute"] is False
+
+
+def test_recurring_disabled_profile(prepared):
+    worker = startup.StartupValidation(
+        prepared[0], prepared[3], SHA,
+        enabled=False, recurring=True
+    )
+
+    worker.start()
+
+    assert worker.thread.ident is None
+    assert worker.report()["state"] == "disabled"
+    assert startup.recent(prepared[0]) == []
