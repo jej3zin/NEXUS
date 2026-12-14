@@ -2,6 +2,8 @@
 import asyncio
 import json
 from dataclasses import dataclass
+from time import monotonic_ns
+from nexus.benchmark_metrics import sample, distribution
 from typing import Callable
 
 from nexus.resources import snapshot, admission_ram
@@ -83,6 +85,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
     async def answer(c, model, question):
         check()
         guardian.require("chat.generate")
+        started = monotonic_ns()
         async with c.stream("POST", "/api/chat", json={
             "model": model, "stream": False, "keep_alive": 0, "options": options,
             "messages": [{"role": "system", "content": "NEXUS synthetic specialist test. Follow the exact answer format. No tools."},
@@ -100,25 +103,40 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         value = document["message"]
         if not isinstance(value, dict) or not isinstance(value.get("content"), str):
             raise ValueError("Invalid benchmark response")
-        if value.get("tool_calls"):
-            return ""
-        return value["content"]
+        measurement = sample(
+            document, monotonic_ns() - started
+        )
+        return (
+            "" if value.get("tool_calls") else value["content"],
+            measurement
+        )
 
     async with asyncio.timeout(profile["timeout_seconds"]):
         async with provider.generation:
             check()
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}
+            samples = {baseline: [], candidate: []}
             async with provider.client() as c:
                 for i, (question, _) in enumerate(fixtures):
                     # Alternate order to limit consistent first-model bias.
                     for model in ((baseline, candidate) if i % 2 == 0 else (candidate, baseline)):
                         if await bounded(identities()) != initial:
                             raise PermissionError("Model identity changed")
-                        answers[model].append(await bounded(answer(c, model, question)))
+                        content, measurement = await bounded(
+                            answer(c, model, question)
+                        )
+                        answers[model].append(content)
+                        samples[model].append(measurement)
             if await bounded(identities()) != initial:
                 raise PermissionError("Model identity changed")
             check()
             return record(store, guardian, agent, ticket, epoch, initial[baseline], initial[candidate],
                           options, score(agent, answers[baseline], suite=suite),
-                          score(agent, answers[candidate], suite=suite), suite=suite)
+                          score(agent, answers[candidate], suite=suite),
+                          suite=suite,
+                          metrics={
+                              "version": 1,
+                              "baseline": distribution(samples[baseline]),
+                              "candidate": distribution(samples[candidate]),
+                          })
