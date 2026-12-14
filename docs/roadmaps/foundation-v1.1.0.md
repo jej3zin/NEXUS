@@ -1,0 +1,26 @@
+# NEXUS V1.1.0 — Knowledge & Memory
+
+Aprovado pelo proprietário em 14/12/2026. Base: v1.0.0 (9266bb6). Desenvolvimento isolado; nenhuma alteração na release Foundation.
+
+## Diagnóstico da Foundation
+
+- documents.py limita a extração de texto a 12.000 caracteres e só lê TXT, DOCX e PDF.
+- memory_api.py já oferece memória persistente e busca semântica.
+- advanced_memory_api.py já oferece revisão, duplicidades, relações, histórico e indexação.
+- learning_api.py já oferece propostas com aprovação e revisão de conhecimento; knowledge_retrieval.py oferece recuperação lexical.
+- A falha de geração DeepSeek relatada não está diagnosticada; não atribuir a causa ao tamanho do arquivo sem evidência.
+
+## Etapas e critérios
+
+1. Parser offline TXT/JSONL: prévia limitada por bytes e registros, sem truncamento silencioso, metadados preservados, hash estável, rejeição de entradas inválidas. Primeiro incremento independente de API e modelo.
+2. JSON, CSV, XML e SQLite: limites explícitos, XML sem DTD/entidades externas, SQLite somente leitura em sandbox, sem SQL fornecido pelo arquivo, sem extensões.
+3. Importação em massa: prévia, confirmação vinculada ao digest, progresso, cancelamento, deduplicação, lotes transacionais, retomada, recibo e auditoria; integrar aos serviços existentes, sem criar uma memória paralela.
+4. Indexação automática incremental: embeddings locais, fila limitada, cache por digest e versão, fallback lexical, respeito às reservas de RAM/VRAM e permissões Guardian.
+5. Recuperação compartilhada: todos os modelos autorizados consultam memória comum, com fontes, datas, escopo de acesso e orçamento de contexto. Conteúdo importado é dado não confiável, nunca instrução de execução.
+6. Revisão: preservar versões históricas, detectar divergências como candidatas à revisão humana, não declarar verdade por similaridade. Fontes externas só mediante autorização.
+7. UI: selecionar formatos, prévia, contagem, erros por registro, progresso, cancelar, confirmar, verificar persistência. Não confundir anexo de chat com importação.
+8. Homologação: testar base de 56 registros e TXT acima de 12 mil caracteres, reinício, repetição sem duplicação, rollback, falhas de embedding, arquivos hostis, offline e regressão de toda a V1.
+
+## Gate
+
+Sem merge até validação, auditoria, correção, otimização e homologação. Parser inicial não é uma importação persistente e não altera anexos existentes. Limites iniciais de 8 MiB / 10 mil registros por prévia são conservadores e poderão evoluir após testes de recursos. Arquivos maiores devem usar ingestão streaming em etapa futura. Não é necessário retreinar modelos.
