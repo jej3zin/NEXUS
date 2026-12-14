@@ -1,0 +1,24 @@
+"""Run against the full schema in the official backend environment."""
+from contextlib import closing
+import sqlite3
+
+from nexus.schema import initialize_schema, check_schema
+from nexus.knowledge_chunks import DDL
+
+
+def test_chunk_migration_preserves_memory(tmp_path):
+    path = tmp_path / "nexus.db"
+    initialize_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("INSERT INTO memories VALUES ('00000000-0000-0000-0000-000000000001','original','user','2026-12-14')")
+        for statement in DDL[1:]:
+            name = statement.split()[5]
+            db.execute("DROP TRIGGER " + name)
+        db.execute("DROP TABLE knowledge_chunk_vectors")
+        db.execute("UPDATE schema_version SET version=16")
+    initialize_schema(path)
+    check_schema(path)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (17,)
+        assert db.execute("SELECT content FROM memories").fetchone() == ("original",)
+        assert db.execute("SELECT count(*) FROM knowledge_chunk_vectors").fetchone() == (0,)

@@ -73,3 +73,10 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Usa a reserva gerenciada normal_inference e corrige a cobertura do endpoint manual /index/refresh no middleware. Epoch vinculado ao agendamento no roteador.
 - Endpoints start/pause/status sob /api/v1/advanced-memory/index/schedule. Nenhum download de modelos.
 - Teste isolado do agendador com fixtures: 9 aprovados (Python 3.13.5). Integração de API, lifecycle, reserva real, provider e regressão completa pendentes. Janela de 64 memórias e prefixo de 4.000 caracteres mantidos; expansão da biblioteca é próxima etapa.
+
+## R5.3 — núcleo de indexação integral por blocos
+
+- Cache derivado knowledge_chunk_vectors no mesmo banco canônico, separado do cache legado para preservar compatibilidade de recuperação. Migração de esquema 16 -> 17 e triggers de invalidação por revisão, remoção ou arquivamento.
+- Memórias de até 16.000 caracteres divididas em blocos de 1.200 com sobreposição de 120. Cursor de UUID, até oito memórias por página e oito novos embeddings por transação. Reutiliza blocos válidos; revisão concorrente ou revogação impede publicação.
+- Quota provisória de 20.000 blocos por espaço, quatro espaços e dimensão máxima 2.048; busca de até 128 blocos por página. Ranking por página não equivale a ranking global; cursor não representa snapshot global. Uma nova varredura desde o início é necessária para capturar inserções/revisões atrás do cursor.
+- 11 testes unitários executados com SQLite real e Guardian/embeddings simulados. Teste percorreu 80 memórias e verificou reconstrução de texto de 16 mil caracteres, retomada e invalidação. Migração completa, regressão dos scripts de release/backup, integração do roteador, API, agendador, limpeza explícita do cache e busca global ainda pendentes. O agendador atual continua limitado à janela legada de 64 memórias até integração. Sem merge.

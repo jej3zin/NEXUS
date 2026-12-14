@@ -1,5 +1,7 @@
 """Version 3 persistent SQLite objects, in dependency order."""
 
+from nexus.knowledge_chunks import DDL as KNOWLEDGE_CHUNK_DDL
+
 SCHEMA_OBJECTS = {
     "agenda": (
         """CREATE TABLE IF NOT EXISTS agenda_collection (
@@ -233,6 +235,7 @@ SCHEMA_OBJECTS = {
         DELETE FROM memory_links WHERE left_id=OLD.id OR right_id=OLD.id;
         END""",
     ),
+    "knowledge_chunks": KNOWLEDGE_CHUNK_DDL,
     "routed_memory": (
         """CREATE TABLE IF NOT EXISTS routed_memory_vectors (
         space TEXT NOT NULL, memory_id TEXT NOT NULL, digest TEXT NOT NULL,
