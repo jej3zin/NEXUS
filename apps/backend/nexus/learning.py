@@ -17,6 +17,7 @@ class LearningStore:
         with closing(self.connect()) as db, db:
             initialize_domain(db, "learning")
             initialize_domain(db, "knowledge_lineage")
+            initialize_domain(db, "knowledge_preference")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)
@@ -51,6 +52,8 @@ class LearningStore:
     def search_approved_knowledge(self, query):
         """Small lexical retrieval over reviewed, active knowledge; no network or writes."""
         from time import monotonic
+        from hashlib import sha256
+        from nexus.knowledge_preference import order_candidates
         from nexus.knowledge_retrieval import terms_for, match_score, excerpt, reported_metadata
         terms = terms_for(query)
         if not terms:
@@ -66,6 +69,7 @@ class LearningStore:
                     raise sqlite3.OperationalError("Knowledge retrieval deadline")
                 return match_score(content, source, terms)
             db.create_function("nexus_knowledge_score", 2, bounded_score)
+            db.execute("BEGIN")
             rows = db.execute(
                 "SELECT p.id,p.content,p.source,"
                 "p.reviewed_at,(" + score + ") AS score "
@@ -73,10 +77,11 @@ class LearningStore:
                 "AND memories.source='learning:'||p.id AND memories.content=p.content "
                 "WHERE p.kind='knowledge' AND p.state='approved' AND p.reviewed_at IS NOT NULL "
                 "AND " + active_clause(db) + " AND (" + score + ")>0 "
-                "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 2")
+                "ORDER BY score DESC,p.reviewed_at DESC,p.id LIMIT 8").fetchall()
+            candidates = [dict(row, content_digest=sha256(row["content"].encode("utf-8")).hexdigest()) for row in rows]
             results = []
-            for row in rows:
-                item = dict(row)
+            for item in order_candidates(db, candidates)[:2]:
+                item.pop("content_digest")
                 content = item.pop("content")
                 item["text"] = excerpt(content, item["source"], terms)
                 item["reported_metadata"] = reported_metadata(content, item["source"])

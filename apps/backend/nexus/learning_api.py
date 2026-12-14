@@ -1,4 +1,5 @@
 from uuid import UUID
+from typing import Literal
 from fastapi import APIRouter, Request, HTTPException, Query
 import sqlite3
 from pydantic import BaseModel, Field, ConfigDict, StrictBool
@@ -117,6 +118,43 @@ def record_knowledge_replacement(body: LineageReview, request: Request):
         raise HTTPException(409, "Invalid, stale or conflicting knowledge lineage")
     except (sqlite3.Error, OSError, RuntimeError):
         raise HTTPException(503, "Knowledge lineage unavailable")
+
+
+class KnowledgePreferenceReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    choice: Literal["previous", "replacement", "neutral"]
+    expected_revision: int = Field(ge=0, le=2147483645, strict=True)
+    note: str = Field(min_length=1, max_length=2000)
+    confirmed: StrictBool
+
+
+@router.get("/knowledge/history/{item}/preference")
+def knowledge_preference(item: UUID, request: Request, before_revision: int = Query(2147483647, ge=1, le=2147483647),
+                         limit: int = Query(25, ge=1, le=50)):
+    from nexus.knowledge_preference import read
+    try:
+        return read(request.app.state.learning, request.app.state.core.guardian, str(item),
+                    before_revision=before_revision, limit=limit)
+    except PermissionError:
+        raise HTTPException(403, "Knowledge preference denied")
+    except ValueError:
+        raise HTTPException(422, "Invalid or unavailable knowledge preference")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Knowledge preference unavailable")
+
+
+@router.post("/knowledge/history/{item}/preference")
+def update_knowledge_preference(item: UUID, body: KnowledgePreferenceReview, request: Request):
+    from nexus.knowledge_preference import set_preference
+    try:
+        return set_preference(request.app.state.learning, request.app.state.core.guardian, str(item),
+                              body.choice, body.expected_revision, body.note, confirmed=body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Knowledge preference denied")
+    except ValueError:
+        raise HTTPException(409, "Invalid, stale or unchanged knowledge preference")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Knowledge preference unavailable")
 
 
 class ReviewScheduleStart(BaseModel):

@@ -5,6 +5,7 @@ from threading import Event
 
 from nexus.knowledge_chunks import _digest, chunks
 from nexus.knowledge_global_rank import rank_global
+from nexus.knowledge_preference import order_candidates
 from nexus.knowledge_retrieval import excerpt, reported_metadata, reviewed_text, terms_for
 
 ACTIONS = ("memory.read", "learning.read", "models.read", "models.embed", "resources.read")
@@ -19,8 +20,6 @@ def references(store, candidates, query, limit=2):
         db.execute("PRAGMA query_only=ON")
         db.execute("BEGIN")
         for candidate in candidates[:8]:
-            if len(result) >= limit:
-                break
             if candidate["score"] < MIN_SIMILARITY:
                 continue
             row = db.execute(
@@ -45,9 +44,12 @@ def references(store, candidates, query, limit=2):
                     if reviewed_text(content, source) != content
                     else excerpt(parts[part], source, terms_for(query)))
             result.append({"id": ident, "text": text, "source": source,
-                           "reviewed_at": reviewed_at,
+                           "reviewed_at": reviewed_at, "content_digest": candidate["content_digest"],
                            "reported_metadata": reported_metadata(content, source)})
-    return result
+        ordered = order_candidates(db, result)[:limit]
+        for item in ordered:
+            item.pop("content_digest")
+        return ordered
 
 
 def combine(lexical, semantic, limit=2):
