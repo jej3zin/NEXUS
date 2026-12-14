@@ -1,8 +1,8 @@
 # NEXUS Foundation 2.0.0 — Plano mestre de inteligência adaptativa
 
-**Estado:** proposta de arquitetura para revisão do proprietário; exclusivamente 2.0.0.  
-**Data:** 2026-12-02.  
-**Natureza:** documentação de planejamento, sem alteração de runtime, versão instalada, permissões, modelos ou release.  
+**Estado:** proposta de arquitetura para revisão do proprietário; exclusivamente 2.0.0.\
+**Data:** 2026-12-02.\
+**Natureza:** documentação de planejamento, sem alteração de runtime, versão instalada, permissões, modelos ou release.\
 **Identidade:** Neural Engine for eXecution, Understanding and System (NEXUS).
 
 ## 1. Missão e resultado esperado
@@ -117,7 +117,7 @@ O proprietário confirma a visão de utilizar, estudar, combinar, assimilar, apr
 - **Fusão tecnológica:** estudar o código acessível e licitamente reutilizável de Codex CLI e OpenCode, identificar componentes complementares (execução, edição, revisão, sessões, subagentes, provedores e ferramentas), adaptar contratos e desenvolver um Developer integrado ao NEXUS. Reutilizar quando licença e arquitetura permitirem; preservar atribuições e inventário de dependências, ou implementar alternativa independente. Não incorporar repositórios em bloco, importar credenciais, executar código não revisado ou duplicar runtimes. Comparar com a baseline e alternativas simples, demonstrando benefício real.
 - **Fusão neural:** Neural Lab avalia pesos e adapters acessíveis sob licenças adequadas, compatibilidade de arquitetura, tokenizer e checkpoints, especialização e experimentos controlados. Agentes de programação não são pesos de modelos; código aberto de cliente não dá acesso nem autorização para fundir pesos proprietários. Sem extração de modelos fechados ou treinamento sem direitos e consentimento. Promover candidatos somente com métricas, holdout independente, segurança, orçamento e rollback; preservar os originais. Família NX própria é evolução progressiva aprofundada na V4, sem obrigação de treino pesado no hardware de entrada.
 
-Sequência de adoção: utilizar → estudar → combinar → assimilar → aprimorar → desenvolver. Cada etapa deve ser rastreável, reversível quando aplicável e seguir NEXUS-PQD-001. A meta é uma inteligência integrada, não uma coleção de agentes concorrentes. A aprovação desta direção não declara fusão realizada, não autoriza acesso externo, treinamento, gastos, alteração de runtime ou merge; implementação V2 permanece condicionada à homologação completa da V1 (#129). Revisar licenças e versões exatas antes de reutilização. 
+Sequência de adoção: utilizar → estudar → combinar → assimilar → aprimorar → desenvolver. Cada etapa deve ser rastreável, reversível quando aplicável e seguir NEXUS-PQD-001. A meta é uma inteligência integrada, não uma coleção de agentes concorrentes. A aprovação desta direção não declara fusão realizada, não autoriza acesso externo, treinamento, gastos, alteração de runtime ou merge; implementação V2 permanece condicionada à homologação completa da V1 (#129). Revisar licenças e versões exatas antes de reutilização.
 
 ### V2-M01 — NEXUS Multimodal Engine (NME)
 Uma API local comum de criação, edição, percepção, transformação e exportação, integrada ao Model Router e ao Guardian. Utilizar os modelos Ollama quando a versão instalada, plataforma, capacidade anunciada e teste funcional comprovarem suporte. Descobrir capacidades via API/metadados e sondagem real; não presumir que um modelo de visão gera imagens ou que Ollama execute todos os formatos.
