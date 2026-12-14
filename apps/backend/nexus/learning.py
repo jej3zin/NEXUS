@@ -16,6 +16,7 @@ class LearningStore:
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "learning")
+            initialize_domain(db, "knowledge_lineage")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)

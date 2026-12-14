@@ -81,6 +81,44 @@ def imported_knowledge_review(request: Request, limit: int = Query(25, ge=1, le=
         raise HTTPException(503, "Import review temporarily unavailable")
 
 
+class LineageReview(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    previous_id: UUID
+    replacement_id: UUID
+    previous_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    replacement_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    note: str = Field(min_length=1, max_length=2000)
+    confirmed: StrictBool
+
+
+@router.get("/knowledge/history/{item}")
+def knowledge_history(item: UUID, request: Request):
+    from nexus.knowledge_lineage import history
+    try:
+        return history(request.app.state.learning, request.app.state.core.guardian, str(item))
+    except PermissionError:
+        raise HTTPException(403, "Knowledge history denied")
+    except ValueError:
+        raise HTTPException(422, "Invalid or unavailable knowledge record")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Knowledge history unavailable")
+
+
+@router.post("/knowledge/history/link", status_code=201)
+def record_knowledge_replacement(body: LineageReview, request: Request):
+    from nexus.knowledge_lineage import link
+    try:
+        return link(request.app.state.learning, request.app.state.core.guardian,
+                    str(body.previous_id), str(body.replacement_id), body.previous_digest,
+                    body.replacement_digest, body.note, confirmed=body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Knowledge lineage review denied")
+    except ValueError:
+        raise HTTPException(409, "Invalid, stale or conflicting knowledge lineage")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Knowledge lineage unavailable")
+
+
 class ReviewScheduleStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
     confirmed: StrictBool

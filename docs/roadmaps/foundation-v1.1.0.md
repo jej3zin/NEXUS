@@ -140,3 +140,11 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Prioriza revisão vencida, data de revisão desconhecida e ausência de campos declarados. Intervalo provisório de 7 dias para registros provisórios/em evolução e 30 dias nos demais. A idade é da revisão local, não prova de obsolescência factual.
 - Limite de 2.000 registros por snapshot e prazo de coleta de 2 segundos, até 50 prioridades e 50 grupos na resposta (totais separados); acima da quota ou timeout, falha explícita. Formatos genéricos são contados, não interpretados. Sem escrita, acesso externo ou aprovação automática.
 - 13 testes executados em SQLite real, schema de fixture e função review_hint isolada, Python 3.13.5/pytest 9.0.2. Verificada comparação de 61 registros além de uma página antiga, filtros de aprovação e banco inalterado. API/Guardian reais, agendador, revisão de bibliotecas maiores, histórico formal de substituição e homologação ainda pendentes. Sem merge.
+
+## R7.2 — histórico de substituições revisadas
+
+- Migração SQLite 18→19, tabela knowledge_lineage separada dos registros canônicos. GET /api/v1/learning/knowledge/history/{item} retorna um registro aprovado e os vínculos anterior/posterior; POST /api/v1/learning/knowledge/history/link cria um vínculo explícito.
+- Exige confirmação, nota, hashes SHA-256 exatos de ambos os conteúdos, registros aprovados ativos e projeções distintas com o mesmo identificador declarado. Permissões learning.read, memory.read, learning.review e memory.write; transação e epoch conferidos.
+- Cadeias lineares append-only (sem edição, bifurcação, ciclo ou fusão de cadeias), até 2.000 vínculos. O vínculo é uma decisão de revisão humana, não validação factual. Identificador declarado não é identidade global de um fato.
+- Não altera, arquiva, exclui ou oculta conhecimentos. A recuperação continua igual; política de preferência/reversão e integração do histórico na busca são etapas posteriores. Navegação por registro preserva textos e metadados antigos.
+- 12 testes efetivamente executados em Python 3.13.5, SQLite real com schema de fixture e Guardian simulado, incluindo rechecagem de digest, autorização, cadeia, preservação e rollback. Teste de migração e integração de API adicionados ao código mas ainda não homologados na Foundation completa. Sem merge.
