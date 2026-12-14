@@ -114,3 +114,17 @@ Nenhum desses comportamentos deve ser declarado implementado
 quando apenas substituido ou parcialmente equivalente.
 
 A retirada do legado continua condicionada ao aceite.
+
+## R39 - Retirada autorizada
+
+- Aceite do proprietario recebido em 14/12/2026.
+- Substituicao do worker legado pela arquitetura supervisionada.
+- Prioridade numerica e evolucao do Archivist permanecem melhorias futuras.
+- Remocao limitada aos 59 arquivos versionados do legado.
+- Historico Git, backups e bancos de dados preservados.
+- R38: 146 testes aprovados.
+- Icones originais oficiais indisponiveis; identidade visual final pendente.
+- Testes de instalacao e rollback do candidato definitivo pendentes.
+- Homologacao integrada obrigatoria antes da publicacao.
+
+A retirada do codigo nao equivale a exclusao de dados.

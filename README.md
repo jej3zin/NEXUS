@@ -2,16 +2,15 @@
 
 O **NEXUS Foundation** é a versão oficial para uso local. O backend FastAPI
 fica em `apps/backend` e o aplicativo React/Tauri em `apps/desktop`.
-O código em `app/backend` e `app/frontend` pertence à versão legada.
+O código legado foi retirado da árvore oficial da V1, com histórico e backups preservados.
 
 | Versão | API local | Banco SQLite |
 | --- | --- | --- |
 | Foundation | `127.0.0.1:8765` | `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation/nexus.db` |
-| Legado | `127.0.0.1:8000` | `data/database/nexus.db` na raiz do repositório |
 
 O script `scripts/install-autostart.sh --enable-standalone` habilita apenas o
 backend Foundation independente para a próxima sessão, sem iniciar serviços.
-Não use com uma instalação gerenciada. O legado permanece intacto. Os bancos
+Não use com uma instalação gerenciada. Os dados históricos permanecem preservados. Os bancos
 são separados e a inicialização do Foundation não migra dados do legado.
 
 ## Rodar o Foundation no Linux
