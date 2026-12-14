@@ -18,3 +18,33 @@ A Constituição ([arquivo local](../../vault/04-Decisions/Constituicao-NEXUS.md
 **Fonte de verdade e atualização:** estes arquivos são snapshots documentais, não uma segunda linha de implementação. Alterações futuras dos roadmaps devem ser reconciliadas com as PRs/documentos canônicos, revisadas pelo proprietário e refletidas por atualização documental explícita deste índice e dos blobs. Não presumir sincronização automática ou tratar versões divergentes como decisões novas. Links relativos internos dos snapshots conservam o contexto original; para resolvê-los, consultar a revisão de origem indicada na tabela. Os textos estão disponíveis localmente após sincronizar a master; os links GitHub são referências opcionais. Não incluem código candidato, dependências, modelos, segredos ou backup completo de recuperação.
 
 **Limite desta mudança:** apenas documentação em docs/roadmaps/. Nenhuma PR operacional mesclada, rebase, alteração de runtime, pipeline, modelo, permissão ou versão. A mudança do SHA da master deve ser considerada nas futuras reconciliações e verificações PQD, sem invalidar retrospectivamente evidências de candidatos fixados.
+
+## Complemento NPE e referências offline da V1 (proposta de 11/12/2026)
+
+[NPE-001 — Neuroplasticidade funcional e continuidade cognitiva](NPE-001.md) registra a auditoria estática, as lacunas, os níveis NPE-0–3 e os testes propostos, sem modificar os quatro snapshots anteriores. A revisão da master anterior à mudança não continha PQD-001 ou Mission em seus caminhos canônicos. As cópias abaixo preservam exatamente os blobs da PR [#129](https://github.com/jej3zin/NEXUS/pull/129), revisão `ae4e5e748ad0780ffe99c5a6b323ba15e94e1fc2`, em uma árvore separada para não interferir com a integração da V1.
+
+| Cópia local | Blob original |
+|---|---|
+| [docs/governance/NEXUS-PQD-001.md](continuity-snapshots/v1/docs/governance/NEXUS-PQD-001.md) | `a08ee87b446cc7dfd548daa773392bf233365bc0` |
+| [docs/architecture/nexus-mission.md](continuity-snapshots/v1/docs/architecture/nexus-mission.md) | `8ec75f62daa578a100854be19b6fab93cb08f601` |
+| [docs/architecture/foundation-v1-consolidation.md](continuity-snapshots/v1/docs/architecture/foundation-v1-consolidation.md) | `fa6e78ae74b495174b60b2483f2659acab1df83c` |
+| [docs/architecture/foundation-transition.md](continuity-snapshots/v1/docs/architecture/foundation-transition.md) | `808b59f2fb083aa6937b8ac6f33094cc7a05b97c` |
+| [docs/guides/mvp-installation-recovery.md](continuity-snapshots/v1/docs/guides/mvp-installation-recovery.md) | `1906d1970f8b098d6606501770fb3fc6db1682b3` |
+
+Os documentos mantêm seus links originais. O link do transition para README raiz pode ser resolvido pelo [README do repositório](../../README.md); referências a PRs, issues, código e artefatos ainda exigem exportação local própria. O arquivo de consolidação inclui histórico, não certificação do candidato atual. Não assumir que este conjunto é o pacote NCP completo. Verificar hashes com `git hash-object <arquivo>` e comparar com a tabela. Não alterar as cópias sem reconciliar sua fonte. Nenhum efeito de runtime, alteração do gate ou merge operacional.
+
+[NCE-001 — Catálogo de capacidades e seleção independente de modelos](NCE-001.md): diretriz conceitual aprovada em 11/12/2026, avaliação supervisionada de modelos, independência de fornecedores e continuidade legal; sem alteração operacional.
+
+
+## Decisão do proprietário — encerramento da expansão conceitual
+
+**Aprovada pelo proprietário nesta rodada.** A arquitetura e os roadmaps já definidos são suficientes para avançar. Congelar a inclusão de novas funcionalidades conceituais; priorizar a finalização das implementações aprovadas, integração, correções, auditoria, otimização, testes e homologação. Ideias futuras devem ser registradas para revisão posterior, não incorporadas automaticamente ao escopo atual. Exceções: defeitos, segurança, regressões e requisitos indispensáveis identificados por evidência, sujeitos ao controle de mudanças e às autorizações vigentes.
+
+Ordem de trabalho: reconciliar backlog e dependências → finalizar implementação → validar componentes e integração frontend/backend → auditar e corrigir → repetir regressões → homologar → merge/release autorizados. Comprovar autoconhecimento funcional, aprendizado, autodesenvolvimento supervisionado, resistência (8h/24h/72h conforme critérios aplicáveis e aprovação), independência offline, recuperação e eficiência. Preservar os gates PQD existentes e distinguir testes adicionais propostos de requisitos já homologados; não antecipar V2–V4 nem impor novos gates por este registro. Nunca declarar conclusão sem evidência do candidato exato.
+
+Princípios permanentes de direção:
+- Primeiro, construir uma inteligência confiável. Depois, torná-la extraordinariamente competente.
+- Ser eficiente por necessidade, poderoso por evolução e escalável por arquitetura.
+- **Menos promessas, mais capacidades demonstradas.**
+
+Este registro não concede autorização de merge, implantação, treinamento, alteração de permissões ou início de versões futuras. Reconciliar com #129, #39, #126 e NCP/NPE/NCE. Nenhum código ou candidato ativo é alterado.
