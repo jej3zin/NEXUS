@@ -195,12 +195,13 @@ def v12_fixture(path):
 
 
 def test_v12_to_v13_preserves_foundation_and_creates_developer_domains(tmp_path):
+    from nexus.schema import SCHEMA_VERSION
     path = tmp_path / "nexus.db"
     v12_fixture(path)
     initialize_schema(path)
     check_schema(path)
     with closing(sqlite3.connect(path)) as db:
-        assert db.execute("SELECT version FROM schema_version").fetchone() == (13,)
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (SCHEMA_VERSION,)
         assert db.execute("SELECT stopped FROM guardian_state").fetchone() == (1,)
         assert db.execute("SELECT content FROM memories WHERE id='fixture'").fetchone() == ("preserve",)
         assert db.execute("SELECT revision FROM agent_availability_epoch WHERE agent='developer'").fetchone() == (7,)

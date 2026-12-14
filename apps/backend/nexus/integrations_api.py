@@ -76,17 +76,64 @@ async def github_public(request: Request,body: ExternalConfirmation):
         raise HTTPException(503,"External service unavailable")
 
 
+from nexus.technology_registry import (
+    TechnologyReview, reviewed_inventory,
+    record_review, review_history
+)
+import sqlite3
+
+
 @router.get("/technologies")
 def technology_catalog(request: Request):
-    from nexus.technology_registry import inventory
-
     authorize(request, "integrations.read")
 
     try:
-        result = inventory()
-    except (OSError, ValueError):
+        result = reviewed_inventory(request.app.state.db)
+    except (OSError, ValueError, sqlite3.Error):
         raise HTTPException(503, "Technology inventory unavailable")
 
     authorize(request, "integrations.read")
+    return result
 
+
+@router.post("/technologies/review", status_code=201)
+def technology_review(request: Request, body: TechnologyReview):
+    authorize(request, "integrations.write")
+
+    try:
+        return record_review(
+            request.app.state.db,
+            request.app.state.core.guardian,
+            body
+        )
+    except PermissionError:
+        raise HTTPException(403, "Review denied")
+    except ValueError:
+        raise HTTPException(409, "Review invalid or changed")
+    except sqlite3.Error:
+        raise HTTPException(503, "Review unavailable")
+
+
+@router.get("/technologies/{technology}/history")
+def technology_history(
+    technology: str, request: Request, before: int | None = None
+):
+    import re
+
+    authorize(request, "integrations.read")
+
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", technology):
+        raise HTTPException(422, "Invalid technology")
+
+    if before is not None and before < 1:
+        raise HTTPException(422, "Invalid cursor")
+
+    try:
+        result = review_history(
+            request.app.state.db, technology, before
+        )
+    except sqlite3.Error:
+        raise HTTPException(503, "History unavailable")
+
+    authorize(request, "integrations.read")
     return result

@@ -63,3 +63,98 @@ def test_catalog_http_authorization(tmp_path, monkeypatch):
         app.state.core.guardian.set_stopped(True)
 
         assert client.get(path).status_code == 403
+
+
+def test_technology_review_migration(tmp_path):
+    import sqlite3
+    from nexus.schema import initialize_schema, check_schema
+
+    path = tmp_path / "migration.db"
+    initialize_schema(path)
+
+    with sqlite3.connect(path) as db:
+        db.execute("DROP TABLE technology_reviews")
+        db.execute("UPDATE schema_version SET version=13")
+        db.execute("INSERT INTO autonomy_reviews VALUES (1, '{}')")
+
+    initialize_schema(path)
+    check_schema(path)
+
+    with sqlite3.connect(path) as db:
+        assert db.execute(
+            "SELECT version FROM schema_version"
+        ).fetchone() == (14,)
+
+        assert db.execute(
+            "SELECT * FROM autonomy_reviews"
+        ).fetchall() == [(1, "{}")]
+
+
+def test_review_lifecycle_and_no_activation(tmp_path, monkeypatch):
+    from nexus.main import app
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+
+    base = "/api/v1/integrations/technologies"
+
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+
+        item = client.get(base).json()["technologies"][0]
+
+        body = {
+            "technology": item["id"],
+            "digest": item["digest"],
+            "expected_event": 0,
+            "state": "in_review",
+            "rationale": "Synthetic local review",
+            "confirmed": False
+        }
+
+        assert client.post(base + "/review", json=body).status_code == 403
+
+        body["confirmed"] = True
+
+        assert client.post(base + "/review", json={
+            **body, "state": "reviewed"
+        }).status_code == 409
+
+        result = client.post(base + "/review", json=body)
+
+        assert result.status_code == 201
+        assert result.json()["activation_allowed"] is False
+
+        assert client.post(base + "/review", json=body).status_code == 409
+
+        body["expected_event"] = result.json()["event"]
+        body["state"] = "reviewed"
+
+        result = client.post(base + "/review", json=body)
+
+        assert result.status_code == 201
+
+        updated = client.get(base).json()["technologies"][0]
+
+        assert updated["review_state"] == "reviewed"
+        assert updated["enabled"] is False
+        assert updated["license_verified"] is False
+        assert updated["security_reviewed"] is False
+
+        body["expected_event"] = result.json()["event"]
+        body["state"] = "revoked"
+
+        result = client.post(base + "/review", json=body)
+
+        assert result.status_code == 201
+
+        history = client.get(
+            base + "/" + item["id"] + "/history"
+        ).json()["items"]
+
+        assert [row["state"] for row in history] == [
+            "revoked", "reviewed", "in_review"
+        ]
+
+        app.state.core.guardian.set_stopped(True)
+
+        assert client.post(base + "/review", json=body).status_code == 403

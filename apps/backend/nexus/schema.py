@@ -73,8 +73,12 @@ def _migrate_developer_domains(db: sqlite3.Connection) -> None:
     db.execute("UPDATE developer_runs SET state='interrupted', duration_ms=NULL, exit_code=NULL, log=NULL, log_sha256=NULL WHERE state='running'")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains}
-SCHEMA_VERSION = 13
+def _migrate_technology_reviews(db):
+    create_domain(db, "technology_reviews")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews}
+SCHEMA_VERSION = 14
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
