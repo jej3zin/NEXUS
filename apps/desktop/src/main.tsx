@@ -6,6 +6,7 @@ import { Header } from "./Header";
 import {ControlAtlas,SpectralOverview} from "./SpectralViews";
 import {NotificationCenter} from "./NotificationCenter";
 import {notify} from "./notifications";
+import {LocalUpdateStatusPanel} from "./LocalUpdateStatusPanel";
 import {parseStartup,startupNotice,type StartupReport} from "./developerStartup";
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
@@ -328,7 +329,7 @@ function App() {
         <div><dt>Ambiente operacional</dt><dd>{status}</dd></div>
         <div><dt>Ambiente experimental</dt><dd>Isolamento ainda não verificado.</dd></div>
       </dl>
-    </SpectralOverview><section><h2>Registro de atualizações</h2>
+    </SpectralOverview><LocalUpdateStatusPanel visible={page==="forge"}/><section><h2>Registro de atualizações</h2>
       {!updateAvailable && <p role="status">Registro local indisponível.</p>}
       {updateAvailable && !updateEvents.length && <p>Nenhuma atualização registrada na última semana.</p>}
       {updateEvents.map(event=><details key={event.id} className="timeline-record" data-category="update">
