@@ -4,6 +4,8 @@ import { WorkspaceNotesPanel } from "./WorkspaceNotesPanel";
 import { WorkspaceTablesPanel } from "./WorkspaceTablesPanel";
 import { WorkspaceVaultMonitor } from "./WorkspaceVaultMonitor";
 
+import { StrategicCompassPanel } from "./StrategicCompassPanel";
+
 export function WorkspacePanel({ visible }: { visible: boolean }) {
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const request = useRef(0);
@@ -20,6 +22,10 @@ export function WorkspacePanel({ visible }: { visible: boolean }) {
 
   return <>
     <ProjectsPanel projects={projects} refreshProjects={refreshProjects}/>
+    <details>
+      <summary>Bússola estratégica</summary>
+      <StrategicCompassPanel projects={projects}/>
+    </details>
     <WorkspaceVaultMonitor visible={visible}/>
     <WorkspaceNotesPanel projects={projects}/>
     <WorkspaceTablesPanel/>

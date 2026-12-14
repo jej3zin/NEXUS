@@ -98,6 +98,15 @@ SCHEMA_OBJECTS = {
     "specialist_evaluations": (
         """CREATE TABLE IF NOT EXISTS specialist_evaluations (id TEXT PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, report TEXT NOT NULL)""",
     ),
+    "strategic_reviews": (
+        """CREATE TABLE IF NOT EXISTS strategic_reviews (
+        project_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision BETWEEN 1 AND 100),
+        review TEXT NOT NULL,
+        conclusion TEXT NOT NULL CHECK(conclusion IN ('endorsed','rejected','deferred')),
+        reason TEXT NOT NULL, created_at TEXT NOT NULL,
+        PRIMARY KEY(project_id,revision))""",
+    ),
     "technology_reviews": (
         """CREATE TABLE IF NOT EXISTS technology_reviews (
         event INTEGER PRIMARY KEY, technology TEXT NOT NULL,

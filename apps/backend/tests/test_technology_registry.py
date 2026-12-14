@@ -67,7 +67,7 @@ def test_catalog_http_authorization(tmp_path, monkeypatch):
 
 def test_technology_review_migration(tmp_path):
     import sqlite3
-    from nexus.schema import initialize_schema, check_schema
+    from nexus.schema import initialize_schema, check_schema, SCHEMA_VERSION
 
     path = tmp_path / "migration.db"
     initialize_schema(path)
@@ -83,7 +83,7 @@ def test_technology_review_migration(tmp_path):
     with sqlite3.connect(path) as db:
         assert db.execute(
             "SELECT version FROM schema_version"
-        ).fetchone() == (14,)
+        ).fetchone() == (SCHEMA_VERSION,)
 
         assert db.execute(
             "SELECT * FROM autonomy_reviews"
