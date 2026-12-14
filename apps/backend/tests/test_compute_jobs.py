@@ -232,4 +232,3 @@ def test_real_local_worker_does_not_write_bytecode_into_release(tmp_path, monkey
              for p in release.rglob("*")}
     assert after == before
     assert (tmp_path / "data/nexus/foundation/compute-receipts.sqlite3").is_file()
-

@@ -223,7 +223,7 @@ export function CameraPanel({ visible }: { visible: boolean }) {
       </select></label>
       <button disabled={active || busy || nativeBusy} onClick={() => void start()}>Ativar câmera</button>
       <button disabled={!active && !busy} onClick={stop}>Desativar câmera</button>
- 
+
       <video className="camera-preview" ref={video} muted playsInline hidden={!active}
         aria-label="Prévia local da câmera"/>
     </>}

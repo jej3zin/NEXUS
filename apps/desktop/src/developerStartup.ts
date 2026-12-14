@@ -26,5 +26,5 @@ export function parseStartup(value:unknown):StartupReport{
 export function startupNotice(report:StartupReport){
  if(!report.session||!["passed","failed","incomplete","cancelled"].includes(report.state))return null;
  return {source:"developer-startup:"+report.session,category:report.state==="passed"?"success" as const:report.state==="failed"?"error" as const:"warning" as const,
- title:"Autovalidação do NEXUS",message:startupLabels[report.state]+". Diagnóstico local; não autoriza atualização."};
+ title:"Diagnóstico de inicialização do NEXUS",message:startupLabels[report.state]+". Não substitui testes funcionais nem autoriza atualização."};
 }

@@ -8,6 +8,9 @@ describe("startup evidence",()=>{
  it("parses complete evidence and maps a stable notification",()=>{
   const parsed=parseStartup(report);
   expect(startupNotice(parsed)?.category).toBe("success");
+  expect(startupNotice(parsed)?.title).toBe("Diagnóstico de inicialização do NEXUS");
+  expect(startupNotice(parsed)?.message).toContain("Não substitui testes funcionais");
+
   expect(startupNotice(parsed)?.source).toBe("developer-startup:"+session);
  });
  it("never announces pending or disabled as success",()=>{
