@@ -1,4 +1,5 @@
 import { pngDimensions } from "./pngMetadata";
+import { jpegDimensions, jpegHeaderLimit } from "./jpegMetadata";
 
 import {attachmentLimit} from "./chatAttachmentLimits";
 export {attachmentMaxBytes,imageAttachmentMaxBytes} from "./chatAttachmentLimits";
@@ -32,6 +33,11 @@ export async function inspectAttachment(file: File) {
   if (kind === "png") {
     const { width, height } = pngDimensions(new Uint8Array(await file.slice(0, 24).arrayBuffer()));
     if (width > 2048 || height > 2048) throw new Error("A imagem excede 2048 × 2048 px.");
+    dimensions = `${width} × ${height} px`;
+  } else if (kind === "jpeg") {
+    const {width,height} = jpegDimensions(new Uint8Array(await file.slice(0,jpegHeaderLimit).arrayBuffer()));
+    const end = new Uint8Array(await file.slice(-2).arrayBuffer());
+    if (end.length !== 2 || end[0] !== 255 || end[1] !== 217) throw new Error("JPEG incompleto ou inválido.");
     dimensions = `${width} × ${height} px`;
   }
   return { attachment: { file, kind }, dimensions };

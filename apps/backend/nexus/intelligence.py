@@ -312,6 +312,18 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                 or any(guardian.policy.evaluate(action) != Decision.ALLOW for action in required))
     if interrupted():
         raise MediaCanceled()
+    # Check host headroom before allocating decoded image buffers.
+    from nexus.resources import admit, snapshot
+    from nexus.image_admission import admit_images
+    try:
+        admit(request.app.state.db.parent)
+        if images:
+            admit_images(snapshot(request.app.state.db.parent),
+                         sum(len(a.data) for a in attachments), len(images))
+    except (RuntimeError, OSError):
+        raise HTTPException(503, "Insufficient local resources")
+    if interrupted():
+        raise MediaCanceled()
     decoded = []
     try:
         for attachment in attachments:
@@ -325,11 +337,6 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             raise ValueError("Combined attachments too large")
     except ValueError as error:
         raise HTTPException(422, "Invalid or unsupported attachment") from error
-    from nexus.resources import admit
-    try:
-        admit(request.app.state.db.parent)
-    except (RuntimeError, OSError):
-        raise HTTPException(503, "Insufficient local resources")
     provider = None
     if body.model.casefold().endswith((":cloud", "-cloud")):
         raise HTTPException(415, "Cloud models are not allowed")
