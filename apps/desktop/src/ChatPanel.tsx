@@ -1,6 +1,7 @@
 import {memoryChanged} from "./memoryChanged";
 import {selectChatEmbedding,chatEmbeddingRequest,type ChatEmbeddingSelection} from "./knowledgeUse";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
+import {validAttachmentSelection,attachmentLimitMessage} from "./chatAttachmentLimits";
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
@@ -279,6 +280,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   if(sendBlock){setError(sendBlock);return;}
   if(!voiceText&&musicCommand){onOpenMusic?.();setMessage("");return;}
   if(voiceText)setMessage(user);
+  if(!validAttachmentSelection(attachments)){setError(attachmentLimitMessage);return;}
   if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}

@@ -21,15 +21,9 @@ pub(crate) async fn backend_chat(
  request_id: Option<String>,
  on_chunk: tauri::ipc::Channel<serde_json::Value>,
 ) -> Result<(), String> {
- if attachment.as_ref().is_some_and(|value| value.get("data").and_then(|data| data.as_str()).is_none_or(|data| data.len() > 2_796_204)) { return Err("Invalid attachment or attachment too large".into()); }
  let attachments = attachments.unwrap_or_default();
  if attachments.len() > 4 || (attachment.is_some() && !attachments.is_empty()) { return Err("Invalid attachments".into()); }
- let mut total = 0usize;
- for item in &attachments {
-    let data = item.get("data").and_then(|v| v.as_str()).ok_or("Invalid attachment")?;
-    total = total.saturating_add(data.len());
- }
- if total > 2_796_216 { return Err("Combined attachments too large".into()); }
+ validate_chat_attachment_budget(attachment.iter().chain(attachments.iter()))?;
  let saved_embedding = match saved_knowledge_embedding {
   None => None,
   Some(value) => {
@@ -85,4 +79,33 @@ pub(crate) async fn backend_model_router(action: String, mut payload: serde_json
   bytes.extend_from_slice(&chunk);
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid model catalog response".into())
+}
+
+
+fn validate_chat_attachment_budget<'a>(items: impl Iterator<Item=&'a serde_json::Value> + Clone) -> Result<(), String> {
+ const LEGACY: usize = 2 * 1024 * 1024;
+ const IMAGES: usize = 8 * 1024 * 1024;
+ let only_images = items.clone().all(|v| matches!(v.get("kind").and_then(|k|k.as_str()), Some("png"|"jpeg")));
+ let limit = if only_images { IMAGES } else { LEGACY };
+ let mut total = 0usize;
+ for item in items {
+  let data = item.get("data").and_then(|v|v.as_str()).ok_or("Invalid attachment")?;
+  if data.is_empty() || data.len()%4!=0 || data.len()>4*((limit+2)/3) { return Err("Invalid attachment envelope or size".into()); }
+  let padding = if data.ends_with("==") { 2 } else if data.ends_with('=') { 1 } else { 0 };
+  total=total.saturating_add(data.len()/4*3-padding);
+  if total>limit { return Err("Combined attachments too large".into()); }
+ }
+ Ok(())
+}
+
+#[cfg(test)]
+mod attachment_budget_tests {
+ use super::*;
+ #[test]
+ fn image_only_budget_and_legacy_mixed() {
+  let image = serde_json::json!({"kind":"png","data":"AAAA".repeat(1024*1024)});
+  assert!(validate_chat_attachment_budget([&image].into_iter()).is_ok());
+  let text = serde_json::json!({"kind":"txt","data":"eA=="});
+  assert!(validate_chat_attachment_budget([&image,&text].into_iter()).is_err());
+ }
 }

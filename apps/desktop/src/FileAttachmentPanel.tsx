@@ -23,7 +23,7 @@ export function FileAttachmentPanel({ onAttach }: { onAttach: (attachment: Attac
     <h2>Anexar arquivo</h2>
     <label>Selecionar arquivo local <input type="file" accept={attachmentAccept}
       onChange={event => void inspect(event.target.files?.[0])}/></label>
-    <p>Documentos, imagens, código e mídia local · até 2 MiB.</p>
+    <p>Imagens: até 8 MiB no total, resolução máxima de 2048 × 2048. Documentos, código, mídia e seleções mistas: até 2 MiB no total.</p>
     {selection && <>
       <p role="status">{selection.attachment.file.name}
         {selection.dimensions && ` · ${selection.dimensions}`}

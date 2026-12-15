@@ -1,6 +1,7 @@
 import { pngDimensions } from "./pngMetadata";
 
-export const attachmentMaxBytes = 2 * 1024 * 1024;
+import {attachmentLimit} from "./chatAttachmentLimits";
+export {attachmentMaxBytes,imageAttachmentMaxBytes} from "./chatAttachmentLimits";
 
 export type Attachment = { file: File; kind: "png" | "jpeg" | "txt" | "pdf" | "docx" | "wav" | "mp3" | "ogg" | "flac" | "mp4" | "webm" };
 
@@ -26,7 +27,7 @@ export const attachmentAccept = ".png,.jpg,.jpeg,.txt,.md,.pdf,.docx,.py,.rs,.ts
 export async function inspectAttachment(file: File) {
   const kind = attachmentKind(file.name);
   if (!kind) throw new Error("Formato não suportado. Selecione imagem, documento, código, áudio ou vídeo da lista.");
-  if (file.size === 0 || file.size > attachmentMaxBytes) throw new Error("O arquivo deve ter entre 1 byte e 2 MiB.");
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > attachmentLimit(kind)) throw new Error("O arquivo deve ter entre 1 byte e "+attachmentLimit(kind)/(1024*1024)+" MiB.");
   let dimensions: string | undefined;
   if (kind === "png") {
     const { width, height } = pngDimensions(new Uint8Array(await file.slice(0, 24).arrayBuffer()));
@@ -37,7 +38,7 @@ export async function inspectAttachment(file: File) {
 }
 
 export async function encodeAttachment({ file, kind }: Attachment) {
-  if (file.size === 0 || file.size > attachmentMaxBytes) throw new Error("Tamanho de arquivo inválido.");
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > attachmentLimit(kind)) throw new Error("Tamanho de arquivo inválido.");
   const data = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error("Não foi possível ler o arquivo."));

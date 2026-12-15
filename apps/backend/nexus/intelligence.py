@@ -16,7 +16,8 @@ from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.operational_capabilities import capability_context, operational_answer, operational_intents, operational_grounding, guardian_policy_summary
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
-from nexus.vision_input import MAX_ATTACHMENT_BASE64, decode_attachment, validate_jpeg, validate_png
+from nexus.vision_input import decode_attachment, validate_jpeg, validate_png
+from nexus.chat_attachment_limits import MAX_CHAT_ATTACHMENT_BASE64, chat_attachment_budget
 
 router = APIRouter(prefix="/api/v1")
 OLLAMA = "http://127.0.0.1:11434"
@@ -106,7 +107,7 @@ class RouteSelection(BaseModel):
 class ChatAttachment(BaseModel):
     model_config = ConfigDict(extra="forbid")
     kind: Literal["png", "jpeg", "txt", "pdf", "docx", "wav", "mp3", "ogg", "flac", "mp4", "webm"]
-    data: str = Field(max_length=MAX_ATTACHMENT_BASE64)
+    data: str = Field(max_length=MAX_CHAT_ATTACHMENT_BASE64)
 
 
 class KnowledgeEmbedding(BaseModel):
@@ -258,8 +259,10 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if body.attachment is not None and body.attachments:
         raise HTTPException(422, "Use one attachment input")
     attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
-    if sum(len(a.data) for a in attachments) > MAX_ATTACHMENT_BASE64 + 12:
-        raise HTTPException(422, "Combined attachments exceed the local limit")
+    try:
+        attachment_budget = chat_attachment_budget([(a.kind, a.data) for a in attachments])
+    except ValueError as error:
+        raise HTTPException(422, "Invalid attachment envelope or combined size") from error
     if sum(a.kind in MEDIA_KINDS for a in attachments) > 1:
         raise HTTPException(422, "Only one media file per request")
     if alternate and attachments:
@@ -312,13 +315,13 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     decoded = []
     try:
         for attachment in attachments:
-            data = decode_attachment(attachment.data)
+            data = decode_attachment(attachment.data, max_bytes=attachment_budget)
             if attachment.kind == "png":
                 validate_png(data)
             elif attachment.kind == "jpeg":
                 validate_jpeg(data)
             decoded.append((attachment, data))
-        if sum(len(data) for _, data in decoded) > 2 * 1024 * 1024:
+        if sum(len(data) for _, data in decoded) > attachment_budget:
             raise ValueError("Combined attachments too large")
     except ValueError as error:
         raise HTTPException(422, "Invalid or unsupported attachment") from error

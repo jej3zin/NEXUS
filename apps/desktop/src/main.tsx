@@ -20,7 +20,8 @@ import "./style.css";
 import {ChatPanel} from "./ChatPanel";
 import {readConversations} from "./conversations";
 import {replaceSessionAttachments,removeSessionAttachments,attachmentBytes,maxTotalBytes,type SessionAttachments} from "./sessionAttachments";
-import { inspectAttachment, type Attachment } from "./attachment";
+import { inspectAttachment, attachmentKind, type Attachment } from "./attachment";
+import {validAttachmentSelection,attachmentLimitMessage} from "./chatAttachmentLimits";
 import type { ChatRoute } from "./ModelRouterPanel";
 
 import { useAgendaReminders } from "./AgendaSessionReminders";
@@ -285,8 +286,8 @@ function App() {
     attachmentRequest.current[activeSession]=(attachmentRequest.current[activeSession]??0)+1;
     setAttachmentError("");
     if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+next.file.size>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
-    if(attachments.length>=4||attachments.reduce((n,a)=>n+a.file.size,0)+next.file.size>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
-    setAttachments(old=>old.length<4&&old.reduce((n,a)=>n+a.file.size,0)+next.file.size<=2*1024*1024?[...old,next]:old);
+    if(!validAttachmentSelection([...attachments,next])){setAttachmentError(attachmentLimitMessage);return;}
+    setAttachments(old=>validAttachmentSelection([...old,next])?[...old,next]:old);
     navigate("home");
   }
 
@@ -297,12 +298,12 @@ function App() {
     if(chatActivity.thinking){setAttachmentError("Aguarde a geração atual antes de anexar.");return;}
     const prior=attachments;
     if(Object.values(sessionFiles).reduce((n,a)=>n+attachmentBytes(a),0)+files.reduce((n,f)=>n+f.size,0)>maxTotalBytes){setAttachmentError("Limite global de anexos atingido. Remova arquivos de outras conversas.");return;}
-    if(prior.length+files.length>4||[...prior.map(a=>a.file),...files].reduce((sum,file)=>sum+file.size,0)>2*1024*1024){setAttachmentError("Até quatro arquivos, com 2 MiB no total.");return;}
+    if(!validAttachmentSelection([...prior,...files.map(file=>({file,kind:attachmentKind(file.name)??""}))])){setAttachmentError(attachmentLimitMessage);return;}
     try {
       const inspected=await Promise.all(files.map(inspectAttachment));
       if(request===attachmentRequest.current[activeSession])setAttachments(old=>{
         const next=[...old,...inspected.map(x=>x.attachment)];
-        return next.length<=4&&next.reduce((sum,a)=>sum+a.file.size,0)<=2*1024*1024?next:old;
+        return validAttachmentSelection(next)?next:old;
       });
     } catch (error) {
       if (request === attachmentRequest.current[activeSession]) setAttachmentError(error instanceof Error ? error.message : "Não foi possível anexar os arquivos.");

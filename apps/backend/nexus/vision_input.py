@@ -10,14 +10,16 @@ MAX_ATTACHMENT_BASE64 = 4 * ((MAX_ATTACHMENT_BYTES + 2) // 3)
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
-def decode_attachment(encoded: str) -> bytes:
-    if len(encoded) > MAX_ATTACHMENT_BASE64:
+def decode_attachment(encoded: str, *, max_bytes=MAX_ATTACHMENT_BYTES) -> bytes:
+    if max_bytes not in (MAX_ATTACHMENT_BYTES, 8 * 1024 * 1024):
+        raise ValueError("Invalid attachment budget")
+    if len(encoded) > 4 * ((max_bytes + 2) // 3):
         raise ValueError("Attachment too large")
     try:
         data = b64decode(encoded, validate=True)
     except (Error, ValueError) as error:
         raise ValueError("Invalid attachment encoding") from error
-    if not data or len(data) > MAX_ATTACHMENT_BYTES:
+    if not data or len(data) > max_bytes:
         raise ValueError("Invalid attachment size")
     return data
 
