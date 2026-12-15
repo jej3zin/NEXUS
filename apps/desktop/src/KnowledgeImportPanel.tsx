@@ -3,6 +3,9 @@ import {invoke} from "@tauri-apps/api/core";
 import {memoryChanged} from "./memoryChanged";
 import {knowledgeAccept,validateKnowledgeFile,validatePreview,importSource, type ImportPreview,type ReviewPreview,type ImportRecord} from "./knowledgeImport";
 
+import {identifyFile,transferKnowledge,type UploadStatus,type TransferCall} from "./knowledgeTransfer";
+const uploadCall:TransferCall=(action,args)=>invoke("backend_knowledge_upload",{action,...args});
+
 function Records({records}:{records:ImportRecord[]}){
  return <div style={{maxHeight:"24rem",overflowY:"auto"}}>{records.map((r,i)=><details key={r.id??String(i)}>
   <summary>Registro {i+1}</summary><pre style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{r.content}</pre>
@@ -11,6 +14,8 @@ function Records({records}:{records:ImportRecord[]}){
 }
 export function KnowledgeImportPanel(){
  const [file,setFile]=useState<File|null>(null);
+ const [upload,setUpload]=useState<UploadStatus|null>(null);
+ const pauseRequested=useRef(false);
  const [preview,setPreview]=useState<ImportPreview|null>(null);
  const [review,setReview]=useState<ReviewPreview|null>(null);
  const [source,setSource]=useState("");
@@ -21,7 +26,7 @@ export function KnowledgeImportPanel(){
  const working=useRef(false);
  const input=useRef<HTMLInputElement>(null);
  function select(next:File|null){
-  if(working.current)return;
+  if(working.current||upload)return;
   setFile(null);setPreview(null);setReview(null);setStatus("");setError("");
   if(!next)return;
   try{validateKnowledgeFile(next);setFile(next);}catch(e){setError(e instanceof Error?e.message:"Arquivo inválido.");if(input.current)input.current.value="";}
@@ -37,22 +42,38 @@ export function KnowledgeImportPanel(){
   if(!file||working.current)return;
   const kind=validateKnowledgeFile(file);
   const p=preview;
-  if(action==="stage"&&(!p||!window.confirm("Enviar este lote revisado para a fila de propostas? Nenhum conhecimento será aprovado nesta etapa.")))return;
-  await run(action==="preview"?"Preparando prévia…":"Enviando lote…",async()=>{
-   if(action==="preview"){setPreview(null);setReview(null);}
-   const data=Array.from(new Uint8Array(await file.arrayBuffer()));
-   if(data.length!==file.size)throw new Error("Arquivo alterado");
+  if(action==="stage"&&(!p||!upload?.complete||p.file_digest!==upload.file_digest||!window.confirm("Enviar este lote revisado para a fila de propostas? Nenhum conhecimento será aprovado nesta etapa.")))return;
+  pauseRequested.current=false;
+  await run(action==="preview"?"Transferindo arquivo…":"Enviando lote…",async()=>{
    if(action==="preview"){
-    const result=validatePreview(await invoke("backend_knowledge_import",{action,kind,data})) as ImportPreview;
+    setPreview(null);setReview(null);
+    const identity=upload??await identifyFile(file,kind);
+    const receipt=await transferKnowledge(file,identity,uploadCall,upload,setUpload,()=>pauseRequested.current);
+    if(!receipt.complete||pauseRequested.current){
+     setStatus("Transferência pausada. Retome enquanto a sessão estiver disponível.");
+     return;
+    }
+    setBusy("Verificando prévia…");
+    const result=validatePreview(await uploadCall("preview",{uploadId:receipt.upload_id})) as ImportPreview;
+    if(result.file_digest!==receipt.file_digest)throw new Error("Identidade da prévia alterada");
     setPreview(result);setSource(importSource(kind,result.file_digest));
-    setStatus(result.count+" registros na prévia. Nenhuma escrita realizada.");
-   }else if(p){
+    setStatus(result.count+" registros na prévia. Nenhuma escrita de conhecimento realizada.");
+   }else if(p&&upload){
     const batchSource=importSource(kind,p.file_digest);
     setSource(batchSource);setReview(null);
-    const result=await invoke<{source:string;created:number;skipped:number}>("backend_knowledge_import",{action,kind,data,digest:p.digest,confirmed:true});
+    const result=await uploadCall("stage",{uploadId:upload.upload_id,digest:p.digest,confirmed:true}) as {source:string;created:number;skipped:number};
     if(result.source!==batchSource||!Number.isInteger(result.created)||!Number.isInteger(result.skipped)||result.created<0||result.skipped<0||result.created+result.skipped!==p.count)throw new Error("Resposta inesperada");
+    setPreview(null);
     setStatus(result.created+" propostas criadas; "+result.skipped+" repetidas ignoradas. Consulte a revisão do lote.");
    }
+  });
+ }
+ async function discard(){
+  if(!upload||working.current||!window.confirm("Descartar a transferência temporária? Propostas já registradas não serão apagadas."))return;
+  await run("Descartando transferência…",async()=>{
+   const result=await uploadCall("discard",{uploadId:upload.upload_id}) as {discarded?:boolean};
+   if(result.discarded!==true)throw new Error("Descarte não confirmado");
+   setUpload(null);setPreview(null);setStatus("Transferência descartada. Propostas existentes preservadas.");
   });
  }
  async function loadReview(){
@@ -77,11 +98,15 @@ export function KnowledgeImportPanel(){
  return <article>
   <h3>Importar conhecimentos</h3>
   <p>TXT, JSON, JSONL, CSV, XML e SQLite sem WAL. Até 8 MiB e 100 registros por lote. A prévia não altera a memória; os registros são dados, não instruções.</p>
-  <label>Arquivo <input ref={input} type="file" accept={knowledgeAccept} disabled={!!busy} onChange={e=>select(e.target.files?.[0]??null)}/></label>
+  <label>Arquivo <input ref={input} type="file" accept={knowledgeAccept} disabled={!!busy||!!upload} onChange={e=>select(e.target.files?.[0]??null)}/></label>
   {file&&<p>{file.name} — {file.size.toLocaleString("pt-BR")} bytes</p>}
-  <button disabled={!!busy||!file} onClick={()=>void send("preview")}>Gerar prévia</button>
-  <button disabled={!!busy} onClick={()=>{select(null);setSource("");setNote("");if(input.current)input.current.value="";}}>Limpar seleção</button>
-  {preview&&<div><p>{preview.count} registros. Examine os conteúdos antes de enviar.</p><Records records={preview.records}/><button disabled={!!busy||!preview.count} onClick={()=>void send("stage")}>Enviar para revisão</button></div>}
+  {upload&&<div><progress aria-label="Bytes confirmados" max={upload.size} value={upload.received}/><p>{upload.received.toLocaleString("pt-BR")} / {upload.size.toLocaleString("pt-BR")} bytes confirmados. {upload.complete?"Recebimento completo; a prévia confere o SHA-256.":"Transferência temporária nesta sessão."}</p></div>}
+  <button disabled={!!busy||!file} onClick={()=>void send("preview")}>{upload&&!upload.complete?"Retomar transferência":"Gerar prévia"}</button>
+  {busy==="Transferindo arquivo…"&&<button onClick={()=>{pauseRequested.current=true;setBusy("Pausando após o bloco atual…");}}>Pausar transferência</button>}
+  {upload&&<button disabled={!!busy} onClick={()=>void discard()}>Descartar transferência</button>}
+  {upload&&<button disabled={!!busy} onClick={()=>{if(window.confirm("Esquecer a sessão na interface? Isso não confirma descarte no backend. Dados temporários expiram na próxima operação após 15 minutos.")){setUpload(null);setPreview(null);setStatus("Sessão esquecida apenas na interface.");}}}>Esquecer sessão local</button>}
+  <button disabled={!!busy||!!upload} onClick={()=>{select(null);setSource("");setNote("");if(input.current)input.current.value="";}}>Limpar seleção</button>
+  {preview&&<div><p>{preview.count} registros. Examine os conteúdos antes de enviar.</p><Records records={preview.records}/><button disabled={!!busy||!preview.count||!upload?.complete} onClick={()=>void send("stage")}>Enviar para revisão</button></div>}
   <h4>Revisar ou retomar lote pendente</h4>
   <label>Identificador do lote <input maxLength={128} value={source} disabled={!!busy} onChange={e=>{setSource(e.target.value);setReview(null);}}/></label>
   <button disabled={!!busy||!source.trim()} onClick={()=>void loadReview()}>Consultar revisão</button>
