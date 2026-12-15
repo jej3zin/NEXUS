@@ -4,6 +4,7 @@ use serde_json::Value;
 
 const BASE: &str = "http://127.0.0.1:8765/api/v1/learning/knowledge/imports";
 const LIMIT: usize = 8 * 1024 * 1024;
+const PAGED_LIMIT: usize = 64 * 1024 * 1024;
 
 fn valid_kind(kind: &str) -> bool {
     matches!(kind, "txt" | "json" | "jsonl" | "csv" | "xml" | "sqlite")
@@ -16,7 +17,12 @@ fn valid_digest(digest: &str) -> bool {
 fn valid_source(source: &str) -> bool {
     source.strip_prefix("knowledge-import:v1:")
         .and_then(|s| s.split_once(':'))
-        .is_some_and(|(kind, digest)| valid_kind(kind) && valid_digest(digest))
+        .is_some_and(|(kind, tail)| {
+            if let Some((digest, page)) = tail.split_once(":p") {
+                matches!(kind, "txt" | "jsonl") && valid_digest(digest)
+                    && page.len() == 2 && page.bytes().all(|b| b.is_ascii_digit())
+            } else { valid_kind(kind) && valid_digest(tail) }
+        })
 }
 
 #[tauri::command]
@@ -90,6 +96,9 @@ mod tests {
         assert!(!valid_source(&format!("knowledge-import:v1:json:{digest}?confirmed=true")));
         assert!(!valid_digest(&"A".repeat(64)));
         assert!(!valid_kind("png"));
+        assert!(valid_source(&format!("knowledge-import:v1:jsonl:{digest}:p99")));
+        assert!(!valid_source(&format!("knowledge-import:v1:sqlite:{digest}:p00")));
+        assert!(!valid_source(&format!("knowledge-import:v1:txt:{digest}:p100")));
     }
 }
 
@@ -104,6 +113,8 @@ fn valid_upload_id(id: &str) -> bool {
 pub(crate) async fn backend_knowledge_upload(
     action: String,
     upload_id: Option<String>,
+    paged: Option<bool>,
+    page: Option<usize>,
     kind: Option<String>,
     size: Option<usize>,
     offset: Option<usize>,
@@ -116,9 +127,12 @@ pub(crate) async fn backend_knowledge_upload(
     let kind = kind.as_deref().unwrap_or("");
     let digest = digest.as_deref().unwrap_or("");
     let request = if action == "begin" && data.is_none() && valid_kind(kind) && valid_digest(digest) {
-        let size = size.filter(|n| (1..=LIMIT).contains(n)).ok_or("Invalid upload size")?;
+        let mode = paged.unwrap_or(false);
+        if mode && !matches!(kind, "txt" | "jsonl") { return Err("Invalid paged format".into()); }
+        let limit = if mode { PAGED_LIMIT } else { LIMIT };
+        let size = size.filter(|n| (1..=limit).contains(n)).ok_or("Invalid upload size")?;
         client.post(format!("{BASE}/uploads")).query(&[
-            ("kind", kind.to_owned()), ("size", size.to_string()), ("file_digest", digest.to_owned())
+            ("kind", kind.to_owned()), ("size", size.to_string()), ("file_digest", digest.to_owned()), ("paged", mode.to_string())
         ])
     } else {
         if !valid_upload_id(id) { return Err("Invalid upload identifier".into()); }
@@ -127,11 +141,19 @@ pub(crate) async fn backend_knowledge_upload(
             "status" if data.is_none() => client.get(url),
             "discard" if data.is_none() => client.delete(url),
             "chunk" => {
-                let offset = offset.filter(|n| *n < LIMIT).ok_or("Invalid chunk offset")?;
+                let offset = offset.filter(|n| *n < PAGED_LIMIT).ok_or("Invalid chunk offset")?;
                 let data = data.filter(|d| !d.is_empty() && d.len() <= CHUNK_LIMIT
-                    && d.len() <= LIMIT - offset).ok_or("Invalid chunk size")?;
+                    && d.len() <= PAGED_LIMIT - offset).ok_or("Invalid chunk size")?;
                 client.put(format!("{url}/chunk")).query(&[("offset", offset.to_string())])
                     .header("Content-Type", "application/octet-stream").body(data)
+            },
+            "page-preview" if data.is_none() => {
+                let page = page.filter(|n| *n < 100).ok_or("Invalid page")?;
+                client.post(format!("{url}/pages/{page}/preview"))
+            },
+            "page-stage" if data.is_none() && confirmed == Some(true) && valid_digest(digest) => {
+                let page = page.filter(|n| *n < 100).ok_or("Invalid page")?;
+                client.post(format!("{url}/pages/{page}/stage")).query(&[("digest", digest), ("confirmed", "true")])
             },
             "preview" if data.is_none() => client.post(format!("{url}/preview")),
             "stage" if data.is_none() && confirmed == Some(true) && valid_digest(digest) =>

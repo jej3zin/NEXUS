@@ -1,3 +1,4 @@
+import {uploadLimit} from "./knowledgePaged";
 export const knowledgeMaxBytes = 8 * 1024 * 1024;
 export const knowledgeAccept = ".txt,.json,.jsonl,.csv,.xml,.sqlite,.sqlite3,.db";
 export type KnowledgeKind = "txt" | "json" | "jsonl" | "csv" | "xml" | "sqlite";
@@ -8,11 +9,11 @@ export function knowledgeKind(name: string): KnowledgeKind | undefined {
     case "sqlite": case "sqlite3": case "db": return "sqlite";
   }
 }
-export function validateKnowledgeFile(file: Pick<File,"name"|"size">): KnowledgeKind {
+export function validateKnowledgeFile(file: Pick<File,"name"|"size">, paged=false): KnowledgeKind {
   const kind = knowledgeKind(file.name);
   if (!kind) throw new Error("Formato de conhecimento não suportado.");
-  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > knowledgeMaxBytes)
-    throw new Error("Selecione um arquivo de até 8 MiB, não vazio.");
+  if (!Number.isSafeInteger(file.size) || file.size < 1 || file.size > uploadLimit(kind,paged))
+    throw new Error(paged?"Selecione um arquivo de até 64 MiB, não vazio.":"Selecione um arquivo de até 8 MiB, não vazio.");
   return kind;
 }
 export const validDigest = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);

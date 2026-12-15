@@ -205,3 +205,9 @@ Sem merge até validação, auditoria, correção, otimização e homologação.
 - Reutiliza transação existente de propostas, guarda origem do arquivo original e página, atualiza reconhecimento de fontes no backend de revisão e recuperação estruturada. Nenhuma aprovação automática. Cancelamento cooperativo, epoch e política rechecados; um commit já concluído não é revertido.
 - Execução real isolada: Python 3.13.5/pytest 9.0.2, 25 passed in 0.63s (7 novos e 18 regressões do parser), SQLite e arquivos temporários reais, Guardian simulado, helpers de canonicalização reproduzidos. 105 registros aprovados em duas páginas no banco de teste, retry idempotente, rollback, revogação, descarte e leitura de arquivo >8 MiB. Hashes dos cinco módulos executados conferidos.
 - Testes HTTP adicionados mas não executados; validação integrada com Guardian real e Foundation completa pendente. Frontend e Tauri continuam no protocolo anterior e limite de 8 MiB até adaptação. Sem merge.
+
+## R8.2.6 — interface de importação paginada
+
+- TXT/JSONL têm modo paginado opcional (obrigatório acima de 8 MiB), até 64 MiB e 10.000 registros, com navegação entre páginas de até 100 registros. Outros formatos permanecem em 8 MiB. Cada página tem prévia, envio confirmado e revisão independente. Não há aprovação automática nem declaração de conclusão global.
+- Validação de identidade, fonte, quantidade, limites e ordinais das páginas; comandos Tauri fixos para prévia/staging paginados e revisão das fontes pNN. Limite do IPC por bloco permanece 256 KiB e resposta 8 MiB. SHA-256 local por Web Crypto ainda lê até 64 MiB em buffer; não é hashing incremental.
+- Helper knowledgePaged compilado com tsc 5.8.3 strict, sete verificações equivalentes aos casos Vitest executadas com Node 22.16.0, todas aprovadas. React, Rust, WebKit, Vitest completo e HTTP integrado não executados nesta rodada. Os testes nativos adicionados aguardam homologação. Sem merge.
