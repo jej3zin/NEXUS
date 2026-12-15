@@ -2,8 +2,9 @@ import {useEffect, useRef, useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {notify} from "./notifications";
 
+export type ScheduledImportReview = {status:"pending"|"unavailable"|"limit_exceeded"}|{status:"ok";scanned:number;structured:number;generic:number;priority_count:number;variant_group_count:number;snapshot_limit:number;reason_counts:Record<string,number>};
 export type ReviewSchedule = {available:boolean;active:boolean;interval_seconds:number;network_used:boolean;
-  report:null|{status:"unavailable"}|{status:"ok";checked:number;batches?:number;review_due:number;unknown_date:number;metadata_conflicts:number;partial:boolean;generated_at:string}};
+  report:null|{status:"unavailable"}|{status:"ok";checked:number;batches?:number;review_due:number;unknown_date:number;metadata_conflicts:number;partial:boolean;generated_at:string;import_review?:ScheduledImportReview}};
 
 export function useKnowledgeSchedule(){
   const [status,setStatus]=useState<ReviewSchedule|null>(null);

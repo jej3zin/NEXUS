@@ -27,7 +27,28 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
 pub(crate) async fn backend_learning(action: String, item: String, payload: serde_json::Value) -> Result<serde_json::Value, String> {
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/learning/proposals";
+ let knowledge = "http://127.0.0.1:8765/api/v1/learning/knowledge";
+ let valid_id = item.len()==36 && item.bytes().enumerate().all(|(i,b)| {
+  if matches!(i,8|13|18|23) { b==b'-' } else { b.is_ascii_digit() || (b'a'..=b'f').contains(&b) }
+ });
  let req = match action.as_str() {
+  "import-audit" => client.get(format!("{knowledge}/import-review")).query(&[("limit",25)]),
+  "knowledge-history" if valid_id => client.get(format!("{knowledge}/history/{item}")),
+  "knowledge-preference" if valid_id => {
+   let before = match payload.get("before_revision") {
+    None => 2147483647u64,
+    Some(value) => value.as_u64().filter(|n| (1..=2147483647).contains(n)).ok_or("Invalid revision cursor")?,
+   };
+   client.get(format!("{knowledge}/history/{item}/preference")).query(&[("before_revision",before),("limit",25u64)])
+  },
+  "knowledge-preference-set" if valid_id && payload.get("confirmed").and_then(|v|v.as_bool())==Some(true) => {
+   let choice = payload.get("choice").and_then(|v|v.as_str()).filter(|s| matches!(*s,"previous"|"replacement"|"neutral")).ok_or("Invalid preference")?;
+   let revision = payload.get("expected_revision").and_then(|v|v.as_u64()).filter(|n| *n<=2147483645).ok_or("Invalid expected revision")?;
+   let note = payload.get("note").and_then(|v|v.as_str()).filter(|s| !s.trim().is_empty() && s.chars().count()<=2000).ok_or("Invalid review note")?;
+   client.post(format!("{knowledge}/history/{item}/preference")).json(&serde_json::json!({
+    "choice":choice,"expected_revision":revision,"note":note,"confirmed":true
+   }))
+  },
   "list" => client.get(base),
   "review-schedule" => client.get("http://127.0.0.1:8765/api/v1/learning/knowledge/schedule"),
   "review-schedule-start" if payload.get("confirmed").and_then(|v| v.as_bool()) == Some(true) => client.post("http://127.0.0.1:8765/api/v1/learning/knowledge/schedule/start").json(&payload),
@@ -40,16 +61,16 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
   "review" if item.len()==36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{item}/review")).json(&payload),
   _ => return Err("Invalid learning action".into())
  };
- let bounded_review = action == "review-plan" || action.starts_with("review-schedule");
+ let bounded_review = action == "review-plan" || action.starts_with("review-schedule") || action == "import-audit" || action.starts_with("knowledge-");
  let req = if bounded_review { req.timeout(std::time::Duration::from_secs(20)) } else { req };
  let mut response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
- if !response.status().is_success() { return Err("Learning operation failed".into()); }
+ if !response.status().is_success() { return Err(format!("Learning operation failed (HTTP {})",response.status().as_u16())); }
  if !bounded_review {
   return response.json().await.map_err(|_| "Invalid response".into());
  }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Review response interrupted")? {
-  if bytes.len().saturating_add(chunk.len()) > 131072 { return Err("Review response too large".into()); }
+  if bytes.len().saturating_add(chunk.len()) > 262144 { return Err("Review response too large".into()); }
   bytes.extend_from_slice(&chunk);
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid review response".into())
