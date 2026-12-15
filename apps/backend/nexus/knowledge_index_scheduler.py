@@ -96,7 +96,8 @@ class IndexScheduler:
                                 if config.get("scope") == "chunks":
                                     self.report = {"state": "ok", "scope": "chunks",
                                                    **{key: result[key] for key in
-                                                      ("processed", "reused", "completed_memories", "done")}}
+                                                      ("processed", "reused", "completed_memories", "done")},
+                                                   "skipped_memories": result.get("skipped_memories", 0)}
                                     config["cursor"] = "" if result["done"] else result["next_cursor"]
                                     if result["done"]:
                                         delay = self.idle_interval

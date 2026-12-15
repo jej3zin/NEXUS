@@ -15,7 +15,7 @@ export function savedIndexRequest(setting:EmbeddingSetting|null,dimensions:numbe
  if(!setting?.preference||!Number.isSafeInteger(setting.revision)||setting.revision<1||setting.revision>maxRevision||!Number.isSafeInteger(dimensions)||dimensions<1||dimensions>2048)throw new Error("Configuração de índice inválida.");
  return {revision:setting.revision,dimensions,scope:"chunks",confirmed:true};
 }
-export type IndexStatus={available:boolean;active:boolean;scope:"window"|"chunks"|null;report:null|{state:string;processed?:number;reused?:number;completed_memories?:number;done?:boolean;eligible?:number;indexed?:number;remaining?:number}};
+export type IndexStatus={available:boolean;active:boolean;scope:"window"|"chunks"|null;report:null|{state:string;processed?:number;reused?:number;completed_memories?:number;skipped_memories?:number;done?:boolean;eligible?:number;indexed?:number;remaining?:number}};
 const natural=(v:unknown):v is number=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=0;
 export function checkIndexStatus(raw:unknown):IndexStatus {
  const p=raw as Record<string,unknown>|null;
@@ -27,8 +27,8 @@ export function checkIndexStatus(raw:unknown):IndexStatus {
   report={state:r.state};
   if(r.state==="ok"){
    if(p.scope==="chunks"){
-    if(r.scope!=="chunks"||!natural(r.processed)||!natural(r.reused)||!natural(r.completed_memories)||typeof r.done!=="boolean")throw new Error("Progresso inválido.");
-    report={state:r.state,processed:r.processed,reused:r.reused,completed_memories:r.completed_memories,done:r.done};
+    if(r.scope!=="chunks"||!natural(r.processed)||!natural(r.reused)||!natural(r.completed_memories)||(r.skipped_memories!==undefined&&!natural(r.skipped_memories))||typeof r.done!=="boolean")throw new Error("Progresso inválido.");
+    report={state:r.state,processed:r.processed,reused:r.reused,completed_memories:r.completed_memories,skipped_memories:natural(r.skipped_memories)?r.skipped_memories:0,done:r.done};
    }else if(p.scope==="window"){
     if(!natural(r.eligible)||!natural(r.indexed)||!natural(r.processed)||!natural(r.remaining))throw new Error("Progresso inválido.");
     report={state:r.state,eligible:r.eligible,indexed:r.indexed,processed:r.processed,remaining:r.remaining};

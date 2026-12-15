@@ -14,6 +14,7 @@ PAGE = 8
 MAX_SPACES = 4
 MAX_CHUNKS = 20_000
 SCAN = 128
+UUID_PATTERN = "-".join("[0-9a-f]" * n for n in (8, 4, 4, 4, 12))
 DDL = (
     """CREATE TABLE IF NOT EXISTS knowledge_chunk_vectors (
         space TEXT NOT NULL, memory_id TEXT NOT NULL, part INTEGER NOT NULL,
@@ -57,8 +58,9 @@ def _digest(content):
 def _page(db, cursor):
     return [(row[0], row[1]) for row in db.execute(
         "SELECT m.id,m.content FROM memories m LEFT JOIN memory_metadata a ON a.memory_id=m.id "
-        "WHERE m.id>? AND coalesce(a.layer,'unclassified')!='archived' ORDER BY m.id LIMIT ?",
-        (cursor, PAGE + 1))]
+        "WHERE m.id>? AND length(CAST(m.id AS BLOB))=36 AND m.id GLOB ? "
+        "AND coalesce(a.layer,'unclassified')!='archived' ORDER BY m.id LIMIT ?",
+        (cursor, UUID_PATTERN, PAGE + 1))]
 
 
 def _cached(db, key, ident):
@@ -87,7 +89,7 @@ def _limits(key, dimensions):
 
 
 async def refresh_page(g, store, vector, space, check, admit, *, dimensions, cursor="", batch_size=4):
-    """One bounded page. Cursor advances only past fully indexed memories."""
+    """Advance past indexed or explicitly skipped text; only canonical UUIDs are eligible."""
     key = "chunks:v1:" + space(dimensions)
     _limits(key, dimensions)
     _uuid(cursor)
@@ -101,10 +103,17 @@ async def refresh_page(g, store, vector, space, check, admit, *, dimensions, cur
             cached = {ident: _cached(db, key, ident) for ident, _ in rows[:PAGE]}
     fresh, obsolete = [], []
     last = cursor
-    completed = reused = 0
+    completed = reused = skipped = 0
     for ident, content in rows[:PAGE]:
-        digest = _digest(content)
-        parts = chunks(content)
+        try:
+            parts = chunks(content)
+            digest = _digest(content)
+        except ValueError:
+            # Legacy rows remain canonical; only disposable vectors are removed.
+            obsolete.extend((key, ident, part) for part in cached[ident])
+            skipped += 1
+            last = ident
+            continue
         valid = set()
         for part, entry in cached[ident].items():
             try:
@@ -145,9 +154,10 @@ async def refresh_page(g, store, vector, space, check, admit, *, dimensions, cur
                     raise ValueError("Chunk quota reached")
             db.executemany("DELETE FROM knowledge_chunk_vectors WHERE space=? AND memory_id=? AND part=?", obsolete)
             db.executemany("INSERT INTO knowledge_chunk_vectors VALUES (?,?,?,?,?)", fresh)
-    done = completed == len(rows) and len(rows)<=PAGE
+    done = completed + skipped == len(rows) and len(rows)<=PAGE
     return {"space": key, "processed": len(fresh), "reused": reused,
-            "completed_memories": completed, "next_cursor": None if done else last,
+            "completed_memories": completed, "skipped_memories": skipped,
+            "next_cursor": None if done else last,
             "done": done, "chunk_chars": CHARS, "overlap_chars": OVERLAP}
 
 
