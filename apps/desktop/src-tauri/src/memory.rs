@@ -25,6 +25,21 @@ pub(crate) async fn backend_advanced_memory(action: String, item: String, payloa
  let valid = item.len() == 36 && item.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
  let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
  let req = match action.as_str() {
+  "embedding-preference" => client.get(format!("{base}/index/preference")),
+  "embedding-preference-set" if confirmed => {
+   let revision = payload.get("expected_revision").and_then(|v|v.as_u64()).filter(|n|*n<=2147483646).ok_or("Invalid expected revision")?;
+   let value = payload.get("preference").ok_or("Missing embedding preference")?;
+   let preference = if value.is_null() { serde_json::Value::Null } else {
+    let provider = value.get("provider").and_then(|v|v.as_str()).filter(|s|matches!(*s,"ollama"|"llamacpp"|"localai")).ok_or("Invalid local provider")?;
+    let model = value.get("model").and_then(|v|v.as_str()).filter(|s|!s.is_empty()&&s.len()<=200&&s.as_bytes()[0].is_ascii_alphanumeric()
+     &&s.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'.'|b'_'|b':'|b'/'|b'-'))
+     &&!s.contains("..")&&!s.contains("://")&&!s.to_ascii_lowercase().ends_with(":cloud")&&!s.to_ascii_lowercase().ends_with("-cloud")).ok_or("Invalid local model")?;
+    let digest = value.get("digest").and_then(|v|v.as_str()).filter(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))).ok_or("Invalid model digest")?;
+    let context = value.get("context_tokens").and_then(|v|v.as_u64()).filter(|n|(256..=1048576).contains(n)).ok_or("Invalid model context")?;
+    serde_json::json!({"provider":provider,"model":model,"digest":digest,"context_tokens":context})
+   };
+   client.post(format!("{base}/index/preference")).json(&serde_json::json!({"preference":preference,"expected_revision":revision,"confirmed":true}))
+  },
   "search" => {
    let query = payload.get("query").and_then(|v|v.as_str()).ok_or("Invalid query")?;
    let archived = if payload.get("include_archived").and_then(|v|v.as_bool()) == Some(true) {"true"} else {"false"};
@@ -48,12 +63,13 @@ pub(crate) async fn backend_advanced_memory(action: String, item: String, payloa
   "export" | "preview" | "import" | "acknowledge" if valid && confirmed => client.post(format!("{base}/records/{item}/vault/{action}")).json(&payload),
   _ => return Err("Invalid advanced memory action".into())
  };
- let timeout = if action=="rebuild" || action=="hybrid" { 190 } else { 100 };
+ let preference_action = action.starts_with("embedding-preference");
+ let timeout = if preference_action { 20 } else if action=="rebuild" || action=="hybrid" { 190 } else { 100 };
  let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Memory unavailable")?;
  if !response.status().is_success() { return Err("Memory action denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Memory response interrupted")? {
-  if bytes.len().saturating_add(chunk.len()) > 8388608 { return Err("Memory response too large".into()); }
+  if bytes.len().saturating_add(chunk.len()) > if preference_action { 16384 } else { 8388608 } { return Err("Memory response too large".into()); }
   bytes.extend_from_slice(&chunk);
  }
  serde_json::from_slice(&bytes).map_err(|_| "Invalid memory response".into())

@@ -28,12 +28,25 @@ pub(crate) async fn backend_learning(action: String, item: String, payload: serd
  let client = intelligence_client()?;
  let base = "http://127.0.0.1:8765/api/v1/learning/proposals";
  let knowledge = "http://127.0.0.1:8765/api/v1/learning/knowledge";
- let valid_id = item.len()==36 && item.bytes().enumerate().all(|(i,b)| {
+ let valid_uuid = |id: &str| id.len()==36 && id.bytes().enumerate().all(|(i,b)| {
   if matches!(i,8|13|18|23) { b==b'-' } else { b.is_ascii_digit() || (b'a'..=b'f').contains(&b) }
  });
+ let valid_id = valid_uuid(&item);
  let req = match action.as_str() {
   "import-audit" => client.get(format!("{knowledge}/import-review")).query(&[("limit",25)]),
   "knowledge-history" if valid_id => client.get(format!("{knowledge}/history/{item}")),
+  "knowledge-link" if payload.get("confirmed").and_then(|v|v.as_bool())==Some(true) => {
+   let previous_id = payload.get("previous_id").and_then(|v|v.as_str()).filter(|s|valid_uuid(s)).ok_or("Invalid previous record")?;
+   let replacement_id = payload.get("replacement_id").and_then(|v|v.as_str()).filter(|s|valid_uuid(s)&&*s!=previous_id).ok_or("Invalid replacement record")?;
+   let valid_digest = |s:&str| s.len()==64 && s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b));
+   let previous_digest = payload.get("previous_digest").and_then(|v|v.as_str()).filter(|s|valid_digest(s)).ok_or("Invalid previous digest")?;
+   let replacement_digest = payload.get("replacement_digest").and_then(|v|v.as_str()).filter(|s|valid_digest(s)).ok_or("Invalid replacement digest")?;
+   let note = payload.get("note").and_then(|v|v.as_str()).filter(|s|!s.trim().is_empty()&&s.chars().count()<=2000).ok_or("Invalid review note")?;
+   client.post(format!("{knowledge}/history/link")).json(&serde_json::json!({
+    "previous_id":previous_id,"replacement_id":replacement_id,"previous_digest":previous_digest,
+    "replacement_digest":replacement_digest,"note":note,"confirmed":true
+   }))
+  },
   "knowledge-preference" if valid_id => {
    let before = match payload.get("before_revision") {
     None => 2147483647u64,
