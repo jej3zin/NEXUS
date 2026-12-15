@@ -2,7 +2,7 @@
 import asyncio
 from dataclasses import dataclass
 
-from nexus.chat_upload import IMAGES, MIB, actions, declaration
+from nexus.chat_upload import IMAGES, MIB, declaration
 
 
 @dataclass(frozen=True)
@@ -27,11 +27,12 @@ def take(uploads, key, preflight, canceled):
         preflight(encoded_bytes, image_count)
         if canceled():
             raise InterruptedError("Chat attachment preparation canceled")
-        with guardian.authorized_publication(epoch, actions(specs)):
-            observed, files = uploads.consume(key)
-            if observed != epoch:
-                raise PermissionError("Chat upload authorization changed")
-            result = [RawAttachment(kind, data) for kind, data in files]
+        # consume owns the publication lease. RuntimeGuardian's control lock
+        # is not reentrant; nesting another lease here would deadlock.
+        observed, files = uploads.consume(key, expected_epoch=epoch)
+        if observed != epoch:
+            raise PermissionError("Chat upload authorization changed")
+        result = [RawAttachment(kind, data) for kind, data in files]
         return epoch, result, 8*MIB if all(a.kind in IMAGES for a in result) else 2*MIB
 
 

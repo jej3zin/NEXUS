@@ -141,9 +141,11 @@ class ChatUploads:
                 return self._status(key, item)
 
     @contextmanager
-    def _access(self, key):
+    def _access(self, key, *, expected_epoch=None):
         g = self.guardian
         with g.lock, self.lock:
+            if expected_epoch is not None and g.epoch != expected_epoch:
+                raise PermissionError("Chat upload authorization changed")
             self._prune()
             item = self._get(key)
             required = actions(item.files)
@@ -186,9 +188,11 @@ class ChatUploads:
             item.expires = self.clock()+TTL
             return self._status(key, item)
 
-    def consume(self, key):
+    def consume(self, key, *, expected_epoch=None):
         """Internal one-use handoff; caller must revalidate epoch before inference."""
-        with self._access(key) as item:
+        with self._access(key, expected_epoch=expected_epoch) as item:
+            if expected_epoch is not None and item.epoch != expected_epoch:
+                raise PermissionError("Chat upload authorization changed")
             if any(s != n for (_, s, _), n in zip(item.files, item.received)):
                 raise ValueError("Incomplete chat upload")
             result = []

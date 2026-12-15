@@ -52,3 +52,18 @@ def test_capabilities_and_private_mode(api):
     assert client.post("/api/v1/chat/uploads/"+str(uuid4()),json={"files":[spec("txt",b"abc")]}).status_code==403
     uploads.close()
     assert client.get(url).json()["available"] is False
+
+
+
+def test_sqlite_failure_is_service_unavailable(api, monkeypatch):
+    import sqlite3
+    client, uploads, guardian = api
+    key = str(uuid4())
+    url = "/api/v1/chat/uploads/" + key
+    def unavailable(*args):
+        raise sqlite3.OperationalError("private database detail")
+    monkeypatch.setattr(guardian, "require", unavailable)
+    response = client.post(url, json={"files": [spec("txt", b"abc")]})
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Chat upload unavailable"}
+    assert not uploads.bundles

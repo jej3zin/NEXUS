@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+import sqlite3
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -46,7 +47,7 @@ async def call(method, *args):
         raise HTTPException(403, "Chat upload denied") from error
     except ValueError as error:
         raise HTTPException(422, "Invalid or unavailable chat upload") from error
-    except (RuntimeError, OSError) as error:
+    except (RuntimeError, OSError, sqlite3.Error) as error:
         raise HTTPException(503, "Chat upload unavailable") from error
 
 
