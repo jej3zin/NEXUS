@@ -1,9 +1,12 @@
 """Session-only, bounded resumable transfer. No persistent knowledge writes."""
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest
+import os
 import re
+from tempfile import TemporaryFile
+from typing import BinaryIO
 from secrets import token_hex
 from threading import RLock
 from time import monotonic
@@ -23,13 +26,15 @@ class Upload:
     digest: str
     epoch: int
     expires: float
-    data: bytearray = field(default_factory=bytearray)
+    file: BinaryIO
+    received: int = 0
 
 
 class Uploads:
-    def __init__(self, guardian, *, clock=monotonic):
+    def __init__(self, guardian, *, clock=monotonic, directory=None):
         self.guardian = guardian
         self.clock = clock
+        self.directory = directory
         self.lock = RLock()
         self.sessions = {}
         self.processing = False
@@ -51,7 +56,10 @@ class Uploads:
         now = self.clock()
         for key, item in list(self.sessions.items()):
             if item.epoch != epoch or item.expires <= now:
-                del self.sessions[key]
+                self._drop(key)
+
+    def _drop(self, key):
+        self.sessions.pop(key).file.close()
 
     def _get(self, key):
         if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key) or key not in self.sessions:
@@ -59,8 +67,8 @@ class Uploads:
         return self.sessions[key]
 
     def _status(self, key, item):
-        return {"upload_id": key, "kind": item.kind, "size": item.size, "received": len(item.data),
-                "file_digest": item.digest, "complete": len(item.data) == item.size,
+        return {"upload_id": key, "kind": item.kind, "size": item.size, "received": item.received,
+                "file_digest": item.digest, "complete": item.received == item.size,
                 "session_only": True, "chunk_bytes": CHUNK_BYTES}
 
     def begin(self, kind, size, digest):
@@ -70,7 +78,8 @@ class Uploads:
             if len(self.sessions) >= MAX_SESSIONS:
                 raise ValueError("Upload capacity reached")
             key = token_hex(16)
-            item = Upload(kind, size, digest, epoch, self.clock() + TTL)
+            file = TemporaryFile(mode="w+b", buffering=0, dir=self.directory)
+            item = Upload(kind, size, digest, epoch, self.clock() + TTL, file)
             self.sessions[key] = item
             return self._status(key, item)
 
@@ -83,21 +92,39 @@ class Uploads:
             raise ValueError("Invalid upload chunk")
         with self._access():
             item = self._get(key)
-            received = len(item.data)
+            received = item.received
             if offset > received or offset + len(data) > item.size:
                 raise ValueError("Invalid upload offset or size")
             if offset < received:
-                if offset + len(data) > received or item.data[offset:offset+len(data)] != data:
+                if offset + len(data) > received:
+                    raise ValueError("Conflicting upload retry")
+                try:
+                    item.file.seek(offset)
+                    old = item.file.read(len(data))
+                except OSError:
+                    self._drop(key)
+                    raise
+                if old != data:
                     raise ValueError("Conflicting upload retry")
             else:
-                item.data.extend(data)
+                try:
+                    if os.fstat(item.file.fileno()).st_size != received:
+                        raise OSError("Temporary upload size changed")
+                    item.file.seek(received)
+                    if item.file.write(data) != len(data):
+                        raise OSError("Incomplete temporary upload write")
+                except OSError:
+                    # Do not advertise a resumable offset after a partial write.
+                    self._drop(key)
+                    raise
+                item.received += len(data)
             item.expires = self.clock() + TTL
             return self._status(key, item)
 
     def discard(self, key):
         with self._access():
             self._get(key)
-            del self.sessions[key]
+            self._drop(key)
             return {"discarded": True}
 
     def cancelled(self, key, epoch):
@@ -111,12 +138,19 @@ class Uploads:
     def complete(self, key):
         with self._access() as epoch:
             item = self._get(key)
-            if self.processing or len(item.data) != item.size:
+            if self.processing or item.received != item.size:
                 raise ValueError("Upload incomplete or another operation running")
-            if not compare_digest(sha256(item.data).hexdigest(), item.digest):
-                del self.sessions[key]
+            try:
+                if os.fstat(item.file.fileno()).st_size != item.size:
+                    raise OSError("Temporary upload size changed")
+                item.file.seek(0)
+                data = item.file.read(item.size + 1)
+            except OSError:
+                self._drop(key)
+                raise
+            if len(data) != item.size or not compare_digest(sha256(data).hexdigest(), item.digest):
+                self._drop(key)
                 raise ValueError("Upload digest mismatch")
-            data = bytes(item.data)
             kind = item.kind
             self.processing = True
         try:
@@ -128,4 +162,5 @@ class Uploads:
     def close(self):
         with self.lock:
             self.closed = True
-            self.sessions.clear()
+            for key in list(self.sessions):
+                self._drop(key)

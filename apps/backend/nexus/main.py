@@ -127,7 +127,7 @@ async def foundation_services(app, root, *, managed=None):
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
         app.state.release_sha, enabled=mode != "private", recurring=True)
     from nexus.knowledge_upload import Uploads
-    app.state.knowledge_uploads = Uploads(app.state.core.guardian)
+    app.state.knowledge_uploads = Uploads(app.state.core.guardian, directory=app.state.db.parent)
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
         app.state.learning, app.state.core.guardian, enabled=mode != "private",
         import_audit=summarize_import_review)
