@@ -33,8 +33,9 @@ class Upload:
 
 
 class Uploads:
-    def __init__(self, guardian, *, clock=monotonic, directory=None):
+    def __init__(self, guardian, *, clock=monotonic, directory=None, enabled=True):
         self.guardian = guardian
+        self.enabled = enabled
         self.clock = clock
         self.directory = directory
         self.lock = RLock()
@@ -46,6 +47,8 @@ class Uploads:
     def _access(self):
         g = self.guardian
         with g.lock:
+            if not self.enabled:
+                raise PermissionError("Temporary knowledge uploads disabled")
             g.require("learning.read")
             epoch = g.epoch
         with g.authorized_publication(epoch, READ), self.lock:
@@ -59,6 +62,19 @@ class Uploads:
         for key, item in list(self.sessions.items()):
             if item.epoch != epoch or item.expires <= now:
                 self._drop(key)
+
+    def cleanup(self):
+        """Close expired or revoked temporary files without reading content."""
+        g = self.guardian
+        with g.lock, self.lock:
+            if not self.sessions:
+                return
+            if (not self.enabled or self.closed or g.status()["stopped"]
+                    or g.policy.evaluate("learning.read") != "allow"):
+                for key in list(self.sessions):
+                    self._drop(key)
+            else:
+                self._prune(g.epoch)
 
     def _drop(self, key):
         self.sessions.pop(key).file.close()
@@ -127,9 +143,12 @@ class Uploads:
             return self._status(key, item)
 
     def discard(self, key):
-        with self._access():
-            self._get(key)
-            self._drop(key)
+        # The authenticated local caller may erase even after read revocation.
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{32}", key):
+            raise ValueError("Invalid upload identifier")
+        with self.guardian.lock, self.lock:
+            if key in self.sessions:
+                self._drop(key)
             return {"discarded": True}
 
     def cancelled(self, key, epoch):

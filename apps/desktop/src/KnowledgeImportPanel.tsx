@@ -30,7 +30,7 @@ export function KnowledgeImportPanel(){
  const input=useRef<HTMLInputElement>(null);
  function select(next:File|null){
   if(working.current||upload)return;
-  setFile(null);setPreview(null);setReview(null);setPageInfo(null);setPaged(false);setStatus("");setError("");
+  setFile(null);setPreview(null);setReview(null);setSource("");setNote("");setPageInfo(null);setPaged(false);setStatus("");setError("");
   if(!next)return;
   try{const mode=next.size>legacyLimit;validateKnowledgeFile(next,mode);setPaged(mode);setFile(next);}catch(e){setError(e instanceof Error?e.message:"Arquivo inválido.");if(input.current)input.current.value="";}
  }
@@ -49,7 +49,7 @@ export function KnowledgeImportPanel(){
   pauseRequested.current=false;
   await run(action==="preview"?"Transferindo arquivo…":"Enviando lote…",async()=>{
    if(action==="preview"){
-    setPreview(null);setReview(null);
+    setPreview(null);setReview(null);setSource("");setNote("");
     const identity=upload??await identifyFile(file,kind,paged);
     const receipt=await transferKnowledge(file,identity,uploadCall,upload,setUpload,()=>pauseRequested.current);
     if(!receipt.complete||pauseRequested.current){
@@ -65,7 +65,7 @@ export function KnowledgeImportPanel(){
     setStatus(result.count+" registros na prévia. Nenhuma escrita de conhecimento realizada.");
    }else if(p&&upload){
     const batchSource=upload.paged&&pageInfo?pageSource(kind,p.file_digest,pageInfo.page):importSource(kind,p.file_digest);
-    setSource(batchSource);setReview(null);
+    setSource(batchSource);setReview(null);setNote("");
     const result=await uploadCall(upload.paged?"page-stage":"stage",{uploadId:upload.upload_id,digest:p.digest,confirmed:true,...(upload.paged?{page:pageInfo?.page}:{})}) as {source:string;created:number;skipped:number};
     if(result.source!==batchSource||!Number.isInteger(result.created)||!Number.isInteger(result.skipped)||result.created<0||result.skipped<0||result.created+result.skipped!==p.count)throw new Error("Resposta inesperada");
     setPreview(null);
@@ -85,7 +85,7 @@ export function KnowledgeImportPanel(){
   if(!source||working.current)return;
   const selected=source.trim();
   await run("Consultando propostas…",async()=>{
-   setReview(null);
+   setReview(null);setNote("");
    const result=validatePreview(await invoke("backend_knowledge_import",{action:"review",source:selected}),selected) as ReviewPreview;
    setReview(result);setStatus(result.count+" propostas pendentes.");
   });
@@ -110,14 +110,14 @@ export function KnowledgeImportPanel(){
   <button disabled={!!busy||!file} onClick={()=>void send("preview")}>{upload&&!upload.complete?"Retomar transferência":"Gerar prévia"}</button>
   {busy==="Transferindo arquivo…"&&<button onClick={()=>{pauseRequested.current=true;setBusy("Pausando após o bloco atual…");}}>Pausar transferência</button>}
   {upload&&<button disabled={!!busy} onClick={()=>void discard()}>Descartar transferência</button>}
-  {upload&&<button disabled={!!busy} onClick={()=>{if(window.confirm("Esquecer a sessão na interface? Isso não confirma descarte no backend. Dados temporários expiram na próxima operação após 15 minutos.")){setUpload(null);setPreview(null);setPageInfo(null);setStatus("Sessão esquecida apenas na interface.");}}}>Esquecer sessão local</button>}
+  {upload&&<button disabled={!!busy} onClick={()=>{if(window.confirm("Esquecer a sessão na interface? Isso não confirma descarte no backend. Dados temporários expiram após 15 minutos de inatividade, sujeitos à limpeza periódica do backend.")){setUpload(null);setPreview(null);setPageInfo(null);setStatus("Sessão esquecida apenas na interface.");}}}>Esquecer sessão local</button>}
   <button disabled={!!busy||!!upload} onClick={()=>{select(null);setSource("");setNote("");if(input.current)input.current.value="";}}>Limpar seleção</button>
   {pageInfo&&upload?.paged&&<div><p>Página {pageInfo.page+1} de {Math.ceil(pageInfo.total_records/100)} · {pageInfo.total_records} registros no arquivo. Cada lote exige revisão independente.</p>
   <button disabled={!!busy||pageInfo.page===0} onClick={()=>void send("preview",pageInfo.page-1)}>Página anterior</button>
   <button disabled={!!busy||pageInfo.next_page===null} onClick={()=>void send("preview",pageInfo.next_page??0)}>Próxima página</button></div>}
   {preview&&<div><p>{preview.count} registros. Examine os conteúdos antes de enviar.</p><Records records={preview.records}/><button disabled={!!busy||!preview.count||!upload?.complete} onClick={()=>void send("stage")}>Enviar para revisão</button></div>}
   <h4>Revisar ou retomar lote pendente</h4>
-  <label>Identificador do lote <input maxLength={128} value={source} disabled={!!busy} onChange={e=>{setSource(e.target.value);setReview(null);}}/></label>
+  <label>Identificador do lote <input maxLength={128} value={source} disabled={!!busy} onChange={e=>{setSource(e.target.value);setReview(null);setNote("");}}/></label>
   <button disabled={!!busy||!source.trim()} onClick={()=>void loadReview()}>Consultar revisão</button>
   {review&&<div><p>{review.count} propostas pendentes. Examine todas antes de aprovar.</p><Records records={review.records}/><label>Justificativa <textarea maxLength={2000} disabled={!!busy} value={note} onChange={e=>setNote(e.target.value)}/></label><button disabled={!!busy||!review.count||!note.trim()} onClick={()=>void approve()}>Aprovar lote</button></div>}
   <p role="status" aria-live="polite">{busy||status}</p><p role="alert">{error}</p>

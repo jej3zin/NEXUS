@@ -129,7 +129,8 @@ async def foundation_services(app, root, *, managed=None):
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
         app.state.release_sha, enabled=mode != "private", recurring=True)
     from nexus.knowledge_upload import Uploads
-    app.state.knowledge_uploads = Uploads(app.state.core.guardian, directory=app.state.db.parent)
+    app.state.knowledge_uploads = Uploads(app.state.core.guardian, directory=app.state.db.parent,
+                                         enabled=mode != "private")
     from nexus.chat_upload import ChatUploads
     from nexus.chat_upload_handoff import cleanup_loop
     app.state.chat_uploads = ChatUploads(app.state.core.guardian, directory=app.state.db.parent,
@@ -144,6 +145,7 @@ async def foundation_services(app, root, *, managed=None):
         background_busy, lambda: bool(active_generations),
         enabled=mode not in {"private", "economy"})
     cleanup_task = asyncio.create_task(cleanup_loop(app.state.chat_uploads))
+    knowledge_cleanup_task = asyncio.create_task(cleanup_loop(app.state.knowledge_uploads))
     try:
         if app.state.knowledge_scheduler.enabled:
             app.state.knowledge_scheduler.thread.start()
@@ -153,7 +155,8 @@ async def foundation_services(app, root, *, managed=None):
         yield
     finally:
         cleanup_task.cancel()
-        await asyncio.gather(cleanup_task, return_exceptions=True)
+        knowledge_cleanup_task.cancel()
+        await asyncio.gather(cleanup_task, knowledge_cleanup_task, return_exceptions=True)
         app.state.chat_uploads.close()
         app.state.knowledge_uploads.close()
         await app.state.knowledge_index_scheduler.close()
