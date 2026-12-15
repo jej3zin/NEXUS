@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import os
 import sqlite3
@@ -40,6 +41,7 @@ from nexus.knowledge_review_summary import summarize as summarize_import_review
 from nexus.knowledge_index_scheduler import IndexScheduler
 from nexus.learning_api import router as learning_router
 from nexus.knowledge_import_api import router as knowledge_import_router
+from nexus.chat_upload_api import router as chat_upload_router
 from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
@@ -128,6 +130,10 @@ async def foundation_services(app, root, *, managed=None):
         app.state.release_sha, enabled=mode != "private", recurring=True)
     from nexus.knowledge_upload import Uploads
     app.state.knowledge_uploads = Uploads(app.state.core.guardian, directory=app.state.db.parent)
+    from nexus.chat_upload import ChatUploads
+    from nexus.chat_upload_handoff import cleanup_loop
+    app.state.chat_uploads = ChatUploads(app.state.core.guardian, directory=app.state.db.parent,
+                                        enabled=mode != "private")
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
         app.state.learning, app.state.core.guardian, enabled=mode != "private",
         import_audit=summarize_import_review)
@@ -137,6 +143,7 @@ async def foundation_services(app, root, *, managed=None):
         app.state.core.guardian, lambda config, epoch: run_refresh(app, config, epoch),
         background_busy, lambda: bool(active_generations),
         enabled=mode not in {"private", "economy"})
+    cleanup_task = asyncio.create_task(cleanup_loop(app.state.chat_uploads))
     try:
         if app.state.knowledge_scheduler.enabled:
             app.state.knowledge_scheduler.thread.start()
@@ -145,6 +152,9 @@ async def foundation_services(app, root, *, managed=None):
             app.state.operational_monitor.thread.start()
         yield
     finally:
+        cleanup_task.cancel()
+        await asyncio.gather(cleanup_task, return_exceptions=True)
+        app.state.chat_uploads.close()
         app.state.knowledge_uploads.close()
         await app.state.knowledge_index_scheduler.close()
         app.state.knowledge_scheduler.close()
@@ -205,6 +215,7 @@ app.include_router(agents_router)
 
 app.include_router(learning_router)
 app.include_router(knowledge_import_router)
+app.include_router(chat_upload_router)
 
 app.include_router(resources_router)
 app.include_router(agenda_reminder_router)

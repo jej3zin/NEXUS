@@ -135,6 +135,7 @@ class ChatInput(BaseModel):
     saved_knowledge_embedding: SavedKnowledgeEmbedding | None = None
     attachment: ChatAttachment | None = None
     attachments: list[ChatAttachment] = Field(default_factory=list, max_length=4)
+    uploaded_attachments: StrictBool = False
     request_id: UUID | None = None
     style: Literal["standard", "concise", "step_by_step"] = "standard"
 
@@ -259,18 +260,48 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if body.attachment is not None and body.attachments:
         raise HTTPException(422, "Use one attachment input")
     attachments = body.attachments or ([body.attachment] if body.attachment is not None else [])
-    try:
-        attachment_budget = chat_attachment_budget([(a.kind, a.data) for a in attachments])
-    except ValueError as error:
-        raise HTTPException(422, "Invalid attachment envelope or combined size") from error
+    upload_epoch = None
+    from nexus.resources import admit, snapshot
+    from nexus.image_admission import admit_images
+
+    def preflight(encoded_bytes, image_count):
+        admit(request.app.state.db.parent)
+        if image_count:
+            admit_images(snapshot(request.app.state.db.parent), encoded_bytes, image_count)
+
+    if body.uploaded_attachments:
+        if attachments or body.request_id is None:
+            raise HTTPException(422, "Use a request-bound upload or inline attachments, not both")
+        if alternate or body.model.casefold().endswith((":cloud", "-cloud")):
+            raise HTTPException(415, "Uploaded attachments require a local Ollama model")
+        from nexus.chat_upload_handoff import take
+        try:
+            upload_epoch, attachments, attachment_budget = take(
+                request.app.state.chat_uploads, str(body.request_id), preflight, canceled.is_set)
+        except InterruptedError as error:
+            raise MediaCanceled() from error
+        except PermissionError as error:
+            raise HTTPException(403, "Chat upload denied or revoked") from error
+        except ValueError as error:
+            raise HTTPException(422, "Incomplete, invalid or consumed chat upload") from error
+        except (RuntimeError, OSError) as error:
+            raise HTTPException(503, "Chat attachment preparation unavailable") from error
+    else:
+        try:
+            attachment_budget = chat_attachment_budget([(a.kind, a.data) for a in attachments])
+        except ValueError as error:
+            raise HTTPException(422, "Invalid attachment envelope or combined size") from error
     if sum(a.kind in MEDIA_KINDS for a in attachments) > 1:
         raise HTTPException(422, "Only one media file per request")
     if alternate and attachments:
         raise HTTPException(415, "Attachments require a local Ollama model")
     has_images = any(a.kind in {"png", "jpeg"} or a.kind in VIDEO_KINDS for a in attachments)
     has_documents = any(a.kind in {"txt", "pdf", "docx"} or a.kind in MEDIA_KINDS for a in attachments)
-    images = [a.data for a in attachments if a.kind in {"png", "jpeg"}]
+    image_count = sum(a.kind in {"png", "jpeg"} for a in attachments)
+    images = []
     with guardian.lock:
+        if upload_epoch is not None and guardian.epoch != upload_epoch:
+            raise MediaCanceled()
         authorize(request, "chat.generate")
         if body.routing is not None:
             authorize(request, "models.read")
@@ -313,13 +344,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if interrupted():
         raise MediaCanceled()
     # Check host headroom before allocating decoded image buffers.
-    from nexus.resources import admit, snapshot
-    from nexus.image_admission import admit_images
     try:
-        admit(request.app.state.db.parent)
-        if images:
-            admit_images(snapshot(request.app.state.db.parent),
-                         sum(len(a.data) for a in attachments), len(images))
+        if not body.uploaded_attachments:
+            preflight(sum(len(a.data) for a in attachments), image_count)
     except (RuntimeError, OSError):
         raise HTTPException(503, "Insufficient local resources")
     if interrupted():
@@ -327,11 +354,15 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     decoded = []
     try:
         for attachment in attachments:
-            data = decode_attachment(attachment.data, max_bytes=attachment_budget)
+            if interrupted():
+                raise MediaCanceled()
+            data = attachment.data if body.uploaded_attachments else decode_attachment(attachment.data, max_bytes=attachment_budget)
             if attachment.kind == "png":
                 validate_png(data)
             elif attachment.kind == "jpeg":
                 validate_jpeg(data)
+            if attachment.kind in {"png", "jpeg"}:
+                images.append(b64encode(data).decode("ascii") if body.uploaded_attachments else attachment.data)
             decoded.append((attachment, data))
         if sum(len(data) for _, data in decoded) > attachment_budget:
             raise ValueError("Combined attachments too large")

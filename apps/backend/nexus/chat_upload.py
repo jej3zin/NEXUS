@@ -65,8 +65,9 @@ class Bundle:
 
 
 class ChatUploads:
-    def __init__(self, guardian, *, directory=None, clock=monotonic):
+    def __init__(self, guardian, *, directory=None, clock=monotonic, enabled=True):
         self.guardian = guardian
+        self.enabled = enabled
         self.directory = directory
         self.clock = clock
         self.lock = RLock()
@@ -90,6 +91,8 @@ class ChatUploads:
             self._prune()
 
     def _get(self, key):
+        if not self.enabled:
+            raise PermissionError("Temporary chat uploads disabled")
         if self.closed:
             raise RuntimeError("Chat upload service closed")
         valid_id(key)
@@ -109,6 +112,8 @@ class ChatUploads:
         g = self.guardian
         with g.lock, self.lock:
             self._prune()
+            if not self.enabled:
+                raise PermissionError("Temporary chat uploads disabled")
             if self.closed:
                 raise RuntimeError("Chat upload service closed")
             required = actions(specs)
