@@ -1,4 +1,5 @@
 import {memoryChanged} from "./memoryChanged";
+import {selectChatEmbedding,chatEmbeddingRequest,type ChatEmbeddingSelection} from "./knowledgeUse";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
@@ -195,6 +196,25 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
  const [motion,setMotion]=useState(readMotion);
  const [useMemory,setUseMemory]=useState(false);
+ const [embeddingSelection,setEmbeddingSelection]=useState<ChatEmbeddingSelection|null>(null);
+ const [embeddingLoading,setEmbeddingLoading]=useState(false);
+ const embeddingLoad=useRef(false);
+ const embeddingSession=useRef(active.id);
+ const embeddingSessionGeneration=useRef(0);
+ React.useLayoutEffect(()=>{embeddingSession.current=active.id;embeddingSessionGeneration.current++;setEmbeddingSelection(null);},[active.id]);
+ async function chooseEmbedding(){
+  if(embeddingLoad.current||requestId.current||attachments.length)return;
+  const session=active.id,generation=embeddingSessionGeneration.current;
+  embeddingLoad.current=true;setEmbeddingLoading(true);setEmbeddingSelection(null);setError("");
+  try{
+   const next=selectChatEmbedding(await invoke("backend_advanced_memory",{action:"embedding-preference",item:"",payload:{}}),session);
+   if(embeddingSession.current!==session||embeddingSessionGeneration.current!==generation||requestId.current)return;
+   if(window.confirm("Solicitar recuperação semântica local na próxima resposta, se elegível? "+next.label)){
+    setEmbeddingSelection(next);
+   }
+  }catch{if(embeddingSession.current===session&&embeddingSessionGeneration.current===generation)setError("Preferência de embeddings indisponível. Configure-a no painel de conhecimento.");}
+  finally{embeddingLoad.current=false;setEmbeddingLoading(false);}
+ }
  const [memoryQuery,setMemoryQuery]=useState("");
  const [excerpts,setExcerpts]=useState<MemoryExcerpt[]>([]);
  const [error,setError]=useState("");
@@ -251,7 +271,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   finally {setLoading(false);}
  }
  const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
- const sendBlock=generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
+ const activeEmbedding=embeddingSelection?.session===active.id?embeddingSelection:null;
+ const sendBlock=embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
  async function send(voiceText?:string){
   const user=voiceText??message;
   if(requestId.current||!user.trim())return;
@@ -262,6 +283,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   if(routing?.provider&&routing.provider!=="ollama"&&attachments.length){setError("Anexos exigem um modelo Ollama. Remova os anexos ou altere o provedor.");return;}
+  const selectedEmbedding=chatEmbeddingRequest(activeEmbedding,active.id,attachments.length);
+  setEmbeddingSelection(null);
   const selectedRoute=routing;
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
@@ -322,6 +345,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
     model,message:user,onChunk:channel,style,attachments:payload,requestId:id,
     history:history.slice(-3).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
     memoryQuery:useMemory?memoryQuery.trim():null,
+    savedKnowledgeEmbedding:selectedEmbedding,
     routing:selectedRoute?{provider:selectedRoute.provider??"ollama",digest:selectedRoute.digest,context_tokens:selectedRoute.context_tokens,task:selectedRoute.task,preference:selectedRoute.preference}:null,
    });
    if(!terminal){
@@ -456,6 +480,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
     <label>Buscar memória nesta resposta <input aria-label="Consulta de memória da mensagem" value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
   </div>}
+  <div className="chat-memory-request"><button type="button" disabled={generating||embeddingLoading||attachments.length>0} onClick={()=>void chooseEmbedding()}>Usar embeddings salvos na próxima resposta</button>{activeEmbedding&&<p role="status" style={{overflowWrap:"anywhere"}}>Solicitação semântica local: {activeEmbedding.label}. A recuperação depende da elegibilidade e permissões do backend. <button type="button" disabled={generating} onClick={()=>setEmbeddingSelection(null)}>Desativar</button></p>}</div>
   {sendBlock&&!generating&&<p className="chat-send-block" role="status">{sendBlock}</p>}
   {voiceExchange&&reading&&<p role="status">NEXUS respondendo por voz <button type="button" onClick={stopVoiceReply}>Parar áudio</button></p>}
   <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>

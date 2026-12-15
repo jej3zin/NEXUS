@@ -26,6 +26,14 @@ pub(crate) async fn backend_advanced_memory(action: String, item: String, payloa
  let confirmed = payload.get("confirmed").and_then(|v|v.as_bool()) == Some(true);
  let req = match action.as_str() {
   "embedding-preference" => client.get(format!("{base}/index/preference")),
+  "index-schedule" => client.get(format!("{base}/index/schedule")),
+  "index-schedule-pause" => client.post(format!("{base}/index/schedule/pause")),
+  "index-schedule-start-saved" if confirmed => {
+   let revision = payload.get("revision").and_then(|v|v.as_u64()).filter(|n|(1..=2147483647).contains(n)).ok_or("Invalid preference revision")?;
+   let dimensions = payload.get("dimensions").and_then(|v|v.as_u64()).filter(|n|(1..=2048).contains(n)).ok_or("Invalid embedding dimensions")?;
+   if payload.get("scope").and_then(|v|v.as_str())!=Some("chunks") { return Err("Invalid schedule scope".into()); }
+   client.post(format!("{base}/index/schedule/start-saved")).json(&serde_json::json!({"revision":revision,"dimensions":dimensions,"scope":"chunks","confirmed":true}))
+  },
   "embedding-preference-set" if confirmed => {
    let revision = payload.get("expected_revision").and_then(|v|v.as_u64()).filter(|n|*n<=2147483646).ok_or("Invalid expected revision")?;
    let value = payload.get("preference").ok_or("Missing embedding preference")?;
@@ -63,7 +71,7 @@ pub(crate) async fn backend_advanced_memory(action: String, item: String, payloa
   "export" | "preview" | "import" | "acknowledge" if valid && confirmed => client.post(format!("{base}/records/{item}/vault/{action}")).json(&payload),
   _ => return Err("Invalid advanced memory action".into())
  };
- let preference_action = action.starts_with("embedding-preference");
+ let preference_action = action.starts_with("embedding-preference") || action.starts_with("index-schedule");
  let timeout = if preference_action { 20 } else if action=="rebuild" || action=="hybrid" { 190 } else { 100 };
  let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Memory unavailable")?;
  if !response.status().is_success() { return Err("Memory action denied or unavailable".into()); }

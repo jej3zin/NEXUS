@@ -20,6 +20,8 @@ async def run_refresh(app, config, epoch):
     lease = normal_inference(root.parents[3]) if managed else nullcontext()
     request = SimpleNamespace(app=app)
     provider = config["provider"]
+    from nexus.knowledge_index_selection import verify
+    verify(state.advanced_memory, state.core.guardian, config)
     try:
         with lease:
             if config.get("scope") == "chunks":

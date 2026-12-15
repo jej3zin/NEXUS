@@ -1,0 +1,12 @@
+import {test} from "vitest";
+import assert from "node:assert/strict";
+import {selectChatEmbedding,chatEmbeddingRequest,savedIndexRequest,checkIndexStatus} from "./knowledgeUse";
+import {checkEmbeddingSetting} from "./knowledgeSettings";
+const setting=checkEmbeddingSetting({revision:2,preference:{provider:"ollama",model:"nomic-embed-text:latest",digest:"a".repeat(64),context_tokens:4096}});
+const status={available:true,active:true,scope:"chunks",session_only:true,batch_size:1,report:{state:"ok",scope:"chunks",processed:1,reused:2,completed_memories:1,done:false}};
+test("chat selection is revision and session bound",()=>{const c=selectChatEmbedding(setting,"s1");assert.deepEqual(chatEmbeddingRequest(c,"s1",0),{revision:2,confirmed:true});assert.equal(chatEmbeddingRequest(c,"s2",0),null);assert.equal(chatEmbeddingRequest(null,"s1",0),null);});
+test("reject missing preference, attachments and bad revision",()=>{assert.throws(()=>selectChatEmbedding({revision:0,preference:null},"s"));const c=selectChatEmbedding(setting,"s");assert.throws(()=>chatEmbeddingRequest(c,"s",1));assert.throws(()=>chatEmbeddingRequest({...c,revision:0},"s",0));});
+test("index request uses saved revision, explicit dimensions and scope",()=>{assert.deepEqual(savedIndexRequest(setting,768),{revision:2,dimensions:768,scope:"chunks",confirmed:true});for(const d of [0,2049,1.5,NaN])assert.throws(()=>savedIndexRequest(setting,d));assert.throws(()=>savedIndexRequest(null,768));});
+test("index progress is bounded to status fields",()=>{assert.deepEqual(checkIndexStatus(status),{available:true,active:true,scope:"chunks",report:{state:"ok",processed:1,reused:2,completed_memories:1,done:false}});});
+test("accept paused and revoked schedules",()=>{assert.equal(checkIndexStatus({...status,active:false,scope:null,report:{state:"paused"}}).report?.state,"paused");assert.equal(checkIndexStatus({...status,active:false,report:{state:"revoked"}}).active,false);});
+test("reject inconsistent or malformed progress",()=>{for(const patch of [{session_only:false},{active:true,available:false},{scope:null},{report:{state:"unknown"}},{report:{...status.report,processed:-1}},{report:{...status.report,done:1}},{report:{...status.report,scope:"window"}}])assert.throws(()=>checkIndexStatus({...status,...patch}));});

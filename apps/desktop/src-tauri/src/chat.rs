@@ -13,6 +13,7 @@ pub(crate) async fn backend_chat(
  message: String,
  history: Option<Vec<serde_json::Value>>,
  memory_query: Option<String>,
+ saved_knowledge_embedding: Option<serde_json::Value>,
  routing: Option<serde_json::Value>,
  style: Option<String>,
  attachment: Option<serde_json::Value>,
@@ -29,9 +30,17 @@ pub(crate) async fn backend_chat(
     total = total.saturating_add(data.len());
  }
  if total > 2_796_216 { return Err("Combined attachments too large".into()); }
+ let saved_embedding = match saved_knowledge_embedding {
+  None => None,
+  Some(value) => {
+   if attachment.is_some() || !attachments.is_empty() || value.as_object().is_none_or(|o| o.len()!=2) || value.get("confirmed").and_then(|v|v.as_bool())!=Some(true) { return Err("Invalid knowledge embedding selection".into()); }
+   let revision = value.get("revision").and_then(|v|v.as_u64()).filter(|n|(1..=2147483647).contains(n)).ok_or("Invalid knowledge embedding revision")?;
+   Some(serde_json::json!({"revision":revision,"confirmed":true}))
+  }
+ };
  if request_id.as_ref().is_some_and(|id| !valid_request_id(id)) { return Err("Invalid request identifier".into()); }
  if model.is_empty() || model.len() > 800 || message.is_empty() || message.len() > 64000 { return Err("Invalid input".into()); }
- let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/chat").timeout(std::time::Duration::from_secs(320)).bearer_auth(local_token()?).json(&serde_json::json!({"model": model, "message": message, "history": history.unwrap_or_default(), "memory_query": memory_query, "attachment": attachment, "attachments": attachments, "request_id": request_id, "routing": routing, "style": style.as_deref().unwrap_or("standard")})).send().await.map_err(|_| "Backend unavailable")?;
+ let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/chat").timeout(std::time::Duration::from_secs(320)).bearer_auth(local_token()?).json(&serde_json::json!({"model": model, "message": message, "history": history.unwrap_or_default(), "memory_query": memory_query, "saved_knowledge_embedding": saved_embedding, "attachment": attachment, "attachments": attachments, "request_id": request_id, "routing": routing, "style": style.as_deref().unwrap_or("standard")})).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err(format!("Generation unavailable (HTTP {})", response.status().as_u16())); }
  super::chat_stream::forward(response, |item| {
     on_chunk.send(item).map_err(|_| "Client disconnected".to_owned())

@@ -300,6 +300,27 @@ class IndexSchedule(Model):
     scope: Literal["window", "chunks"] = "chunks"
 
 
+class SavedIndexSchedule(Confirm):
+    revision: int = Field(ge=1, le=2147483647, strict=True)
+    dimensions: int = Field(ge=1, le=2048, strict=True)
+    scope: Literal["window", "chunks"] = "chunks"
+
+
+@router.post("/index/schedule/start-saved")
+async def start_saved_index_schedule(body: SavedIndexSchedule, request: Request):
+    from nexus.knowledge_index_selection import prepare
+    try:
+        config = prepare(request.app.state.advanced_memory, request.app.state.core.guardian,
+                         body.revision, body.dimensions, body.scope, body.confirmed)
+        return await request.app.state.knowledge_index_scheduler.start(config, body.confirmed)
+    except PermissionError:
+        raise HTTPException(403, "Saved index schedule not authorized")
+    except ValueError:
+        raise HTTPException(422, "Invalid or stale index selection or schedule already active")
+    except (sqlite3.Error, OSError, RuntimeError):
+        raise HTTPException(503, "Local preference unavailable")
+
+
 @router.post("/index/schedule/start")
 async def start_index_schedule(body: IndexSchedule, request: Request):
     from nexus.model_router import identity
