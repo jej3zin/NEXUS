@@ -1,8 +1,12 @@
 """Bind verified temporary attachments to one chat preparation."""
 import asyncio
+import logging
+import sqlite3
 from dataclasses import dataclass
 
 from nexus.chat_upload import IMAGES, MIB, declaration
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -40,4 +44,12 @@ async def cleanup_loop(uploads, interval=10):
     """Expire idle or revoked bundles even without a subsequent request."""
     while True:
         await asyncio.sleep(interval)
-        uploads.cleanup()
+        # Disk/Guardian checks may block. Never run them on the HTTP event loop.
+        pending = asyncio.create_task(asyncio.to_thread(uploads.cleanup))
+        try:
+            await asyncio.shield(pending)
+        except (sqlite3.Error, OSError, RuntimeError, ValueError) as error:
+            logger.warning("Temporary upload cleanup unavailable: %s", type(error).__name__)
+        finally:
+            # Cancellation must not close descriptors while cleanup is in flight.
+            await asyncio.gather(pending, return_exceptions=True)
