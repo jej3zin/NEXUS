@@ -14,7 +14,7 @@ REVIEW_ACTIONS = ("learning.read", "learning.review", "memory.write")
 
 def validate_source(source):
     if not isinstance(source, str) or not re.fullmatch(
-            re.escape(SOURCE_PREFIX) + r"(?:txt|jsonl|json|csv|xml|sqlite):[0-9a-f]{64}", source):
+            re.escape(SOURCE_PREFIX) + r"(?:(?:txt|jsonl|json|csv|xml|sqlite):[0-9a-f]{64}|(?:txt|jsonl):[0-9a-f]{64}:p[0-9]{2})", source):
         raise ValueError("Invalid knowledge batch source")
 
 

@@ -109,9 +109,9 @@ async def approve(request: Request):
 
 
 @router.post("/uploads", status_code=201)
-async def begin_upload(request: Request, kind: Kind, size: int = Query(ge=1, le=knowledge_upload.MAX_BYTES),
-                       file_digest: str = Query(pattern=r"^[0-9a-f]{64}$")):
-    return await call(request.app.state.knowledge_uploads.begin, kind, size, file_digest)
+async def begin_upload(request: Request, kind: Kind, size: int = Query(ge=1, le=knowledge_upload.MAX_PAGED_BYTES),
+                       file_digest: str = Query(pattern=r"^[0-9a-f]{64}$"), paged: Literal["true", "false"] = "false"):
+    return await call(request.app.state.knowledge_uploads.begin, kind, size, file_digest, paged=paged == "true")
 
 
 @router.get("/uploads/{upload_id}")
@@ -120,7 +120,7 @@ async def upload_status(request: Request, upload_id: str):
 
 
 @router.put("/uploads/{upload_id}/chunk")
-async def append_upload(request: Request, upload_id: str, offset: int = Query(ge=0, le=knowledge_upload.MAX_BYTES)):
+async def append_upload(request: Request, upload_id: str, offset: int = Query(ge=0, le=knowledge_upload.MAX_PAGED_BYTES)):
     uploads = request.app.state.knowledge_uploads
     await call(uploads.status, upload_id)
     data = await bounded_body(request, knowledge_upload.CHUNK_BYTES, "application/octet-stream")
@@ -158,3 +158,17 @@ def _upload_stage(store, uploads, upload_id, digest):
 async def stage_upload(request: Request, upload_id: str, digest: str = Query(pattern=r"^[0-9a-f]{64}$"),
                        confirmed: Literal["true"] = Query()):
     return await call(_upload_stage, request.app.state.learning, request.app.state.knowledge_uploads, upload_id, digest)
+
+
+@router.post("/uploads/{upload_id}/pages/{page}/preview")
+async def preview_page(request: Request, upload_id: str, page: int):
+    from nexus.knowledge_paged import preview
+    return await call(preview, request.app.state.knowledge_uploads, upload_id, page)
+
+
+@router.post("/uploads/{upload_id}/pages/{page}/stage", status_code=201)
+async def stage_page(request: Request, upload_id: str, page: int,
+                     digest: str = Query(pattern=r"^[0-9a-f]{64}$"), confirmed: Literal["true"] = Query()):
+    from nexus.knowledge_paged import stage
+    return await call(stage, request.app.state.learning, request.app.state.knowledge_uploads,
+                      upload_id, page, digest, confirmed=confirmed == "true")

@@ -12,6 +12,7 @@ from threading import RLock
 from time import monotonic
 
 MAX_BYTES = 8 * 1024 * 1024
+MAX_PAGED_BYTES = 64 * 1024 * 1024
 CHUNK_BYTES = 256 * 1024
 MAX_SESSIONS = 2
 TTL = 900
@@ -28,6 +29,7 @@ class Upload:
     expires: float
     file: BinaryIO
     received: int = 0
+    paged: bool = False
 
 
 class Uploads:
@@ -69,17 +71,20 @@ class Uploads:
     def _status(self, key, item):
         return {"upload_id": key, "kind": item.kind, "size": item.size, "received": item.received,
                 "file_digest": item.digest, "complete": item.received == item.size,
-                "session_only": True, "chunk_bytes": CHUNK_BYTES}
+                "session_only": True, "chunk_bytes": CHUNK_BYTES, "paged": item.paged}
 
-    def begin(self, kind, size, digest):
-        if kind not in KINDS or type(size) is not int or not 1 <= size <= MAX_BYTES or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+    def begin(self, kind, size, digest, *, paged=False):
+        if type(paged) is not bool or (paged and kind not in {"txt", "jsonl"}):
+            raise ValueError("Invalid paged upload mode")
+        limit = MAX_PAGED_BYTES if paged else MAX_BYTES
+        if kind not in KINDS or type(size) is not int or not 1 <= size <= limit or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
             raise ValueError("Invalid upload declaration")
         with self._access() as epoch:
             if len(self.sessions) >= MAX_SESSIONS:
                 raise ValueError("Upload capacity reached")
             key = token_hex(16)
             file = TemporaryFile(mode="w+b", buffering=0, dir=self.directory)
-            item = Upload(kind, size, digest, epoch, self.clock() + TTL, file)
+            item = Upload(kind, size, digest, epoch, self.clock() + TTL, file, paged=paged)
             self.sessions[key] = item
             return self._status(key, item)
 
@@ -138,7 +143,7 @@ class Uploads:
     def complete(self, key):
         with self._access() as epoch:
             item = self._get(key)
-            if self.processing or item.received != item.size:
+            if item.paged or self.processing or item.received != item.size:
                 raise ValueError("Upload incomplete or another operation running")
             try:
                 if os.fstat(item.file.fileno()).st_size != item.size:
@@ -158,6 +163,37 @@ class Uploads:
         finally:
             with self.lock:
                 self.processing = False
+
+    @contextmanager
+    def complete_stream(self, key):
+        """Independent read cursor; discard may close the original descriptor."""
+        with self._access() as epoch:
+            item = self._get(key)
+            if not item.paged or self.processing or item.received != item.size:
+                raise ValueError("Paged upload incomplete or unavailable")
+            if os.fstat(item.file.fileno()).st_size != item.size:
+                self._drop(key)
+                raise OSError("Temporary upload size changed")
+            fd = os.dup(item.file.fileno())
+            kind, size, digest = item.kind, item.size, item.digest
+            self.processing = True
+        try:
+            # pread avoids changing the shared file offset during retries.
+            class Reader:
+                offset = 0
+
+                def read(self, amount):
+                    data = os.pread(fd, amount, self.offset)
+                    self.offset += len(data)
+                    return data
+
+            yield kind, Reader(), size, digest, epoch
+        finally:
+            try:
+                os.close(fd)
+            finally:
+                with self.lock:
+                    self.processing = False
 
     def close(self):
         with self.lock:

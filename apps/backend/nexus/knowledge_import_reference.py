@@ -4,7 +4,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-SOURCE = re.compile(r"knowledge-import:v1:(?:json|jsonl|sqlite):[0-9a-f]{64}\Z")
+SOURCE = re.compile(r"knowledge-import:v1:(?:(?:json|jsonl|sqlite):[0-9a-f]{64}|jsonl:[0-9a-f]{64}:p[0-9]{2})\Z")
 
 
 def _date(value):

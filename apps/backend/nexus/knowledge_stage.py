@@ -51,6 +51,13 @@ def stage(store, guardian, kind, data, expected_digest, *, confirmed, cancelled=
     if not compare_digest(meta["digest"], expected_digest):
         raise ValueError("Import preview changed")
     source = SOURCE_PREFIX + kind + ":" + meta["file_digest"]
+    return publish_records(store, guardian, epoch, source, meta, [r.content for r in records], cancelled)
+
+
+def publish_records(store, guardian, epoch, source, meta, contents, cancelled):
+    """Internal shared transaction, called only after server-side preview validation."""
+    if not 1 <= len(contents) <= MAX_BATCH_RECORDS:
+        raise ValueError("Invalid batch size")
     created, skipped = [], 0
     with guardian.authorized_publication(epoch, ACTIONS):
         with closing(store.connect()) as db, db:
@@ -62,17 +69,17 @@ def stage(store, guardian, kind, data, expected_digest, *, confirmed, cancelled=
             if len(existing) > MAX_BATCH_RECORDS:
                 raise ValueError("Existing import exceeds batch limit")
             seen = {row[0] for row in existing}
-            for record in records:
+            for content in contents:
                 if cancelled():
                     raise ImportCancelled()
-                if record.content in seen:
+                if content in seen:
                     skipped += 1
                     continue
                 item = str(uuid4())
                 db.execute("INSERT INTO learning_proposals VALUES (?,?,?,?,?,'pending',?,NULL,NULL)",
-                           (item, "knowledge", record.content, source, 0.0,
+                           (item, "knowledge", content, source, 0.0,
                             datetime.now(timezone.utc).isoformat()))
-                seen.add(record.content)
+                seen.add(content)
                 created.append(item)
             if cancelled():
                 raise ImportCancelled()
