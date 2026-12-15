@@ -39,3 +39,16 @@ def test_http_limits_and_permissions(api):
     assert client.put(url+"/files/4/chunk?offset=0",content=b"abc",headers={"Content-Type":"application/octet-stream"}).status_code==422
     assert client.get(url).json()["files"][0]["received"]==0
     assert client.delete(url).status_code==200
+
+
+
+def test_capabilities_and_private_mode(api):
+    client,uploads,g=api;url="/api/v1/chat/uploads/capabilities"
+    assert client.get(url).json()=={"available":True,"session_only":True}
+    g.denied.add("chat.generate")
+    assert client.get(url).json()["available"] is True
+    g.denied.clear();uploads.enabled=False
+    assert client.get(url).json()=={"available":False,"session_only":True}
+    assert client.post("/api/v1/chat/uploads/"+str(uuid4()),json={"files":[spec("txt",b"abc")]}).status_code==403
+    uploads.close()
+    assert client.get(url).json()["available"] is False

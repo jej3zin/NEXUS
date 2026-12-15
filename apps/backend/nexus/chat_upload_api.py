@@ -62,6 +62,13 @@ async def begin(request_id: UUID, request: Request):
     return await call(request.app.state.chat_uploads.begin, str(request_id), value["files"])
 
 
+@router.get("/capabilities")
+def capabilities(request: Request):
+    # Availability only, not an authorization to transfer.
+    uploads = request.app.state.chat_uploads
+    return {"available": uploads.enabled and not uploads.closed, "session_only": True}
+
+
 @router.get("/{request_id}")
 async def status(request_id: UUID, request: Request):
     return await call(request.app.state.chat_uploads.status, str(request_id))

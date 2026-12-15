@@ -2,6 +2,8 @@ import {memoryChanged} from "./memoryChanged";
 import {selectChatEmbedding,chatEmbeddingRequest,type ChatEmbeddingSelection} from "./knowledgeUse";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {validAttachmentSelection,attachmentLimitMessage} from "./chatAttachmentLimits";
+import {transferChat,TransferCanceled,type ChatUploadCall} from "./chatTransfer";
+const chatUploadCall:ChatUploadCall=(action,args)=>invoke("backend_chat_upload",{action,...args});
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
@@ -63,9 +65,24 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  const attachment=attachments[0]??null;
  const requestId=useRef<string|null>(null);
  const cancelIntent=useRef(false);
+ const preparing=useRef(false);
+ const [blockTransfer,setBlockTransfer]=useState(false);
+ const [uploadProgress,setUploadProgress]=useState("");
+ const [uploadAvailable,setUploadAvailable]=useState<boolean|null>(null);
+ React.useLayoutEffect(()=>{setBlockTransfer(false);setUploadProgress("");},[active.id]);
+ useEffect(()=>{
+  if(!attachments.length){setBlockTransfer(false);setUploadAvailable(null);return;}
+  let live=true;
+  setUploadAvailable(null);
+  void chatUploadCall("capabilities",{}).then(raw=>{
+   const r=raw as {available?:unknown;session_only?:unknown};
+   if(live){const available=r?.session_only===true&&r.available===true;setUploadAvailable(available);}
+  }).catch(()=>{if(live){setUploadAvailable(false);}});
+  return()=>{live=false;};
+ },[attachments,active.id]);
  const [cancelRequested,setCancelRequested]=useState(false);
  const [cancelStatus,setCancelStatus]=useState("");
- async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;cancelIntent.current=true;cue("cancel");setCancelRequested(true);setCancelStatus("Solicitando interrupção…");try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
+ async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;cancelIntent.current=true;cue("cancel");setCancelRequested(true);setCancelStatus("Solicitando interrupção…");if(preparing.current){setCancelStatus("Interrupção do envio solicitada; aguardando o bloco atual.");return;}try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
  const [storageError,setStorageError]=useState("");
  useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(store));setStorageError("");}catch{setStorageError("Não foi possível salvar as conversas localmente. Exporte seus dados antes de fechar.");}},[store]);
  const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
@@ -285,6 +302,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   if(routing?.provider&&routing.provider!=="ollama"&&attachments.length){setError("Anexos exigem um modelo Ollama. Remova os anexos ou altere o provedor.");return;}
+  const uploaded=blockTransfer&&attachments.length>0;
+  if(uploaded&&uploadAvailable!==true){setError("Transferência em blocos indisponível. Revise o modo de envio.");return;}
   const selectedEmbedding=chatEmbeddingRequest(activeEmbedding,active.id,attachments.length);
   setEmbeddingSelection(null);
   const selectedRoute=routing;
@@ -292,7 +311,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
   if(voiceText)setVoiceExchange(true);
   else cue("send");
-  setJobSession(active.id);requestId.current=id;cancelIntent.current=false;setCancelRequested(false);setCancelStatus("");
+  setJobSession(active.id);requestId.current=id;preparing.current=true;setUploadProgress("");cancelIntent.current=false;setCancelRequested(false);setCancelStatus("");
   setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   let complete=false;
@@ -341,10 +360,16 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    }
   };
   try {
-   const payload=await Promise.all(attachments.map(encodeAttachment));
-   if(cancelIntent.current){setCancelStatus("Envio interrompido antes de iniciar o backend.");setError("");return;}
+   let payload:Awaited<ReturnType<typeof encodeAttachment>>[]=[];
+   if(uploaded){
+    setUploadProgress("Verificando integridade dos anexos…");
+    await transferChat(id,attachments,chatUploadCall,()=>cancelIntent.current,(received,total)=>setUploadProgress(`Transferência local: ${Math.floor(received*100/total)}% (${received.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")} bytes)`));
+   }else payload=await Promise.all(attachments.map(encodeAttachment));
+   if(cancelIntent.current)throw new TransferCanceled("Envio interrompido.");
+   preparing.current=false;
+   if(uploaded)setUploadProgress("Anexos transferidos; aguardando processamento local.");
    await invoke("backend_chat",{
-    model,message:user,onChunk:channel,style,attachments:payload,requestId:id,
+    model,message:user,onChunk:channel,style,attachments:payload,uploadedAttachments:uploaded,requestId:id,
     history:history.slice(-3).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
     memoryQuery:useMemory?memoryQuery.trim():null,
     savedKnowledgeEmbedding:selectedEmbedding,
@@ -361,6 +386,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(complete){setMessage("");notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});setAttachments(current=>current.filter(a=>!attachments.includes(a)));}
   } catch (e) {
    setMessage(user);
+   if(e instanceof TransferCanceled||(preparing.current&&cancelIntent.current)){setCancelStatus("Envio interrompido antes da geração.");setError("");return;}
    const failure=String(e);
    notify("error","Falha na geração","Não foi possível concluir a resposta local.",{source:"chat"});
    if(failure.includes("HTTP 409"))setError("Recomendação indisponível ou recursos alterados. Reavalie o roteador.");
@@ -375,10 +401,17 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    else if(failure.includes("HTTP 429"))setError("O mecanismo local está ocupado. Conclua a operação atual antes de tentar novamente.");
    else if(failure.includes("HTTP 503"))setError("Geração local indisponível. Verifique o Ollama, o modelo e os recursos do sistema.");
    else if(failure.includes("HTTP 422"))setError("Solicitação inválida. Revise a mensagem, o modelo e os anexos.");
+   else if(failure.includes("Attachment upload unavailable"))setError("Transferência em blocos indisponível. Revise o modo, permissões e recursos; nenhuma troca automática para o envio inline ocorreu.");
    else if(failure.includes("Backend unavailable"))setError("Não foi possível comunicar com o backend local.");
    else setError("Geração interrompida ou indisponível.");
   }
   finally {
+   if(uploaded){
+    try{const receipt=await chatUploadCall("discard",{requestId:id}) as {discarded?:boolean};if(receipt?.discarded!==true)throw Error();setUploadProgress("");}
+    catch{setUploadProgress("Descarte não confirmado; o backend expira anexos temporários.");}
+   }
+   preparing.current=false;
+   setBlockTransfer(false);
    cancelPaint();
    if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
    channel.onmessage=()=>{};
@@ -477,7 +510,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
- {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados">{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
+ {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados"><label><input type="checkbox" checked={blockTransfer} disabled={generating||(!blockTransfer&&uploadAvailable!==true)} onChange={e=>setBlockTransfer(e.target.checked)}/> Transferir em blocos nesta solicitação (arquivos temporários locais)</label>{uploadAvailable===false&&<p>Transferência em blocos indisponível; envio inline preservado.</p>}{uploadProgress&&<p role="status">{uploadProgress}</p>}{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
  {useMemory&&<div className="chat-memory-request">
     <label>Buscar memória nesta resposta <input aria-label="Consulta de memória da mensagem" value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
