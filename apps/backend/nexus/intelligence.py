@@ -274,17 +274,17 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             raise HTTPException(422, "Use a request-bound upload or inline attachments, not both")
         if alternate or body.model.casefold().endswith((":cloud", "-cloud")):
             raise HTTPException(415, "Uploaded attachments require a local Ollama model")
-        from nexus.chat_upload_handoff import take
+        from nexus.chat_upload_handoff import take_async
         try:
-            upload_epoch, attachments, attachment_budget = take(
-                request.app.state.chat_uploads, str(body.request_id), preflight, canceled.is_set)
+            upload_epoch, attachments, attachment_budget = await take_async(
+                request.app.state.chat_uploads, str(body.request_id), preflight, canceled)
         except InterruptedError as error:
             raise MediaCanceled() from error
         except PermissionError as error:
             raise HTTPException(403, "Chat upload denied or revoked") from error
         except ValueError as error:
             raise HTTPException(422, "Incomplete, invalid or consumed chat upload") from error
-        except (RuntimeError, OSError) as error:
+        except (RuntimeError, OSError, sqlite3.Error) as error:
             raise HTTPException(503, "Chat attachment preparation unavailable") from error
     else:
         try:
