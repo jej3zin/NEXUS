@@ -3,6 +3,7 @@ import {selectChatEmbedding,chatEmbeddingRequest,type ChatEmbeddingSelection} fr
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
 import {validAttachmentSelection,attachmentLimitMessage} from "./chatAttachmentLimits";
 import {transferChat,TransferCanceled,type ChatUploadCall} from "./chatTransfer";
+import {snapshotUploadSelection,matchesUploadSelection,availabilityFor,uploadSendAllowed,type UploadSelection,type UploadAvailability} from "./chatUploadSelection";
 const chatUploadCall:ChatUploadCall=(action,args)=>invoke("backend_chat_upload",{action,...args});
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
@@ -66,18 +67,22 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  const requestId=useRef<string|null>(null);
  const cancelIntent=useRef(false);
  const preparing=useRef(false);
- const [blockTransfer,setBlockTransfer]=useState(false);
+ const [uploadChoice,setUploadChoice]=useState<UploadSelection|null>(null);
  const [uploadProgress,setUploadProgress]=useState("");
- const [uploadAvailable,setUploadAvailable]=useState<boolean|null>(null);
- React.useLayoutEffect(()=>{setBlockTransfer(false);setUploadProgress("");},[active.id]);
+ const [uploadObservation,setUploadObservation]=useState<UploadAvailability|null>(null);
+ const blockTransfer=uploadChoice!==null;
+ const uploadAvailable=availabilityFor(uploadObservation,active.id,attachments);
+ const uploadSelectionChanged=blockTransfer&&!matchesUploadSelection(uploadChoice,active.id,attachments);
+ React.useLayoutEffect(()=>{setUploadChoice(null);setUploadProgress("");},[active.id]);
  useEffect(()=>{
-  if(!attachments.length){setBlockTransfer(false);setUploadAvailable(null);return;}
+  if(!attachments.length){setUploadChoice(null);setUploadObservation(null);return;}
   let live=true;
-  setUploadAvailable(null);
+  const selection=snapshotUploadSelection(active.id,attachments);
+  setUploadObservation(null);
   void chatUploadCall("capabilities",{}).then(raw=>{
    const r=raw as {available?:unknown;session_only?:unknown};
-   if(live){const available=r?.session_only===true&&r.available===true;setUploadAvailable(available);}
-  }).catch(()=>{if(live){setUploadAvailable(false);}});
+   if(live){const available=r?.session_only===true&&r.available===true;setUploadObservation({selection,available});}
+  }).catch(()=>{if(live){setUploadObservation({selection,available:false});}});
   return()=>{live=false;};
  },[attachments,active.id]);
  const [cancelRequested,setCancelRequested]=useState(false);
@@ -302,8 +307,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   if(routing?.provider&&routing.provider!=="ollama"&&attachments.length){setError("Anexos exigem um modelo Ollama. Remova os anexos ou altere o provedor.");return;}
+  if(!uploadSendAllowed(uploadChoice,uploadObservation,active.id,attachments)){setError("Seleção de anexos ou disponibilidade alterada. Revise o modo de envio e confirme novamente.");return;}
   const uploaded=blockTransfer&&attachments.length>0;
-  if(uploaded&&uploadAvailable!==true){setError("Transferência em blocos indisponível. Revise o modo de envio.");return;}
   const selectedEmbedding=chatEmbeddingRequest(activeEmbedding,active.id,attachments.length);
   setEmbeddingSelection(null);
   const selectedRoute=routing;
@@ -406,15 +411,17 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    else setError("Geração interrompida ou indisponível.");
   }
   finally {
+   // Freeze delivery before any awaited cleanup; late frames must not commit a turn.
+   terminal=true;
+   channel.onmessage=()=>{};
+   cancelPaint();
+   if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
    if(uploaded){
     try{const receipt=await chatUploadCall("discard",{requestId:id}) as {discarded?:boolean};if(receipt?.discarded!==true)throw Error();setUploadProgress("");}
     catch{setUploadProgress("Descarte não confirmado; o backend expira anexos temporários.");}
    }
    preparing.current=false;
-   setBlockTransfer(false);
-   cancelPaint();
-   if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
-   channel.onmessage=()=>{};
+   setUploadChoice(null);
    if(!complete)setAnswer(reply);
    const speakReply=!!voiceText&&complete&&!cancelIntent.current&&voiceContext.current.visible&&!document.hidden&&voiceContext.current.session===active.id;
    requestId.current=null;cancelIntent.current=false;setCancelRequested(false);setGenerating(false);setPendingUser("");
@@ -510,7 +517,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
- {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados"><label><input type="checkbox" checked={blockTransfer} disabled={generating||(!blockTransfer&&uploadAvailable!==true)} onChange={e=>setBlockTransfer(e.target.checked)}/> Transferir em blocos nesta solicitação (arquivos temporários locais)</label>{uploadAvailable===false&&<p>Transferência em blocos indisponível; envio inline preservado.</p>}{uploadProgress&&<p role="status">{uploadProgress}</p>}{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
+ {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados"><label><input type="checkbox" checked={blockTransfer} disabled={generating||(!blockTransfer&&uploadAvailable!==true)} onChange={e=>setUploadChoice(e.target.checked?snapshotUploadSelection(active.id,attachments):null)}/> Transferir em blocos nesta solicitação (arquivos temporários locais)</label>{uploadSelectionChanged&&<p role="alert">Os anexos mudaram. Desmarque e confirme novamente o modo de transferência antes de enviar.</p>}{uploadAvailable===false&&<p>Transferência em blocos indisponível; envio inline preservado.</p>}{uploadProgress&&<p role="status">{uploadProgress}</p>}{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
  {useMemory&&<div className="chat-memory-request">
     <label>Buscar memória nesta resposta <input aria-label="Consulta de memória da mensagem" value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
