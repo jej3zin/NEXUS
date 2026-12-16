@@ -30,9 +30,11 @@ export async function identifyFile(file:Blob,kind:KnowledgeKind,paged=false):Pro
 export async function transferKnowledge(file:Blob, identity:UploadIdentity, call:TransferCall,
  previous:UploadStatus|null, onProgress:(status:UploadStatus)=>void, paused:()=>boolean):Promise<UploadStatus>{
  if(file.size!==identity.size || !validDigest(identity.file_digest))throw new Error("Identidade de arquivo inválida.");
+ if(previous)checkedUpload(previous,identity);
  let current=checkedUpload(previous
   ?await call("status",{uploadId:previous.upload_id})
   :await call("begin",{kind:identity.kind,size:identity.size,digest:identity.file_digest,...(identity.paged?{paged:true}:{})}),identity,previous?.upload_id);
+ if(previous ? current.received<previous.received || current.chunk_bytes!==previous.chunk_bytes : current.received!==0)throw new Error("Estado da transferência incompatível.");
  onProgress(current);
  while(!current.complete && !paused()){
   const end=Math.min(current.size,current.received+current.chunk_bytes);
@@ -40,7 +42,7 @@ export async function transferKnowledge(file:Blob, identity:UploadIdentity, call
   if(paused())break;
   if(bytes.length!==end-current.received)throw new Error("Leitura incompleta.");
   const next=checkedUpload(await call("chunk",{uploadId:current.upload_id,offset:current.received,data:Array.from(bytes)}),identity,current.upload_id);
-  if(next.received!==end)throw new Error("Confirmação de bloco inválida.");
+  if(next.received!==end||next.chunk_bytes!==current.chunk_bytes)throw new Error("Confirmação de bloco inválida.");
   current=next;onProgress(current);
  }
  return current;
