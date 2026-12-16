@@ -3,11 +3,14 @@ from contextlib import closing
 import json
 from time import monotonic
 
-from nexus.knowledge_chunks import _digest, _limits, _vector, chunks, MAX_CHUNKS
+from nexus.knowledge_chunks import (
+    _digest, _limits, _vector, chunks, MAX_CHUNKS, MAX_VECTOR_BYTES, MAX_TEXT_BYTES,
+    UUID_PATTERN, RANK_COLUMNS, RANK_ELIGIBLE,
+)
 
 TIMEOUT = 5.0
 FETCH = 32
-MAX_VECTOR_CHARS = 65536
+MAX_VECTOR_CHARS = MAX_VECTOR_BYTES  # Historical constant; limit is now measured in bytes.
 
 
 def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False, approved_only=False):
@@ -52,13 +55,13 @@ def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False, app
         db.execute("BEGIN")
         check()
         rows = db.execute(
-            "SELECT v.memory_id,v.part,v.digest,"
-            "CASE WHEN length(v.vector)<=? THEN v.vector END,m.content "
+            "SELECT " + RANK_COLUMNS +
             "FROM knowledge_chunk_vectors v JOIN memories m ON m.id=v.memory_id "
             "LEFT JOIN memory_metadata a ON a.memory_id=m.id "
             + approved_join +
-            "WHERE v.space=? AND coalesce(a.layer,'unclassified')!='archived' "
-            "ORDER BY v.memory_id,v.part LIMIT ?", (MAX_VECTOR_CHARS, key, MAX_CHUNKS+1))
+            "WHERE v.space=? AND " + RANK_ELIGIBLE +
+            "ORDER BY v.memory_id,v.part LIMIT ?",
+            (MAX_VECTOR_CHARS, MAX_TEXT_BYTES, key, UUID_PATTERN, MAX_CHUNKS+1))
         while batch := rows.fetchmany(FETCH):
             for ident, part, digest, raw, content in batch:
                 check()
@@ -69,11 +72,13 @@ def rank_global(store, key, query_vector, limit, *, cancelled=lambda: False, app
                     retain(best)
                     current, best = ident, None
                 try:
-                    if raw is None or digest != _digest(content) or not 0 <= part < 16:
+                    if raw is None or content is None:
                         continue
                     text = chunks(content)[part]
+                    if digest != _digest(content):
+                        continue
                     value = _vector(json.loads(raw), dimensions)
-                except (ValueError, TypeError, IndexError, OverflowError):
+                except (ValueError, TypeError, IndexError, OverflowError, RecursionError):
                     continue
                 valid += 1
                 item = {"memory_id": ident, "part": part, "text": text,

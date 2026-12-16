@@ -14,7 +14,19 @@ PAGE = 8
 MAX_SPACES = 4
 MAX_CHUNKS = 20_000
 SCAN = 128
+MAX_VECTOR_BYTES = 65536
+MAX_TEXT_BYTES = 64000
 UUID_PATTERN = "-".join("[0-9a-f]" * n for n in (8, 4, 4, 4, 12))
+RANK_ELIGIBLE = (
+    "typeof(v.memory_id)='text' AND length(CAST(v.memory_id AS BLOB))=36 AND v.memory_id GLOB ? "
+    "AND typeof(v.part)='integer' AND v.part BETWEEN 0 AND 15 "
+    "AND coalesce(a.layer,'unclassified')!='archived' "
+)
+RANK_COLUMNS = (
+    "v.memory_id,v.part,v.digest,"
+    "CASE WHEN typeof(v.vector)='text' AND length(CAST(v.vector AS BLOB))<=? THEN v.vector END,"
+    "CASE WHEN typeof(m.content)='text' AND length(CAST(m.content AS BLOB))<=? THEN m.content END "
+)
 DDL = (
     """CREATE TABLE IF NOT EXISTS knowledge_chunk_vectors (
         space TEXT NOT NULL, memory_id TEXT NOT NULL, part INTEGER NOT NULL,
@@ -170,20 +182,23 @@ def rank_page(db, key, query_vector, *, after_id="", after_part=-1, limit=10):
         raise ValueError("Invalid search page")
     q = _vector(query_vector, dimensions)
     deadline = monotonic() + 1
-    rows = db.execute("SELECT v.memory_id,v.part,v.digest,v.vector,m.content FROM knowledge_chunk_vectors v "
+    rows = db.execute("SELECT " + RANK_COLUMNS + "FROM knowledge_chunk_vectors v "
                       "JOIN memories m ON m.id=v.memory_id LEFT JOIN memory_metadata a ON a.memory_id=m.id "
-                      "WHERE v.space=? AND (v.memory_id,v.part)>(?,?) AND coalesce(a.layer,'unclassified')!='archived' "
-                      "ORDER BY v.memory_id,v.part LIMIT ?", (key, after_id, after_part, SCAN+1)).fetchall()
+                      "WHERE v.space=? AND (v.memory_id,v.part)>(?,?) AND " + RANK_ELIGIBLE +
+                      "ORDER BY v.memory_id,v.part LIMIT ?",
+                      (MAX_VECTOR_BYTES, MAX_TEXT_BYTES, key, after_id, after_part, UUID_PATTERN, SCAN+1)).fetchall()
     scores = []
     for ident, part, digest, raw, content in rows[:SCAN]:
         if monotonic()>deadline:
             raise TimeoutError("Chunk ranking timed out")
         try:
-            if digest != _digest(content) or not 0<=part<16:
+            if raw is None or content is None:
                 continue
             text = chunks(content)[part]
+            if digest != _digest(content):
+                continue
             value = _vector(json.loads(raw), dimensions)
-        except (ValueError, TypeError, IndexError, OverflowError):
+        except (ValueError, TypeError, IndexError, OverflowError, RecursionError):
             continue
         scores.append({"memory_id": ident, "part": part, "text": text,
                        "score": sum(a*b for a,b in zip(q,value))})
