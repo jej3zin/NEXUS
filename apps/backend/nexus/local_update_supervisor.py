@@ -45,7 +45,8 @@ def supervise_unit(guardian, candidate: Candidate, approval: str, argv: tuple[st
             "--property=Type=exec", "--property=RemainAfterExit=yes",
             "--property=KillMode=control-group", "--property=TimeoutStopSec=5s",
             "--property=MemoryMax=4G", "--property=CPUQuota=200%",
-            "--property=TasksMax=128", "--property=LimitCORE=0",
+            # Bound the whole validation tree, including Xvfb/WebKit threads.
+            "--property=TasksMax=256", "--property=LimitCORE=0",
             "--property=LimitFSIZE=1G", "--property=LimitNOFILE=1024",
             "--property=RuntimeMaxSec=" + str(timeout),
             "--property=UMask=0077", "--property=NoNewPrivileges=yes",
