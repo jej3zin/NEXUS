@@ -85,6 +85,47 @@ def compiler_host_identity():
             "sha256":sha,"overflow_uid":int(Path("/proc/sys/kernel/overflowuid").read_text().strip())}
 
 
+def task_budget_snapshot(service_unit, *, cgroup_file=Path("/proc/self/cgroup"),
+                         cgroup_root=Path("/sys/fs/cgroup")):
+    """Observe this service's cgroup-v2 task counters; never grant authority."""
+    if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
+        return {"available": False, "reason": "invalid_unit"}
+    try:
+        matches = [line.removeprefix("0::") for line in cgroup_file.read_text().splitlines()
+                   if line.startswith("0::")]
+        if len(matches) != 1 or not matches[0].startswith("/"):
+            raise ValueError("Missing unified cgroup")
+        relative = Path(matches[0].lstrip("/"))
+        if relative.name != service_unit or ".." in relative.parts:
+            raise ValueError("Wrong managed unit")
+        root = cgroup_root.resolve(strict=True)
+        group = (root / relative).resolve(strict=True)
+        if group == root or not group.is_relative_to(root) or group.name != service_unit:
+            raise ValueError("Invalid cgroup location")
+
+        def number(value):
+            if not re.fullmatch(r"[0-9]+", value):
+                raise ValueError("Invalid task counter")
+            return int(value)
+
+        def read(name):
+            return (group / name).read_text().strip()
+
+        limit = read("pids.max")
+        events = {}
+        for line in read("pids.events").splitlines():
+            name, value = line.split()
+            if name in events:
+                raise ValueError("Duplicate task event")
+            events[name] = number(value)
+        return {"available": True, "current": number(read("pids.current")),
+                "limit": "max" if limit == "max" else number(limit),
+                "peak": number(read("pids.peak")), "max_events": events["max"]}
+    except (OSError, ValueError, KeyError):
+        # Missing kernel telemetry is not a zero counter or proof of success.
+        return {"available": False, "reason": "cgroup_task_counters_unavailable"}
+
+
 def validate(repo, base, head, service_unit, report_dir, *, export_release=False):
     if not re.fullmatch(r"nexus-validation-[0-9a-f]{32}\.service", service_unit):
         raise PermissionError("Managed validation unit required")
@@ -174,6 +215,10 @@ def validate(repo, base, head, service_unit, report_dir, *, export_release=False
                 code = 124
             print("CHECK EXIT:", check["name"], code, flush=True)
             results.append({"name": check["name"], "argv": check["argv"], "exit_code": code})
+            if check["name"] == "native_smoke":
+                preflight["native_smoke_task_budget"] = task_budget_snapshot(service_unit)
+                print("NATIVE SMOKE TASK BUDGET:", json.dumps(
+                    preflight["native_smoke_task_budget"], sort_keys=True), flush=True)
             if code:
                 break
         if export_release and len(results) == len(plan["checks"]) and all(r["exit_code"] == 0 for r in results):
@@ -234,6 +279,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     result = validate(args.repo.resolve(strict=True), args.base, args.head, args.service_unit, args.report_dir, export_release=args.export_release)
     result["service_unit"] = args.service_unit
+    result["task_budget"] = task_budget_snapshot(args.service_unit)
     result["checked_at"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
     result["executor_sha256"] = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     report = publish_report(args.report_dir, args.service_unit, result)
