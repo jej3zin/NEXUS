@@ -33,6 +33,7 @@ from nexus.integrations import Registry
 from nexus.integrations_api import router as integrations_router
 from nexus.robotics_simulation import router as robotics_router
 from nexus.resources_api import router as resources_router, recent_gpu_devices
+from nexus.self_maintenance_api import router as self_maintenance_router
 from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
 from nexus.knowledge_scheduler import KnowledgeReviewScheduler
@@ -82,7 +83,7 @@ async def foundation_services(app, root, *, managed=None):
     app.state.journal_session = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     policy = Policy(
-        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune",
+        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune", "maintenance.cleanup.preview", "maintenance.cleanup.apply",
                            "health.read", "models.read", "models.configure", "models.embed", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview", "sensor.environment.read",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "robotics.simulate", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review", "developer.read", "developer.records.write"}),
         approval_required=frozenset(approvals)
@@ -192,6 +193,7 @@ app.include_router(agents_router)
 app.include_router(learning_router)
 
 app.include_router(resources_router)
+app.include_router(self_maintenance_router)
 app.include_router(agenda_reminder_router)
 app.include_router(legacy_agenda_router)
 
