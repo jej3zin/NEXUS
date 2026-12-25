@@ -37,6 +37,17 @@ def snapshot_catalog(source, destination, *, cancelled, publication):
                     actual = tuple(row[1] for row in copied.execute(f"PRAGMA table_info({table})"))
                     if actual != columns:
                         raise ValueError("Invalid catalog schema")
+                # Optional extensions are validated whenever present; older catalogs remain readable.
+                extensions = (
+                    ("catalog_pending", ("volume_uuid","generation","relative_path","size","mtime_ns","inode","ctime_ns")),
+                    ("catalog_directories", ("volume_uuid","generation","relative_path")),
+                    ("catalog_directory_cursors", ("volume_uuid","generation","relative_path","device","inode","mtime_ns","ctime_ns","mount_id","after_name")),
+                )
+                for table, columns in extensions:
+                    exists = copied.execute("SELECT type FROM sqlite_schema WHERE name=?", (table,)).fetchone()
+                    if exists is not None:
+                        if exists != ("table",) or tuple(row[1] for row in copied.execute(f"PRAGMA table_info({table})")) != columns:
+                            raise ValueError("Invalid catalog extension schema")
                 # A recovered copy must never resume an in-flight generation implicitly.
                 with copied:
                     copied.execute("UPDATE catalog_scan_progress SET status='interrupted' WHERE status='running'")
