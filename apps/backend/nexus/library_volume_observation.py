@@ -1,11 +1,19 @@
 """In-memory volume observation state; no scheduling or write authorization."""
 from dataclasses import dataclass, field
 from threading import Lock
+from secrets import token_hex
+
+
+@dataclass(frozen=True)
+class ObservationTicket:
+    instance: str
+    generation: int
 
 
 @dataclass
 class VolumeObservation:
     """Invalidate existing task tickets on observed identity or availability changes."""
+    _instance: str = field(default_factory=lambda: token_hex(32), init=False)
     _identity: tuple[str, str] | None = field(default=None, init=False)
     _status: str = field(default="blocked", init=False)
     _generation: int = field(default=0, init=False)
@@ -22,14 +30,15 @@ class VolumeObservation:
                 self._status = status
             return self._generation
 
-    def ticket(self) -> int:
+    def ticket(self) -> ObservationTicket:
         """Return an observation generation, not an authorization token."""
         with self._lock:
             if self._status != "available":
                 raise RuntimeError("Volume unavailable")
-            return self._generation
+            return ObservationTicket(self._instance, self._generation)
 
-    def is_current(self, generation: int) -> bool:
+    def is_current(self, ticket: ObservationTicket) -> bool:
         with self._lock:
-            return (type(generation) is int and self._status == "available"
-                    and generation == self._generation)
+            return (type(ticket) is ObservationTicket and self._status == "available"
+                    and ticket.instance == self._instance
+                    and ticket.generation == self._generation)
