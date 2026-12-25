@@ -11,6 +11,8 @@ SCHEMA_VERSION = 1
 
 def initialize(db: sqlite3.Connection):
     """Initialize a dedicated empty database; reject unknown versions."""
+    if db.in_transaction:
+        raise RuntimeError("Expected idle catalog connection")
     with db:
         db.execute("BEGIN IMMEDIATE")
         version = db.execute("PRAGMA user_version").fetchone()[0]
@@ -32,6 +34,12 @@ def initialize(db: sqlite3.Connection):
             db.execute("PRAGMA user_version=1")
         elif version != SCHEMA_VERSION:
             raise ValueError("Unsupported catalog schema")
+        columns = tuple(row[1] for row in db.execute("PRAGMA table_info(catalog_locations)"))
+        if columns != ("volume_uuid", "relative_path", "size", "mtime_ns", "ctime_ns", "inode", "sha256", "license"):
+            raise ValueError("Invalid catalog schema")
+        index = tuple(row[2] for row in db.execute("PRAGMA index_info(catalog_content)"))
+        if index != ("sha256", "size"):
+            raise ValueError("Invalid catalog index")
 
 
 def record_observation(db, uuid, entry, *, sha256=None):
