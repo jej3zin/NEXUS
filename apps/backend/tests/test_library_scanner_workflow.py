@@ -72,3 +72,30 @@ def test_revoked(setup):
         run(setup,revoke)
     assert state(setup)==("scanning",1)
     assert setup[1].execute("SELECT count(*) FROM quarantine_evidence").fetchone()==(0,)
+
+
+def test_candidate_uses_guardian_workflow(setup, monkeypatch):
+    from nexus import library_scanner_executor
+    from nexus.library_scanner_workflow import run_candidate_scan
+    g, db, fd, item, _ = setup
+
+    def candidate(snapshot, *, sha256, size, policy_id, cancelled):
+        assert os.pread(snapshot, size, 0) == b"fixture"
+        return Evidence(Verdict.SUSPICIOUS, sha256, size, "clamav", "1.5.5", "unverified", policy_id)
+
+    monkeypatch.setattr(library_scanner_executor, "execute_candidate", candidate)
+    result = run_candidate_scan(g, db, fd, item, 0, policy_id="fixture",
+                                max_bytes=1024, cancelled=lambda: False)
+    assert result[0].value == "suspicious"
+
+
+def test_candidate_does_not_launch_after_stop(setup, monkeypatch):
+    from nexus import library_scanner_executor
+    from nexus.library_scanner_workflow import run_candidate_scan
+    g, db, fd, item, _ = setup
+    monkeypatch.setattr(library_scanner_executor, "execute_candidate",
+                        lambda *a, **kw: pytest.fail("Revoked scanner started"))
+    g.set_stopped(True)
+    with pytest.raises(PermissionError):
+        run_candidate_scan(g, db, fd, item, 0, policy_id="fixture",
+                           max_bytes=1024, cancelled=lambda: False)

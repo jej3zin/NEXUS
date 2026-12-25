@@ -1,4 +1,4 @@
-"""Internal workflow for a trusted scanner adapter; no executable runner supplied."""
+"""Internal Guardian workflow for trusted scanner adapters."""
 from .library_catalog_guardian import _authorize,_cancelled
 from .library_quarantine_guardian import SCAN
 from .library_scanner_input import verified_input
@@ -44,3 +44,12 @@ def recover_interrupted_scan(guardian,db,item,revision,*,cancelled):
     from .library_quarantine_guardian import _transaction
     return _transaction(guardian,db,SCAN,
         lambda:apply_event(db,item,revision,Event.SCAN_ERROR),cancelled=cancelled)
+
+
+def run_candidate_scan(guardian, db, directory_fd, item, revision, *, policy_id,
+                       max_bytes, cancelled):
+    """Internal qualification path only; no public routing or release grants."""
+    from .library_scanner_executor import execute_candidate
+    return run_scan(guardian, db, directory_fd, item, revision,
+                    scanner=execute_candidate, policy_id=policy_id,
+                    max_bytes=max_bytes, cancelled=cancelled)
