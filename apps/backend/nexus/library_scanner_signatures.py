@@ -111,7 +111,7 @@ def snapshot_signatures(cancelled, *, directory="/var/lib/clamav"):
                 if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals != seals:
                     raise ValueError("Signature snapshot not sealed")
                 manifest.update(f"{name}:{before.st_size}:{digest.hexdigest()}\n".encode("ascii"))
-                bindings.append((name, f"/proc/{os.getpid()}/fd/{fd}"))
+                bindings.append((name, fd))
             finally:
                 if source is not None:
                     os.close(source)

@@ -73,28 +73,30 @@ def build_isolated_command(limits: ScannerLimits, unit: str):
     )
 
 
-def build_pinned_command(limits, unit, snapshot, *, verify=False):
-    """Bind only sealed descriptors, never the live signature directory."""
+def build_pinned_command(limits, unit, snapshot, *, verify=False, input_size=0,
+                         input_digest=None):
+    """Transport sealed bytes over stdin; bind service-owned descriptors."""
+    import json
     import re
-    from .library_scanner_signatures import NAMES, SignatureSnapshot
-    if type(snapshot) is not SignatureSnapshot or len(snapshot.versions) != 3:
-        raise ValueError("Signature snapshot required")
-    expected = []
-    for name, version in zip(NAMES, snapshot.versions):
-        if not re.fullmatch(r"[1-9][0-9]{0,9}", version):
-            raise ValueError("Invalid version")
-        expected.extend((name + ".cvd", name + "-" + version + ".cvd.sign"))
-    if tuple(name for name, _ in snapshot.bindings) != tuple(expected):
-        raise ValueError("Invalid signature bindings")
+    from .library_scanner_transport import describe, RECEIVER, EMPTY_SHA256, MAX_INPUT
+
+    records = describe(snapshot)
+    if input_digest is None:
+        input_digest = EMPTY_SHA256
+    if (type(input_size) is not int or not 0 <= input_size <= MAX_INPUT
+            or not re.fullmatch(r"[0-9a-f]{64}", input_digest)
+            or (verify and (input_size != 0 or input_digest != EMPTY_SHA256))):
+        raise ValueError("Invalid transport candidate")
     base = build_isolated_command(limits, unit)
     index = base.index("/var/lib/clamav") - 1
-    command = list(base[:index]) + ["--dir", "/signatures"]
-    for name, path in snapshot.bindings:
-        if not re.fullmatch(r"/proc/[1-9][0-9]*/fd/[0-9]+", path):
-            raise ValueError("Invalid descriptor path")
-        command.extend(("--ro-bind", path, "/signatures/" + name))
+    launcher = base.index("/usr/bin/bwrap")
+    command = list(base[:launcher])
+    command.extend(("/usr/bin/python3", "-I", "-S", "-c", RECEIVER,
+                    json.dumps((records, snapshot.digest, input_size, input_digest),
+                               separators=(",", ":"))))
+    command.extend(base[launcher:index])
+    command.extend(("--tmpfs", "/signatures", "--"))
     if verify:
-        # Fixed program and filenames; no user-controlled shell text.
         command.extend(("/usr/bin/bash", "-ec",
                         "/usr/bin/sigtool --info /signatures/main.cvd </dev/null; "
                         "/usr/bin/sigtool --info /signatures/daily.cvd </dev/null; "

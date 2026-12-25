@@ -1,4 +1,7 @@
 import hashlib
+import json
+import subprocess
+import sys
 import os
 import tempfile
 import unittest
@@ -13,6 +16,7 @@ from nexus.library_scanner_limits import ScannerLimits
 from nexus.library_scanner_runner import build_pinned_command
 from nexus.library_scanner_signatures import NAMES, snapshot_signatures, verify_metadata
 from nexus.library_scanner_snapshot import sealed_snapshot
+from nexus.library_scanner_transport import transport_payload, RECEIVER, describe
 
 NOW = datetime(2026, 12, 25, tzinfo=timezone.utc)
 VERSIONS = ("63", "28221", "339")
@@ -46,9 +50,9 @@ class SignatureTests(unittest.TestCase):
             original = snapshot.digest
             path = dict(snapshot.bindings)["daily.cvd"]
             (self.root / "daily.cvd").write_bytes(b"changed")
-            self.assertEqual(Path(path).read_bytes(), b"daily")
+            self.assertEqual(os.pread(path, 5, 0), b"daily")
             with self.assertRaises(OSError):
-                Path(path).write_bytes(b"other")
+                os.pwrite(path, b"other", 0)
         with self.capture() as snapshot:
             self.assertNotEqual(snapshot.digest, original)
 
@@ -96,12 +100,62 @@ class SignatureTests(unittest.TestCase):
             scan = build_pinned_command(ScannerLimits(), UNIT, snapshot)
             self.assertNotIn("/var/lib/clamav", verify)
             self.assertNotIn("/var/lib/clamav", scan)
-            for name, path in snapshot.bindings:
-                for command in (verify, scan):
-                    index = command.index(path)
-                    self.assertEqual(command[index-1:index+2], ("--ro-bind", path, "/signatures/" + name))
+            for command in (verify, scan):
+                self.assertNotIn("/proc/", " ".join(command))
+                self.assertIn("/usr/bin/python3", command)
+                self.assertIn("--unshare-all", command)
+                self.assertIn("--ro-bind-data", RECEIVER)
+                metadata = json.loads(command[command.index(RECEIVER) + 1])
+                self.assertEqual(metadata[0], [list(r) for r in describe(snapshot)])
+                self.assertEqual(metadata[1], snapshot.digest)
             self.assertIn("/usr/bin/bash", verify)
             self.assertIn("/usr/bin/clamscan", scan)
+
+    def test_receiver_transfers_real_sealed_fds_and_candidate(self):
+        # Substitute only the final Bubblewrap executable; the real fixed
+        # receiver runs in a fresh interpreter with no inherited snapshot fds.
+        script = self.root / "inspect"
+        script.write_text("""#!/usr/bin/python3
+import fcntl, os, sys
+args = sys.argv[1:]
+assert len(args) == 22, args
+assert args[-4:] == ['--remount-ro', '/signatures', '--', '/usr/bin/true']
+expected = [b'main', b'63', b'daily', b'28221', b'bytecode', b'339']
+for i, content in enumerate(expected):
+    flag, number, name = args[3*i:3*i+3]
+    assert flag == '--ro-bind-data' and name.startswith('/signatures/')
+    fd = int(number)
+    assert os.read(fd, 999) == content
+    assert fcntl.fcntl(fd, fcntl.F_GET_SEALS) & fcntl.F_SEAL_WRITE
+assert os.read(0, 999) == b'fixture'
+assert not os.read(0, 1)
+print('RECEIVER PASS')
+""")
+        script.chmod(0o700)
+        data = b"fixture"
+        digest = hashlib.sha256(data).hexdigest()
+        with self.capture() as snapshot, tempfile.TemporaryFile() as source:
+            source.write(data)
+            source.flush()
+            metadata = json.dumps((describe(snapshot), snapshot.digest, len(data), digest))
+            cmd = [sys.executable, "-I", "-S", "-c", RECEIVER, metadata,
+                   str(script), "--", "/usr/bin/true"]
+            with transport_payload(snapshot, lambda: False, source_fd=source.fileno(),
+                                   size=len(data)) as payload:
+                raw = os.pread(payload, os.fstat(payload).st_size, 0)
+                good = subprocess.run(cmd, stdin=payload, capture_output=True, timeout=5)
+                self.assertEqual(good.returncode, 0, good.stderr.decode())
+                self.assertIn(b"RECEIVER PASS", good.stdout)
+            for invalid in (b"X"+raw[1:], raw[:-1], raw+b"x", raw[:-1]+b"x"):
+                with self.subTest(invalid=invalid):
+                    failed = subprocess.run(cmd, input=invalid, capture_output=True, timeout=5)
+                    self.assertNotEqual(failed.returncode, 0)
+                    self.assertNotIn(b"RECEIVER PASS", failed.stdout)
+
+    def test_transport_cancel_keeps_service_unstarted(self):
+        with self.capture() as snapshot:
+            with self.assertRaises(InterruptedError), transport_payload(snapshot, lambda: True):
+                pass
 
     def test_candidate_verification_gates_scan(self):
         data = b"fixture"

@@ -15,6 +15,7 @@ from .library_scanner_admission import admission, AdmissionUnavailable
 from .library_scanner_limits import ScannerLimits
 from .library_scanner_runner import build_isolated_command, build_pinned_command
 from .library_scanner_signatures import snapshot_signatures, verify_metadata
+from .library_scanner_transport import transport_payload
 
 _LIMITS = ScannerLimits()
 _MAX_OUTPUT = 64 * 1024
@@ -224,7 +225,7 @@ def _execute_candidate(fd, *, sha256, size, policy_id, cancelled, qualify_signat
             return evidence(Verdict.INTERRUPTED)
         signatures = "unverified"
         with admission() as lease:
-            def run_admitted(command_factory=None):
+            def run_admitted(command_factory=None, *, input_fd=stream):
                 if cancelled():
                     raise InterruptedError("Scanner cancelled")
                 unit = f"nexus-scan-{uuid4().hex}.service"
@@ -233,7 +234,7 @@ def _execute_candidate(fd, *, sha256, size, policy_id, cancelled, qualify_signat
                     kwargs["command"] = command_factory(unit)
                 lease.begin(unit)
                 try:
-                    result = _run(unit, stream, cancelled,
+                    result = _run(unit, input_fd, cancelled,
                                   timeout_seconds=_LIMITS.timeout_seconds + 10, **kwargs)
                 except CleanupUnconfirmed:
                     raise
@@ -246,13 +247,15 @@ def _execute_candidate(fd, *, sha256, size, policy_id, cancelled, qualify_signat
 
             if qualify_signatures:
                 with snapshot_signatures(cancelled) as snapshot:
-                    code, output = run_admitted(lambda unit: build_pinned_command(
-                        _LIMITS, unit, snapshot, verify=True))
+                    with transport_payload(snapshot, cancelled) as payload:
+                        code, output = run_admitted(lambda unit: build_pinned_command(
+                            _LIMITS, unit, snapshot, verify=True), input_fd=payload)
                     signatures = verify_metadata(code, output, snapshot)
-                    # Verification never consumes the candidate; reset defensively.
-                    os.lseek(stream, 0, os.SEEK_SET)
-                    code, output = run_admitted(lambda unit: build_pinned_command(
-                        _LIMITS, unit, snapshot))
+                    with transport_payload(snapshot, cancelled, source_fd=stream,
+                                           size=size) as payload:
+                        code, output = run_admitted(lambda unit: build_pinned_command(
+                            _LIMITS, unit, snapshot, input_size=size,
+                            input_digest=sha256), input_fd=payload)
             else:
                 code, output = run_admitted()
         if cancelled():
