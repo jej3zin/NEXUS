@@ -53,13 +53,18 @@ def test_mutation(setup):
         run(setup,mutate)
     assert state(setup)==("scanning",1)
 
-def test_recovery(setup):
+def test_recovery(setup, monkeypatch, tmp_path):
     def fail(*args,**kwargs):
         raise InterruptedError("fixture interruption")
     with pytest.raises(InterruptedError):
         run(setup,fail)
-    g,db,_,item,_=setup
-    recover_interrupted_scan(g,db,item,1,cancelled=lambda:False)
+    g,db,fd,item,_=setup
+    from nexus import library_scanner_workflow
+    from nexus.library_scanner_admission import admission
+    runtime=tmp_path/"runtime"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setattr(library_scanner_workflow,"admission",lambda:admission(runtime))
+    recover_interrupted_scan(g,db,item,1,directory_fd=fd,cancelled=lambda:False)
     assert state(setup)==("inconclusive",2)
 
 def test_revoked(setup):

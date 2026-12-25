@@ -5,6 +5,10 @@ import stat
 from contextlib import contextmanager
 from .library_hash import hash_descriptor
 
+def object_stamp(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            info.st_ctime_ns, info.st_mode, info.st_uid, info.st_nlink)
+
 @contextmanager
 def verified_input(directory_fd,name,*,sha256,size,cancelled,max_bytes,timeout_seconds=30):
     if not isinstance(name,str) or not re.fullmatch(r"[0-9a-f]{32}",name):
@@ -27,7 +31,7 @@ def verified_input(directory_fd,name,*,sha256,size,cancelled,max_bytes,timeout_s
             raise PermissionError("Invalid quarantine object")
         fd=os.open(f"/proc/self/fd/{pin}",os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
         opened=os.fstat(fd)
-        if (opened.st_dev,opened.st_ino)!=(info.st_dev,info.st_ino):
+        if object_stamp(opened)!=object_stamp(info):
             raise PermissionError("Quarantine object identity changed")
         result=hash_descriptor(fd,cancelled=cancelled,max_bytes=max_bytes,timeout_seconds=timeout_seconds)
         if result.status=="cancelled" or cancelled():
@@ -35,8 +39,8 @@ def verified_input(directory_fd,name,*,sha256,size,cancelled,max_bytes,timeout_s
         if result.status!="complete" or result.sha256!=sha256 or result.size!=size:
             raise RuntimeError("Quarantine object verification failed")
         current=os.stat(name,dir_fd=directory_fd,follow_symlinks=False)
-        if (current.st_dev,current.st_ino)!=(info.st_dev,info.st_ino):
-            raise PermissionError("Quarantine object replaced")
+        if object_stamp(current)!=object_stamp(info) or object_stamp(os.fstat(fd))!=object_stamp(info):
+            raise PermissionError("Quarantine object changed or replaced")
         yield fd
     finally:
         if fd is not None:

@@ -4,6 +4,7 @@ from .library_catalog_guardian import _authorize, _cancelled
 from .library_quarantine_guardian import STAGE
 from .library_quarantine_storage import stage_copy
 from .library_quarantine_store import register
+from .library_quarantine_worker import worker_lease
 
 def initialize_objects(db):
     if db.in_transaction or db.execute("PRAGMA user_version").fetchone()[0]!=1:
@@ -14,9 +15,14 @@ def initialize_objects(db):
         ) WITHOUT ROWID""")
 
 def guarded_stage_copy(guardian,db,source_fd,directory_fd,source_ref,*,max_bytes,reserve_bytes,cancelled,timeout_seconds=60):
+    epoch=_authorize(guardian,(STAGE,))
+    with worker_lease(directory_fd) as owned:
+        return _stage_owned(guardian,db,source_fd,owned,source_ref,max_bytes=max_bytes,
+            reserve_bytes=reserve_bytes,cancelled=cancelled,timeout_seconds=timeout_seconds,epoch=epoch)
+
+def _stage_owned(guardian,db,source_fd,directory_fd,source_ref,*,max_bytes,reserve_bytes,cancelled,timeout_seconds,epoch):
     if db.in_transaction:
         raise RuntimeError("Expected idle connection")
-    epoch=_authorize(guardian,(STAGE,))
     def stop():
         return _cancelled(guardian,epoch,cancelled)
     @contextmanager
