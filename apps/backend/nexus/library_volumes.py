@@ -64,9 +64,12 @@ def inspect_capacity(uuid: str, mountpoint: str, *, reserve_bytes: int,
            for value in (reserve_bytes, requested_bytes)):
         return {**identity, "status": "blocked", "reason": "invalid_capacity_request"}
     try:
-        stats = os.statvfs(mountpoint)
-        if inspect_volume(uuid, mountpoint)["status"] != "available":
-            return {**identity, "status": "blocked", "reason": "identity_changed"}
+        from .library_volume_handle import pin_volume, mount_id_matches
+        with pin_volume(uuid, mountpoint) as fd:
+            stats = os.fstatvfs(fd)
+            if (not mount_id_matches(fd, Path(mountpoint))
+                    or inspect_volume(uuid, mountpoint)["status"] != "available"):
+                return {**identity, "status": "blocked", "reason": "identity_changed"}
         if stats.f_frsize <= 0 or not 0 <= stats.f_bavail <= stats.f_blocks:
             return {**identity, "status": "blocked", "reason": "invalid_capacity"}
         free = stats.f_bavail * stats.f_frsize
@@ -77,5 +80,5 @@ def inspect_capacity(uuid: str, mountpoint: str, *, reserve_bytes: int,
                 "reason": "read_only" if readonly else "insufficient_space" if not sufficient else None,
                 "total_bytes": total, "available_bytes": free,
                 "reserve_bytes": reserve_bytes, "requested_bytes": requested_bytes}
-    except (OSError, ValueError, OverflowError):
+    except (OSError, ValueError, OverflowError, RuntimeError):
         return {**identity, "status": "blocked", "reason": "capacity_unavailable"}
