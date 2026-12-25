@@ -55,3 +55,12 @@ def run_candidate_scan(guardian, db, directory_fd, item, revision, *, policy_id,
     return run_scan(guardian, db, directory_fd, item, revision,
                     scanner=execute_candidate, policy_id=policy_id,
                     max_bytes=max_bytes, cancelled=cancelled)
+
+
+def run_signature_candidate_scan(guardian, db, directory_fd, item, revision, *,
+                                 policy_id, max_bytes, cancelled):
+    """Explicit internal qualification with pinned signature evidence."""
+    from .library_scanner_executor import execute_signature_candidate
+    return run_scan(guardian, db, directory_fd, item, revision,
+                    scanner=execute_signature_candidate, policy_id=policy_id,
+                    max_bytes=max_bytes, cancelled=cancelled)

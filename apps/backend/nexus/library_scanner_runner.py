@@ -71,3 +71,34 @@ def build_isolated_command(limits: ScannerLimits, unit: str):
         f"--max-files={limits.max_archive_files}",
         "-",
     )
+
+
+def build_pinned_command(limits, unit, snapshot, *, verify=False):
+    """Bind only sealed descriptors, never the live signature directory."""
+    import re
+    from .library_scanner_signatures import NAMES, SignatureSnapshot
+    if type(snapshot) is not SignatureSnapshot or len(snapshot.versions) != 3:
+        raise ValueError("Signature snapshot required")
+    expected = []
+    for name, version in zip(NAMES, snapshot.versions):
+        if not re.fullmatch(r"[1-9][0-9]{0,9}", version):
+            raise ValueError("Invalid version")
+        expected.extend((name + ".cvd", name + "-" + version + ".cvd.sign"))
+    if tuple(name for name, _ in snapshot.bindings) != tuple(expected):
+        raise ValueError("Invalid signature bindings")
+    base = build_isolated_command(limits, unit)
+    index = base.index("/var/lib/clamav") - 1
+    command = list(base[:index]) + ["--dir", "/signatures"]
+    for name, path in snapshot.bindings:
+        if not re.fullmatch(r"/proc/[1-9][0-9]*/fd/[0-9]+", path):
+            raise ValueError("Invalid descriptor path")
+        command.extend(("--ro-bind", path, "/signatures/" + name))
+    if verify:
+        # Fixed program and filenames; no user-controlled shell text.
+        command.extend(("/usr/bin/bash", "-ec",
+                        "/usr/bin/sigtool --info /signatures/main.cvd </dev/null; "
+                        "/usr/bin/sigtool --info /signatures/daily.cvd </dev/null; "
+                        "/usr/bin/sigtool --info /signatures/bytecode.cvd </dev/null"))
+    else:
+        command.extend(base[index + 3:])
+    return tuple(command)

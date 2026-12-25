@@ -13,7 +13,8 @@ from uuid import uuid4
 from .library_scanner_contract import Evidence, Verdict
 from .library_scanner_admission import admission, AdmissionUnavailable
 from .library_scanner_limits import ScannerLimits
-from .library_scanner_runner import build_isolated_command
+from .library_scanner_runner import build_isolated_command, build_pinned_command
+from .library_scanner_signatures import snapshot_signatures, verify_metadata
 
 _LIMITS = ScannerLimits()
 _MAX_OUTPUT = 64 * 1024
@@ -90,12 +91,12 @@ def _unit_inactive(unit):
 
 
 
-def _run(unit, fd, cancelled, *, timeout_seconds):
+def _run(unit, fd, cancelled, *, timeout_seconds, command=None):
     """Bound output and wall time; service runtime also bounded by systemd."""
     deadline = monotonic() + timeout_seconds
     output = bytearray()
     process = subprocess.Popen(
-        build_isolated_command(_LIMITS, unit), stdin=fd,
+        command if command is not None else build_isolated_command(_LIMITS, unit), stdin=fd,
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
         env=_environment(), close_fds=True, cwd="/",
     )
@@ -168,14 +169,26 @@ def _interpret(code, output):
     return Verdict.ERROR, engine
 
 
+def execute_signature_candidate(fd, *, sha256, size, policy_id, cancelled):
+    """New pinned-signature qualification path; still no CLEAN or activation."""
+    return _execute_candidate(fd, sha256=sha256, size=size, policy_id=policy_id,
+                              cancelled=cancelled, qualify_signatures=True)
+
+
 def execute_candidate(fd, *, sha256, size, policy_id, cancelled):
+    """Legacy qualification baseline, not an activated adapter."""
+    return _execute_candidate(fd, sha256=sha256, size=size, policy_id=policy_id,
+                              cancelled=cancelled, qualify_signatures=False)
+
+
+def _execute_candidate(fd, *, sha256, size, policy_id, cancelled, qualify_signatures):
     """Qualification-only adapter for a trusted Guardian workflow.
 
     No public endpoint, activation or release permission. Enforce sealed input
     and per-user admission for cooperating NEXUS processes.
     """
-    def evidence(verdict, version="unverified"):
-        return Evidence(verdict, sha256, size, "clamav", version, "unverified", policy_id)
+    def evidence(verdict, version="unverified", signatures="unverified"):
+        return Evidence(verdict, sha256, size, "clamav", version, signatures, policy_id)
 
     if cancelled():
         return evidence(Verdict.INTERRUPTED)
@@ -209,26 +222,43 @@ def execute_candidate(fd, *, sha256, size, policy_id, cancelled):
             return evidence(Verdict.ERROR)
         if cancelled():
             return evidence(Verdict.INTERRUPTED)
-        unit = f"nexus-scan-{uuid4().hex}.service"
+        signatures = "unverified"
         with admission() as lease:
-            if cancelled():
-                return evidence(Verdict.INTERRUPTED)
-            lease.begin(unit)
-            try:
-                code, output = _run(unit, stream, cancelled, timeout_seconds=_LIMITS.timeout_seconds + 10)
-            except CleanupUnconfirmed:
-                # Keep the marker even after the launcher has exited.
-                raise
-            except Exception:
-                # _run either never started a launcher or confirmed cleanup.
-                lease.complete()
-                raise
+            def run_admitted(command_factory=None):
+                if cancelled():
+                    raise InterruptedError("Scanner cancelled")
+                unit = f"nexus-scan-{uuid4().hex}.service"
+                kwargs = {}
+                if command_factory is not None:
+                    kwargs["command"] = command_factory(unit)
+                lease.begin(unit)
+                try:
+                    result = _run(unit, stream, cancelled,
+                                  timeout_seconds=_LIMITS.timeout_seconds + 10, **kwargs)
+                except CleanupUnconfirmed:
+                    raise
+                except Exception:
+                    lease.complete()
+                    raise
+                else:
+                    lease.complete()
+                    return result
+
+            if qualify_signatures:
+                with snapshot_signatures(cancelled) as snapshot:
+                    code, output = run_admitted(lambda unit: build_pinned_command(
+                        _LIMITS, unit, snapshot, verify=True))
+                    signatures = verify_metadata(code, output, snapshot)
+                    # Verification never consumes the candidate; reset defensively.
+                    os.lseek(stream, 0, os.SEEK_SET)
+                    code, output = run_admitted(lambda unit: build_pinned_command(
+                        _LIMITS, unit, snapshot))
             else:
-                lease.complete()
+                code, output = run_admitted()
         if cancelled():
             return evidence(Verdict.INTERRUPTED)
         verdict, version = _interpret(code, output)
-        return evidence(verdict, version)
+        return evidence(verdict, version, signatures)
     except InterruptedError:
         return evidence(Verdict.INTERRUPTED)
     except (FileNotFoundError, AdmissionUnavailable):
