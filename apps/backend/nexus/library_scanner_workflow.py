@@ -34,6 +34,8 @@ def run_scan(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_byte
     with verified_input(directory_fd,name,sha256=digest,size=size,max_bytes=max_bytes,cancelled=stop) as fd:
         with sealed_snapshot(fd,sha256=digest,size=size,max_bytes=min(max_bytes,64*1024*1024),cancelled=stop) as snapshot:
             evidence=scanner(snapshot,sha256=digest,size=size,policy_id=policy_id,cancelled=stop)
+    if stop():
+        raise InterruptedError("Scan cancelled or revoked")
     # Reverify the stored object before accepting a result.
     with verified_input(directory_fd,name,sha256=digest,size=size,max_bytes=max_bytes,cancelled=stop):
         return publish_evidence(guardian,db,item,active_revision,evidence,

@@ -16,14 +16,29 @@ def verified_input(directory_fd,name,*,sha256,size,cancelled,max_bytes,timeout_s
     root=os.fstat(directory_fd)
     if not stat.S_ISDIR(root.st_mode) or root.st_uid!=os.getuid() or root.st_mode&0o077:
         raise PermissionError("Private directory required")
-    fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=directory_fd)
+    if cancelled():
+        raise InterruptedError("Quarantine verification cancelled")
+    # O_PATH pins metadata without opening a device, FIFO or symlink for I/O.
+    pin=os.open(name,os.O_PATH|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=directory_fd)
+    fd=None
     try:
-        info=os.fstat(fd)
+        info=os.fstat(pin)
         if not stat.S_ISREG(info.st_mode) or info.st_dev!=root.st_dev or info.st_uid!=os.getuid() or info.st_mode&0o077 or info.st_nlink!=1 or info.st_size!=size:
             raise PermissionError("Invalid quarantine object")
+        fd=os.open(f"/proc/self/fd/{pin}",os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
+        opened=os.fstat(fd)
+        if (opened.st_dev,opened.st_ino)!=(info.st_dev,info.st_ino):
+            raise PermissionError("Quarantine object identity changed")
         result=hash_descriptor(fd,cancelled=cancelled,max_bytes=max_bytes,timeout_seconds=timeout_seconds)
-        if result.status!="complete" or result.sha256!=sha256 or result.size!=size or cancelled():
+        if result.status=="cancelled" or cancelled():
+            raise InterruptedError("Quarantine verification cancelled")
+        if result.status!="complete" or result.sha256!=sha256 or result.size!=size:
             raise RuntimeError("Quarantine object verification failed")
+        current=os.stat(name,dir_fd=directory_fd,follow_symlinks=False)
+        if (current.st_dev,current.st_ino)!=(info.st_dev,info.st_ino):
+            raise PermissionError("Quarantine object replaced")
         yield fd
     finally:
-        os.close(fd)
+        if fd is not None:
+            os.close(fd)
+        os.close(pin)

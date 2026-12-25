@@ -63,6 +63,6 @@ def test_permissions(obj):
             pytest.fail("Unexpected access")
 
 def test_cancelled(obj):
-    with pytest.raises(RuntimeError):
+    with pytest.raises(InterruptedError):
         with open_input(obj,cancelled=lambda:True):
             pytest.fail("Unexpected access")

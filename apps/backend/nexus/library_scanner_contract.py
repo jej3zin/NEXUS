@@ -33,6 +33,8 @@ def validate_evidence(evidence,*,sha256,size,policy_id):
     for value in (evidence.engine,evidence.engine_version,evidence.signatures_version,evidence.policy_id):
         if not isinstance(value,str) or not 1<=len(value)<=256 or any(ord(c)<32 for c in value):
             raise ValueError("Invalid evidence metadata")
+    if evidence.verdict is Verdict.CLEAN and any(value.strip().casefold() in ("", "unverified", "unknown") for value in (evidence.engine_version,evidence.signatures_version)):
+        raise ValueError("Clean evidence requires identified scanner and signatures")
     return evidence
 
 def scan_event(evidence,*,sha256,size,policy_id):

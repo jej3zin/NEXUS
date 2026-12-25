@@ -5,11 +5,13 @@ import os
 import re
 import selectors
 import subprocess
+import stat
 from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
 from .library_scanner_contract import Evidence, Verdict
+from .library_scanner_admission import admission, AdmissionUnavailable
 from .library_scanner_limits import ScannerLimits
 from .library_scanner_runner import build_isolated_command
 
@@ -52,6 +54,42 @@ def _stop_unit(unit):
         return False
 
 
+class CleanupUnconfirmed(RuntimeError):
+    """Retain admission marker until an operator reconciles this unit."""
+
+
+def _unit_inactive(unit):
+    """Require a positive manager response, not merely a missing launcher."""
+    if not re.fullmatch(r"nexus-scan-[0-9a-f]{32}\.service", unit):
+        raise ValueError("Invalid unit name")
+    try:
+        result = subprocess.run(
+            ["/usr/bin/systemctl", "--user", "show", unit,
+             "-p", "LoadState", "-p", "ActiveState", "-p", "MainPID", "-p", "ControlGroup"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=_environment(), timeout=3, check=False)
+        props = dict(line.split("=", 1) for line in
+                     result.stdout.decode("utf-8").splitlines() if "=" in line)
+        if props.get("LoadState") == "not-found":
+            return props.get("ActiveState") == "inactive" and props.get("MainPID") == "0" and not props.get("ControlGroup")
+        if result.returncode != 0 or props.get("ActiveState") not in ("inactive", "failed") or props.get("MainPID") != "0":
+            return False
+        group = props.get("ControlGroup")
+        if not group:
+            return True
+        # Only inspect the exact service cgroup; never terminate foreign units.
+        if not group.startswith("/user.slice/") or not group.endswith("/" + unit) or ".." in group.split("/"):
+            return False
+        try:
+            with open("/sys/fs/cgroup" + group + "/cgroup.events", "r", encoding="ascii") as events:
+                return "populated 0" in events.read(4096).splitlines()
+        except FileNotFoundError:
+            return not os.path.exists("/sys/fs/cgroup" + group)
+    except (OSError, UnicodeError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+
 def _run(unit, fd, cancelled, *, timeout_seconds):
     """Bound output and wall time; service runtime also bounded by systemd."""
     deadline = monotonic() + timeout_seconds
@@ -78,6 +116,8 @@ def _run(unit, fd, cancelled, *, timeout_seconds):
                         continue
                     if cancelled():
                         raise InterruptedError("Scan cancelled")
+                    if not _unit_inactive(unit):
+                        raise RuntimeError("Scanner completion not confirmed")
                     finished = True
                     return code, bytes(output)
                 for key, _ in selector.select(min(0.1, remaining)):
@@ -96,10 +136,12 @@ def _run(unit, fd, cancelled, *, timeout_seconds):
                 if process.poll() is None:
                     process.kill()
                 process.wait(timeout=2)
+            except (OSError, subprocess.SubprocessError) as exc:
+                raise CleanupUnconfirmed("Scanner launcher cleanup not confirmed") from exc
             finally:
                 try:
-                    if not _stop_unit(unit):
-                        raise RuntimeError("Scanner unit cleanup not confirmed")
+                    if not _stop_unit(unit) or not _unit_inactive(unit):
+                        raise CleanupUnconfirmed("Scanner unit cleanup not confirmed")
                 finally:
                     process.stdout.close()
         else:
@@ -130,7 +172,7 @@ def execute_candidate(fd, *, sha256, size, policy_id, cancelled):
     """Qualification-only adapter for a trusted Guardian workflow.
 
     No public endpoint, activation or release permission. Enforce sealed input
-    and one scan per process. Cross-process admission still requires review.
+    and per-user admission for cooperating NEXUS processes.
     """
     def evidence(verdict, version="unverified"):
         return Evidence(verdict, sha256, size, "clamav", version, "unverified", policy_id)
@@ -150,7 +192,8 @@ def execute_candidate(fd, *, sha256, size, policy_id, cancelled):
             return evidence(Verdict.ERROR)
         # Reopen a private read-only descriptor with its own offset.
         stream = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)
-        if os.fstat(stream).st_size != size:
+        info = os.fstat(stream)
+        if not stat.S_ISREG(info.st_mode) or info.st_size != size:
             return evidence(Verdict.ERROR)
         digest = hashlib.sha256()
         offset = 0
@@ -167,14 +210,28 @@ def execute_candidate(fd, *, sha256, size, policy_id, cancelled):
         if cancelled():
             return evidence(Verdict.INTERRUPTED)
         unit = f"nexus-scan-{uuid4().hex}.service"
-        code, output = _run(unit, stream, cancelled, timeout_seconds=_LIMITS.timeout_seconds + 10)
+        with admission() as lease:
+            if cancelled():
+                return evidence(Verdict.INTERRUPTED)
+            lease.begin(unit)
+            try:
+                code, output = _run(unit, stream, cancelled, timeout_seconds=_LIMITS.timeout_seconds + 10)
+            except CleanupUnconfirmed:
+                # Keep the marker even after the launcher has exited.
+                raise
+            except Exception:
+                # _run either never started a launcher or confirmed cleanup.
+                lease.complete()
+                raise
+            else:
+                lease.complete()
         if cancelled():
             return evidence(Verdict.INTERRUPTED)
         verdict, version = _interpret(code, output)
         return evidence(verdict, version)
     except InterruptedError:
         return evidence(Verdict.INTERRUPTED)
-    except FileNotFoundError:
+    except (FileNotFoundError, AdmissionUnavailable):
         return evidence(Verdict.UNAVAILABLE)
     except (OSError, RuntimeError, subprocess.SubprocessError, ValueError):
         return evidence(Verdict.ERROR)
