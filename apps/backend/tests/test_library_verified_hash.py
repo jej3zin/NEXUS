@@ -78,3 +78,21 @@ def test_invalid_path(volume, path):
 def test_cancelled(volume):
     (volume / "file").touch()
     assert run(volume, entry(volume, b"file"), cancelled=lambda: True).status == "cancelled"
+
+
+def test_ancestor_replaced_during_hash(volume, monkeypatch):
+    directory = volume / "dir"
+    directory.mkdir()
+    (directory / "file").write_bytes(b"abc")
+    item = entry(volume, b"dir/file")
+    original = verified.hash_descriptor
+
+    def replace(fd, **kwargs):
+        result = original(fd, **kwargs)
+        directory.rename(volume / "old")
+        directory.mkdir()
+        (directory / "file").write_bytes(b"abc")
+        return result
+
+    monkeypatch.setattr(verified, "hash_descriptor", replace)
+    assert run(volume, item).status == "changed"
