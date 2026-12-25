@@ -1,4 +1,5 @@
 """Internal Guardian gates; no default grants or public endpoints."""
+from time import monotonic
 from .library_inventory import scan_volume
 from .library_verified_hash import verified_hash
 from .library_catalog_batch import publish_batch
@@ -30,7 +31,7 @@ def guarded_scan(guardian, uuid, mountpoint, *, cancelled, **budget):
         return result
 
 def guarded_hash_batch(guardian, db, uuid, mountpoint, generation, entries, *,
-                       cancelled, max_bytes, timeout_seconds=30):
+                       cancelled, max_bytes, timeout_seconds=30, batch_timeout_seconds=60):
     """Publish only freshly verified hashes, in one bounded transaction.
 
     UUID, mountpoint, DB and generation must be trusted operator configuration.
@@ -40,21 +41,28 @@ def guarded_hash_batch(guardian, db, uuid, mountpoint, generation, entries, *,
         raise ValueError("Invalid batch size")
     if type(max_bytes) is not int or not 0 <= max_bytes <= 2**63 - 1:
         raise ValueError("Invalid byte budget")
+    if type(batch_timeout_seconds) is not int or not 1 <= batch_timeout_seconds <= 300:
+        raise ValueError("Invalid batch timeout")
+    if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= 300:
+        raise ValueError("Invalid file timeout")
+    deadline = monotonic() + batch_timeout_seconds
+    def stop():
+        return cancelled() or monotonic() >= deadline
     actions = (SCAN, HASH, PUBLISH)
     epoch = _authorize(guardian, actions)
     observations = []
     remaining = max_bytes
     for entry in tuple(entries):
-        if _cancelled(guardian, epoch, cancelled):
+        if _cancelled(guardian, epoch, stop):
             raise PermissionError("Library operation cancelled or revoked")
         result = verified_hash(uuid, mountpoint, entry,
-            cancelled=lambda: _cancelled(guardian, epoch, cancelled),
+            cancelled=lambda: _cancelled(guardian, epoch, stop),
             max_bytes=remaining, timeout_seconds=timeout_seconds)
         if result.status != "complete" or result.size != entry.size:
             raise RuntimeError("Source hash not verified")
         remaining -= result.size
         observations.append((entry, result.sha256))
     with guardian.authorized_publication(epoch, actions):
-        if cancelled():
-            raise PermissionError("Library operation cancelled")
+        if stop():
+            raise PermissionError("Library operation cancelled or timed out")
         return publish_batch(db, uuid, generation, observations)
