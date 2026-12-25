@@ -50,6 +50,15 @@ def verified_hash(uuid, mountpoint, entry, *, cancelled, max_bytes, timeout_seco
                     or not matches(os.stat(parts[-1], dir_fd=parent, follow_symlinks=False), device)
                     or not mount_id_matches(root, Path(mountpoint))):
                 return HashResult("changed")
+            # Rewalk from root to reject renamed or substituted ancestor directories.
+            check_parent = root
+            for part in parts[:-1]:
+                check_parent = os.open(part, flags, dir_fd=check_parent)
+                opened.append(check_parent)
+                if os.fstat(check_parent).st_dev != device or _mount_id(check_parent) != mount_id:
+                    return HashResult("changed")
+            if not matches(os.stat(parts[-1], dir_fd=check_parent, follow_symlinks=False), device):
+                return HashResult("changed")
             if cancelled():
                 return HashResult("cancelled")
             return result
