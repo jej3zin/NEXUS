@@ -1,0 +1,10 @@
+# R4.31 — Checkpoint do executor candidato (25/12/2026, America/Sao_Paulo)
+
+PR #147, branch feature/v1.2.3-library-quarantine, revisão anterior 4376eff293ff31ca360da42eabad522b3b5f1463. Escopo: implementação e testes do candidato, sem ativação padrão, merge, instalação ou ampliação da política Guardian.
+
+- Executor: transporte via descritor selado, verificação SHA-256, comando fixo systemd/Bubblewrap, limite de saída de 64 KiB, deadline e encerramento da unidade em caso de falha. A função interna de qualificação passa pelo Guardian e não tem endpoint. O adapter padrão continua negado.
+- Proteção: sem verificação completa de cobertura e identidade das assinaturas, não existe verdict CLEAN no executor candidato. Detecção heurística/limites e resultado aparentemente limpo ficam suspeitos; falha do launcher fica erro.
+- Teste local: `cd apps/backend && /usr/bin/python3 -m unittest discover -s tests -p test_library_scanner_executor.py -v`, 12/12 PASS, exit 0, Python 3.13 do sistema. Inclui subprocessos benignos reais, mas simula o comando/stop do systemd. Compileall exit 0 para executor, workflow e teste. O Python 3.12 empacotado do ambiente remoto não exporta constantes fcntl de selagem; o executor foi corrigido para retornar indisponível nesse caso.
+- Testes Guardian de integração adicionados, ainda não executados localmente (pytest ausente); CI completo pendente. Testes físicos R4.26b–R4.30c previamente relatados pelo proprietário validam comandos manuais, não o candidato integrado.
+- Pendências antes da habilitação: qualificar execução real desta revisão, interromper serviço real em cancelamento/revogação e confirmar ausência de órfãos (inclusive corrida de início), validar recursos totais entre processos, fixar identidade/atualidade do banco de assinaturas, comprovar cobertura completa de formatos/limites, auditoria independente. RuntimeMaxSec permanece fallback se stop não confirmar. Nenhum resultado libera arquivos.
+- Rollback: reverter este commit na branch candidata; nenhum schema nem sistema ativo alterado.
