@@ -22,6 +22,7 @@ def simulated_device(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "stat", fake_stat)
     monkeypatch.setattr(handles, "inspect_volume",
                         lambda *args: {"status": state["status"]})
+    monkeypatch.setattr(handles, "mount_id_matches", lambda *args: True)
     return root, state
 
 
@@ -87,3 +88,21 @@ def test_identity_revoked(simulated_device, monkeypatch):
     with pytest.raises(RuntimeError):
         with handles.pin_volume("ABCD-1234", str(root)):
             pytest.fail("unexpected handle")
+
+
+def test_mount_id_mismatch(simulated_device, monkeypatch):
+    root, _ = simulated_device
+    monkeypatch.setattr(handles, "mount_id_matches", lambda *args: False)
+    with pytest.raises(RuntimeError):
+        with handles.pin_volume("ABCD-1234", str(root)):
+            pytest.fail("unexpected handle")
+
+
+@pytest.mark.parametrize("mount_id,expected", [(42, True), (43, False)])
+def test_mount_id_parser(monkeypatch, mount_id, expected):
+    def read(self):
+        if str(self).startswith("/proc/self/fdinfo/"):
+            return f"mnt_id:\\t{mount_id}\\n".replace("\\t", "\t").replace("\\n", "\n")
+        return "42 1 8:17 / /mnt/library rw - ext4 /dev/sdb1 rw"
+    monkeypatch.setattr(Path, "read_text", read)
+    assert handles.mount_id_matches(42, Path("/mnt/library")) is expected
