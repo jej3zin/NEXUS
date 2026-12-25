@@ -32,7 +32,7 @@ class Job:
     revision: int
 
 
-_SCHEMA = {
+_SCHEMA_V1 = {
     "acquisition_jobs": """CREATE TABLE acquisition_jobs(
         sequence INTEGER PRIMARY KEY CHECK(sequence>0),
         request_id TEXT NOT NULL UNIQUE CHECK(length(request_id)=32),
@@ -54,6 +54,19 @@ _SCHEMA = {
     ) WITHOUT ROWID""",
 }
 
+_SCHEMA = {**_SCHEMA_V1, "acquisition_partials": """CREATE TABLE acquisition_partials(
+        request_id TEXT PRIMARY KEY,
+        volume_uuid TEXT NOT NULL,
+        storage_key TEXT NOT NULL CHECK(length(storage_key)=64),
+        device INTEGER NOT NULL CHECK(device>=0),
+        directory_inode INTEGER NOT NULL CHECK(directory_inode>0),
+        file_inode INTEGER NOT NULL CHECK(file_inode>0),
+        size INTEGER NOT NULL CHECK(size>=0),
+        sha256 TEXT NOT NULL CHECK(length(sha256)=64),
+        mtime_ns INTEGER NOT NULL,
+        ctime_ns INTEGER NOT NULL
+    ) WITHOUT ROWID"""}
+
 
 def _objects(db):
     return dict(db.execute("""SELECT name,sql FROM main.sqlite_schema
@@ -62,13 +75,13 @@ def _objects(db):
 
 def _check_schema(db):
     if (db.execute("PRAGMA main.application_id").fetchone()[0] != _APPLICATION_ID
-            or db.execute("PRAGMA main.user_version").fetchone()[0] != 1
+            or db.execute("PRAGMA main.user_version").fetchone()[0] != 2
             or _objects(db) != _SCHEMA):
         raise RuntimeError("Unsupported acquisition database schema")
 
 
 def initialize(db):
-    """Provision a dedicated, empty database; never migrate another domain."""
+    """Provision a dedicated database or migrate the exact R2 schema."""
     if db.in_transaction:
         raise RuntimeError("Expected idle connection")
     db.execute("BEGIN IMMEDIATE")
@@ -79,7 +92,10 @@ def initialize(db):
             for sql in _SCHEMA.values():
                 db.execute(sql)
             db.execute(f"PRAGMA main.application_id={_APPLICATION_ID}")
-            db.execute("PRAGMA main.user_version=1")
+            db.execute("PRAGMA main.user_version=2")
+        elif app == _APPLICATION_ID and version == 1 and _objects(db) == _SCHEMA_V1:
+            db.execute(_SCHEMA["acquisition_partials"])
+            db.execute("PRAGMA main.user_version=2")
         _check_schema(db)
         db.commit()
     except BaseException:
