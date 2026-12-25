@@ -20,7 +20,7 @@ def main():
     print("volume_status="+observation["status"])
     if observation["status"]!="available":
         raise SystemExit("Volume unavailable")
-    page=scan_page(args.uuid,mount,b"",None,cancelled=lambda:False,limit=256,timeout_seconds=60)
+    page=scan_page(args.uuid,str(mount),b"",None,cancelled=lambda:False,limit=256,timeout_seconds=60)
     print("regular_files="+str(len(page.entries)))
     print("directories="+str(len(page.children)))
     print("more_pages="+str(page.cursor is not None))
