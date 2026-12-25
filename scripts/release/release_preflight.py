@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 import tomllib
 
-TARGET = "1.0.0"
+TARGET = "1.1.0"
 ROOT = Path(__file__).resolve().parents[2]
 MANIFESTS = {
     "apps/backend/pyproject.toml": ("project", "version"),

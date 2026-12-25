@@ -608,6 +608,19 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         options = {"num_predict": 512, "num_ctx": context_tokens, "num_thread": 2}
 
     fixed_chars = sum(len(message["content"]) for message in messages)
+    estimated_input_tokens = (fixed_chars + 128 + 2) // 3
+    available_output = context_tokens - estimated_input_tokens
+
+    if not fact_topics:
+        if available_output < 256:
+            raise HTTPException(
+                422,
+                "Estimated context budget exceeded. Reduce input or select a larger context.",
+            )
+        options["num_predict"] = min(
+            options["num_predict"], available_output
+        )
+
     history = fit_history(
         body.history, context_tokens, options["num_predict"], fixed_chars
     )
@@ -718,18 +731,26 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                 raise MediaCanceled()
                             yield operational_frame()
                             return
-                        async with AsyncExitStack() as stack:
-                            response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
+                        payload = {
                             "model": body.model, "messages": messages,
                             "stream": True, "options": options,
-                            "keep_alive": keep_alive
-                            })), interrupted)
+                            "keep_alive": keep_alive,
+                        }
+                        capabilities = metadata.get("capabilities")
+                        if (isinstance(capabilities, list)
+                                and "thinking" in capabilities
+                                and (body.routing is None or body.routing.task == "chat")):
+                            payload["think"] = False
+                        async with AsyncExitStack() as stack:
+                            response = await await_interruptible(stack.enter_async_context(
+                                c.stream("POST", "/api/chat", json=payload)), interrupted)
                             response.raise_for_status()
                             if interrupted():
                                 raise MediaCanceled()
                             if excerpts:
                                 yield json.dumps({"memory_excerpts": excerpts, "done": False}) + "\n"
                             lines = bounded_frames(response)
+                            has_visible_content = False
                             while True:
                                 if interrupted():
                                     raise MediaCanceled()
@@ -762,6 +783,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                 content = message.get("content", "")
                                 if not isinstance(content, str):
                                     raise ValueError("Invalid content")
+                                has_visible_content = has_visible_content or bool(content.strip())
                                 done = item.get("done") is True
                                 chunk = {"content": content, "done": done}
                                 if body.routing is not None:
@@ -773,6 +795,22 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                         chunk["effective_context"] = effective
                                 if interrupted():
                                     raise MediaCanceled()
+                                if done and item.get("done_reason") == "length":
+                                    if content:
+                                        yield json.dumps({**chunk, "done": False}) + "\n"
+                                    yield json.dumps({
+                                        "error": "Local response reached the output limit",
+                                        "reason": "output_truncated",
+                                        "done": True,
+                                    }) + "\n"
+                                    return
+                                if done and not has_visible_content:
+                                    yield json.dumps({
+                                        "error": "Local model returned no visible response",
+                                        "reason": "empty_response",
+                                        "done": True,
+                                    }) + "\n"
+                                    return
                                 yield json.dumps(chunk) + "\n"
                                 if done:
                                     return

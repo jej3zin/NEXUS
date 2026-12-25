@@ -337,6 +337,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(chunk.reason==="user_cancel"){setError("Geração interrompida pelo backend.");setCancelStatus("Interrupção confirmada.");}
    else if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
    else if(chunk.reason==="context_mismatch")setError("O provedor informou contexto diferente do solicitado.");
+   else if(chunk.reason==="output_truncated")setError("Resposta incompleta: limite de geração atingido.");
+   else if(chunk.reason==="empty_response")setError("O modelo não produziu uma resposta visível.");
    else if(chunk.error)setError("Falha na geração local.");
    if(chunk.error)setMessage(user);
    if(typeof chunk.content==="string")reply+=chunk.content;

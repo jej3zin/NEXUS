@@ -18,15 +18,15 @@ class ReleasePreflightTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
 
     def populate(self):
-        self.write("apps/backend/nexus/main.py", 'VERSION = "1.0.0"\n')
-        self.write("apps/desktop/src/health.ts", 'return v.version === "1.0.0";\n')
-        self.write("apps/backend/pyproject.toml", '[project]\nversion="1.0.0"\n')
-        self.write("apps/desktop/package.json", json.dumps({"version":"1.0.0"}))
-        self.write("apps/desktop/src-tauri/Cargo.toml", '[package]\nversion="1.0.0"\n')
-        self.write("apps/desktop/src-tauri/tauri.conf.json", json.dumps({"version":"1.0.0"}))
-        self.write("apps/backend/uv.lock", 'version=1\n[[package]]\nname="nexus-backend"\nversion="1.0.0"\n')
-        self.write("apps/desktop/src-tauri/Cargo.lock", 'version=4\n[[package]]\nname="nexus-desktop"\nversion="1.0.0"\n')
-        self.write("apps/desktop/package-lock.json", json.dumps({"lockfileVersion":3,"packages":{"":{"version":"1.0.0"}}}))
+        self.write("apps/backend/nexus/main.py", 'VERSION = "1.1.0"\n')
+        self.write("apps/desktop/src/health.ts", 'return v.version === "1.1.0";\n')
+        self.write("apps/backend/pyproject.toml", '[project]\nversion="1.1.0"\n')
+        self.write("apps/desktop/package.json", json.dumps({"version":"1.1.0"}))
+        self.write("apps/desktop/src-tauri/Cargo.toml", '[package]\nversion="1.1.0"\n')
+        self.write("apps/desktop/src-tauri/tauri.conf.json", json.dumps({"version":"1.1.0"}))
+        self.write("apps/backend/uv.lock", 'version=1\n[[package]]\nname="nexus-backend"\nversion="1.1.0"\n')
+        self.write("apps/desktop/src-tauri/Cargo.lock", 'version=4\n[[package]]\nname="nexus-desktop"\nversion="1.1.0"\n')
+        self.write("apps/desktop/package-lock.json", json.dumps({"lockfileVersion":3,"packages":{"":{"version":"1.1.0"}}}))
 
     def test_missing_files_block(self):
         self.assertEqual(len(inspect(self.root)), 9)

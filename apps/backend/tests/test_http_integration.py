@@ -28,7 +28,7 @@ def test_live_http(tmp_path):
                     time.sleep(0.1)
             else:
                 raise AssertionError("Backend not ready")
-            assert response.json() == {"status": "ok", "version": "1.0.0", "database": "ok"}
+            assert response.json() == {"status": "ok", "version": "1.1.0", "database": "ok"}
             assert client.get(url, headers={"Origin": "https://example.org"}).status_code == 403
 
             diagnostics_url = f"http://127.0.0.1:{port}/api/v1/resources/linux-diagnostics"

@@ -60,7 +60,7 @@ from nexus.developer_startup import StartupValidation
 from nexus.inference_admission import InferenceReservationMiddleware
 
 logger = logging.getLogger("nexus")
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -88,7 +88,7 @@ async def foundation_services(app, root, *, managed=None):
     app.state.journal_session = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     policy = Policy(
-        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune", "maintenance.cleanup.preview", "maintenance.cleanup.apply",
+        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune", "maintenance.cleanup.preview",
                            "health.read", "models.read", "models.configure", "models.embed", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview", "sensor.environment.read",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "robotics.simulate", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review", "developer.read", "developer.records.write"}),
         approval_required=frozenset(approvals)

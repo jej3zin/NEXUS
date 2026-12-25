@@ -8,7 +8,7 @@ def test_health(tmp_path, monkeypatch):
         client.headers["Authorization"] = "Bearer " + (tmp_path / "nexus/foundation/api-token").read_text()
         response = client.get("/health")
         assert response.status_code == 200
-        assert response.json() == {"status": "ok", "version": "1.0.0", "database": "ok"}
+        assert response.json() == {"status": "ok", "version": "1.1.0", "database": "ok"}
     assert (tmp_path / "nexus/foundation/nexus.db").is_file()
 
 def test_missing_database(tmp_path, monkeypatch):
