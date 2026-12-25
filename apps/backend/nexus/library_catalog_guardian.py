@@ -1,0 +1,60 @@
+"""Internal Guardian gates; no default grants or public endpoints."""
+from .library_inventory import scan_volume
+from .library_verified_hash import verified_hash
+from .library_catalog_batch import publish_batch
+
+SCAN = "library.catalog.scan"
+HASH = "library.catalog.hash"
+PUBLISH = "library.catalog.publish"
+
+def _authorize(guardian, actions):
+    with guardian.lock:
+        epoch = guardian.epoch
+        for action in actions:
+            guardian.require(action)
+        if guardian.epoch != epoch or guardian.status()["stopped"]:
+            raise PermissionError("Library authorization revoked")
+        return epoch
+
+def _cancelled(guardian, epoch, cancelled):
+    if cancelled():
+        return True
+    with guardian.lock:
+        return guardian.epoch != epoch or guardian.status()["stopped"]
+
+def guarded_scan(guardian, uuid, mountpoint, *, cancelled, **budget):
+    epoch = _authorize(guardian, (SCAN,))
+    result = scan_volume(uuid, mountpoint,
+        cancelled=lambda: _cancelled(guardian, epoch, cancelled), **budget)
+    with guardian.authorized_publication(epoch, (SCAN,)):
+        return result
+
+def guarded_hash_batch(guardian, db, uuid, mountpoint, generation, entries, *,
+                       cancelled, max_bytes, timeout_seconds=30):
+    """Publish only freshly verified hashes, in one bounded transaction.
+
+    UUID, mountpoint, DB and generation must be trusted operator configuration.
+    No caller-supplied digests are accepted.
+    """
+    if type(entries) not in (tuple, list) or not 1 <= len(entries) <= 256:
+        raise ValueError("Invalid batch size")
+    if type(max_bytes) is not int or not 0 <= max_bytes <= 2**63 - 1:
+        raise ValueError("Invalid byte budget")
+    actions = (SCAN, HASH, PUBLISH)
+    epoch = _authorize(guardian, actions)
+    observations = []
+    remaining = max_bytes
+    for entry in tuple(entries):
+        if _cancelled(guardian, epoch, cancelled):
+            raise PermissionError("Library operation cancelled or revoked")
+        result = verified_hash(uuid, mountpoint, entry,
+            cancelled=lambda: _cancelled(guardian, epoch, cancelled),
+            max_bytes=remaining, timeout_seconds=timeout_seconds)
+        if result.status != "complete" or result.size != entry.size:
+            raise RuntimeError("Source hash not verified")
+        remaining -= result.size
+        observations.append((entry, result.sha256))
+    with guardian.authorized_publication(epoch, actions):
+        if cancelled():
+            raise PermissionError("Library operation cancelled")
+        return publish_batch(db, uuid, generation, observations)
