@@ -118,3 +118,25 @@ def test_unavailable(volume, monkeypatch):
 def test_invalid_budget(volume, kwargs):
     with pytest.raises(ValueError):
         scan(**kwargs)
+
+
+def test_directory_mutation(volume, monkeypatch):
+    (volume / "a").touch()
+    original = inventory.os.fstat
+    calls = 0
+
+    def changed(fd):
+        nonlocal calls
+        result = original(fd)
+        if result.st_ino == volume.stat().st_ino and result.st_dev == volume.stat().st_dev:
+            calls += 1
+            if calls == 3:
+                from types import SimpleNamespace
+                return SimpleNamespace(st_mtime_ns=result.st_mtime_ns + 1,
+                                       st_ctime_ns=result.st_ctime_ns)
+        return result
+
+    monkeypatch.setattr(inventory.os, "fstat", changed)
+    result = scan()
+    assert not result.complete
+    assert result.reason == "directory_changed"
