@@ -49,3 +49,18 @@ def test_revoked_during_probe(tmp_path, monkeypatch, resume):
     monkeypatch.setattr(library, "inspect_capacity", probe)
     with pytest.raises(PermissionError):
         inspect(guardian)
+
+
+def test_revoked_after_authorization(tmp_path, monkeypatch):
+    guardian = make_guardian(tmp_path)
+    require = guardian.require
+    def revoke(action):
+        require(action)
+        guardian.set_stopped(True)
+        guardian.set_stopped(False)
+    monkeypatch.setattr(guardian, "require", revoke)
+    def forbidden(*a, **kw):
+        pytest.fail("Revoked inspection")
+    monkeypatch.setattr(library, "inspect_capacity", forbidden)
+    with pytest.raises(PermissionError):
+        inspect(guardian)
