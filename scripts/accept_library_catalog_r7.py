@@ -16,9 +16,9 @@ def main():
     if not mount.is_absolute() or mount==Path("/"):
         raise SystemExit("Unsafe mountpoint")
     start=time.monotonic()
-    observation=inspect_volume(args.uuid,mount)
-    print("volume_status="+observation.status)
-    if observation.status!="available":
+    observation=inspect_volume(args.uuid,str(mount))
+    print("volume_status="+observation["status"])
+    if observation["status"]!="available":
         raise SystemExit("Volume unavailable")
     page=scan_page(args.uuid,mount,b"",None,cancelled=lambda:False,limit=256,timeout_seconds=60)
     print("regular_files="+str(len(page.entries)))
