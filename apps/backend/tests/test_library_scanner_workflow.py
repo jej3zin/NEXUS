@@ -1,0 +1,74 @@
+import os
+import sqlite3
+import pytest
+from nexus.guardian import Policy,RuntimeGuardian
+from nexus.library_quarantine_guardian import STAGE,SCAN
+from nexus.library_quarantine_store import initialize
+from nexus.library_quarantine_stage import initialize_objects,guarded_stage_copy
+from nexus.library_scanner_evidence_store import initialize_evidence
+from nexus.library_scanner_contract import Evidence,Verdict
+from nexus.library_scanner_workflow import run_scan,recover_interrupted_scan
+
+@pytest.fixture
+def setup(tmp_path):
+    root=tmp_path/"private"
+    root.mkdir(mode=0o700)
+    source=tmp_path/"source"
+    source.write_bytes(b"fixture")
+    db=sqlite3.connect(":memory:")
+    initialize(db)
+    initialize_objects(db)
+    initialize_evidence(db)
+    g=RuntimeGuardian(tmp_path/"guardian.sqlite",Policy(allowed=frozenset({STAGE,SCAN,"guardian.stop","guardian.resume"})))
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY)
+    try:
+        with source.open("rb") as f:
+            item=guarded_stage_copy(g,db,f.fileno(),fd,"fixture",max_bytes=1024,reserve_bytes=0,cancelled=lambda:False)
+        yield g,db,fd,item,root
+    finally:
+        os.close(fd)
+        db.close()
+
+def scanner(fd,*,sha256,size,policy_id,cancelled):
+    assert os.pread(fd,size,0)==b"fixture"
+    return Evidence(Verdict.CLEAN,sha256,size,"fixture","1","1",policy_id)
+
+def run(s,adapter=scanner):
+    g,db,fd,item,_=s
+    return run_scan(g,db,fd,item,0,scanner=adapter,policy_id="fixture",max_bytes=1024,cancelled=lambda:False)
+
+def state(s):
+    return s[1].execute("SELECT state,revision FROM quarantine_items").fetchone()
+
+def test_success(setup):
+    assert run(setup)[0].value=="clean"
+    assert state(setup)==("clean",2)
+
+def test_mutation(setup):
+    def mutate(fd,**kwargs):
+        evidence=scanner(fd,**kwargs)
+        next(setup[4].iterdir()).write_bytes(b"changed")
+        return evidence
+    with pytest.raises((RuntimeError,PermissionError)):
+        run(setup,mutate)
+    assert state(setup)==("scanning",1)
+
+def test_recovery(setup):
+    def fail(*args,**kwargs):
+        raise InterruptedError("fixture interruption")
+    with pytest.raises(InterruptedError):
+        run(setup,fail)
+    g,db,_,item,_=setup
+    recover_interrupted_scan(g,db,item,1,cancelled=lambda:False)
+    assert state(setup)==("inconclusive",2)
+
+def test_revoked(setup):
+    def revoke(fd,**kwargs):
+        evidence=scanner(fd,**kwargs)
+        setup[0].set_stopped(True)
+        setup[0].set_stopped(False)
+        return evidence
+    with pytest.raises((PermissionError,RuntimeError,InterruptedError)):
+        run(setup,revoke)
+    assert state(setup)==("scanning",1)
+    assert setup[1].execute("SELECT count(*) FROM quarantine_evidence").fetchone()==(0,)
