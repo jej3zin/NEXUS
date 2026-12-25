@@ -1,5 +1,10 @@
 import {memoryChanged} from "./memoryChanged";
+import {selectChatEmbedding,chatEmbeddingRequest,type ChatEmbeddingSelection} from "./knowledgeUse";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
+import {validAttachmentSelection,attachmentLimitMessage} from "./chatAttachmentLimits";
+import {transferChat,TransferCanceled,type ChatUploadCall} from "./chatTransfer";
+import {snapshotUploadSelection,matchesUploadSelection,availabilityFor,uploadSendAllowed,type UploadSelection,type UploadAvailability} from "./chatUploadSelection";
+const chatUploadCall:ChatUploadCall=(action,args)=>invoke("backend_chat_upload",{action,...args});
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
@@ -61,9 +66,28 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  const attachment=attachments[0]??null;
  const requestId=useRef<string|null>(null);
  const cancelIntent=useRef(false);
+ const preparing=useRef(false);
+ const [uploadChoice,setUploadChoice]=useState<UploadSelection|null>(null);
+ const [uploadProgress,setUploadProgress]=useState("");
+ const [uploadObservation,setUploadObservation]=useState<UploadAvailability|null>(null);
+ const blockTransfer=uploadChoice!==null;
+ const uploadAvailable=availabilityFor(uploadObservation,active.id,attachments);
+ const uploadSelectionChanged=blockTransfer&&!matchesUploadSelection(uploadChoice,active.id,attachments);
+ React.useLayoutEffect(()=>{setUploadChoice(null);setUploadProgress("");},[active.id]);
+ useEffect(()=>{
+  if(!attachments.length){setUploadChoice(null);setUploadObservation(null);return;}
+  let live=true;
+  const selection=snapshotUploadSelection(active.id,attachments);
+  setUploadObservation(null);
+  void chatUploadCall("capabilities",{}).then(raw=>{
+   const r=raw as {available?:unknown;session_only?:unknown};
+   if(live){const available=r?.session_only===true&&r.available===true;setUploadObservation({selection,available});}
+  }).catch(()=>{if(live){setUploadObservation({selection,available:false});}});
+  return()=>{live=false;};
+ },[attachments,active.id]);
  const [cancelRequested,setCancelRequested]=useState(false);
  const [cancelStatus,setCancelStatus]=useState("");
- async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;cancelIntent.current=true;cue("cancel");setCancelRequested(true);setCancelStatus("Solicitando interrupção…");try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
+ async function cancelGeneration(){const id=requestId.current;if(!id||cancelRequested)return;cancelIntent.current=true;cue("cancel");setCancelRequested(true);setCancelStatus("Solicitando interrupção…");if(preparing.current){setCancelStatus("Interrupção do envio solicitada; aguardando o bloco atual.");return;}try{const response=await invoke<{requested:boolean}>("backend_chat_cancel",{requestId:id});if(requestId.current!==id)return;if(response.requested!==true)throw Error();setCancelStatus("Interrupção solicitada. Aguardando confirmação local.");}catch{if(requestId.current===id){setCancelRequested(false);setCancelStatus("Ainda não foi possível solicitar a interrupção. Tente novamente.");}}}
  const [storageError,setStorageError]=useState("");
  useEffect(()=>{try{localStorage.setItem(storageKey,JSON.stringify(store));setStorageError("");}catch{setStorageError("Não foi possível salvar as conversas localmente. Exporte seus dados antes de fechar.");}},[store]);
  const setMessage=(value:React.SetStateAction<string>)=>setStore(old=>patchConversation(old,active.id,s=>({...s,draft:typeof value==="function"?value(s.draft):value,updated:Date.now()})));
@@ -195,6 +219,25 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  useEffect(()=>{const el=textareaRef.current;if(el){el.style.height="auto";el.style.height=Math.min(el.scrollHeight,180)+"px";}},[message]);
  const [motion,setMotion]=useState(readMotion);
  const [useMemory,setUseMemory]=useState(false);
+ const [embeddingSelection,setEmbeddingSelection]=useState<ChatEmbeddingSelection|null>(null);
+ const [embeddingLoading,setEmbeddingLoading]=useState(false);
+ const embeddingLoad=useRef(false);
+ const embeddingSession=useRef(active.id);
+ const embeddingSessionGeneration=useRef(0);
+ React.useLayoutEffect(()=>{embeddingSession.current=active.id;embeddingSessionGeneration.current++;setEmbeddingSelection(null);},[active.id]);
+ async function chooseEmbedding(){
+  if(embeddingLoad.current||requestId.current||attachments.length)return;
+  const session=active.id,generation=embeddingSessionGeneration.current;
+  embeddingLoad.current=true;setEmbeddingLoading(true);setEmbeddingSelection(null);setError("");
+  try{
+   const next=selectChatEmbedding(await invoke("backend_advanced_memory",{action:"embedding-preference",item:"",payload:{}}),session);
+   if(embeddingSession.current!==session||embeddingSessionGeneration.current!==generation||requestId.current)return;
+   if(window.confirm("Solicitar recuperação semântica local na próxima resposta, se elegível? "+next.label)){
+    setEmbeddingSelection(next);
+   }
+  }catch{if(embeddingSession.current===session&&embeddingSessionGeneration.current===generation)setError("Preferência de embeddings indisponível. Configure-a no painel de conhecimento.");}
+  finally{embeddingLoad.current=false;setEmbeddingLoading(false);}
+ }
  const [memoryQuery,setMemoryQuery]=useState("");
  const [excerpts,setExcerpts]=useState<MemoryExcerpt[]>([]);
  const [error,setError]=useState("");
@@ -251,23 +294,29 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   finally {setLoading(false);}
  }
  const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
- const sendBlock=generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
+ const activeEmbedding=embeddingSelection?.session===active.id?embeddingSelection:null;
+ const sendBlock=embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
  async function send(voiceText?:string){
   const user=voiceText??message;
   if(requestId.current||!user.trim())return;
   if(sendBlock){setError(sendBlock);return;}
   if(!voiceText&&musicCommand){onOpenMusic?.();setMessage("");return;}
   if(voiceText)setMessage(user);
+  if(!validAttachmentSelection(attachments)){setError(attachmentLimitMessage);return;}
   if(attachments.filter(a=>["wav","mp3","ogg","flac","mp4","webm"].includes(a.kind)).length>1){setError("Envie apenas um arquivo de áudio ou vídeo por solicitação.");return;}
   const id=crypto.randomUUID();
   if(routing&&routing.model!==model){setError("Modelo divergente da recomendação. Revise a seleção.");return;}
   if(routing?.provider&&routing.provider!=="ollama"&&attachments.length){setError("Anexos exigem um modelo Ollama. Remova os anexos ou altere o provedor.");return;}
+  if(!uploadSendAllowed(uploadChoice,uploadObservation,active.id,attachments)){setError("Seleção de anexos ou disponibilidade alterada. Revise o modo de envio e confirme novamente.");return;}
+  const uploaded=blockTransfer&&attachments.length>0;
+  const selectedEmbedding=chatEmbeddingRequest(activeEmbedding,active.id,attachments.length);
+  setEmbeddingSelection(null);
   const selectedRoute=routing;
   if(selectedRoute)clearRouting();
   setContextStatus(selectedRoute?`Modelo ${model}; contexto solicitado ${selectedRoute.context_tokens}; efetivo não informado.`:"");
   if(voiceText)setVoiceExchange(true);
   else cue("send");
-  setJobSession(active.id);requestId.current=id;cancelIntent.current=false;setCancelRequested(false);setCancelStatus("");
+  setJobSession(active.id);requestId.current=id;preparing.current=true;setUploadProgress("");cancelIntent.current=false;setCancelRequested(false);setCancelStatus("");
   setPendingUser(user);follow.current=true;setGenerating(true);setAnswer("");setError("");setExcerpts([]);
   let reply="";
   let complete=false;
@@ -288,6 +337,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(chunk.reason==="user_cancel"){setError("Geração interrompida pelo backend.");setCancelStatus("Interrupção confirmada.");}
    else if(chunk.reason==="guardian_stop")setError("Geração interrompida pelo Guardian.");
    else if(chunk.reason==="context_mismatch")setError("O provedor informou contexto diferente do solicitado.");
+   else if(chunk.reason==="output_truncated")setError("Resposta incompleta: limite de geração atingido.");
+   else if(chunk.reason==="empty_response")setError("O modelo não produziu uma resposta visível.");
    else if(chunk.error)setError("Falha na geração local.");
    if(chunk.error)setMessage(user);
    if(typeof chunk.content==="string")reply+=chunk.content;
@@ -316,12 +367,19 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    }
   };
   try {
-   const payload=await Promise.all(attachments.map(encodeAttachment));
-   if(cancelIntent.current){setCancelStatus("Envio interrompido antes de iniciar o backend.");setError("");return;}
+   let payload:Awaited<ReturnType<typeof encodeAttachment>>[]=[];
+   if(uploaded){
+    setUploadProgress("Verificando integridade dos anexos…");
+    await transferChat(id,attachments,chatUploadCall,()=>cancelIntent.current,(received,total)=>setUploadProgress(`Transferência local: ${Math.floor(received*100/total)}% (${received.toLocaleString("pt-BR")} de ${total.toLocaleString("pt-BR")} bytes)`));
+   }else payload=await Promise.all(attachments.map(encodeAttachment));
+   if(cancelIntent.current)throw new TransferCanceled("Envio interrompido.");
+   preparing.current=false;
+   if(uploaded)setUploadProgress("Anexos transferidos; aguardando processamento local.");
    await invoke("backend_chat",{
-    model,message:user,onChunk:channel,style,attachments:payload,requestId:id,
-    history:history.slice(-3).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
+    model,message:user,onChunk:channel,style,attachments:payload,uploadedAttachments:uploaded,requestId:id,
+    history:history.slice(-8).map(turn=>({user:turn.user.slice(-1000),assistant:turn.assistant.slice(-1000)})),
     memoryQuery:useMemory?memoryQuery.trim():null,
+    savedKnowledgeEmbedding:selectedEmbedding,
     routing:selectedRoute?{provider:selectedRoute.provider??"ollama",digest:selectedRoute.digest,context_tokens:selectedRoute.context_tokens,task:selectedRoute.task,preference:selectedRoute.preference}:null,
    });
    if(!terminal){
@@ -335,6 +393,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(complete){setMessage("");notify("success","Resposta concluída","A resposta local está disponível.",{source:"chat"});setAttachments(current=>current.filter(a=>!attachments.includes(a)));}
   } catch (e) {
    setMessage(user);
+   if(e instanceof TransferCanceled||(preparing.current&&cancelIntent.current)){setCancelStatus("Envio interrompido antes da geração.");setError("");return;}
    const failure=String(e);
    notify("error","Falha na geração","Não foi possível concluir a resposta local.",{source:"chat"});
    if(failure.includes("HTTP 409"))setError("Recomendação indisponível ou recursos alterados. Reavalie o roteador.");
@@ -349,13 +408,22 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    else if(failure.includes("HTTP 429"))setError("O mecanismo local está ocupado. Conclua a operação atual antes de tentar novamente.");
    else if(failure.includes("HTTP 503"))setError("Geração local indisponível. Verifique o Ollama, o modelo e os recursos do sistema.");
    else if(failure.includes("HTTP 422"))setError("Solicitação inválida. Revise a mensagem, o modelo e os anexos.");
+   else if(failure.includes("Attachment upload unavailable"))setError("Transferência em blocos indisponível. Revise o modo, permissões e recursos; nenhuma troca automática para o envio inline ocorreu.");
    else if(failure.includes("Backend unavailable"))setError("Não foi possível comunicar com o backend local.");
    else setError("Geração interrompida ou indisponível.");
   }
   finally {
+   // Freeze delivery before any awaited cleanup; late frames must not commit a turn.
+   terminal=true;
+   channel.onmessage=()=>{};
    cancelPaint();
    if(deliveryTimer!==undefined)window.clearTimeout(deliveryTimer);
-   channel.onmessage=()=>{};
+   if(uploaded){
+    try{const receipt=await chatUploadCall("discard",{requestId:id}) as {discarded?:boolean};if(receipt?.discarded!==true)throw Error();setUploadProgress("");}
+    catch{setUploadProgress("Descarte não confirmado; o backend expira anexos temporários.");}
+   }
+   preparing.current=false;
+   setUploadChoice(null);
    if(!complete)setAnswer(reply);
    const speakReply=!!voiceText&&complete&&!cancelIntent.current&&voiceContext.current.visible&&!document.hidden&&voiceContext.current.session===active.id;
    requestId.current=null;cancelIntent.current=false;setCancelRequested(false);setGenerating(false);setPendingUser("");
@@ -412,7 +480,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   <button type="button" onClick={exportChat}>Exportar conversa atual</button>
   {attachment&&<p>Anexos mantidos nesta sessão enquanto o aplicativo permanecer aberto.</p>}
  </section>}
- {settingsTarget&&createPortal(<div className="chat-settings-fields"><label>Largura da barra <input type="range" min={40} max={100} value={bar.width} onChange={e=>setBar(p=>({...p,width:Number(e.target.value)}))}/></label><label>Transparência <input type="range" min={0} max={90} value={bar.transparency} onChange={e=>setBar(p=>({...p,transparency:Number(e.target.value)}))}/></label><label><input type="checkbox" checked={bar.preview} onChange={e=>setBar(p=>({...p,preview:e.target.checked}))}/>Prévia dos anexos</label><label><input type="checkbox" checked={bar.sound.enabled} onChange={e=>setBar(p=>({...p,sound:{...p.sound,enabled:e.target.checked}}))}/>Sons da Chatbar</label><label>Volume dos sons <input type="range" min={0} max={100} value={bar.sound.volume} onChange={e=>setBar(p=>({...p,sound:{...p.sound,volume:Number(e.target.value)}}))}/></label><button type="button" onClick={()=>setBar({...barDefaults})}>Restaurar barra</button><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.provider??"ollama"} / {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={dictating || capturing} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até três turnos anteriores, com até 1.000 caracteres por mensagem.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div>,settingsTarget)}
+ {settingsTarget&&createPortal(<div className="chat-settings-fields"><label>Largura da barra <input type="range" min={40} max={100} value={bar.width} onChange={e=>setBar(p=>({...p,width:Number(e.target.value)}))}/></label><label>Transparência <input type="range" min={0} max={90} value={bar.transparency} onChange={e=>setBar(p=>({...p,transparency:Number(e.target.value)}))}/></label><label><input type="checkbox" checked={bar.preview} onChange={e=>setBar(p=>({...p,preview:e.target.checked}))}/>Prévia dos anexos</label><label><input type="checkbox" checked={bar.sound.enabled} onChange={e=>setBar(p=>({...p,sound:{...p.sound,enabled:e.target.checked}}))}/>Sons da Chatbar</label><label>Volume dos sons <input type="range" min={0} max={100} value={bar.sound.volume} onChange={e=>setBar(p=>({...p,sound:{...p.sound,volume:Number(e.target.value)}}))}/></label><button type="button" onClick={()=>setBar({...barDefaults})}>Restaurar barra</button><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.provider??"ollama"} / {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={dictating || capturing} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até oito turnos anteriores, conforme espaço disponível, com até 1.000 caracteres por mensagem. Imagens podem limitar o histórico.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div>,settingsTarget)}
  {(history.length > 0 || (visibleJob&&(generating||answer))) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);lastScroll.current={id:active.id,offset:el.scrollTop,loaded:limit};if(scrollSaveTimer.current!==undefined)clearTimeout(scrollSaveTimer.current);scrollSaveTimer.current=window.setTimeout(flushReadingPosition,150);}}>
  {history.length>limit&&!findText&&<button type="button" onClick={()=>{const el=scrollRef.current;const height=el?.scrollHeight??0,top=el?.scrollTop??0;setLimit(x=>x+50);requestAnimationFrame(()=>{if(el)el.scrollTop=top+el.scrollHeight-height;});}}>Carregar mensagens anteriores</button>}
  {(findText?history.filter(t=>(t.user+" "+t.assistant).toLocaleLowerCase().includes(findText.toLocaleLowerCase())):history.slice(-limit)).map((turn,index)=><article key={turn.id} className="chat-turn">
@@ -451,11 +519,12 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
- {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados">{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
+ {attachments.length>0&&<div className="chat-settings" aria-label="Anexos selecionados"><label><input type="checkbox" checked={blockTransfer} disabled={generating||(!blockTransfer&&uploadAvailable!==true)} onChange={e=>setUploadChoice(e.target.checked?snapshotUploadSelection(active.id,attachments):null)}/> Transferir em blocos nesta solicitação (arquivos temporários locais)</label>{uploadSelectionChanged&&<p role="alert">Os anexos mudaram. Desmarque e confirme novamente o modo de transferência antes de enviar.</p>}{uploadAvailable===false&&<p>Transferência em blocos indisponível; envio inline preservado.</p>}{uploadProgress&&<p role="status">{uploadProgress}</p>}{attachments.map((a,i)=><p key={i} role="status">{bar.preview&&(a.kind==="png"||a.kind==="jpeg")&&<AttachmentPreview file={a.file}/>} {a.file.name} · {Math.ceil(a.file.size/1024)} KiB <button type="button" disabled={generating} onClick={()=>{cue("remove");setAttachments(old=>old.filter((_,n)=>n!==i));}}>Remover</button></p>)}</div>}
  {useMemory&&<div className="chat-memory-request">
     <label>Buscar memória nesta resposta <input aria-label="Consulta de memória da mensagem" value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
   </div>}
+  <div className="chat-memory-request"><button type="button" disabled={generating||embeddingLoading||attachments.length>0} onClick={()=>void chooseEmbedding()}>Usar embeddings salvos na próxima resposta</button>{activeEmbedding&&<p role="status" style={{overflowWrap:"anywhere"}}>Solicitação semântica local: {activeEmbedding.label}. A recuperação depende da elegibilidade e permissões do backend. <button type="button" disabled={generating} onClick={()=>setEmbeddingSelection(null)}>Desativar</button></p>}</div>
   {sendBlock&&!generating&&<p className="chat-send-block" role="status">{sendBlock}</p>}
   {voiceExchange&&reading&&<p role="status">NEXUS respondendo por voz <button type="button" onClick={stopVoiceReply}>Parar áudio</button></p>}
   <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>

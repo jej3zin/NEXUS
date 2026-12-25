@@ -1,0 +1,15 @@
+import {test,expect} from "vitest";
+import {checkAudit,checkHistory,checkPreference,validId} from "./knowledgeAudit";
+const a="00000000-0000-0000-0000-000000000001",b="00000000-0000-0000-0000-000000000002",h="a".repeat(64);
+const audit={scanned:3,structured:2,generic:1,priority_count:1,variant_group_count:1,snapshot_limit:2000,verified:false,network_used:false,requires_human_review:true,reason_counts:{unknown_review_date:0,review_due:1,missing_reported_source:0,missing_reported_event_date:0,unknown_reported_status:0},priorities:[{id:a,reasons:["review_due"]}],variant_groups:[{reported_record_id:"claim",record_count:2,distinct_projections:2,record_ids:[a,b],status:"compare_manually"}]};
+const edge={previous_id:a,replacement_id:b,note:"reviewed",recorded_at:"2026-12-14",previous_digest:h,replacement_digest:h};
+const history={record:{id:a,content:"original",source:"knowledge-import:v1:jsonl:"+h,digest:h,reviewed_at:"2026-12-14"},previous:null,replacement:edge,verified:false};
+const event={revision:1,choice:"replacement",note:"reviewed",recorded_at:"2026-12-14"};
+const preference={previous_id:a,replacement_id:b,current:event,events:[event],next_before_revision:null,verified:false};
+test("approved audit summary",()=>{const result=checkAudit(audit);expect(result.scanned).toBe(3);expect(result.variant_groups[0].record_ids[1]).toBe(b);});
+test("reject inconsistent counts or verification claims",()=>{for(const patch of [{scanned:1},{generic:2},{priority_count:2},{verified:true},{network_used:true},{snapshot_limit:3000},{reason_counts:{}}])expect(()=>checkAudit({...audit,...patch})).toThrow();});
+test("reject invalid priorities and variants",()=>{for(const patch of [{priorities:[{id:"bad",reasons:["review_due"]}]},{priorities:[{id:a,reasons:["unknown"]}]},{variant_groups:[{...audit.variant_groups[0],record_ids:[a]}]},{variant_groups:[{...audit.variant_groups[0],distinct_projections:1}]}])expect(()=>checkAudit({...audit,...patch})).toThrow();});
+test("valid history bound to the requested record",()=>{expect(checkHistory(history,a).replacement?.replacement_id).toBe(b);expect(()=>checkHistory(history,b)).toThrow();expect(validId("../history")).toBe(false);});
+test("reject unrelated or stale digest links",()=>{for(const patch of [{previous_id:b},{replacement_id:a},{previous_digest:"b".repeat(64)},{note:1}])expect(()=>checkHistory({...history,replacement:{...edge,...patch}},a)).toThrow();});
+test("preference revision and neutral initial state",()=>{expect(checkPreference(preference,edge).current.revision).toBe(1);expect(checkPreference({...preference,current:{revision:0,choice:"neutral",note:null,recorded_at:null},events:[]},edge).current.choice).toBe("neutral");});
+test("reject stale or malformed preference history",()=>{for(const patch of [{replacement_id:a},{current:{...event,revision:-1}},{current:{...event,choice:"other"}},{events:[event,event]},{events:[{...event,revision:2}]},{next_before_revision:1}])expect(()=>checkPreference({...preference,...patch},edge)).toThrow();});

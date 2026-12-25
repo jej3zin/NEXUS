@@ -16,11 +16,13 @@ logger = logging.getLogger(__name__)
 
 
 class KnowledgeReviewScheduler:
-    def __init__(self, store, guardian, *, enabled=True, clock=monotonic):
+    def __init__(self, store, guardian, *, enabled=True, clock=monotonic, import_audit=None):
         self.store = store
         self.guardian = guardian
         self.enabled = enabled
         self.clock = clock
+        self.import_audit = import_audit
+        self.import_pending = False
         self.closed = Event()
         self.thread = Thread(target=self.run, name="knowledge-review", daemon=True)
         self.session = None
@@ -35,6 +37,7 @@ class KnowledgeReviewScheduler:
         self.session = self.epoch = self.due = self.report = None
         self.cursor = ""
         self.totals = None
+        self.import_pending = False
 
     def _valid(self):
         return (self.enabled and not self.closed.is_set()
@@ -78,6 +81,7 @@ class KnowledgeReviewScheduler:
                 return
             session, epoch = self.session, self.epoch
             cursor = self.cursor
+            import_pending = self.import_pending
             totals = dict(self.totals or {"checked": 0, "review_due": 0, "unknown_date": 0,
                                           "metadata_conflicts": 0, "batches": 0})
             try:
@@ -87,6 +91,9 @@ class KnowledgeReviewScheduler:
                 self._reset()
                 return
             self.due = self.clock() + INTERVAL_SECONDS
+        if import_pending:
+            self._finish_import_review(session, epoch)
+            return
         # Never hold the Guardian lock during SQLite collection. Only aggregate
         # counts from one bounded page; no model inference, writes or network.
         # Advance only after a successful, still-authorized publication.
@@ -113,9 +120,32 @@ class KnowledgeReviewScheduler:
                     if report["status"] == "ok" and next_cursor is not None:
                         self.cursor, self.totals = next_cursor, totals
                         self.due = self.clock() + BATCH_DELAY_SECONDS
+                    elif report["status"] == "ok" and self.import_audit is not None:
+                        self.cursor, self.totals = "", None
+                        self.import_pending = True
+                        self.report["import_review"] = {"status": "pending"}
+                        self.due = self.clock() + BATCH_DELAY_SECONDS
                     else:
                         self.cursor, self.totals = "", None
                         self.due = self.clock() + INTERVAL_SECONDS
+        except PermissionError:
+            with self.guardian.lock:
+                if self.session == session:
+                    self._reset()
+
+    def _finish_import_review(self, session, epoch):
+        # The next tick has separately checked idleness and permissions.
+        # Collect without the Guardian lock; publish only for the same session.
+        try:
+            result = self.import_audit(self.store)
+        except (sqlite3.Error, OSError, ValueError, TimeoutError):
+            result = {"status": "unavailable"}
+        try:
+            with self.guardian.authorized_publication(epoch, ACTIONS):
+                if self.session == session and self.import_pending and not self.closed.is_set():
+                    self.report = {**self.report, "import_review": result}
+                    self.import_pending = False
+                    self.due = self.clock() + INTERVAL_SECONDS
         except PermissionError:
             with self.guardian.lock:
                 if self.session == session:

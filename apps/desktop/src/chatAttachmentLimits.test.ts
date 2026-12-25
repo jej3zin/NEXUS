@@ -1,0 +1,10 @@
+import {test,expect} from "vitest";
+import {attachmentMaxBytes as L,imageAttachmentMaxBytes as I,attachmentLimit,validAttachmentSelection as valid} from "./chatAttachmentLimits";
+const f=(kind:string,size:number)=>({kind,file:{size}});
+test('individual limits',()=>{expect(attachmentLimit('png')).toBe(I);expect(attachmentLimit('jpeg')).toBe(I);expect(attachmentLimit('pdf')).toBe(L);});
+test('three MiB image',()=>expect(valid([f('png',3*1024*1024)])).toBe(true));
+test('exact combined images',()=>{expect(valid([f('png',I-1),f('jpeg',1)])).toBe(true);expect(valid([f('png',I),f('jpeg',1)])).toBe(false);});
+test('mixed cap',()=>{expect(valid([f('png',L-1),f('pdf',1)])).toBe(true);expect(valid([f('png',L),f('pdf',1)])).toBe(false);});
+test('legacy formats',()=>{for(const k of ['txt','pdf','docx','mp3','mp4']){expect(valid([f(k,L)])).toBe(true);expect(valid([f(k,L+1)])).toBe(false);}});
+test('count and empty',()=>{expect(valid([])).toBe(true);expect(valid(Array(5).fill(f('png',1)))).toBe(false);});
+test('invalid size',()=>{for(const n of [0,-1,NaN,Infinity,1.5,I+1])expect(valid([f('png',n)])).toBe(false);});

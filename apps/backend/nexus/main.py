@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import asyncio
 import logging
 import os
 import sqlite3
@@ -33,10 +34,15 @@ from nexus.integrations import Registry
 from nexus.integrations_api import router as integrations_router
 from nexus.robotics_simulation import router as robotics_router
 from nexus.resources_api import router as resources_router, recent_gpu_devices
+from nexus.self_maintenance_api import router as self_maintenance_router
 from nexus.operational_monitor import OperationalMonitor
 from nexus.learning import LearningStore
 from nexus.knowledge_scheduler import KnowledgeReviewScheduler
+from nexus.knowledge_review_summary import summarize as summarize_import_review
+from nexus.knowledge_index_scheduler import IndexScheduler
 from nexus.learning_api import router as learning_router
+from nexus.knowledge_import_api import router as knowledge_import_router
+from nexus.chat_upload_api import router as chat_upload_router
 from nexus.agents import AgentTasks
 from nexus.agents_api import router as agents_router
 from nexus.guardian import RuntimeGuardian, Policy
@@ -54,7 +60,7 @@ from nexus.developer_startup import StartupValidation
 from nexus.inference_admission import InferenceReservationMiddleware
 
 logger = logging.getLogger("nexus")
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -82,7 +88,7 @@ async def foundation_services(app, root, *, managed=None):
     app.state.journal_session = secrets.token_hex(16)
     app.state.db = root / "nexus.db"
     policy = Policy(
-        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune",
+        allowed=frozenset({"compute.read", "compute.run", "compute.cancel", "maintenance.backup.prune", "maintenance.cleanup.preview",
                            "health.read", "models.read", "models.configure", "models.embed", "chat.generate", "vision.analyze", "documents.read", "workspace.export", "workspace.preview", "workspace.read", "workspace.write", "agenda.read", "agenda.write", "agenda.notify", "memory.read", "voice.capture", "voice.speak", "screen.capture", "folder.select", "camera.preview", "sensor.environment.read",
                            "memory.write", "memory.delete", "guardian.read", "guardian.stop", "guardian.resume", "agents.read", "agents.write", "agents.run", "agents.cancel", "learning.read", "learning.write", "learning.review", "resources.read", "maintenance.backup.create", "maintenance.backup.recover", "linux.diagnostics.read", "integrations.read", "integrations.write", "integrations.invoke", "robotics.simulate", "research.read", "research.capture", "research.delete", "skills.read", "skills.propose", "skills.evaluate", "skills.review", "skills.activate", "skills.run", "projects.read", "projects.propose", "projects.review", "projects.control", "projects.run", "cognition.analyze", "cognition.read", "cognition.write", "metacognition.review", "developer.read", "developer.records.write"}),
         approval_required=frozenset(approvals)
@@ -123,8 +129,24 @@ async def foundation_services(app, root, *, managed=None):
         history_version=VERSION)
     app.state.developer_startup = StartupValidation(root, app.state.core.guardian,
         app.state.release_sha, enabled=mode != "private", recurring=True)
+    from nexus.knowledge_upload import Uploads
+    app.state.knowledge_uploads = Uploads(app.state.core.guardian, directory=app.state.db.parent,
+                                         enabled=mode != "private")
+    from nexus.chat_upload import ChatUploads
+    from nexus.chat_upload_handoff import cleanup_loop
+    app.state.chat_uploads = ChatUploads(app.state.core.guardian, directory=app.state.db.parent,
+                                        enabled=mode != "private")
     app.state.knowledge_scheduler = KnowledgeReviewScheduler(
-        app.state.learning, app.state.core.guardian, enabled=mode != "private")
+        app.state.learning, app.state.core.guardian, enabled=mode != "private",
+        import_audit=summarize_import_review)
+    from nexus.knowledge_index_runtime import run_refresh
+    from nexus.intelligence import background_busy, active_generations
+    app.state.knowledge_index_scheduler = IndexScheduler(
+        app.state.core.guardian, lambda config, epoch: run_refresh(app, config, epoch),
+        background_busy, lambda: bool(active_generations),
+        enabled=mode not in {"private", "economy"})
+    cleanup_task = asyncio.create_task(cleanup_loop(app.state.chat_uploads))
+    knowledge_cleanup_task = asyncio.create_task(cleanup_loop(app.state.knowledge_uploads))
     try:
         if app.state.knowledge_scheduler.enabled:
             app.state.knowledge_scheduler.thread.start()
@@ -133,6 +155,12 @@ async def foundation_services(app, root, *, managed=None):
             app.state.operational_monitor.thread.start()
         yield
     finally:
+        cleanup_task.cancel()
+        knowledge_cleanup_task.cancel()
+        await asyncio.gather(cleanup_task, knowledge_cleanup_task, return_exceptions=True)
+        app.state.chat_uploads.close()
+        app.state.knowledge_uploads.close()
+        await app.state.knowledge_index_scheduler.close()
         app.state.knowledge_scheduler.close()
         app.state.developer_startup.close()
         app.state.operational_monitor.closed.set()
@@ -190,8 +218,11 @@ app.include_router(guardian_router)
 app.include_router(agents_router)
 
 app.include_router(learning_router)
+app.include_router(knowledge_import_router)
+app.include_router(chat_upload_router)
 
 app.include_router(resources_router)
+app.include_router(self_maintenance_router)
 app.include_router(agenda_reminder_router)
 app.include_router(legacy_agenda_router)
 

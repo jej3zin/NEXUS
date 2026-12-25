@@ -12,7 +12,10 @@ from nexus.model_router_runtime import candidates, guarded, check as check_infer
 MAX_SPACES = 4
 
 
-async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False):
+async def run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, write=False, *, expected_epoch=None,
+              chat_preparation=False, extra_actions=()):
+    if (chat_preparation and (write or extra_actions != ("learning.read",))) or (not chat_preparation and extra_actions):
+        raise ValueError("Invalid internal retrieval scope")
     ident = identity(name, model_digest)
     if provider.provider_id not in ("ollama","llamacpp","localai"):
         raise ValueError("Unknown embedding provider")
@@ -21,16 +24,26 @@ async def run(g, store, catalog, provider, name, model_digest, context, confirme
         raise PermissionError("Explicit local embedding request required")
     with g.lock:
         epoch = g.epoch
+        if expected_epoch is not None and epoch != expected_epoch:
+            raise PermissionError("Index schedule revoked")
         g.require("memory.read")
         if write:
             g.require("memory.write")
         check_inference(g, epoch, "models.embed")
-    if background_busy(generation):
+        for action in extra_actions:
+            g.require(action)
+
+    def busy():
+        return generation.locked() if chat_preparation else background_busy(generation)
+
+    if busy():
         raise RuntimeError("Local inference busy")
 
     def check():
         with g.lock:
             check_inference(g, epoch, "models.embed")
+            for action in extra_actions:
+                g.require(action)
             g.require("memory.read")
             if write:
                 g.require("memory.write")
@@ -54,7 +67,7 @@ async def run(g, store, catalog, provider, name, model_digest, context, confirme
 
     # Poll all relevant permissions (including memory scopes) while I/O is pending.
     async def work():
-        if background_busy(generation):
+        if busy():
             raise RuntimeError("Local inference busy")
         async with generation:
             await admit()
@@ -144,3 +157,17 @@ async def hybrid(g, store, catalog, provider, name, model_digest, context, query
                     "cached_candidates": len(cached), "semantic_window": WINDOW,
                     "lexical_window": 500, "verified": False}
     return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation)
+
+
+async def refresh(g, store, catalog, provider, name, model_digest, context, dimensions, batch_size, confirmed, *, expected_epoch=None):
+    from nexus.knowledge_index import refresh_window
+    integer(dimensions, 1, 2048)
+    integer(batch_size, 1, 8)
+
+    async def operation(vector, space, check, admit):
+        return await refresh_window(g, store, vector, space, check, admit,
+                                    snapshot=snapshot, normalize=normalized,
+                                    dimensions=dimensions, batch_size=batch_size,
+                                    window=WINDOW, prefix=PREFIX, max_spaces=MAX_SPACES)
+
+    return await run(g, store, catalog, provider, name, model_digest, context, confirmed, operation, True, expected_epoch=expected_epoch)

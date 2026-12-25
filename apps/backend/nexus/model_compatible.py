@@ -168,7 +168,7 @@ class CompatibleProvider:
                 raise ValueError("Invalid tool argument object")
             return {"content": "", "tool_calls": [{"id": call_id, "type": "function",
                      "function": {"name": tool_name, "arguments": decoded}}]}
-        if choice.get("finish_reason") not in ("stop", "length") or (json_mode and choice.get("finish_reason") != "stop"):
+        if choice.get("finish_reason") != "stop":
             raise ValueError("Incomplete completion")
         text = message.get("content")
         if not isinstance(text, str) or not text.strip() or len(text) > 65536:

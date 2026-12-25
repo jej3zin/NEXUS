@@ -18,7 +18,7 @@ def _migrate_guardian_state(db: sqlite3.Connection) -> None:
 
 def _migrate_persistent_domains(db: sqlite3.Connection) -> None:
     for domain in SCHEMA_OBJECTS:
-        if domain not in {"developer", "developer_runs"}:
+        if domain not in {"developer", "developer_runs", "knowledge_chunks", "knowledge_embedding_settings", "knowledge_lineage", "knowledge_preference"}:
             create_domain(db, domain)
 
 
@@ -85,8 +85,24 @@ def _migrate_daily_journals(db):
     create_domain(db, "daily_journals")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews, 14: _migrate_strategic_reviews, 15: _migrate_daily_journals}
-SCHEMA_VERSION = 16
+def _migrate_knowledge_chunks(db):
+    create_domain(db, "knowledge_chunks")
+
+
+def _migrate_knowledge_embedding_settings(db):
+    create_domain(db, "knowledge_embedding_settings")
+
+
+def _migrate_knowledge_lineage(db):
+    create_domain(db, "knowledge_lineage")
+
+
+def _migrate_knowledge_preference(db):
+    create_domain(db, "knowledge_preference")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews, 14: _migrate_strategic_reviews, 15: _migrate_daily_journals, 16: _migrate_knowledge_chunks, 17: _migrate_knowledge_embedding_settings, 18: _migrate_knowledge_lineage, 19: _migrate_knowledge_preference}
+SCHEMA_VERSION = 20
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 

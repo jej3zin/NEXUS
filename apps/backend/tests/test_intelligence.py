@@ -6,7 +6,7 @@ from nexus.main import app
 from nexus import intelligence, resources
 
 @pytest.mark.parametrize(("mode", "expected_options"), [
-    ("balanced", {"num_ctx": 2048, "num_predict": 1024}),
+    ("balanced", {"num_ctx": 4096, "num_predict": 1024}),
     ("economy", {"num_ctx": 2048, "num_predict": 512, "num_thread": 2}),
     ("performance", {"num_ctx": 4096, "num_predict": 1024}),
 ])
@@ -22,6 +22,7 @@ def test_intelligence(tmp_path, monkeypatch, mode, expected_options):
             return httpx.Response(200, json={})
         assert request.url.path == "/api/chat"
         assert json.loads(request.content)["stream"] is True
+        assert json.loads(request.content)["keep_alive"] == (30 if mode == "performance" else 0)
         assert json.loads(request.content)["options"] == expected_options
         return httpx.Response(200, text='{"message":{"content":"hello"},"done":false}\n{"done":true}\n')
     monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
@@ -55,7 +56,7 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
         if request.url.path == "/api/show":
             return httpx.Response(200, json={})
         calls.append(json.loads(request.content))
-        return httpx.Response(200, text=json.dumps({"done": True, "context_length": effective[0]}) + "\n")
+        return httpx.Response(200, text=json.dumps({"done": True, "context_length": effective[0], "message": {"content": "Resposta local."}}) + "\n")
     monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
         base_url=intelligence.OLLAMA, transport=httpx.MockTransport(handler)))
     with TestClient(app, base_url="http://127.0.0.1") as c:
@@ -74,7 +75,7 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
         assert len(calls) == 2
         body.pop("routing")
         assert c.post("/api/v1/chat", json=body).status_code == 200
-        assert calls[-1]["options"]["num_ctx"] == 2048
+        assert calls[-1]["options"]["num_ctx"] == 4096
 
 
 @pytest.mark.parametrize("change", ["routing", "ram"])
@@ -177,7 +178,7 @@ def test_chat_rejects_invalid_provider_stream(tmp_path,monkeypatch,mode):
 
 
 @pytest.mark.parametrize("provider", ["llamacpp","localai"])
-@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment"])
+@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment","truncated","empty"])
 def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,mode):
     from nexus import resources, model_router_runtime as runtime
     from nexus.model_compatible import CompatibleProvider
@@ -206,7 +207,10 @@ def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,m
             app.state.core.guardian.set_stopped(False)
         if mode=="changed":
             manifest.write_text(json.dumps({"port":8081,"models":{"local":digest}}))
-        return {"model":"local","choices":[{"finish_reason":"stop","message":{"content":"private answer"}}]}
+        return {"model":"local","choices":[{
+            "finish_reason":"length" if mode=="truncated" else "stop",
+            "message":{"content":"" if mode=="empty" else "private answer"}
+        }]}
 
     monkeypatch.setattr(CompatibleProvider,"_request",fake_request)
     with TestClient(app,base_url="http://127.0.0.1") as c:

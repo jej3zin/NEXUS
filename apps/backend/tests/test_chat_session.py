@@ -4,6 +4,7 @@ import json
 
 from fastapi.testclient import TestClient
 import httpx
+import pytest
 
 from nexus import intelligence, resources
 from nexus.main import app
@@ -29,6 +30,12 @@ def session(tmp_path, monkeypatch, model_metadata=None):
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
     monkeypatch.setattr(intelligence, "temporal_context", lambda: FIXTURE_CLOCK)
     monkeypatch.setattr(resources, "admit", lambda _: None)
+    # Image admission also samples effective RAM. Keep the real threshold
+    # and make this mocked-provider session independent of sandbox pressure.
+    monkeypatch.setattr(resources, "snapshot", lambda _: {
+        "ram": {"total": 4 * 1024**3, "available": 3 * 1024**3},
+        "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3},
+    })
     calls = []
 
     def provider(request):
@@ -94,7 +101,7 @@ def test_chat_rejects_excess_history_and_untrusted_roles(tmp_path, monkeypatch):
     with session(tmp_path, monkeypatch) as (client, calls):
         base = {"model": "fixture", "message": "hello"}
         turn = {"user": "question", "assistant": "answer"}
-        for history in ([turn] * 4, [dict(turn, role="system")], [dict(turn, user="a" * 1001)]):
+        for history in ([turn] * 9, [dict(turn, role="system")], [dict(turn, user="a" * 1001)]):
             assert client.post("/api/v1/chat", json=dict(base, history=history)).status_code == 422
         assert not calls
 
@@ -168,6 +175,30 @@ def test_image_attaches_only_to_current_user_turn(tmp_path, monkeypatch):
             {"role": "user", "content": "describe", "images": [image]},
         ]
         assert image not in response.text
+
+
+@pytest.mark.parametrize("effective", [None, {"available": 0}, {"available": 512 * 1024**2}])
+def test_vision_requires_effective_image_headroom(tmp_path, monkeypatch, effective):
+    with session(tmp_path, monkeypatch, {"capabilities": ["vision"]}) as (client, calls):
+        with monkeypatch.context() as patch:
+            patch.setattr(resources, "snapshot", lambda _: {
+                "ram": {"total": 4 * 1024**3, "available": 3 * 1024**3},
+                "effective_ram": effective,
+            })
+            response = client.post("/api/v1/chat", json={
+                "model": "fixture", "message": "describe",
+                "attachment": {"kind": "png", "data": png_fixture()},
+            })
+            assert response.status_code == 503
+            assert response.json()["detail"] == "Insufficient local resources"
+            assert not calls
+        assert not intelligence.active_generations
+        assert not intelligence.generation.locked()
+        assert client.post("/api/v1/chat", json={
+            "model": "fixture", "message": "describe",
+            "attachment": {"kind": "png", "data": png_fixture()},
+        }).status_code == 200
+        assert len(calls) == 1
 
 
 def test_vision_rejects_remote_and_text_only_models(tmp_path, monkeypatch):

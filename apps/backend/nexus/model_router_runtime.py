@@ -205,7 +205,9 @@ def retryable(error):
 
 
 async def generate_local(g, catalog, root, prompt, task, context, output,
-                         preference, max_attempts, provider=None, pinned=None, *, response_contract=None):
+                         preference, max_attempts, provider=None, pinned=None, *, response_contract=None, knowledge_store=None):
+    if knowledge_store is not None and (response_contract is not None or task not in {"chat", "reasoning"}):
+        raise ValueError("Knowledge context not supported for this inference contract")
     if response_contract is not None and (response_contract not in {"developer-edits-v1","developer-lines-v1","developer-target-line-v1"}
             or provider is not None or task != "coding" or pinned is None or max_attempts != 1):
         raise ValueError("Unsupported structured inference contract")
@@ -222,6 +224,11 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
     epoch = g.epoch
     action = "chat.generate"
     async with generation, asyncio.timeout(180):
+        knowledge_info = None
+        if knowledge_store is not None:
+            from nexus import knowledge_router_context as knowledge
+            check(g, epoch, action)
+            prompt, knowledge_info = knowledge.prepare(knowledge_store, g, epoch, prompt, context, output)
         choices = await candidates(g, catalog, root, provider, epoch, action, task, context, preference, pinned)
         attempts = []
         for candidate in choices[:max_attempts]:
@@ -234,8 +241,11 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
             gpu_before = gpu_snapshot()
             start = monotonic()
             try:
-                result = await guarded(g, epoch, action, lambda: generate(
-                    live[0]["profile"]["name"], prompt, context, output))
+                operation = lambda: generate(live[0]["profile"]["name"], prompt, context, output)
+                if knowledge_store is not None:
+                    result = await guarded(g, epoch, action, lambda: knowledge.guarded(g, epoch, operation))
+                else:
+                    result = await guarded(g, epoch, action, operation)
             except httpx.HTTPError as error:
                 check(g, epoch, action)
                 if not retryable(error):
@@ -249,6 +259,9 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
             after = snapshot(root).get("ram")
             gpu_after = gpu_snapshot()
             check(g, epoch, action)
+            if knowledge_store is not None:
+                knowledge.check(g, epoch)
+                result = {**result, "knowledge_context": knowledge_info}
             return {**result, "system_resources": {"ram_before": before, "ram_after": after, "gpu_before": gpu_before, "gpu_after": gpu_after, "peak_measured": False}, "identity": ident, "attempts": attempts,
                     "elapsed_ms": elapsed, "provider": getattr(provider, "provider_id", "ollama"), "estimates_only": True}
         raise RuntimeError("No admitted inference candidate completed")
