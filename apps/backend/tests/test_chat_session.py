@@ -101,7 +101,7 @@ def test_chat_rejects_excess_history_and_untrusted_roles(tmp_path, monkeypatch):
     with session(tmp_path, monkeypatch) as (client, calls):
         base = {"model": "fixture", "message": "hello"}
         turn = {"user": "question", "assistant": "answer"}
-        for history in ([turn] * 4, [dict(turn, role="system")], [dict(turn, user="a" * 1001)]):
+        for history in ([turn] * 9, [dict(turn, role="system")], [dict(turn, user="a" * 1001)]):
             assert client.post("/api/v1/chat", json=dict(base, history=history)).status_code == 422
         assert not calls
 

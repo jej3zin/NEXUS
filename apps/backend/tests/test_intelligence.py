@@ -6,7 +6,7 @@ from nexus.main import app
 from nexus import intelligence, resources
 
 @pytest.mark.parametrize(("mode", "expected_options"), [
-    ("balanced", {"num_ctx": 2048, "num_predict": 1024}),
+    ("balanced", {"num_ctx": 4096, "num_predict": 1024}),
     ("economy", {"num_ctx": 2048, "num_predict": 512, "num_thread": 2}),
     ("performance", {"num_ctx": 4096, "num_predict": 1024}),
 ])
@@ -22,6 +22,7 @@ def test_intelligence(tmp_path, monkeypatch, mode, expected_options):
             return httpx.Response(200, json={})
         assert request.url.path == "/api/chat"
         assert json.loads(request.content)["stream"] is True
+        assert json.loads(request.content)["keep_alive"] == (30 if mode == "performance" else 0)
         assert json.loads(request.content)["options"] == expected_options
         return httpx.Response(200, text='{"message":{"content":"hello"},"done":false}\n{"done":true}\n')
     monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
@@ -74,7 +75,7 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
         assert len(calls) == 2
         body.pop("routing")
         assert c.post("/api/v1/chat", json=body).status_code == 200
-        assert calls[-1]["options"]["num_ctx"] == 2048
+        assert calls[-1]["options"]["num_ctx"] == 4096
 
 
 @pytest.mark.parametrize("change", ["routing", "ram"])

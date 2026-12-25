@@ -96,6 +96,18 @@ class ChatTurn(BaseModel):
     assistant: str = Field(min_length=1, max_length=1000)
 
 
+def fit_history(history, context_tokens, output_tokens, fixed_chars):
+    """Estimate the remaining text budget; retain newest complete turns."""
+    budget = (context_tokens - output_tokens) * 3 - fixed_chars - 128
+    kept = []
+    for turn in reversed(history):
+        budget -= len(turn.user) + len(turn.assistant) + 48
+        if budget < 0:
+            break
+        kept.append(turn)
+    return kept[::-1]
+
+
 class RouteSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
     provider: Literal["ollama", "llamacpp", "localai"] = "ollama"
@@ -129,7 +141,7 @@ class SavedKnowledgeEmbedding(BaseModel):
 class ChatInput(BaseModel):
     model: str = Field(min_length=1, max_length=200)
     message: str = Field(min_length=1, max_length=16000)
-    history: list[ChatTurn] = Field(default_factory=list, max_length=3)
+    history: list[ChatTurn] = Field(default_factory=list, max_length=8)
     routing: RouteSelection | None = None
     memory_query: str | None = Field(default=None, min_length=1, max_length=500)
     knowledge_embedding: KnowledgeEmbedding | None = None
@@ -481,11 +493,6 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             instructions.append(grounding)
     if body.style in STYLE_GUIDANCE:
         instructions.append(STYLE_GUIDANCE[body.style])
-    for turn in body.history:
-        messages.extend((
-            {"role": "user", "content": turn.user},
-            {"role": "assistant", "content": turn.assistant},
-        ))
     excerpts = []
     content = body.message
     if body.memory_query is not None:
@@ -593,12 +600,26 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
     if has_images:
         current["images"] = images
     messages.append(current)
-    context_tokens = body.routing.context_tokens if body.routing else 2048
+    mode = request.app.state.session_mode
+    default_context = 2048 if mode == "economy" else 4096
+    context_tokens = body.routing.context_tokens if body.routing else default_context
     options = {"num_predict": 1024, "num_ctx": context_tokens}
-    if request.app.state.session_mode == "economy":
+    if mode == "economy":
         options = {"num_predict": 512, "num_ctx": context_tokens, "num_thread": 2}
-    elif request.app.state.session_mode == "performance" and not body.routing:
-        options["num_ctx"] = 4096
+
+    fixed_chars = sum(len(message["content"]) for message in messages)
+    history = fit_history(
+        body.history, context_tokens, options["num_predict"], fixed_chars
+    )
+    position = len(messages) - 1
+    messages[position:position] = [
+        {"role": role, "content": text}
+        for turn in history
+        for role, text in (
+            ("user", turn.user), ("assistant", turn.assistant)
+        )
+    ]
+    keep_alive = 30 if mode == "performance" else 0
 
     def operational_frame():
         # Read a fresh snapshot at publication, after model and policy checks.
@@ -701,7 +722,7 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                             response = await await_interruptible(stack.enter_async_context(c.stream("POST", "/api/chat", json={
                             "model": body.model, "messages": messages,
                             "stream": True, "options": options,
-                            "keep_alive": 0
+                            "keep_alive": keep_alive
                             })), interrupted)
                             response.raise_for_status()
                             if interrupted():
