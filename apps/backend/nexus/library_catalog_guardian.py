@@ -3,6 +3,8 @@ from time import monotonic
 from .library_inventory import scan_volume
 from .library_verified_hash import verified_hash
 from .library_catalog_batch import publish_batch
+from .library_catalog_queue import stage_entries, pending_entries
+from .library_catalog_queue_batch import publish_queued_batch
 
 SCAN = "library.catalog.scan"
 HASH = "library.catalog.hash"
@@ -31,12 +33,14 @@ def guarded_scan(guardian, uuid, mountpoint, *, cancelled, **budget):
         return result
 
 def guarded_hash_batch(guardian, db, uuid, mountpoint, generation, entries, *,
-                       cancelled, max_bytes, timeout_seconds=30, batch_timeout_seconds=60):
+                       cancelled, max_bytes, timeout_seconds=30, batch_timeout_seconds=60, queued=False):
     """Publish only freshly verified hashes, in one bounded transaction.
 
     UUID, mountpoint, DB and generation must be trusted operator configuration.
     No caller-supplied digests are accepted.
     """
+    if type(queued) is not bool:
+        raise ValueError("Invalid queue option")
     if type(entries) not in (tuple, list) or not 1 <= len(entries) <= 256:
         raise ValueError("Invalid batch size")
     if type(max_bytes) is not int or not 0 <= max_bytes <= 2**63 - 1:
@@ -65,4 +69,34 @@ def guarded_hash_batch(guardian, db, uuid, mountpoint, generation, entries, *,
     with guardian.authorized_publication(epoch, actions):
         if stop():
             raise PermissionError("Library operation cancelled or timed out")
-        return publish_batch(db, uuid, generation, observations)
+        publisher = publish_queued_batch if queued else publish_batch
+        return publisher(db, uuid, generation, observations)
+
+def guarded_stage(guardian, db, uuid, generation, entries, *, cancelled):
+    actions = (SCAN, PUBLISH)
+    epoch = _authorize(guardian, actions)
+    if db.in_transaction:
+        raise RuntimeError("Expected idle connection")
+    with guardian.authorized_publication(epoch, actions):
+        if cancelled():
+            raise PermissionError("Queue staging cancelled")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            stage_entries(db, uuid, generation, entries)
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+
+def guarded_process_pending(guardian, db, uuid, mountpoint, generation, *,
+                            cancelled, limit=256, **budget):
+    actions = (SCAN, HASH, PUBLISH)
+    epoch = _authorize(guardian, actions)
+    with guardian.authorized_publication(epoch, actions):
+        if cancelled():
+            raise PermissionError("Queue processing cancelled")
+        entries = pending_entries(db, uuid, generation, limit=limit)
+    if not entries:
+        return 0
+    return guarded_hash_batch(guardian, db, uuid, mountpoint, generation, entries,
+        cancelled=lambda: _cancelled(guardian, epoch, cancelled), queued=True, **budget)
