@@ -17,12 +17,12 @@ def main():
         raise SystemExit("Unsafe mountpoint")
     budget=64*1024*1024
     start=time.monotonic()
-    page=scan_page(args.uuid,mount,b"",None,cancelled=lambda:False,limit=256,timeout_seconds=60)
+    page=scan_page(args.uuid,str(mount),b"",None,cancelled=lambda:False,limit=256,timeout_seconds=60)
     entry=next((e for e in page.entries if 0<e.size<=budget),None)
     if entry is None:
         print("R7_PHYSICAL_HASH=SKIP_NO_ELIGIBLE_ROOT_FILE")
         return 2
-    result=verified_hash(args.uuid,mount,entry,cancelled=lambda:False,max_bytes=budget,timeout_seconds=60)
+    result=verified_hash(args.uuid,str(mount),entry,cancelled=lambda:False,max_bytes=budget,timeout_seconds=60)
     if result.status!="complete" or result.size!=entry.size or not result.sha256:
         raise SystemExit("R7_PHYSICAL_HASH=FAIL")
     print("bytes_verified="+str(result.size))
