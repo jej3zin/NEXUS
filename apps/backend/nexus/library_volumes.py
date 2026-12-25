@@ -34,6 +34,9 @@ def inspect_volume(uuid: str, mountpoint: str) -> dict:
             return result("blocked")
         if path.resolve(strict=True) != path:
             return result("blocked")
+        # Reject the root filesystem device even if mounted at another path.
+        if info.st_rdev == os.stat('/').st_dev:
+            return result("blocked")
         expected = (os.major(info.st_rdev), os.minor(info.st_rdev))
         matches = []
         for line in Path("/proc/self/mountinfo").read_text().splitlines():
