@@ -1,5 +1,4 @@
 """Bounded immutable CVD inputs for the internal scanner qualification."""
-import fcntl
 import hashlib
 import os
 import re
@@ -9,6 +8,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from time import monotonic
+
+from .library_scanner_seals import seal_fd
 
 NAMES = ("main", "daily", "bytecode")
 MAX_TOTAL = 256 * 1024**2
@@ -105,11 +106,7 @@ def snapshot_signatures(cancelled, *, directory="/var/lib/clamav"):
                 current = os.stat(name, dir_fd=root, follow_symlinks=False)
                 if _identity(current) != _identity(before):
                     raise ValueError("Signature replaced during capture")
-                seals = (fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW |
-                         fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)
-                fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
-                if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals != seals:
-                    raise ValueError("Signature snapshot not sealed")
+                seal_fd(fd)
                 manifest.update(f"{name}:{before.st_size}:{digest.hexdigest()}\n".encode("ascii"))
                 bindings.append((name, fd))
             finally:

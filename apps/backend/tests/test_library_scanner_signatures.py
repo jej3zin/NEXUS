@@ -126,7 +126,8 @@ for i, content in enumerate(expected):
     assert flag == '--ro-bind-data' and name.startswith('/signatures/')
     fd = int(number)
     assert os.read(fd, 999) == content
-    assert fcntl.fcntl(fd, fcntl.F_GET_SEALS) & fcntl.F_SEAL_WRITE
+    assert fcntl.fcntl(fd, 1034) & 15 == 15
+assert fcntl.fcntl(0, 1034) & 15 == 15
 assert os.read(0, 999) == b'fixture'
 assert not os.read(0, 1)
 print('RECEIVER PASS')

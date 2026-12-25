@@ -1,9 +1,9 @@
 """Immutable bounded input for a trusted local scanner; no process execution."""
 import os
-import fcntl
 import hashlib
 from contextlib import contextmanager
 from time import monotonic
+from .library_scanner_seals import seal_fd
 
 @contextmanager
 def sealed_snapshot(source_fd, *, sha256, size, max_bytes, cancelled, timeout_seconds=30):
@@ -37,10 +37,7 @@ def sealed_snapshot(source_fd, *, sha256, size, max_bytes, cancelled, timeout_se
         check()
         if os.pread(source_fd,1,size) or digest.hexdigest()!=sha256:
             raise RuntimeError("Snapshot identity mismatch")
-        seals=fcntl.F_SEAL_WRITE|fcntl.F_SEAL_GROW|fcntl.F_SEAL_SHRINK|fcntl.F_SEAL_SEAL
-        fcntl.fcntl(fd,fcntl.F_ADD_SEALS,seals)
-        if fcntl.fcntl(fd,fcntl.F_GET_SEALS)&seals!=seals:
-            raise RuntimeError("Snapshot not sealed")
+        seal_fd(fd)
         os.lseek(fd,0,os.SEEK_SET)
         check()
         yield fd

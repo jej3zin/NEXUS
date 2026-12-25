@@ -1,5 +1,4 @@
 """Internal qualification runner; normal operation stays disabled pending acceptance."""
-import fcntl
 import hashlib
 import os
 import re
@@ -17,13 +16,12 @@ from .library_scanner_limits import ScannerLimits
 from .library_scanner_runner import build_isolated_command, build_pinned_command
 from .library_scanner_signatures import snapshot_signatures, verify_metadata
 from .library_scanner_transport import transport_payload
+from .library_scanner_seals import is_sealed, require_linux_abi
 
 _LIMITS = ScannerLimits()
 _MAX_OUTPUT = 64 * 1024
 _GATE = Lock()
-_SEALS = None
-if all(hasattr(fcntl, name) for name in ("F_GET_SEALS", "F_SEAL_WRITE", "F_SEAL_GROW", "F_SEAL_SHRINK", "F_SEAL_SEAL")):
-    _SEALS = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+
 
 
 def unavailable_evidence(*, sha256, size, policy_id):
@@ -183,13 +181,15 @@ def _execute_candidate(fd, *, sha256, size, policy_id, cancelled, qualify_signat
     if (type(size) is not int or not 0 <= size <= _LIMITS.max_file_bytes
             or not isinstance(sha256, str) or not re.fullmatch(r"[0-9a-f]{64}", sha256)):
         return evidence(Verdict.ERROR)
-    if _SEALS is None:
+    try:
+        require_linux_abi()
+    except OSError:
         return evidence(Verdict.UNAVAILABLE)
     if not _GATE.acquire(blocking=False):
         return evidence(Verdict.UNAVAILABLE)
     stream = None
     try:
-        if os.getuid() == 0 or fcntl.fcntl(fd, fcntl.F_GET_SEALS) & _SEALS != _SEALS:
+        if os.getuid() == 0 or not is_sealed(fd):
             return evidence(Verdict.ERROR)
         # Reopen a private read-only descriptor with its own offset.
         stream = os.open(f"/proc/self/fd/{fd}", os.O_RDONLY | os.O_CLOEXEC)

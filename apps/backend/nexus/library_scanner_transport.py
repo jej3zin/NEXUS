@@ -4,7 +4,6 @@ The receiver is fixed trusted code, not candidate content. It reconstructs
 sealed descriptors inside the service, checks the entire manifest and input
 digest, then execs Bubblewrap with inherited read-only data bindings.
 """
-import fcntl
 import hashlib
 import os
 import re
@@ -13,6 +12,7 @@ from contextlib import contextmanager
 from time import monotonic
 
 from .library_scanner_signatures import NAMES, MAX_TOTAL, MAX_SIGNATURE, SignatureSnapshot
+from .library_scanner_seals import SEAL_ABI, REQUIRED_SEALS, is_sealed, seal_fd
 
 EMPTY_SHA256 = hashlib.sha256(b"").hexdigest()
 MAX_INPUT = 64 * 1024**2
@@ -32,11 +32,10 @@ def describe(snapshot):
         raise ValueError("Invalid signature digest")
     records = []
     total = 0
-    seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
     for name, fd in snapshot.bindings:
         info = os.fstat(fd)
         if (not stat.S_ISREG(info.st_mode) or
-                fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals != seals):
+                not is_sealed(fd)):
             raise ValueError("Unsealed signature input")
         size = info.st_size
         if not 0 < size <= (MAX_SIGNATURE if name.endswith(".sign") else MAX_TOTAL):
@@ -86,10 +85,7 @@ def transport_payload(snapshot, cancelled, *, source_fd=None, size=0):
             if os.fstat(source_fd).st_size != size:
                 raise ValueError("Transport candidate size mismatch")
             copy(source_fd, size)
-        seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
-        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
-        if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals != seals:
-            raise ValueError("Transport not sealed")
+        seal_fd(fd)
         os.lseek(fd, 0, os.SEEK_SET)
         check()
         yield fd
@@ -100,7 +96,7 @@ def transport_payload(snapshot, cancelled, *, source_fd=None, size=0):
 # Standalone code: systemd runs /usr/bin/python3 -I -S -c, even when the
 # controller's source package is in a private directory. No profile imports.
 # Only fixed metadata and byte lengths are interpreted before isolation.
-RECEIVER = r"""
+RECEIVER = f"abi = {SEAL_ABI!r}\nseals = {REQUIRED_SEALS!r}\n" + r"""
 import fcntl, hashlib, json, os, re, sys
 
 records, manifest_expected, input_size, input_hash = json.loads(sys.argv[1])
@@ -119,7 +115,11 @@ if total > 256 * 1024**2 or type(input_size) is not int or not 0 <= input_size <
     raise ValueError("Transport budget exceeded")
 if not re.fullmatch(r"[0-9a-f]{64}", input_hash):
     raise ValueError("Invalid candidate digest")
-seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+if sys.platform != "linux":
+    raise OSError("Linux file seals required")
+for name, value in abi.items():
+    if getattr(fcntl, name, value) != value:
+        raise OSError("Unexpected Linux seal ABI: " + name)
 
 def receive(size):
     fd = os.memfd_create("nexus-received", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
@@ -136,8 +136,8 @@ def receive(size):
             if written <= 0:
                 raise OSError("Incomplete receiver write")
             view = view[written:]
-    fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
-    if fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals != seals:
+    fcntl.fcntl(fd, abi["F_ADD_SEALS"], seals)
+    if fcntl.fcntl(fd, abi["F_GET_SEALS"]) & seals != seals:
         raise ValueError("Received descriptor not sealed")
     os.lseek(fd, 0, os.SEEK_SET)
     return fd, digest.hexdigest()
