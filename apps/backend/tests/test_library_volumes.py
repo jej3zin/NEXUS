@@ -82,3 +82,8 @@ def test_ambiguous_mount(volume):
 ])
 def test_invalid_configuration(uuid, mount):
     assert inspect_volume(uuid, mount)["status"] == "blocked"
+
+
+def test_root_device_rejected(volume):
+    volume["device"] = os.stat("/").st_dev
+    assert inspect_volume("ABCD-1234", "/mnt/library")["status"] == "blocked"
