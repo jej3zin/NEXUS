@@ -1,0 +1,42 @@
+"""Internal staging coordinator; orphan objects remain isolated on failure."""
+from contextlib import contextmanager
+from .library_catalog_guardian import _authorize, _cancelled
+from .library_quarantine_guardian import STAGE
+from .library_quarantine_storage import stage_copy
+from .library_quarantine_store import register
+
+def initialize_objects(db):
+    if db.in_transaction or db.execute("PRAGMA user_version").fetchone()[0]!=1:
+        raise RuntimeError("Expected initialized idle quarantine database")
+    with db:
+        db.execute("""CREATE TABLE IF NOT EXISTS quarantine_objects(
+            item_id TEXT PRIMARY KEY, object_name TEXT NOT NULL UNIQUE
+        ) WITHOUT ROWID""")
+
+def guarded_stage_copy(guardian,db,source_fd,directory_fd,source_ref,*,max_bytes,reserve_bytes,cancelled,timeout_seconds=60):
+    if db.in_transaction:
+        raise RuntimeError("Expected idle connection")
+    epoch=_authorize(guardian,(STAGE,))
+    def stop():
+        return _cancelled(guardian,epoch,cancelled)
+    @contextmanager
+    def publication():
+        with guardian.authorized_publication(epoch,(STAGE,)):
+            if stop():
+                raise InterruptedError("Staging cancelled")
+            yield
+    name,digest,size=stage_copy(source_fd,directory_fd,max_bytes=max_bytes,
+        reserve_bytes=reserve_bytes,cancelled=stop,publication=publication,
+        timeout_seconds=timeout_seconds)
+    with publication():
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            item=register(db,digest,size,source_ref)
+            db.execute("INSERT INTO quarantine_objects VALUES(?,?)",(item,name))
+            if stop():
+                raise InterruptedError("Staging cancelled")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
+    return item
