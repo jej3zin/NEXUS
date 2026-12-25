@@ -57,6 +57,7 @@ def scan_volume(uuid, mountpoint, *, cancelled, max_entries=1000,
 
     def walk(fd, prefix, depth, device, mount_id):
         nonlocal visited, reason
+        before = os.fstat(fd)
         with os.scandir(fd) as iterator:
             for entry in iterator:
                 reason = stop()
@@ -107,6 +108,10 @@ def scan_volume(uuid, mountpoint, *, cancelled, max_entries=1000,
                             current.st_mtime_ns, current.st_ino, current.st_ctime_ns))
                     finally:
                         os.close(handle)
+
+        after = os.fstat(fd)
+        if (before.st_mtime_ns, before.st_ctime_ns) != (after.st_mtime_ns, after.st_ctime_ns):
+            reason = "directory_changed"
 
     try:
         reason = stop()
