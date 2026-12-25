@@ -1,6 +1,6 @@
 """Internal workflow for a trusted scanner adapter; no executable runner supplied."""
 from .library_catalog_guardian import _authorize,_cancelled
-from .library_quarantine_guardian import SCAN,guarded_start_scan
+from .library_quarantine_guardian import SCAN
 from .library_scanner_input import verified_input
 from .library_scanner_publication import publish_evidence
 from .library_quarantine_state import Event
@@ -18,7 +18,17 @@ def run_scan(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_byte
             WHERE i.id=? AND i.revision=?""",(item,revision)).fetchone()
         if row is None:
             raise RuntimeError("Missing or stale object")
-        _,active_revision=guarded_start_scan(guardian,db,item,revision,cancelled=stop)
+        if db.in_transaction:
+            raise RuntimeError("Expected idle connection")
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            _,active_revision=apply_event(db,item,revision,Event.START_SCAN)
+            if stop():
+                raise InterruptedError("Scan cancelled")
+            db.commit()
+        except BaseException:
+            db.rollback()
+            raise
     digest,size,name=row
     with verified_input(directory_fd,name,sha256=digest,size=size,max_bytes=max_bytes,cancelled=stop) as fd:
         evidence=scanner(fd,sha256=digest,size=size,policy_id=policy_id,cancelled=stop)
