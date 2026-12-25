@@ -11,6 +11,7 @@ from time import monotonic
 from uuid import uuid4
 
 from .library_scanner_contract import Evidence, Verdict
+from .library_scanner_coverage import assess_scan
 from .library_scanner_admission import admission, AdmissionUnavailable
 from .library_scanner_limits import ScannerLimits
 from .library_scanner_runner import build_isolated_command, build_pinned_command
@@ -151,23 +152,9 @@ def _run(unit, fd, cancelled, *, timeout_seconds, command=None):
 
 
 def _interpret(code, output):
-    """No CLEAN evidence until coverage and signature identity are qualified."""
-    text = output.decode("utf-8", errors="replace")
-    version = re.search(r"(?m)^Engine version: ([0-9]+(?:\.[0-9]+){1,3})\s*$", text)
-    engine = version.group(1) if version else "unverified"
-    if not version or not re.search(r"(?m)^Known viruses: [1-9][0-9]*\s*$", text):
-        return Verdict.ERROR, engine
-    if code == 1 and re.search(r"(?m)^stdin: [^\r\n]+ FOUND\s*$", text):
-        # Limits/encrypted content and other heuristics are not malware proof.
-        if re.search(r"(?m)^stdin: (?:Heuristics\.|PUA\.)", text):
-            return Verdict.SUSPICIOUS, engine
-        if re.search(r"(?m)^Infected files: [1-9][0-9]*\s*$", text):
-            return Verdict.DETECTED, engine
-    if (code == 0 and re.search(r"(?m)^stdin: OK\s*$", text)
-            and re.search(r"(?m)^Infected files: 0\s*$", text)
-            and re.search(r"(?m)^Scanned files: [1-9][0-9]*\s*$", text)):
-        return Verdict.SUSPICIOUS, engine
-    return Verdict.ERROR, engine
+    """Compatibility shape; coverage classification never returns CLEAN."""
+    assessment = assess_scan(code, output)
+    return assessment.verdict, assessment.engine_version
 
 
 def execute_signature_candidate(fd, *, sha256, size, policy_id, cancelled):

@@ -21,7 +21,7 @@ from nexus.library_scanner_transport import transport_payload, RECEIVER, describ
 NOW = datetime(2026, 12, 25, tzinfo=timezone.utc)
 VERSIONS = ("63", "28221", "339")
 UNIT = "nexus-scan-" + "a" * 32 + ".service"
-SUMMARY = b"stdin: OK\nKnown viruses: 3628216\nEngine version: 1.5.5\nScanned files: 2\nInfected files: 0\n"
+SUMMARY = b"stdin: OK\n----------- SCAN SUMMARY -----------\nKnown viruses: 3628216\nEngine version: 1.5.5\nScanned files: 2\nInfected files: 0\n"
 
 
 def report(daily="24 Dec 2026 06:26 +0000"):

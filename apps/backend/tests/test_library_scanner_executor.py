@@ -11,7 +11,7 @@ from nexus import library_scanner_executor as s
 from nexus.library_scanner_contract import Verdict
 from nexus.library_scanner_snapshot import sealed_snapshot
 
-SUMMARY = b"Known viruses: 3628216\nEngine version: 1.5.5\nScanned files: 2\n"
+SUMMARY = b"----------- SCAN SUMMARY -----------\nKnown viruses: 3628216\nEngine version: 1.5.5\nScanned files: 2\n"
 CLEAN = b"stdin: OK\n" + SUMMARY + b"Infected files: 0\n"
 FOUND = b"stdin: Eicar-Test-Signature FOUND\n" + SUMMARY + b"Infected files: 1\n"
 UNIT = "nexus-scan-" + "a" * 32 + ".service"
