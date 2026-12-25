@@ -12,8 +12,10 @@ def guarded_inspection(guardian, uuid: str, mountpoint: str, *,
     No HTTP endpoint or default policy grant is introduced here.
     """
     with guardian.lock:
-        guardian.require(ACTION)
         epoch = guardian.epoch
+        guardian.require(ACTION)
+        if guardian.epoch != epoch or guardian.status()["stopped"]:
+            raise PermissionError("Library inspection revoked")
     result = inspect_capacity(uuid, mountpoint, reserve_bytes=reserve_bytes,
                               requested_bytes=requested_bytes)
     with guardian.authorized_publication(epoch, (ACTION,)):
