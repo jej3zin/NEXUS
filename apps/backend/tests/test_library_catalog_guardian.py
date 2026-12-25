@@ -83,3 +83,37 @@ def test_scan_denied(tmp_path, monkeypatch):
     monkeypatch.setattr(gate, "scan_volume", lambda *a, **kw: pytest.fail("Unauthorized scan"))
     with pytest.raises(PermissionError):
         gate.guarded_scan(g, "A", "/mnt/library", cancelled=lambda: False)
+
+
+def test_batch_deadline(tmp_path, db, monkeypatch):
+    g = guardian(tmp_path)
+    clock = [0]
+    monkeypatch.setattr(gate, "monotonic", lambda: clock[0])
+    def slow(*a, **kw):
+        clock[0] = 61
+        return HashResult("complete", DIGEST, 3)
+    monkeypatch.setattr(gate, "verified_hash", slow)
+    with pytest.raises(PermissionError):
+        run(g, db)
+    empty(db)
+
+def test_remaining_byte_budget(tmp_path, db, monkeypatch):
+    g = guardian(tmp_path)
+    budgets = []
+    def read(*a, **kw):
+        budgets.append(kw["max_bytes"])
+        return HashResult("complete", DIGEST, 3) if kw["max_bytes"] >= 3 else HashResult("byte_limit")
+    monkeypatch.setattr(gate, "verified_hash", read)
+    with pytest.raises(RuntimeError):
+        run(g, db, entries=[ENTRY, ENTRY], max_bytes=5)
+    assert budgets == [5, 2]
+    empty(db)
+
+@pytest.mark.parametrize("kwargs", [{"batch_timeout_seconds": 0}, {"batch_timeout_seconds": 301},
+    {"batch_timeout_seconds": True}, {"timeout_seconds": 0}, {"max_bytes": -1}])
+def test_invalid_resource_budget(tmp_path, db, monkeypatch, kwargs):
+    g = guardian(tmp_path)
+    monkeypatch.setattr(gate, "verified_hash", lambda *a, **kw: pytest.fail("Invalid budget read"))
+    with pytest.raises(ValueError):
+        run(g, db, **kwargs)
+    empty(db)
