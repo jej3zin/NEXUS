@@ -52,3 +52,30 @@ def inspect_volume(uuid: str, mountpoint: str) -> dict:
         return result("available")
     except (OSError, ValueError, IndexError, RuntimeError):
         return result("blocked")
+
+
+def inspect_capacity(uuid: str, mountpoint: str, *, reserve_bytes: int,
+                     requested_bytes: int = 0) -> dict:
+    """Advisory capacity only; never authorizes or performs writes."""
+    identity = inspect_volume(uuid, mountpoint)
+    if identity["status"] != "available":
+        return identity
+    if any(type(value) is not int or value < 0
+           for value in (reserve_bytes, requested_bytes)):
+        return {**identity, "status": "blocked", "reason": "invalid_capacity_request"}
+    try:
+        stats = os.statvfs(mountpoint)
+        if inspect_volume(uuid, mountpoint)["status"] != "available":
+            return {**identity, "status": "blocked", "reason": "identity_changed"}
+        if stats.f_frsize <= 0 or not 0 <= stats.f_bavail <= stats.f_blocks:
+            return {**identity, "status": "blocked", "reason": "invalid_capacity"}
+        free = stats.f_bavail * stats.f_frsize
+        total = stats.f_blocks * stats.f_frsize
+        readonly = bool(stats.f_flag & os.ST_RDONLY)
+        sufficient = free >= reserve_bytes + requested_bytes
+        return {**identity, "status": "blocked" if readonly or not sufficient else "available",
+                "reason": "read_only" if readonly else "insufficient_space" if not sufficient else None,
+                "total_bytes": total, "available_bytes": free,
+                "reserve_bytes": reserve_bytes, "requested_bytes": requested_bytes}
+    except (OSError, ValueError, OverflowError):
+        return {**identity, "status": "blocked", "reason": "capacity_unavailable"}
