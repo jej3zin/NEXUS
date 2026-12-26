@@ -1,0 +1,221 @@
+#!/usr/bin/env python3
+"""R4b: synthetic multilingual speech qualification, isolated and CPU-only."""
+import argparse
+from dataclasses import asdict
+import json
+import os
+from pathlib import Path
+import re
+import resource
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+
+SCRIPT = Path(__file__).resolve()
+PKG = SCRIPT.parents[1] / "apps/backend/nexus"
+UNIT = "nexus-speech-resource-qualification.service"
+PYTHON = "/usr/bin/python3"
+HOST_ENGINE = "/usr/bin/whisper-cli"
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def environment():
+    uid = os.getuid()
+    return {"PATH": "/usr/bin", "LC_ALL": "C", "XDG_RUNTIME_DIR": f"/run/user/{uid}",
+            "DBUS_SESSION_BUS_ADDRESS": f"unix:path=/run/user/{uid}/bus"}
+
+
+def expected_path(uid):
+    return f"/user.slice/user-{uid}.slice/user@{uid}.service/app.slice/{UNIT}"
+
+
+def verify_isolation():
+    host = os.environ.get("NEXUS_HOST_NETNS", "")
+    decoy = os.environ.get("NEXUS_SPEECH_DECOY", "")
+    require(re.fullmatch(r"net:\[\d+\]", host) is not None
+            and os.readlink("/proc/self/ns/net") != host,
+            "Expected separate network namespace")
+    require({name for _, name in socket.if_nameindex()} == {"lo"},
+            "Unexpected network interface inventory")
+    require(decoy.startswith("/tmp/nexus-speech-host-") and not Path(decoy).exists(),
+            "Host private decoy visible")
+    require(all(not Path(path).exists() for path in ("/home", "/run/user", "/sys", "/dev/dri", "/dev/nvidia0")),
+            "Unexpected host filesystem or GPU device")
+    status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines() if ":" in line)
+    require(status.get("NoNewPrivs", "").strip() == "1"
+            and int(status.get("CapEff", "1").strip(), 16) == 0,
+            "Privilege isolation unavailable")
+    for name in os.listdir("/proc/self/fd"):
+        if int(name) > 2:
+            try:
+                os.fstat(int(name))
+            except OSError:
+                continue
+            raise RuntimeError("Unexpected inherited descriptor")
+    for path in ("/engine/whisper-cli", "/model/model.bin"):
+        require(not os.access(path, os.W_OK), "Pinned artifact mount is writable")
+    print("PASS: network namespace, loopback only, private paths, no GPU/capabilities, pinned read-only artifacts", flush=True)
+
+
+def inside(args):
+    sys.path.insert(0, "/qualify")
+    from nexus.library_media_speech_fixture import qualify_speech
+    from nexus.library_media_transcription import SpeechProfile
+    verify_isolation()
+    os.umask(0o077)
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (4*1024*1024, 4*1024*1024))
+    profile = SpeechProfile(args.engine_sha256, args.model_sha256,
+                            args.model_bytes, "tiny", 2)
+    evidence = list(qualify_speech(profile, cancelled=lambda: False))
+    require([item.language for item in evidence] == ["en", "pt"], "Incomplete synthetic fixture evidence")
+    print("ENGINE SHA-256:", profile.engine_sha256, flush=True)
+    print("MODEL SHA-256:", profile.model_sha256, "bytes:", profile.model_bytes, flush=True)
+    for item in evidence:
+        print("SPEECH EVIDENCE:", json.dumps(asdict(item), sort_keys=True), flush=True)
+    print("PASS: two authored synthetic fixtures, automatic language and bounded transcription; review required", flush=True)
+    print("NOTE: dynamic dependencies are host /usr read-only, not individually pinned; no production/GPU qualification", flush=True)
+    print("=== R4b SANDBOX SPEECH FIXTURE PASS ===", flush=True)
+
+
+def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, size):
+    argv = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+            "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
+            "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
+            "--setenv", "LC_ALL", "C",
+            "--setenv", "NEXUS_HOST_NETNS", os.readlink("/proc/self/ns/net"),
+            "--setenv", "NEXUS_SPEECH_DECOY", str(decoy),
+            "--ro-bind", "/usr", "/usr", "--proc", "/proc", "--dev", "/dev",
+            "--size", str(16*1024*1024), "--tmpfs", "/tmp",
+            "--size", str(4*1024*1024), "--tmpfs", "/input",
+            "--size", str(4*1024*1024), "--tmpfs", "/output",
+            "--dir", "/qualify", "--dir", "/qualify/nexus",
+            "--dir", "/engine", "--dir", "/model",
+            "--perms", "0500", "--ro-bind-data", str(engine_fd), "/engine/whisper-cli",
+            "--perms", "0400", "--ro-bind-data", str(model_fd), "/model/model.bin"]
+    for link in ("/lib", "/lib64"):
+        if os.path.exists(link):
+            target = os.path.realpath(link)
+            require(target in ("/usr/lib", "/usr/lib64"), "Unsupported host library layout")
+            argv.extend(("--symlink", target.removeprefix("/"), link))
+    for name in ("__init__.py", "library_media_subtitles.py", "library_media_transcription.py",
+                 "library_media_speech_fixture.py", "library_scanner_seals.py"):
+        argv.extend(("--ro-bind", str(PKG/name), "/qualify/nexus/"+name))
+    argv.extend(("--ro-bind", str(SCRIPT), "/qualify/worker.py",
+                 "--remount-ro", "/", "--chdir", "/tmp", "--",
+                 PYTHON, "-I", "-S", "/qualify/worker.py", "--inside",
+                 "--engine-sha256", engine_digest, "--model-sha256", model_digest,
+                 "--model-bytes", str(size)))
+    return argv
+
+
+def service(args):
+    sys.path.insert(0, str(PKG.parent))
+    from qualify_library_acquisition_resources import CGROOT, MANAGER, fields, snapshot, singleton, delta
+    from nexus.library_media_speech_fixture import artifact_identity, pin_artifact, MAX_ENGINE, MAX_NATIVE_MODEL
+    uid = os.getuid()
+    group = expected_path(uid)
+    require(uid != 0 and Path("/proc/self/cgroup").read_text().splitlines() == ["0::"+group],
+            "Expected dedicated regular user cgroup")
+    cmd = ["/usr/bin/systemctl", "--user", "show", UNIT]
+    for key in (*MANAGER, "InvocationID", "MainPID", "ControlGroup", "ActiveState"):
+        cmd.extend(("-p", key))
+    record = fields(subprocess.check_output(cmd, text=True, timeout=10, env=environment()), "=")
+    invocation = os.environ.get("INVOCATION_ID", "")
+    require(re.fullmatch(r"[a-f0-9]{32}", invocation) is not None
+            and record.get("InvocationID") == invocation and record.get("MainPID") == str(os.getpid())
+            and record.get("ControlGroup") == group and record.get("ActiveState") == "active"
+            and all(record.get(k) == v for k, v in MANAGER.items()), "Systemd policy mismatch")
+    path = CGROOT/group.lstrip("/")
+    singleton(path, os.getpid())
+    before = snapshot(path)
+    print("PASS: exact manager and kernel limits; memory=768MiB, swap=0, CPU=50%, tasks=64", flush=True)
+    start = time.monotonic()
+    engine_digest, _ = artifact_identity(HOST_ENGINE, MAX_ENGINE)
+    with pin_artifact(HOST_ENGINE, engine_digest, MAX_ENGINE) as (engine_fd, _):
+        with pin_artifact(args.model, args.model_sha256, MAX_NATIVE_MODEL) as (model_fd, size):
+            with tempfile.TemporaryDirectory(prefix="nexus-speech-host-", dir="/tmp") as scratch:
+                decoy = Path(scratch)/"private.txt"
+                decoy.write_text("generated host-only decoy")
+                process = subprocess.Popen(
+                    sandbox_command(decoy, engine_fd, model_fd, engine_digest, args.model_sha256, size),
+                    cwd="/", env={"PATH": "/usr/bin", "LC_ALL": "C"},
+                    stdin=subprocess.DEVNULL, close_fds=True, pass_fds=(engine_fd, model_fd))
+                try:
+                    require(Path(f"/proc/{process.pid}/cgroup").read_text().splitlines() == ["0::"+group],
+                            "Sandbox launcher outside capped cgroup")
+                    remaining = max(1, 105-(time.monotonic()-start))
+                    require(process.wait(timeout=remaining) == 0, "Isolated native speech fixture failed")
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+                        process.wait(timeout=5)
+                require(decoy.read_text() == "generated host-only decoy", "Host decoy changed")
+            require(artifact_identity(args.model, MAX_NATIVE_MODEL) == (args.model_sha256, size)
+                    and artifact_identity(HOST_ENGINE, MAX_ENGINE)[0] == engine_digest,
+                    "Host model/engine changed")
+    singleton(path, os.getpid())
+    metrics = delta(before, snapshot(path))
+    metrics["wall_seconds"] = round(time.monotonic()-start, 3)
+    print("GROUP RESOURCE METRICS:", json.dumps(metrics, sort_keys=True), flush=True)
+    print("PASS: exact model preserved; no ceiling/OOM events or remaining descendants", flush=True)
+
+
+def launch(args):
+    from qualify_library_acquisition_resources import CGROOT, PROPERTIES, RUNTIME
+    uid = os.getuid()
+    require(uid != 0, "Run as regular user, without sudo")
+    require(args.model and Path(args.model).is_absolute()
+            and re.fullmatch(r"[a-f0-9]{64}", args.model_sha256 or "") is not None,
+            "Explicit absolute local model and independently verified SHA-256 required")
+    require(args.model_bytes is None and args.engine_sha256 is None,
+            "Unexpected internal arguments")
+    path = CGROOT/expected_path(uid).lstrip("/")
+    env = environment()
+    def listed():
+        return bool(subprocess.check_output(["/usr/bin/systemctl", "--user", "list-units", "--all",
+            "--plain", "--no-legend", UNIT], text=True, timeout=5, env=env).strip())
+    require(not listed() and not path.exists(), "Existing qualification unit; no replacement")
+    for tool in (PYTHON, "/usr/bin/bwrap", HOST_ENGINE, "/usr/bin/espeak-ng", "/usr/bin/ffmpeg"):
+        require(os.access(tool, os.X_OK), "Required installed executable missing")
+    command = ["/usr/bin/systemd-run", "--user", "--wait", "--pipe", "--collect",
+               "--unit="+UNIT, "--slice=app.slice", "--service-type=exec"]
+    command.extend("-p"+p for p in PROPERTIES)
+    command.extend((PYTHON, str(SCRIPT), "--service", "--model", args.model,
+                    "--model-sha256", args.model_sha256))
+    subprocess.run(command, check=True, env=env, timeout=RUNTIME+30)
+    deadline = time.monotonic()+10
+    while listed() or path.exists():
+        require(time.monotonic() < deadline, "Speech unit/cgroup cleanup unconfirmed")
+        time.sleep(.2)
+    print("PASS: systemd service and cgroup collected", flush=True)
+    print("=== V1.2.6 R4b NATIVE SPEECH RESOURCE PASS ===", flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
+    mode.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument("--model", help="Explicit local multilingual tiny GGML model")
+    parser.add_argument("--model-sha256", help="Independently verified exact model digest")
+    parser.add_argument("--engine-sha256", help=argparse.SUPPRESS)
+    parser.add_argument("--model-bytes", type=int, help=argparse.SUPPRESS)
+    args = parser.parse_args()
+    if args.inside:
+        inside(args)
+    elif args.service:
+        require(args.model and Path(args.model).is_absolute(), "Explicit model path required")
+        service(args)
+    else:
+        launch(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,279 @@
+"""Generated-only native speech qualification primitives; no runtime authority."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+from hashlib import sha256
+import os
+from pathlib import Path
+import re
+import selectors
+import signal
+import stat
+import subprocess
+from time import monotonic
+import unicodedata
+
+from .library_media_subtitles import parse_srt
+from .library_media_transcription import (
+    AUDIO_PATH, ENGINE_PATH, MAX_JSON, MAX_PCM, MODEL_PATH, OUTPUT_PREFIX,
+    SpeechProfile, accept_candidate, candidate_argv, prepare_audio,
+)
+from .library_scanner_seals import seal_fd
+
+# Narrow first native profile, not a claim about general model memory usage.
+MAX_NATIVE_MODEL = 128 * 1024 * 1024
+MAX_ENGINE = 32 * 1024 * 1024
+MAX_WAV = 4 * 1024 * 1024
+DIAGNOSTICS = 128 * 1024
+ESPEAK = "/usr/bin/espeak-ng"
+FFMPEG = "/usr/bin/ffmpeg"
+SOURCE_WAV = "/tmp/speech.wav"
+ENV = {"PATH": "/usr/bin", "HOME": "/tmp", "LC_ALL": "C", "OMP_NUM_THREADS": "2"}
+FIXTURES = (
+    ("en", "en-us", "The morning is quiet. Open the door and read the book. "
+     "The sun is shining and the sky is blue."),
+    ("pt", "pt-br", "O dia está claro. Abra a porta e leia o livro. "
+     "O sol está brilhando e o céu está azul."),
+)
+
+
+def _stamp(info):
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+
+
+@contextmanager
+def _open_regular(path, maximum):
+    fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= maximum:
+            raise ValueError("Invalid bounded regular artifact")
+        yield fd, info
+        if _stamp(os.fstat(fd)) != _stamp(info):
+            raise ValueError("Artifact changed during read")
+    finally:
+        os.close(fd)
+
+
+def _copy_hash(fd, size, *, destination=None, cancelled=lambda: False, timeout=20):
+    digest = sha256()
+    deadline = monotonic() + timeout
+    offset = 0
+    while offset < size:
+        if cancelled() or monotonic() >= deadline:
+            raise InterruptedError("Artifact read interrupted")
+        chunk = os.pread(fd, min(1024*1024, size-offset), offset)
+        if not chunk:
+            raise ValueError("Truncated artifact")
+        digest.update(chunk)
+        offset += len(chunk)
+        if destination is not None:
+            view = memoryview(chunk)
+            while view:
+                if cancelled() or monotonic() >= deadline:
+                    raise InterruptedError("Artifact copy interrupted")
+                count = os.write(destination, view)
+                if count <= 0:
+                    raise OSError("Artifact copy failed")
+                view = view[count:]
+    if os.pread(fd, 1, size) or cancelled() or monotonic() >= deadline:
+        raise ValueError("Artifact grew or read interrupted")
+    return digest.hexdigest()
+
+
+def artifact_identity(path, maximum):
+    with _open_regular(path, maximum) as (fd, info):
+        return _copy_hash(fd, info.st_size), info.st_size
+
+
+@contextmanager
+def pin_artifact(path, expected, maximum, *, cancelled=lambda: False):
+    """Pin exact bytes in a kernel-sealed fd; no pathname passed to native tools."""
+    if type(expected) is not str or not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("Expected exact artifact SHA-256")
+    if type(maximum) is not int or not 1 <= maximum <= MAX_NATIVE_MODEL:
+        raise ValueError("Invalid artifact budget")
+    snapshot = os.memfd_create("nexus-speech", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        with _open_regular(path, maximum) as (fd, info):
+            if _copy_hash(fd, info.st_size, destination=snapshot,
+                          cancelled=cancelled) != expected:
+                raise ValueError("Artifact identity mismatch")
+        seal_fd(snapshot)
+        os.lseek(snapshot, 0, os.SEEK_SET)
+        yield snapshot, info.st_size
+    finally:
+        os.close(snapshot)
+
+
+def run_native(argv, *, maximum, timeout, cancelled):
+    """Generated fixture subprocess with both streams bounded, no shell/stdin."""
+    if (not argv or argv[0] not in (ENGINE_PATH, ESPEAK, FFMPEG)
+            or type(maximum) is not int or not 1 <= maximum <= MAX_PCM
+            or type(timeout) is not int or not 1 <= timeout <= 45):
+        raise ValueError("Invalid speech tool budget")
+    if cancelled():
+        raise InterruptedError("Speech fixture cancelled")
+    process = subprocess.Popen(argv, cwd="/tmp", env=ENV, close_fds=True,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, start_new_session=True)
+    deadline = monotonic() + timeout
+    output, diagnostics = bytearray(), bytearray()
+    finished = False
+    try:
+        with selectors.DefaultSelector() as selector:
+            selector.register(process.stdout, selectors.EVENT_READ, (output, maximum))
+            selector.register(process.stderr, selectors.EVENT_READ, (diagnostics, DIAGNOSTICS))
+            while selector.get_map() or process.poll() is None:
+                if cancelled():
+                    raise InterruptedError("Speech fixture cancelled")
+                remaining = deadline-monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("Speech tool deadline exceeded")
+                if not selector.get_map():
+                    try:
+                        process.wait(timeout=min(.05, remaining))
+                    except subprocess.TimeoutExpired:
+                        pass
+                    continue
+                for key, _ in selector.select(min(.05, remaining)):
+                    chunk = os.read(key.fd, 8192)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    else:
+                        buffer, limit = key.data
+                        if len(buffer)+len(chunk) > limit:
+                            raise ValueError("Speech tool output budget exceeded")
+                        buffer.extend(chunk)
+            if cancelled():
+                raise InterruptedError("Speech fixture cancelled")
+            if process.returncode != 0:
+                raise RuntimeError("Speech tool exited unsuccessfully")
+            finished = True
+            return bytes(output)
+    finally:
+        if not finished:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait(timeout=2)
+        process.stdout.close()
+        process.stderr.close()
+
+
+def _bounded_bytes(path, maximum):
+    with _open_regular(path, maximum) as (fd, info):
+        data = bytearray()
+        while len(data) < info.st_size:
+            chunk = os.read(fd, min(65536, info.st_size-len(data)))
+            if not chunk:
+                raise ValueError("Truncated output file")
+            data.extend(chunk)
+        if os.read(fd, 1):
+            raise ValueError("Output file grew")
+        return bytes(data)
+
+
+def _words(text):
+    normalized = unicodedata.normalize("NFKC", text).casefold()
+    return re.findall(r"[^\W_]+", normalized, re.UNICODE)
+
+
+def word_distance(expected, actual):
+    """Word edit count; punctuation/case ignored, accents remain meaningful."""
+    reference, hypothesis = _words(expected), _words(actual)
+    if not reference or len(reference) > 128 or len(hypothesis) > 256:
+        raise ValueError("Invalid fixture word budget")
+    previous = list(range(len(reference)+1))
+    for i, word in enumerate(hypothesis, 1):
+        current = [i]
+        for j, ref in enumerate(reference, 1):
+            current.append(min(current[-1]+1, previous[j]+1,
+                               previous[j-1]+(word != ref)))
+        previous = current
+    return previous[-1], len(reference)
+
+
+@dataclass(frozen=True)
+class FixtureEvidence:
+    language: str
+    samples: int
+    cues: int
+    word_errors: int
+    reference_words: int
+    pcm_sha256: str
+    wav_sha256: str
+    native_output_sha256: str
+    subtitle_sha256: str
+    wall_seconds: float
+    review_required: bool = True
+    production_qualified: bool = False
+
+
+def check_quality(candidate, expected_language, reference):
+    if candidate.language_claim != expected_language:
+        raise ValueError("Synthetic fixture language mismatch")
+    actual = " ".join(cue.text for cue in parse_srt(candidate.subtitle))
+    errors, count = word_distance(reference, actual)
+    # A conservative initial gate on two authored, clean synthetic phrases.
+    # Not an accuracy estimate for real recordings or a semantic review.
+    if errors * 100 > count * 35:
+        raise ValueError("Synthetic fixture exceeded word error gate")
+    return errors, count
+
+
+def qualify_speech(profile: SpeechProfile, *, cancelled):
+    """Run fixed fixtures only in a separately qualified sandbox."""
+    if (artifact_identity(ENGINE_PATH, MAX_ENGINE)[0] != profile.engine_sha256
+            or artifact_identity(MODEL_PATH, MAX_NATIVE_MODEL) !=
+            (profile.model_sha256, profile.model_bytes)):
+        raise ValueError("Mounted engine/model identity mismatch")
+    espeak_sha = artifact_identity(ESPEAK, MAX_ENGINE)[0]
+    ffmpeg_sha = artifact_identity(FFMPEG, MAX_ENGINE)[0]
+    wav_path = Path(AUDIO_PATH)
+    output = Path(OUTPUT_PREFIX + ".json")
+    source = Path(SOURCE_WAV)
+    for language, voice, reference in FIXTURES:
+        if any(p.exists() or p.is_symlink() for p in (wav_path, output, source)):
+            raise ValueError("Unexpected existing fixture file")
+        try:
+            start = monotonic()
+            run_native((ESPEAK, "-v", voice, "-s", "145", "-w", str(source),
+                        reference), maximum=4096, timeout=10, cancelled=cancelled)
+            source_identity = artifact_identity(source, MAX_WAV)
+            pcm = run_native((FFMPEG, "-hide_banner", "-nostdin", "-v", "error",
+                              "-xerror", "-protocol_whitelist", "file,pipe",
+                              "-f", "wav", "-i", str(source), "-map", "0:a:0",
+                              "-ac", "1", "-ar", "16000", "-threads", "1",
+                              "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"),
+                             maximum=MAX_PCM, timeout=10, cancelled=cancelled)
+            # Give the ASR real trailing silence rather than extending reported
+            # timestamps beyond available samples.
+            pcm = bytes(8000) + pcm + bytes(48000)
+            digest = sha256(pcm).hexdigest()
+            audio = prepare_audio(pcm, expected_sha256=digest)
+            with wav_path.open("xb") as stream:
+                stream.write(audio.wav)
+            wav_path.chmod(0o400)
+            run_native(candidate_argv(profile), maximum=MAX_JSON, timeout=40,
+                       cancelled=cancelled)
+            raw = _bounded_bytes(output, MAX_JSON)
+            candidate = accept_candidate(pcm, raw, expected_sha256=digest,
+                                         profile=profile, exit_code=0)
+            errors, words = check_quality(candidate, language, reference)
+            if (artifact_identity(source, MAX_WAV) != source_identity
+                    or artifact_identity(wav_path, MAX_WAV)[0] != audio.wav_sha256
+                    or artifact_identity(ENGINE_PATH, MAX_ENGINE)[0] != profile.engine_sha256
+                    or artifact_identity(MODEL_PATH, MAX_NATIVE_MODEL) !=
+                    (profile.model_sha256, profile.model_bytes)
+                    or artifact_identity(ESPEAK, MAX_ENGINE)[0] != espeak_sha
+                    or artifact_identity(FFMPEG, MAX_ENGINE)[0] != ffmpeg_sha
+                    or cancelled()):
+                raise ValueError("Speech fixture identity changed or cancelled")
+            yield FixtureEvidence(language, candidate.samples, candidate.cue_count,
+                                  errors, words, digest, audio.wav_sha256,
+                                  candidate.native_output_sha256, candidate.subtitle_sha256,
+                                  round(monotonic()-start, 3))
+        finally:
+            for path in (wav_path, output, source):
+                path.unlink(missing_ok=True)
