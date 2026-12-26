@@ -74,3 +74,19 @@ Remaining: actual native corrected acceptance and physical ext4, scanner
 handoff and release-boundary integration, resource budgets and production
 policy/transport. No merge or deploy; R8 independent acceptance and owner
 authorization required.
+
+## Launcher receipt — 2026-12-26
+
+Operator reported exact SHA ed54a8924e5ce317807db59ed938227b7fc76072:
+686 passed, 345 subtests passed in 15.18s. Controller SIGKILL and native
+pidfd exit in 0.020s with no remaining descendants. Reopened databases:
+32768 verified bytes, no receipt, leases free. Normal resume reaped one
+helper (exit code 0), no remaining descendants. Fresh disk recheck and
+only 32768 missing bytes transferred; exactly one pending quarantine item.
+SHA-256 matched the fixture above. Total wall 1.966s, CPU 0.213s,
+supervisor peak RSS 35240KiB, largest reaped child peak RSS 34600KiB;
+these are not simultaneous group memory or production throughput.
+Operator selected simulation: real isolated native engine and kernel
+cleanup were exercised, volume discovery was substituted; physical ext4
+not qualified. GitHub NEXUS validation 51887513094 success; Foundation
+51887513073 still in progress at time of recording.
