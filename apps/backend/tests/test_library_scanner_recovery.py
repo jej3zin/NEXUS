@@ -14,7 +14,7 @@ OTHER = "nexus-scan-" + "b"*32 + ".service"
 LOCK = "nexus-scanner-qualification.lock"
 
 
-class TestGuardian:
+class _TestGuardian:
     """Isolated simulation of the Guardian's allow/epoch/publication contract."""
     def __init__(self, allowed=True):
         self.lock = RLock()
@@ -51,7 +51,7 @@ class RecoveryTests(unittest.TestCase):
             lease.begin(UNIT)
         self.original = self.marker.read_bytes()
         self.inode = self.marker.stat().st_ino
-        self.guardian = TestGuardian()
+        self.guardian = _TestGuardian()
 
     def recover(self, unit=UNIT, cancelled=lambda: False):
         return recovery.guarded_recover_admission(self.guardian, unit,

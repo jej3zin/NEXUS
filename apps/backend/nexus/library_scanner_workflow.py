@@ -17,16 +17,23 @@ def run_scan(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_byte
             policy_id=policy_id,max_bytes=max_bytes,cancelled=cancelled,epoch=epoch)
 
 
-def _run_owned(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_bytes,cancelled,epoch):
+def _run_owned(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_bytes,cancelled,epoch,
+               actions=(SCAN,),external_binding_check=None):
+    if SCAN not in actions:
+        raise PermissionError("Scanner permission required")
+    def check_external():
+        if external_binding_check is not None:
+            external_binding_check()
     def stop():
         return _cancelled(guardian,epoch,cancelled)
-    with guardian.authorized_publication(epoch,(SCAN,)):
+    with guardian.authorized_publication(epoch,actions):
         if stop():
             raise InterruptedError("Scan cancelled")
         if db.in_transaction:
             raise RuntimeError("Expected idle connection")
         db.execute("BEGIN IMMEDIATE")
         try:
+            check_external()
             # Bind the exact object mapping in the transaction that starts the scan.
             row=db.execute("""SELECT i.sha256,i.size,o.object_name
                 FROM quarantine_items i JOIN quarantine_objects o ON i.id=o.item_id
@@ -35,6 +42,7 @@ def _run_owned(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_by
                 raise RuntimeError("Missing or stale object")
             digest,size,name=row
             _,active_revision=apply_event(db,item,revision,Event.START_SCAN)
+            check_external()
             if stop():
                 raise InterruptedError("Scan cancelled")
             db.commit()
@@ -44,6 +52,9 @@ def _run_owned(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_by
     with verified_input(directory_fd,name,sha256=digest,size=size,max_bytes=max_bytes,cancelled=stop) as fd:
         stamp=object_stamp(os.fstat(fd))
         with sealed_snapshot(fd,sha256=digest,size=size,max_bytes=min(max_bytes,64*1024*1024),cancelled=stop) as snapshot:
+            check_external()
+            if stop():
+                raise InterruptedError("Scan cancelled before launch")
             evidence=scanner(snapshot,sha256=digest,size=size,policy_id=policy_id,cancelled=stop)
     if stop():
         raise InterruptedError("Scan cancelled or revoked")
@@ -51,6 +62,7 @@ def _run_owned(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_by
     # again inside the publication transaction before and after the insert.
     with verified_input(directory_fd,name,sha256=digest,size=size,max_bytes=max_bytes,cancelled=stop) as fd:
         def check_binding():
+            check_external()
             current=db.execute("""SELECT i.sha256,i.size,o.object_name
                 FROM quarantine_items i JOIN quarantine_objects o ON i.id=o.item_id
                 WHERE i.id=?""",(item,)).fetchone()
@@ -60,7 +72,7 @@ def _run_owned(guardian,db,directory_fd,item,revision,*,scanner,policy_id,max_by
                     object_stamp(os.stat(name,dir_fd=directory_fd,follow_symlinks=False))!=stamp):
                 raise RuntimeError("Scan object changed or replaced")
         return publish_evidence(guardian,db,item,active_revision,evidence,
-            epoch=epoch,policy_id=policy_id,cancelled=cancelled,binding_check=check_binding)
+            epoch=epoch,policy_id=policy_id,cancelled=cancelled,binding_check=check_binding,actions=actions)
 
 
 def recover_interrupted_scan(guardian,db,item,revision,*,directory_fd,cancelled):
