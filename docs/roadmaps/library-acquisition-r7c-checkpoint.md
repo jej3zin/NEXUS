@@ -60,3 +60,18 @@ exercised here by synthetic torrent test. No claim that native acquisition
 and actual scanner were exercised in one uninterrupted run. Physical ext4
 still requires owner-selected mount; production resource budget, public
 network broker and final independent acceptance remain pending.
+
+## Launcher receipt — 2026-12-26
+
+Exact head adfdf3ad5e2056d971558168557c00eeea5c19c8; Python 3.12
+full library pytest: 696 passed, 349 subtests passed in 15.28s.
+Operator reported R7c ACQUISITION SCAN FIXTURE PASS. Actual ClamAV 1.5.5,
+pinned signatures
+cvd:main63:daily28221:bytecode339:sha256:5582e05cc1e8cd4380ffbb2425f6c3fe441def22297f39956a1aa249b3fefe82.
+Both suspicious and detected classifications preserved exact receipts,
+evidence and originals; release blocked, two quarantine objects, two
+evidence records, Guardian audit and idle scanner after each. Volume
+discovery substituted, physical ext4 not qualified. Both PR workflows
+completed successfully (Foundation 51888199398, validation 51888199364).
+R7d corrects optional physical-volume relative paths before exercise;
+the completed fixture-mode result is unaffected.

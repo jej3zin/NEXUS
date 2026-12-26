@@ -63,7 +63,7 @@ print(sys.argv[3])
 """
 
 
-def synthetic_integrated(helper="none"):
+def synthetic_integrated(helper="none",*,contention=False):
     class Decoys:
         def __init__(self,root):
             pass
@@ -92,7 +92,7 @@ def synthetic_integrated(helper="none"):
                  patch.object(isolation,"build_command",side_effect=command), \
                  patch.object(crash,"confirm_resume_exit",side_effect=(
                      lambda:original(.15 if helper=="slow" else 5))):
-                crash.qualify(root,uuid,mountpoint)
+                crash.qualify(root,uuid,mountpoint,contention=contention)
         except TimeoutError as exc:
             if helper!="slow" or "live fixture descendants" not in str(exc):
                 raise
@@ -115,6 +115,10 @@ def synthetic_integrated(helper="none"):
         else:
             if helper=="slow":
                 raise AssertionError("Live resume helper was accepted")
+
+
+def synthetic_contention():
+    synthetic_integrated(contention=True)
 
 
 def synthetic_reaped_helper():
@@ -182,6 +186,11 @@ class CrashQualificationTests(unittest.TestCase):
         self.assertIn("native pidfd exited; no remaining descendants",output)
         self.assertIn("32768 verified bytes; no receipt; leases free",output)
         self.assertIn(isolation.DIGEST,output)
+
+    def test_contention_inside_live_checkpoint_keeps_second_job_queued(self):
+        output=self.run_isolated("synthetic_contention","busy native queue denied second job")
+        self.assertIn("one pending quarantine item",output)
+        self.assertLess(output.index("busy native queue denied"),output.index("controller SIGKILL"))
 
     def test_adopted_exited_helper_is_reaped_before_quarantine(self):
         output=self.run_isolated("synthetic_reaped_helper","only 32768 missing bytes")

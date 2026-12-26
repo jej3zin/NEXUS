@@ -33,9 +33,10 @@ from nexus import library_acquisition_storage as storage
 from nexus.library_acquisition_state import State, Event
 from nexus.library_quarantine_store import initialize
 from nexus.library_quarantine_stage import initialize_objects
-from nexus.library_quarantine_worker import worker_lease
+from nexus.library_quarantine_worker import worker_lease, WorkerBusy
 
 EXPECTED=len(FIRST)*PIECE_SIZE
+CONTENDER='c'*32
 PR_SET_PDEATHSIG=1
 PR_SET_CHILD_SUBREAPER=36
 PR_GET_CHILD_SUBREAPER=37
@@ -259,7 +260,7 @@ def contextmanager_connection(path):
         db.close()
 
 
-def qualify(root,uuid,mountpoint):
+def qualify(root,uuid,mountpoint,*,contention=False,active_check=None):
     for name in ("jobs","partial","qdb","quarantine"):
         (root/name).mkdir(mode=0o700)
     with job_connections(root) as (guardian,db,qdb,df,qf):
@@ -269,6 +270,39 @@ def qualify(root,uuid,mountpoint):
         handoff.initialize_links(qdb)
         gates.guarded_enqueue(guardian,db,REQUEST,queue.Protocol.BITTORRENT,
             FIXTURE.source_digest,FIXTURE.policy_digest,FIXTURE.max_bytes,cancelled=lambda:False)
+        if contention:
+            gates.guarded_enqueue(guardian,db,CONTENDER,queue.Protocol.BITTORRENT,
+                FIXTURE.source_digest,FIXTURE.policy_digest,FIXTURE.max_bytes,cancelled=lambda:False)
+
+    def challenge_contention():
+        # Separate connection and independently opened directory descriptor.
+        # No second transfer process is created, even if admission regresses.
+        def forbidden(*args):
+            raise AssertionError("Concurrent native worker was launched")
+        with job_connections(root) as (guardian,db,qdb,df,qf):
+            try:
+                native.guarded_native_job(guardian,db,df,qdb,qf,CONTENDER,0,
+                    fixture=FIXTURE,run_worker=forbidden,uuid=uuid,mountpoint=mountpoint,
+                    relative_dir=str((root/"partial").relative_to(mountpoint)),
+                    reserve_bytes=0,cancelled=lambda:False,timeout_seconds=10)
+            except WorkerBusy:
+                pass
+            else:
+                raise RuntimeError("Concurrent native admission accepted")
+            check_contender(db,qdb,expected_items=0)
+        print("PASS: busy native queue denied second job before START or worker launch",flush=True)
+
+    def check_contender(db,qdb,*,expected_items):
+        candidate=queue._get(db,CONTENDER)
+        require((candidate.state,candidate.revision)==(State.QUEUED,0)
+                and storage._read_checkpoint(db,CONTENDER) is None
+                and db.execute("SELECT count(*) FROM acquisition_history WHERE request_id=?",
+                               (CONTENDER,)).fetchone()==(0,)
+                and db.execute("SELECT count(*) FROM acquisition_handoffs WHERE request_id=?",
+                               (CONTENDER,)).fetchone()==(0,)
+                and not (root/"partial"/(CONTENDER+".partial")).exists()
+                and qdb.execute("SELECT count(*) FROM quarantine_items").fetchone()==(expected_items,),
+                "Concurrent job mutated despite admission denial")
 
     def run(connections,revision,worker):
         guardian,db,qdb,df,qf=connections
@@ -306,6 +340,12 @@ def qualify(root,uuid,mountpoint):
                         decoys.assert_quiet()
                         require(process is not None and process.poll() is None and not stop(),
                                 "Native engine no longer active")
+                        if active_check is not None:
+                            active_check(process.pid)
+                        if contention:
+                            challenge_contention()
+                            require(process.poll() is None and not stop() and not source.eof.is_set(),
+                                    "Active native worker terminated during contention challenge")
                         require(os.write(barrier_fd,BARRIER.pack(process.pid,saved))==BARRIER.size,
                                 "Incomplete crash barrier")
                         while True:
@@ -360,6 +400,8 @@ def qualify(root,uuid,mountpoint):
                 and cp_path.read_bytes()==isolation.DATA
                 and (root/"quarantine"/row[1]).read_bytes()==isolation.DATA,
                 "Incorrect final quarantine receipt")
+        if contention:
+            check_contender(db,qdb,expected_items=1)
         require(all(guardian.audit(action=a,decision="allow") for a in
                     (*native.ACTIONS,gates.RECOVER,gates.CONTROL)),"Missing Guardian audit")
         with worker_lease(df),worker_lease(qf):

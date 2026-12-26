@@ -136,10 +136,10 @@ def qualify(root,uuid,mountpoint):
             request=uuid4().hex
             source,policy,body=fetch(guardian,db,df,request,data)
             storage.guarded_append(guardian,db,df,request,1,uuid=uuid,mountpoint=mountpoint,
-                relative_dir="partial",expected_offset=0,data=body,reserve_bytes=0,cancelled=STOP)
+                relative_dir=str(partial.relative_to(mountpoint)),expected_offset=0,data=body,reserve_bytes=0,cancelled=STOP)
             receipt=handoff.guarded_handoff(guardian,db,df,qdb,qf,request,1,
                 source=source,policy=policy,uuid=uuid,mountpoint=mountpoint,
-                relative_dir="partial",reserve_bytes=0,cancelled=STOP)
+                relative_dir=str(partial.relative_to(mountpoint)),reserve_bytes=0,cancelled=STOP)
             require(receipt.revision==3,"Unexpected handoff receipt")
             state,rev=scan.run_signature_acquisition_scan(guardian,db,df,qdb,qf,receipt,0,**kw)
             require((state.value,rev)==(expected,2),"Unexpected real scanner verdict")
