@@ -64,6 +64,26 @@ def approval_scope(scope, claim, candidate, decisions, *, purpose, ordinal):
                   candidate, purpose, ordinal)
 
 
+def _canonical_records(guardian, scope, claim, candidate, source_approval, stop, check):
+    """Shared trusted observation, checked against every ordered occurrence."""
+    actual, data = reader._observe(guardian, scope, claim, approval=source_approval,
+                                   cancelled=stop)
+    if actual != candidate:
+        raise PermissionError("Reference source changed")
+    meta, records = knowledge_stage.manifest(claim.kind, data)
+    check()
+    if (meta["file_digest"] != candidate.source_sha256
+            or meta["digest"] != candidate.batch_sha256
+            or tuple(r.digest for r in records) != candidate.record_sha256):
+        raise ValueError("Canonical reference manifest changed")
+    for ordinal, (record, digest) in enumerate(zip(records, candidate.record_sha256), 1):
+        check()
+        if (record.ordinal != ordinal
+                or not compare_digest(sha256(record.content.encode("utf-8")).hexdigest(), _digest(digest))):
+            raise ValueError("Reference occurrence changed")
+    return actual, records
+
+
 def guarded_reference(guardian, db, directory_fd, scope, claim, candidate, decisions, *,
                       expected_job_sha256, purpose, ordinal, approval, source_approval,
                       cancelled):
@@ -99,22 +119,9 @@ def guarded_reference(guardian, db, directory_fd, scope, claim, candidate, decis
             guardian.require(APPROVE, scope=intent, approval=approval)
             check()
 
-        actual, data = reader._observe(guardian, scope, claim, approval=source_approval,
-                                       cancelled=stop)
-        if actual != candidate:
-            raise PermissionError("Reference source changed")
-        # Canonical parser, not a second data format or memory store.
-        meta, records = knowledge_stage.manifest(claim.kind, data)
-        check()
-        if (meta["file_digest"] != candidate.source_sha256
-                or meta["digest"] != candidate.batch_sha256
-                or tuple(r.digest for r in records) != candidate.record_sha256):
-            raise ValueError("Canonical reference manifest changed")
+        actual, records = _canonical_records(guardian, scope, claim, candidate,
+                                             source_approval, stop, check)
         record = records[ordinal-1]
-        if (record.ordinal != ordinal
-                or not compare_digest(sha256(record.content.encode("utf-8")).hexdigest(),
-                                      _digest(decision.record_sha256))):
-            raise ValueError("Reference occurrence changed")
         result = Reference(job.identity, actual.source_sha256, actual.identity, job.plan.identity,
                            progress.checkpoint_sha256[ordinal-1], ordinal, decision.record_sha256,
                            purpose, decision.evidence_class, record.content)

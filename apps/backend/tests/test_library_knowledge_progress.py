@@ -2,6 +2,7 @@ from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 import os
+import json
 import multiprocessing
 import signal
 import time
@@ -18,6 +19,7 @@ from nexus import library_knowledge_classification as c
 from nexus import library_knowledge_reader as reader
 from nexus import library_knowledge_progress as p
 from nexus import library_knowledge_reference as ref
+from nexus import library_knowledge_search as search
 from nexus.library_quarantine_worker import worker_lease, WorkerBusy
 
 NO = lambda: False
@@ -341,6 +343,165 @@ class ProgressTests(unittest.TestCase):
         self.source.write_bytes(DATA.replace(b"fixture",b"changed"))
         with self.assertRaises(PermissionError):
             self.reference(g,purpose,1)
+
+    def search_guard(self, name="search", extra=()):
+        return self.guard(name,ALLOWED | {search.SEARCH} | set(extra),
+                          APPROVALS | {search.APPROVE,ref.APPROVE})
+
+    def search_token(self,g,purpose,query,limit):
+        return g.approve(search.APPROVE,search.approval_scope(
+            self.scope,self.claim,self.preview,self.decisions,
+            purpose=purpose,query=query,limit=limit))
+
+    def search(self,g,*,purpose=c.ReferencePurpose.FACT_CLAIMS,query="fixture",
+               limit=10,token=None,source=None,cancelled=NO):
+        return search.guarded_search(g,self.db,self.fd,self.scope,self.claim,
+            self.preview,self.decisions,expected_job_sha256=self.job.identity,
+            purpose=purpose,query=query,limit=limit,approval=token if token is not None else
+            self.search_token(g,purpose,query,limit),
+            source_approval=self.source_token(g) if source is None else source,
+            cancelled=cancelled)
+
+    def test_search_rank_exact_class_occurrence_and_reference_handoff(self):
+        lines=["café trem","café café café café café café","Café trem trem",
+               "café trem trem trem café café","other","cafe",
+               "Café trem trem","café trem","trem","cafézinho"]
+        data="".join(json.dumps({"text":item},ensure_ascii=False)+"\n" for item in lines).encode()
+        self.source.write_bytes(data)
+        self.claim,self.preview,self.decisions,_=self.inputs()
+        self.decisions=tuple(replace(d,evidence_class=(c.EvidenceClass.FICTION if d.ordinal==4
+            else c.EvidenceClass.OPINION if d.ordinal==8 else c.EvidenceClass.FACT_CLAIM))
+            for d in self.decisions)
+        self.job=p.plan(self.scope,self.claim,self.preview,self.decisions)
+        end=self.completed()
+        g=self.search_guard(extra={ref.REFERENCE})
+        query="ＣＡＦÉ TREM"
+        result=self.search(g,query=query,limit=3)
+        self.assertEqual([h.ordinal for h in result.hits],[3,7,1])
+        self.assertEqual(result.total_matches,5)
+        self.assertEqual(result.eligible_occurrences,8)
+        self.assertEqual(result.hits[0].score,result.hits[1].score)
+        self.assertEqual(result.hits[0].record_sha256,result.hits[1].record_sha256)
+        self.assertNotEqual(result.hits[0].checkpoint_sha256,result.hits[1].checkpoint_sha256)
+        self.assertEqual(result.terminal_checkpoint_sha256,end.checkpoint_sha256[-1])
+        self.assertFalse(result.factual_verification)
+        self.assertFalse(result.production_qualified)
+        self.assertTrue(result.review_required)
+        self.assertNotIn(query,repr(result))
+        self.assertNotIn("Café trem trem",repr(result))
+        self.assertNotIn("Café trem trem".encode(),self.path.read_bytes())
+        self.assertNotIn(query.encode(),g.path.read_bytes())
+        self.assertEqual(self.inspect(),end)
+        self.assertEqual(self.source.read_bytes(),data)
+        fiction=self.search(g,purpose=c.ReferencePurpose.FICTION,query=query)
+        self.assertEqual([h.ordinal for h in fiction.hits],[4])
+        hit=result.hits[0]
+        with self.assertRaises(PermissionError):
+            self.reference(g,result.purpose,hit.ordinal,token="invalid")
+        opened=self.reference(g,result.purpose,hit.ordinal)
+        self.assertEqual(opened.record_sha256,hit.record_sha256)
+        self.assertEqual(opened.checkpoint_sha256,hit.checkpoint_sha256)
+        self.assertEqual(opened.content,'{"text":"Café trem trem"}')
+        self.assertTrue(g.audit(action=search.APPROVE,decision="allow"))
+
+    def test_search_empty_and_invalid_bounds(self):
+        self.completed()
+        g=self.search_guard()
+        result=self.search(g,query="unmatched")
+        self.assertEqual((result.total_matches,result.hits),(0,()))
+        self.assertEqual(result.eligible_occurrences,2)
+        with patch.object(reader,"_observe",side_effect=AssertionError("invalid search read")):
+            for query in ("","!","x"*257,"x"*65,"a\x00b","a\nb","a\u200db",
+                          " ".join(f"t{i}" for i in range(13)),None):
+                with self.subTest(query=repr(query)),self.assertRaises(ValueError):
+                    self.search(g,query=query,token="invalid")
+            for limit in (True,0,11,1.5):
+                with self.subTest(limit=limit),self.assertRaises(ValueError):
+                    self.search(g,limit=limit,token="invalid")
+            with self.assertRaises(PermissionError):
+                self.search(g,purpose=c.ReferencePurpose.VERIFIED_FACTS,token="invalid")
+            with self.assertRaises(ValueError):
+                self.search(g,purpose="fact_claims",token="invalid")
+
+    def test_search_independent_exact_query_and_one_use_grants(self):
+        self.completed()
+        g=self.search_guard(extra={ref.REFERENCE})
+        purpose=c.ReferencePurpose.FACT_CLAIMS
+        source=self.source_token(g)
+        for changes in (dict(query="Fixture"),dict(limit=1),dict(purpose=c.ReferencePurpose.FICTION)):
+            token=self.search_token(g,purpose,"fixture",10)
+            with patch.object(reader,"_observe",side_effect=AssertionError("mismatched grant read")):
+                with self.assertRaises(PermissionError):
+                    self.search(g,token=token,source=source,**changes)
+        token=self.search_token(g,purpose,"fixture",10)
+        self.assertEqual(self.search(g,token=token,source=source).total_matches,2)
+        with self.assertRaises(PermissionError):
+            self.search(g,token=token)
+        with self.assertRaises(PermissionError):
+            self.search(g,source=source)
+        with self.assertRaises(PermissionError):
+            self.reference(g,purpose,1,token=self.search_token(g,purpose,"fixture",10))
+        with self.assertRaises(PermissionError):
+            self.search(g,token=self.reference_token(g,purpose,1))
+
+    def test_search_permissions_incomplete_busy_and_corrupt_chain(self):
+        self.create()
+        g=self.search_guard()
+        with patch.object(reader,"_observe",side_effect=AssertionError("unavailable search read")):
+            with self.assertRaises(PermissionError):
+                self.search(g)
+        self.checkpoint(0)
+        self.checkpoint(8)
+        with patch.object(reader,"_observe",side_effect=AssertionError("unauthorized search read")):
+            for action in (search.SEARCH,p.INSPECT,reader.READ,reader.PREVIEW):
+                denied=self.guard("search-deny-"+action,(ALLOWED|{search.SEARCH})-{action},
+                                  APPROVALS|{search.APPROVE})
+                with self.subTest(action=action),self.assertRaises(PermissionError):
+                    self.search(denied)
+            always=self.guard("always-search",ALLOWED|{search.SEARCH,search.APPROVE},APPROVALS)
+            with self.assertRaises(PermissionError):
+                self.search(always,token="invalid")
+            with worker_lease(self.fd):
+                with self.assertRaises(WorkerBusy):
+                    self.search(g)
+            self.db.execute("UPDATE knowledge_library_checkpoints SET checkpoint_sha256=? WHERE ordinal=1",("e"*64,))
+            self.db.commit()
+            with self.assertRaises(ValueError):
+                self.search(g)
+
+    def test_search_deadline_revocation_and_source_mutation(self):
+        end=self.completed()
+        g=self.search_guard()
+        with patch.object(search,"monotonic",side_effect=(0,6)):
+            with self.assertRaises(TimeoutError):
+                self.search(g)
+        actual=search._rank
+        def revoke(*args,**kwargs):
+            value=actual(*args,**kwargs)
+            g.set_stopped(True)
+            g.set_stopped(False)
+            return value
+        with patch.object(search,"_rank",side_effect=revoke):
+            with self.assertRaises((PermissionError,InterruptedError)):
+                self.search(g)
+        self.assertEqual(self.inspect(),end)
+        self.source.write_bytes(DATA.replace(b"fixture",b"changed"))
+        with self.assertRaises(PermissionError):
+            self.search(g)
+        self.assertEqual(self.inspect(),end)
+
+    def test_search_revalidates_all_canonical_record_bytes(self):
+        self.completed()
+        g=self.search_guard()
+        actual=ref.knowledge_stage.manifest
+        def corrupt(*args,**kwargs):
+            meta,records=actual(*args,**kwargs)
+            # Even the unselected class must match the canonical record digest.
+            return meta,(records[0],replace(records[1],content="corrupt"))+records[2:]
+        with patch.object(ref.knowledge_stage,"manifest",side_effect=corrupt):
+            with self.assertRaisesRegex(ValueError,"occurrence changed"):
+                self.search(g)
+        self.assertEqual(self.search(g).total_matches,2)
 
     @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(),"Linux fork crash fixture")
     def test_sigkill_checkpoint_rollback_and_committed_resume(self):
