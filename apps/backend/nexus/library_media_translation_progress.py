@@ -46,6 +46,7 @@ class Progress:
 class Review:
     derivative: s.Derivative
     cues: tuple[t.ReviewCue, ...] = field(repr=False)
+    identity: str
 
 
 def plan(source, **inputs):
@@ -201,6 +202,8 @@ def guarded_inspect(guardian, db, source, *, cancelled, **inputs):
                         item.original_text, item.translated_text, item.flags))
             derivative = s.derive_ptbr(source, tuple(proposals),
                 source_language_claim=inputs["source_language_claim"])
-            review = Review(derivative, tuple(cues))
+            identity = t._digest(t._json(["library-translation-review-v1", p.identity,
+                [item.envelope_sha256 for item in accepted], derivative.output_sha256]))
+            review = Review(derivative, tuple(cues), identity)
         _stop(cancelled)
     return progress, review

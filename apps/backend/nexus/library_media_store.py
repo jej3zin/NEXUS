@@ -23,6 +23,7 @@ from . import library_media_subtitles as subtitles
 READ = "library.media.source.read"
 PUBLISH = "library.media.derivative.publish"
 ELIGIBILITY = "library.media.source.eligibility.approve"
+REVIEW_APPROVAL = "library.media.translation.review.approve"
 INSPECT = "library.media.derivative.inspect"
 RECOVER = "library.media.derivative.recover"
 _DIR = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -105,11 +106,14 @@ class Intent:
     output_sha256: str
     eligibility_evidence_sha256: str
     source_language_claim: str
+    review_evidence_sha256: str | None = None
 
     def validate(self, scope):
         scope.source_parts(self.entry)
         for digest in (self.source_sha256, self.output_sha256, self.eligibility_evidence_sha256):
             _digest(digest)
+        if self.review_evidence_sha256 is not None:
+            _digest(self.review_evidence_sha256)
         if (type(self.source_language_claim) is not str
                 or not subtitles._LANGUAGE.fullmatch(self.source_language_claim)):
             raise ValueError("Invalid source language claim")
@@ -118,12 +122,15 @@ class Intent:
         scope.__post_init__()
         self.validate(scope)
         e = self.entry
-        return "library.media.derivative.v1:" + _sha(_json([
+        fields = [
             scope.uuid, scope.mountpoint, scope.source_root, scope.store_root,
             scope.reserve_bytes, e.path.hex(), e.size, e.inode, e.mtime_ns,
             e.ctime_ns, self.source_sha256, self.output_sha256,
             self.eligibility_evidence_sha256, self.source_language_claim, "pt-BR"
-        ]))
+        ]
+        if self.review_evidence_sha256 is not None:
+            return "library.media.derivative.review.v1:" + _sha(_json(fields+[self.review_evidence_sha256]))
+        return "library.media.derivative.v1:" + _sha(_json(fields))
 
 
 @dataclass(frozen=True)
@@ -205,14 +212,22 @@ def _read_source(fd, root, intent, check):
     return data
 
 
+def _manifest_fields(scope, intent, cue_count):
+    fields = {"schema": 1, "intent": intent.approval_scope(scope),
+              "source_sha256": intent.source_sha256,
+              "output_sha256": intent.output_sha256,
+              "eligibility_evidence_sha256": intent.eligibility_evidence_sha256,
+              "source_language_claim": intent.source_language_claim,
+              "target_language": "pt-BR", "cue_count": cue_count,
+              "review_required": True, "producer": "nexus-srt-proposal-v1"}
+    if intent.review_evidence_sha256 is not None:
+        fields.update(schema=2, review_evidence_sha256=intent.review_evidence_sha256,
+                      producer="nexus-srt-reviewed-proposal-v1")
+    return _json(fields)
+
+
 def _manifest(scope, intent, result):
-    return _json({"schema": 1, "intent": intent.approval_scope(scope),
-                  "source_sha256": result.source_sha256,
-                  "output_sha256": result.output_sha256,
-                  "eligibility_evidence_sha256": intent.eligibility_evidence_sha256,
-                  "source_language_claim": result.source_language_claim,
-                  "target_language": "pt-BR", "cue_count": result.cue_count,
-                  "review_required": True, "producer": "nexus-srt-proposal-v1"})
+    return _manifest_fields(scope, intent, result.cue_count)
 
 
 def _write(directory, name, data, check):
@@ -279,12 +294,7 @@ def _bundle(directory, name, scope, intent, check):
         cues = subtitles.parse_srt(content)
         if _sha(content) != intent.output_sha256:
             raise PermissionError("Stored derivative hash mismatch")
-        expected = _json({"schema": 1, "intent": intent.approval_scope(scope),
-                          "source_sha256": intent.source_sha256, "output_sha256": intent.output_sha256,
-                          "eligibility_evidence_sha256": intent.eligibility_evidence_sha256,
-                          "source_language_claim": intent.source_language_claim,
-                          "target_language": "pt-BR", "cue_count": len(cues),
-                          "review_required": True, "producer": "nexus-srt-proposal-v1"})
+        expected = _manifest_fields(scope, intent, len(cues))
         if manifest != expected:
             raise PermissionError("Stored derivative provenance mismatch")
         return Version(_sha(manifest), intent.source_sha256, intent.output_sha256, len(cues))
@@ -303,7 +313,7 @@ def _publish_noreplace(directory, pending, version):
         raise OSError(error, os.strerror(error))
 
 
-def guarded_publish(guardian, scope, intent, proposals, *, approval, cancelled):
+def guarded_publish(guardian, scope, intent, proposals, *, approval, cancelled, review_approval=None):
     """One-use eligibility approval for exact intent; no automatic release.
 
     Trusted controller must establish source eligibility independently; the
@@ -315,12 +325,22 @@ def guarded_publish(guardian, scope, intent, proposals, *, approval, cancelled):
     parts = scope.source_parts(intent.entry)
     if type(approval) is not str or not 1 <= len(approval) <= 256:
         raise PermissionError("Independent source approval required")
+    reviewed = intent.review_evidence_sha256 is not None
+    if reviewed != (review_approval is not None) or (reviewed and
+            (type(review_approval) is not str or not 1 <= len(review_approval) <= 256)):
+        raise PermissionError("Exact independent translation review approval required")
     deadline = monotonic() + 30
     with guardian.lock:
         epoch = _authorize(guardian, _ACTIONS)
         if guardian.policy.evaluate(ELIGIBILITY) != Decision.APPROVAL_REQUIRED:
             raise PermissionError("Explicit eligibility approval policy required")
+        if reviewed:
+            if guardian.policy.evaluate(REVIEW_APPROVAL) != Decision.APPROVAL_REQUIRED:
+                raise PermissionError("Explicit review approval policy required")
+            guardian.require(REVIEW_APPROVAL, scope=approval_scope, approval=review_approval)
         guardian.require(ELIGIBILITY, scope=approval_scope, approval=approval)
+        if guardian.epoch != epoch:
+            raise PermissionError("Publication authorization revoked")
     def check():
         _check(guardian, epoch, cancelled, deadline)
     check()
@@ -360,8 +380,9 @@ def guarded_publish(guardian, scope, intent, proposals, *, approval, cancelled):
             _read_source(source, root, intent, check)
             with guardian.authorized_publication(epoch, _ACTIONS):
                 check()
-                if guardian.policy.evaluate(ELIGIBILITY) != Decision.APPROVAL_REQUIRED:
-                    raise PermissionError("Eligibility policy changed")
+                if (guardian.policy.evaluate(ELIGIBILITY) != Decision.APPROVAL_REQUIRED
+                        or (reviewed and guardian.policy.evaluate(REVIEW_APPROVAL) != Decision.APPROVAL_REQUIRED)):
+                    raise PermissionError("Approval policy changed")
                 _check_directory(root, directory, store, scope.uuid, scope.mountpoint)
                 with _source(root, parts, intent.entry) as (_, visible):
                     if visible != identities or not _source_matches(os.fstat(source), root, intent.entry):
