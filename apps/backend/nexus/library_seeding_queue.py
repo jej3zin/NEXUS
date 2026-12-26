@@ -71,7 +71,7 @@ class Plan:
 _COLUMNS = """sequence,request_id,content_sha256,metainfo_sha256,rights_digest,
     policy_digest,audience_digest,content_bytes,max_upload_bytes,
     max_rate_bytes_per_sec,max_runtime_seconds,max_peers,expires_at,state,revision"""
-_SCHEMA = {
+_V1_SCHEMA = {
     "seeding_plans": """CREATE TABLE seeding_plans(
         sequence INTEGER PRIMARY KEY CHECK(sequence>0),
         request_id TEXT NOT NULL UNIQUE CHECK(length(request_id)=32),
@@ -100,6 +100,16 @@ _SCHEMA = {
     ) WITHOUT ROWID""",
 }
 
+_SCHEMA = {**_V1_SCHEMA, "seeding_fixture_attempts": """CREATE TABLE seeding_fixture_attempts(
+        request_id TEXT NOT NULL,
+        attempt_id TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision BETWEEN 0 AND 256),
+        reserved INTEGER NOT NULL CHECK(reserved BETWEEN 1 AND 2097152),
+        confirmed INTEGER NOT NULL CHECK(confirmed BETWEEN 0 AND reserved),
+        status TEXT NOT NULL CHECK(status IN ('active','completed','recovered','legacy')),
+        PRIMARY KEY(request_id,attempt_id)
+    ) WITHOUT ROWID"""}
+
 
 def _objects(db):
     return dict(db.execute("""SELECT name,sql FROM main.sqlite_schema
@@ -108,7 +118,7 @@ def _objects(db):
 
 def _check_schema(db):
     if (db.execute("PRAGMA main.application_id").fetchone()[0] != _APPLICATION_ID
-            or db.execute("PRAGMA main.user_version").fetchone()[0] != 1
+            or db.execute("PRAGMA main.user_version").fetchone()[0] != 2
             or _objects(db) != _SCHEMA):
         raise RuntimeError("Unsupported seeding database schema")
 
@@ -125,7 +135,15 @@ def initialize(db):
             for sql in _SCHEMA.values():
                 db.execute(sql)
             db.execute(f"PRAGMA main.application_id={_APPLICATION_ID}")
-            db.execute("PRAGMA main.user_version=1")
+            db.execute("PRAGMA main.user_version=2")
+        elif app == _APPLICATION_ID and version == 1 and _objects(db) == _V1_SCHEMA:
+            # V1 had no upload accounting. Preserve every old plan but charge
+            # its entire budget as unknown; never manufacture unused quota.
+            db.execute(_SCHEMA["seeding_fixture_attempts"])
+            db.execute("""INSERT INTO main.seeding_fixture_attempts
+                SELECT request_id,'legacy',revision,max_upload_bytes,0,'legacy'
+                FROM main.seeding_plans""")
+            db.execute("PRAGMA main.user_version=2")
         _check_schema(db)
         db.commit()
     except BaseException:

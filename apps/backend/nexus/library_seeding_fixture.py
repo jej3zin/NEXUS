@@ -17,6 +17,7 @@ from .guardian import Decision
 from . import library_acquisition_torrent as torrent
 from . import library_seeding_guardian as gates
 from . import library_seeding_queue as queue
+from . import library_seeding_ledger as ledger
 from .library_acquisition_guardian import _check_db_directory
 from .library_acquisition_handoff import _database_identity
 from .library_catalog_guardian import _authorize, _cancelled
@@ -25,6 +26,7 @@ from .library_seeding_state import State
 
 QUALIFY = "library.seeding.fixture.qualify"
 UPLOAD = "library.seeding.fixture.upload.approve"
+RECOVER_FIXTURE = "library.seeding.fixture.recover"
 _HEADER = b"\x13BitTorrent protocol" + bytes(8)
 _SENDER = b"-NX1250-FIXTURE-SEED"
 _CHUNK = 4096
@@ -119,7 +121,7 @@ def guarded_upload_fixture(guardian, db, directory_fd, request_id, revision, *,
 
     The controller owns the other socket and must not share descriptors.
     Receipt measures bytes accepted by the kernel, not remote delivery;
-    independent fixture receiver checks exact content. No persistent allowance.
+    independent fixture receiver checks exact content. Reservations are durable.
     """
     if type(attempt) is not Attempt:
         raise ValueError("Expected synthetic attempt")
@@ -195,6 +197,8 @@ def _upload(guardian, db, directory_fd, request_id, revision,
         check()
 
         scope = approval_scope(intent, revision, attempt)
+        key = scope.rsplit(":",1)[1]
+        transaction(lambda: ledger.admit(db,current(),key))
         # A new exact one-use token, independent of planning or network approval.
         with guardian.lock:
             if (guardian.epoch != epoch or guardian.policy.evaluate(UPLOAD) != Decision.APPROVAL_REQUIRED
@@ -212,13 +216,18 @@ def _upload(guardian, db, directory_fd, request_id, revision,
         # All transmitted bytes (including control headers) are serialized
         # against STOP and plan revision changes. Only nonblocking writes in
         # the short lease; never sleep or wait for a peer under the lease.
-        def transmit(chunk):
+        def transmit(chunk, *, payload_offset=None):
             def send():
                 live()
+                if payload_offset is not None:
+                    ledger.check_write(db,plan,key,payload_offset,len(chunk))
                 try:
-                    return peer.send(chunk, socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL)
+                    count = peer.send(chunk, socket.MSG_DONTWAIT | socket.MSG_NOSIGNAL)
                 except BlockingIOError:
                     return None
+                if payload_offset is not None and count > 0:
+                    ledger.record(db,plan,key,payload_offset,count)
+                return count
             return transaction(send)
 
         def wait_io(read=False):
@@ -269,7 +278,7 @@ def _upload(guardian, db, directory_fd, request_id, revision,
                     check()
                     sleep(min(_POLL, max(0, ready-monotonic())))
                 wait_io()
-                count = transmit(part)
+                count = transmit(part,payload_offset=sent)
                 if count is None:
                     continue
                 if not 0 < count <= len(part):
@@ -294,6 +303,11 @@ def _upload(guardian, db, directory_fd, request_id, revision,
             if (receive(4) != pack(">I", 13)
                     or receive(13) != pack(">BIII", 6, index, 0, len(piece))):
                 raise PermissionError("Unexpected synthetic piece request")
+            def reserve():
+                live()
+                ledger.reserve(db,plan,key,sent,len(piece))
+            # Commit reservation before even sending the PIECE header.
+            transaction(reserve)
             send_control(pack(">IBII", 9+len(piece), 7, index, 0))
             send_payload(piece)
 
@@ -301,7 +315,36 @@ def _upload(guardian, db, directory_fd, request_id, revision,
             live()
             if sent != len(data) or measured.hexdigest() != intent.content_sha256:
                 raise RuntimeError("Incomplete fixture upload")
+            ledger.finish(db,plan,key)
             return Result(intent.scope(), revision, sent, pieces,
                           measured.hexdigest(), monotonic()-started)
 
         return transaction(finish)
+
+
+def guarded_fixture_account(guardian, db, request_id, *, cancelled):
+    """Read only; no attempt token or file bytes in returned totals."""
+    return gates._metadata_transaction(guardian,db,gates.READ,
+        lambda: ledger.account(db,queue._get(db,request_id)),cancelled=cancelled)
+
+
+def guarded_recover_fixture(guardian, db, directory_fd, request_id, revision, key, *, cancelled):
+    """Passive exact-ledger recovery after worker ownership is free."""
+    actions = (gates.READ, RECOVER_FIXTURE)
+    epoch = _authorize(guardian,actions)
+    if type(revision) is not int or not 0 <= revision <= queue.MAX_REVISION:
+        raise ValueError("Invalid recovery revision")
+    if type(key) is not str or not queue._DIGEST.fullmatch(key):
+        raise ValueError("Invalid recovery attempt identity")
+    if cancelled():
+        raise InterruptedError("Fixture recovery cancelled")
+    with worker_lease(directory_fd):
+        _check_db_directory(db,directory_fd)
+        def recover():
+            _check_db_directory(db,directory_fd)
+            plan = queue._get(db,request_id)
+            if plan.revision != revision:
+                raise PermissionError("Stale fixture recovery revision")
+            return ledger.recover(db,plan,key)
+        return gates._metadata_transaction(guardian,db,actions,recover,
+            cancelled=cancelled,epoch=epoch)

@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import socket
 import sqlite3
+import subprocess
+import sys
 from struct import pack, unpack
 from tempfile import TemporaryDirectory
 from time import monotonic, time
@@ -23,7 +25,7 @@ ID = "b"*32
 PEER = b"-NX1250-TEST-RECV123"
 HEADER = b"\x13BitTorrent protocol" + bytes(8)
 STOP = lambda: False
-ALLOWED = frozenset({gates.PLAN, gates.READ, gates.CONTROL, fixture.QUALIFY,
+ALLOWED = frozenset({gates.PLAN, gates.READ, gates.CONTROL, fixture.QUALIFY, fixture.RECOVER_FIXTURE,
                      "guardian.stop", "guardian.resume"})
 APPROVALS = frozenset({gates.REDISTRIBUTION, fixture.UPLOAD, "network.external"})
 DATA = fixture.fixture_bytes()
@@ -121,7 +123,7 @@ class UploadTests(unittest.TestCase):
 
     def test_positive_exact_payload_rate_audit_and_no_state_promotion(self):
         self.enqueue()
-        before = tuple(self.db.iterdump())
+        before = self.db.execute("SELECT * FROM seeding_plans").fetchall()
         attempt, reader = self.pair()
         attempt.peer.settimeout(8)
         self.requests(reader)
@@ -134,7 +136,11 @@ class UploadTests(unittest.TestCase):
         self.assertGreaterEqual(result.elapsed_seconds, len(DATA)/self.intent.max_rate_bytes_per_sec)
         self.assertLess(result.elapsed_seconds,self.intent.max_runtime_seconds)
         self.assertFalse(result.production_qualified)
-        self.assertEqual(before,tuple(self.db.iterdump()))
+        self.assertEqual(before,self.db.execute("SELECT * FROM seeding_plans").fetchall())
+        self.assertEqual(self.db.execute("SELECT count(*) FROM seeding_history").fetchone()[0],0)
+        summary = fixture.guarded_fixture_account(self.guardian,self.db,ID,cancelled=STOP)
+        self.assertEqual((summary.charged,summary.confirmed,summary.active,summary.remaining),
+                         (len(DATA),len(DATA),0,0))
         self.assertEqual(queue._get(self.db,ID).state,State.PROPOSED)
         self.assertTrue(self.guardian.audit(action=fixture.UPLOAD,decision="allow"))
         with worker_lease(self.fd):
@@ -289,7 +295,7 @@ class UploadTests(unittest.TestCase):
             pass
 
     def test_revocation_or_pause_after_first_chunk_prevents_more_payload(self):
-        self.enqueue()
+        self.enqueue(replace(self.intent,max_upload_bytes=2*len(DATA)))
         for mode in ("revoke","pause"):
             with self.subTest(mode=mode):
                 attempt,reader = self.pair()
@@ -318,6 +324,10 @@ class UploadTests(unittest.TestCase):
                 if mode == "revoke":
                     self.guardian.set_stopped(False)
                     self.assertEqual(queue._get(self.db,ID).state,State.PROPOSED)
+                    summary = fixture.guarded_fixture_account(self.guardian,self.db,ID,cancelled=STOP)
+                    self.assertEqual((summary.charged,summary.confirmed),(BLOCK,fixture._CHUNK))
+                    fixture.guarded_recover_fixture(self.guardian,self.db,self.fd,ID,0,
+                                                    summary.active_key,cancelled=STOP)
                 else:
                     self.assertEqual(queue._get(self.db,ID).state,State.PAUSED)
                 with worker_lease(self.fd):
@@ -376,6 +386,140 @@ class UploadTests(unittest.TestCase):
             with self.assertRaises(InterruptedError):
                 self.upload(attempt,self.approval(attempt))
         self.assertEqual(self.drain(reader)[FIRST_PAYLOAD:],DATA[:fixture._CHUNK])
+
+    def account(self):
+        return fixture.guarded_fixture_account(self.guardian,self.db,ID,cancelled=STOP)
+
+    def recover(self,key,*,guardian=None,revision=0):
+        return fixture.guarded_recover_fixture(guardian or self.guardian,self.db,self.fd,ID,
+                    revision,key,cancelled=STOP)
+
+    def test_completed_quota_survives_reopen_and_refuses_second_attempt(self):
+        self.enqueue()
+        attempt,reader = self.pair()
+        self.requests(reader)
+        self.upload(attempt,self.approval(attempt))
+        self.assertEqual(self.decode(self.drain(reader)),DATA)
+        self.db.close()
+        self.db = sqlite3.connect(self.directory/"seeding.sqlite",timeout=.1)
+        self.addCleanup(self.db.close)
+        queue.initialize(self.db)
+        self.assertEqual((self.account().charged,self.account().remaining),(len(DATA),0))
+        attempt,reader = self.pair()
+        self.requests(reader)
+        with self.assertRaises(PermissionError):
+            self.upload(attempt,self.approval(attempt))
+        self.assertEqual(self.drain(reader),b"")
+
+    def test_recovery_keeps_charge_and_requires_fresh_approval(self):
+        self.enqueue(replace(self.intent,max_upload_bytes=BLOCK+len(DATA)))
+        attempt,reader = self.pair()
+        self.requests(reader,count=1)
+        reader.sendall(pack(">IBIII",13,6,0,0,BLOCK))
+        token = self.approval(attempt)
+        with self.assertRaises(PermissionError):
+            self.upload(attempt,token)
+        self.assertEqual(self.drain(reader)[FIRST_PAYLOAD:],DATA[:BLOCK])
+        active = self.account()
+        self.assertEqual((active.charged,active.confirmed,active.active),(BLOCK,BLOCK,1))
+        attempt,reader = self.pair()
+        self.requests(reader)
+        with self.assertRaises(PermissionError):
+            self.upload(attempt,self.approval(attempt))
+        self.assertEqual(self.drain(reader),b"")
+        denied = self.guard("recover-denied.sqlite",ALLOWED-{fixture.RECOVER_FIXTURE})
+        with self.assertRaises(PermissionError):
+            self.recover(active.active_key,guardian=denied)
+        with self.assertRaises(PermissionError):
+            self.recover("0"*64)
+        with self.assertRaises(PermissionError):
+            self.recover(active.active_key,revision=1)
+        with worker_lease(self.fd), self.assertRaises(WorkerBusy):
+            self.recover(active.active_key)
+        recovered = self.recover(active.active_key)
+        self.assertEqual((recovered.charged,recovered.active,recovered.remaining),(BLOCK,0,len(DATA)))
+        with self.assertRaises(PermissionError):
+            self.recover(active.active_key)
+        attempt,reader = self.pair()
+        self.requests(reader)
+        with self.assertRaises(PermissionError):
+            self.upload(attempt,token)
+        self.assertEqual(self.drain(reader),b"")
+        attempt,reader = self.pair()
+        self.requests(reader)
+        self.upload(attempt,self.approval(attempt))
+        self.assertEqual(self.decode(self.drain(reader)),DATA)
+        self.assertEqual((self.account().charged,self.account().confirmed,self.account().remaining),
+                         (BLOCK+len(DATA),BLOCK+len(DATA),0))
+
+    def test_crash_after_kernel_write_before_checkpoint_conservatively_charged(self):
+        self.enqueue(replace(self.intent,max_upload_bytes=BLOCK+len(DATA)))
+        source = """
+import os, socket, sqlite3, sys
+from pathlib import Path
+from struct import pack
+from nexus.guardian import RuntimeGuardian, Policy
+from nexus import library_seeding_fixture as f
+from nexus import library_seeding_guardian as g
+from nexus import library_seeding_queue as q
+root=Path(sys.argv[1])
+db=sqlite3.connect(root/'queue'/'seeding.sqlite',timeout=.1)
+fd=os.open(root/'queue',os.O_RDONLY|os.O_DIRECTORY)
+guardian=RuntimeGuardian(root/'guardian.sqlite',Policy(frozenset({g.READ,f.QUALIFY}),
+                                                frozenset({f.UPLOAD})))
+server,reader=socket.socketpair()
+peer_id=b'-NX1250-TEST-RECV123'
+attempt=f.Attempt(peer_id,server)
+p=q._get(db,'b'*32)
+token=guardian.approve(f.UPLOAD,f.approval_scope(p.intent,0,attempt))
+manifest=f.torrent.parse_fixture(f.fixture_metainfo())
+reader.sendall(f._HEADER+manifest.info_hash+peer_id+pack('>IB',1,2)+pack('>IBIII',13,6,0,0,16384))
+def crash(db,plan,key,offset,count):
+    # Genuine kernel send already happened, but this transaction has not committed.
+    observed=reader.recv(65536,socket.MSG_PEEK|socket.MSG_DONTWAIT)
+    if offset==0 and count>0 and observed[92:92+count]==f.fixture_bytes()[:count]:
+        os._exit(73)
+    os._exit(74)
+f.ledger.record=crash
+f.guarded_upload_fixture(guardian,db,fd,p.intent.request_id,0,attempt=attempt,
+                        approval=token,cancelled=lambda:False)
+os._exit(75)
+"""
+        child = subprocess.run([sys.executable,"-c",source,str(self.root)],
+                               capture_output=True,text=True,timeout=10)
+        self.assertEqual(child.returncode,73,child.stderr)
+        self.db.close()
+        self.db = sqlite3.connect(self.directory/"seeding.sqlite",timeout=.1)
+        self.addCleanup(self.db.close)
+        queue.initialize(self.db)
+        a = self.account()
+        self.assertEqual((a.charged,a.confirmed,a.active),(BLOCK,0,1))
+        self.assertEqual(self.recover(a.active_key).remaining,len(DATA))
+        attempt,reader = self.pair()
+        self.requests(reader)
+        self.upload(attempt,self.approval(attempt))
+        self.assertEqual(self.decode(self.drain(reader)),DATA)
+        self.assertEqual((self.account().charged,self.account().confirmed,self.account().remaining),
+                         (BLOCK+len(DATA),len(DATA),0))
+
+    def test_v1_migration_preserves_metadata_but_never_invents_quota(self):
+        self.enqueue()
+        before = self.db.execute("SELECT * FROM seeding_plans").fetchall()
+        # Exact prior schema, as if produced by R4. No historical accounting.
+        self.db.execute("DROP TABLE main.seeding_fixture_attempts")
+        self.db.execute("PRAGMA main.user_version=1")
+        self.db.commit()
+        queue.initialize(self.db)
+        self.assertEqual(before,self.db.execute("SELECT * FROM seeding_plans").fetchall())
+        a = self.account()
+        self.assertEqual((a.charged,a.confirmed,a.active,a.remaining),(len(DATA),0,0,0))
+        queue.initialize(self.db)
+        self.assertEqual(a,self.account())
+        attempt,reader = self.pair()
+        self.requests(reader)
+        with self.assertRaises(PermissionError):
+            self.upload(attempt,self.approval(attempt))
+        self.assertEqual(self.drain(reader),b"")
 
     def test_socket_type_and_db_directory_rejected(self):
         a,b = socket.socketpair(type=socket.SOCK_DGRAM)
