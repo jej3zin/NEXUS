@@ -17,7 +17,8 @@ def make_manifest():
     entries = [{"mediaType": kind, "digest": "sha256:"+sha256(data).hexdigest(),
                 "size": len(data)} for kind, data in blobs]
     manifest = {"schemaVersion": 2, "mediaType": "application/vnd.docker.distribution.manifest.v2+json",
-                "config": entries[0], "layers": entries[1:]}
+                "config": entries[0], "layers": entries[1:],
+                "runner": "ggml", "format": "gguf"}
     return manifest, blobs
 
 
@@ -32,10 +33,15 @@ def fixture():
         root = Path(tmp)
         manifest, blobs = make_manifest()
         raw, digest = encode(manifest)
-        path = root/a.MANIFEST
-        path.parent.mkdir(parents=True)
-        path.write_bytes(raw)
         (root/"blobs").mkdir()
+        (root/a.manifest_relative(digest)).write_bytes(raw)
+        tag = root/a.TAG
+        tag.parent.mkdir(parents=True)
+        tag.symlink_to(a.tag_target(digest))
+        # Preserve (and deliberately ignore) a conflicting legacy manifest.
+        legacy = root/a.LEGACY_MANIFEST
+        legacy.parent.mkdir(parents=True)
+        legacy.write_bytes(b"legacy compatibility shadow")
         for _, data in blobs:
             (root/"blobs"/("sha256-"+sha256(data).hexdigest())).write_bytes(data)
         yield root, digest, blobs
@@ -46,7 +52,7 @@ class ArtifactTests(unittest.TestCase):
         with fixture() as (root, digest, blobs):
             with a.pinned_bundle(root, expected_digest=digest) as artifacts:
                 self.assertEqual(len(artifacts), 4)
-                self.assertEqual(artifacts[0].relative, a.MANIFEST)
+                self.assertEqual(artifacts[0].relative, a.manifest_relative(digest))
                 self.assertEqual(artifacts[0].sha256, digest)
                 for item in artifacts:
                     item.verify(rehash=True)
@@ -58,6 +64,9 @@ class ArtifactTests(unittest.TestCase):
         for alter in (
             lambda obj: obj.update(schemaVersion=True),
             lambda obj: obj.update(extra="unexpected"),
+            lambda obj: obj.update(runner="mlx"),
+            lambda obj: obj.update(format="safetensors"),
+            lambda obj: obj.update(manifests=[]),
             lambda obj: obj["layers"][0].update(digest="sha256:../bad"),
             lambda obj: obj["layers"][0].update(size=True),
             lambda obj: obj["layers"][0].update(mediaType="application/vnd.ollama.image.adapter"),
@@ -73,6 +82,29 @@ class ArtifactTests(unittest.TestCase):
         raw, digest = encode(manifest)
         with self.assertRaises(ValueError):
             a.descriptors(raw, expected_digest="a"*64)
+
+    def test_v2_tag_has_no_fallback_or_untrusted_symlink_resolution(self):
+        for kind in ("missing", "wrong", "absolute", "regular", "changed"):
+            with self.subTest(kind=kind), fixture() as (root, digest, _):
+                tag = root/a.TAG
+                if kind == "changed":
+                    with self.assertRaises(ValueError):
+                        with a.pinned_bundle(root, expected_digest=digest):
+                            tag.unlink()
+                            tag.symlink_to(a.tag_target("f"*64))
+                    continue
+                tag.unlink()
+                # Even an exact legacy manifest is not a fallback.
+                (root/a.LEGACY_MANIFEST).write_bytes((root/a.manifest_relative(digest)).read_bytes())
+                if kind == "wrong":
+                    tag.symlink_to(a.tag_target("f"*64))
+                elif kind == "absolute":
+                    tag.symlink_to(root/a.manifest_relative(digest))
+                elif kind == "regular":
+                    tag.write_bytes((root/a.manifest_relative(digest)).read_bytes())
+                with self.assertRaises((OSError, ValueError)):
+                    with a.pinned_bundle(root, expected_digest=digest):
+                        self.fail("Unexpected V2 tag acceptance")
 
     def test_refuse_changed_or_nonregular_blobs(self):
         for kind in ("symlink", "fifo", "bad_hash", "changed"):
@@ -113,6 +145,9 @@ class ArtifactTests(unittest.TestCase):
                 for obj in artifacts:
                     idx = argv.index("/models/"+obj.relative)
                     self.assertEqual(argv[idx-2:idx], ["--ro-bind-fd", str(obj.fd)])
+                idx = argv.index("/models/"+a.TAG)
+                self.assertEqual(argv[idx-2:idx], ["--symlink", a.tag_target(digest)])
+                self.assertNotIn("/models/"+a.LEGACY_MANIFEST, argv)
                 self.assertNotIn(str(root), argv)
                 self.assertNotIn("/home", argv)
                 self.assertNotIn("--share-net", argv)

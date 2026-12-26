@@ -196,14 +196,18 @@ def run_fixture(engine_digest):
 
 def inside(args):
     sys.path.insert(0, "/qualify")
-    from nexus.library_media_translation_artifacts import MANIFEST, DIGEST, descriptors
+    from nexus.library_media_translation_artifacts import TAG, manifest_relative, tag_target, descriptors
     verify_isolation()
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    with (Path("/models")/MANIFEST).open("rb") as stream:
+    manifest = Path("/models")/manifest_relative()
+    tag = Path("/models")/TAG
+    require(tag.is_symlink() and os.readlink(tag) == tag_target()
+            and tag.resolve(strict=True) == manifest, "Unexpected isolated V2 tag")
+    with manifest.open("rb") as stream:
         raw = stream.read(64*1024+1)
     layers = descriptors(raw)
-    for path in (Path("/models")/MANIFEST,
+    for path in (manifest, tag,
                  *(Path("/models/blobs")/("sha256-"+digest) for _, digest, _ in layers),
                  Path(ENGINE)):
         require(not os.access(path, os.W_OK), "Unexpected writable artifact")
@@ -213,6 +217,10 @@ def inside(args):
 
 
 def sandbox_command(decoy, engine_fd, engine_digest, artifacts):
+    from nexus.library_media_translation_artifacts import TAG, manifest_relative, tag_target
+    manifest_digest = artifacts[0].sha256
+    require(artifacts[0].relative == manifest_relative(manifest_digest),
+            "Expected exact V2 manifest blob")
     command = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
                "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
                "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
@@ -224,12 +232,14 @@ def sandbox_command(decoy, engine_fd, engine_digest, artifacts):
                "--size", str(128*1024*1024), "--tmpfs", "/tmp",
                "--dir", "/qualify", "--dir", "/qualify/nexus",
                "--dir", "/models", "--dir", "/models/blobs",
-               "--dir", "/models/manifests", "--dir", "/models/manifests/registry.ollama.ai",
-               "--dir", "/models/manifests/registry.ollama.ai/library",
-               "--dir", "/models/manifests/registry.ollama.ai/library/qwen3",
+               "--dir", "/models/manifests",
+               "--dir", "/models/manifests-v2", "--dir", "/models/manifests-v2/ollama.com",
+               "--dir", "/models/manifests-v2/ollama.com/library",
+               "--dir", "/models/manifests-v2/ollama.com/library/qwen3",
                "--ro-bind-fd", str(engine_fd), ENGINE]
     for artifact in artifacts:
         command.extend(("--ro-bind-fd", str(artifact.fd), "/models/"+artifact.relative))
+    command.extend(("--symlink", tag_target(manifest_digest), "/models/"+TAG))
     for name in ("__init__.py", "library_media_subtitles.py", "library_media_translation.py",
                  "library_media_translation_ollama.py", "library_media_translation_artifacts.py"):
         command.extend(("--ro-bind", str(PKG/name), "/qualify/nexus/"+name))
@@ -266,7 +276,7 @@ def service(args):
         digest = hash_fd(fd, identity[2])
         engine = Artifact("ollama", fd, identity, digest)
         with pinned_bundle(Path(args.models_dir)) as artifacts:
-            print("PASS: exact full manifest and all referenced blob digests", flush=True)
+            print("PASS: exact V2 manifest, named tag and all referenced blob digests", flush=True)
             with tempfile.TemporaryDirectory(prefix="nexus-translation-host-", dir="/tmp") as tmp:
                 decoy = Path(tmp)/"private.txt"
                 decoy.write_bytes(b"host-only fixture")
