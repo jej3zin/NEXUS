@@ -126,9 +126,12 @@ class NativeJobTests(unittest.TestCase):
         self.assertEqual(self.count(),0)
         self.assertEqual(self.job().state,State.TRANSFERRING)
 
-    def worker(self, relay, stop, *, peer_id=PEER, corruption=False,
-               duplicate=False, revoke=False, altered_output=False):
+    def worker(self, relay, stop, prefix, checkpoint, *, peer_id=PEER, corruption=False,
+               duplicate=False, revoke=False, altered_output=False, save_before_revoke=False,
+               request_retained=False, send_retained=False):
         self.calls+=1
+        first = len(prefix)//len(PIECES[0])
+        self.received_indices=[]
         a,engine=socket.socketpair()
         b,peer=socket.socketpair()
         sockets=(a,b,engine,peer)
@@ -144,8 +147,11 @@ class NativeJobTests(unittest.TestCase):
                 b.sendall(packet(5,b"\xf0"))
                 self.assertEqual(receive(b,5),packet(2))
                 b.sendall(packet(1))
-                for i,part in enumerate(PIECES):
+                for i in range(first,len(PIECES)):
+                    part=PIECES[i]
                     self.assertEqual(receive(b,17),packet(6,struct.pack(">III",i,0,len(part))))
+                    if send_retained and i==first:
+                        b.sendall(packet(7,struct.pack(">II",0,0)+PIECES[0]))
                     body=bytes([part[0]^1])+part[1:] if corruption and i==0 else part
                     frame=packet(7,struct.pack(">II",i,0)+body)
                     b.sendall(frame)
@@ -164,7 +170,7 @@ class NativeJobTests(unittest.TestCase):
             t.start()
         start(source)
         start(lambda:relay(engine,peer))
-        output=bytearray()
+        output=bytearray(prefix)
         engine_error=None
         try:
             a.sendall(HANDSHAKE+bytes(8)+MANIFEST.info_hash+bytes(20))
@@ -172,11 +178,17 @@ class NativeJobTests(unittest.TestCase):
             self.assertEqual(receive(a,6),packet(5,b"\xf0"))
             a.sendall(packet(2))
             self.assertEqual(receive(a,5),packet(1))
-            for i,part in enumerate(PIECES):
+            for i in range(first,len(PIECES)):
+                part=PIECES[i]
+                if request_retained and i==first:
+                    a.sendall(packet(6,struct.pack(">III",0,0,len(PIECES[0]))))
                 a.sendall(packet(6,struct.pack(">III",i,0,len(part))))
                 self.assertEqual(receive(a,13),struct.pack(">IBII",9+len(part),7,i,0))
                 output.extend(receive(a,len(part)))
-                if revoke and i==0:
+                self.received_indices.append(i)
+                if revoke and i==first:
+                    if save_before_revoke:
+                        self.assertEqual(checkpoint(),len(output))
                     self.guardian.set_stopped(True)
                     self.assertTrue(stop())
                     break
@@ -247,19 +259,19 @@ class NativeJobTests(unittest.TestCase):
     def test_peer_identity_mismatch(self):
         self.enqueue()
         with self.assertRaises(WireRejected):
-            self.run_job(run_worker=lambda r,s:self.worker(r,s,peer_id=b"X"*20))
+            self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,peer_id=b"X"*20))
         self.assert_unpublished()
 
     def test_corrupt_piece_refused(self):
         self.enqueue()
         with self.assertRaises(WireRejected):
-            self.run_job(run_worker=lambda r,s:self.worker(r,s,corruption=True))
+            self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,corruption=True))
         self.assert_unpublished()
 
     def test_duplicate_piece_refused(self):
         self.enqueue()
         with self.assertRaises(WireRejected):
-            self.run_job(run_worker=lambda r,s:self.worker(r,s,duplicate=True))
+            self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,duplicate=True))
         self.assert_unpublished()
 
     def test_full_digest_mismatch_despite_valid_pieces(self):
@@ -271,8 +283,8 @@ class NativeJobTests(unittest.TestCase):
 
     def test_destination_replacement_after_wire_refused(self):
         self.enqueue()
-        def worker(r,s):
-            value=self.worker(r,s)
+        def worker(r,s,p,c):
+            value=self.worker(r,s,p,c)
             self.partial.rename(self.volume/"retained")
             self.partial.mkdir(mode=0o700)
             return value
@@ -283,8 +295,8 @@ class NativeJobTests(unittest.TestCase):
 
     def test_second_relay_attempt_denied_and_closed(self):
         self.enqueue()
-        def worker(r,s):
-            result=self.worker(r,s)
+        def worker(r,s,p,c):
+            result=self.worker(r,s,p,c)
             a,b=socket.socketpair()
             c,d=socket.socketpair()
             try:
@@ -301,19 +313,19 @@ class NativeJobTests(unittest.TestCase):
     def test_report_without_wire_witness_denied(self):
         self.enqueue()
         with self.assertRaises(PermissionError):
-            self.run_job(run_worker=lambda r,s:DATA)
+            self.run_job(run_worker=lambda r,s,p,c:DATA)
         self.assert_unpublished()
 
     def test_worker_output_tampering_refused(self):
         self.enqueue()
         with self.assertRaises(PermissionError):
-            self.run_job(run_worker=lambda r,s:self.worker(r,s,altered_output=True))
+            self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,altered_output=True))
         self.assert_unpublished()
 
     def test_recover_revocation_and_fresh_authorization(self):
         self.enqueue()
         with self.assertRaises((InterruptedError,PermissionError)):
-            self.run_job(run_worker=lambda r,s:self.worker(r,s,revoke=True))
+            self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,revoke=True))
         self.assert_unpublished()
         self.assertTrue(self.guardian.status()["stopped"])
         self.guardian.set_stopped(False)
@@ -323,8 +335,8 @@ class NativeJobTests(unittest.TestCase):
 
     def test_stop_resume_after_wire_does_not_refresh_epoch(self):
         self.enqueue()
-        def worker(r,s):
-            value=self.worker(r,s)
+        def worker(r,s,p,c):
+            value=self.worker(r,s,p,c)
             self.guardian.set_stopped(True)
             self.guardian.set_stopped(False)
             return value
@@ -334,10 +346,10 @@ class NativeJobTests(unittest.TestCase):
 
     def test_recovery_blocked_until_worker_and_publication_finish(self):
         self.enqueue()
-        def worker(r,s):
+        def worker(r,s,p,c):
             with self.assertRaises(WorkerBusy):
                 gates.guarded_recover(self.guardian,self.db,self.fd,ID,1,cancelled=STOP)
-            return self.worker(r,s)
+            return self.worker(r,s,p,c)
         self.assert_staged(self.run_job(run_worker=worker))
 
     def test_requeued_partial_exact_prefix_then_suffix(self):
@@ -351,6 +363,106 @@ class NativeJobTests(unittest.TestCase):
         gates.guarded_control(self.guardian,self.db,ID,2,Event.REQUEUE,cancelled=STOP)
         self.assert_staged(self.run_job(3),6)
         self.assertEqual(storage._read_checkpoint(self.db,ID).file_inode,before.file_inode)
+        self.assertEqual(self.received_indices,[1,2,3])
+
+    def save_and_requeue(self,data):
+        self.enqueue()
+        self.db.execute("BEGIN IMMEDIATE")
+        queue.apply_event(self.db,ID,0,Event.START)
+        self.db.commit()
+        saved=storage.guarded_append(self.guardian,self.db,self.fd,ID,1,
+            expected_offset=0,data=data,**self.options())
+        gates.guarded_recover(self.guardian,self.db,self.fd,ID,1,cancelled=STOP)
+        gates.guarded_control(self.guardian,self.db,ID,2,Event.REQUEUE,cancelled=STOP)
+        return saved
+
+    def test_native_piece_checkpoint_before_revoke_and_resume_only_suffix(self):
+        self.enqueue()
+        with self.assertRaises((InterruptedError,PermissionError)):
+            self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,revoke=True,save_before_revoke=True))
+        before=storage._read_checkpoint(self.db,ID)
+        self.assertEqual(before.size,len(PIECES[0]))
+        self.assertEqual(before.sha256,hashlib.sha256(PIECES[0]).hexdigest())
+        self.assertEqual((self.partial/(ID+".partial")).read_bytes(),PIECES[0])
+        self.assertEqual(self.count(),0)
+        self.guardian.set_stopped(False)
+        gates.guarded_recover(self.guardian,self.db,self.fd,ID,1,cancelled=STOP)
+        gates.guarded_control(self.guardian,self.db,ID,2,Event.REQUEUE,cancelled=STOP)
+        self.assert_staged(self.run_job(3),6)
+        self.assertEqual(self.received_indices,[1,2,3])
+        self.assertEqual(storage._read_checkpoint(self.db,ID).file_inode,before.file_inode)
+
+    def test_checkpoint_call_after_stop_resume_epoch_refused(self):
+        self.enqueue()
+        def worker(r,s,p,c):
+            value=self.worker(r,s,p,c)
+            self.guardian.set_stopped(True)
+            self.guardian.set_stopped(False)
+            with self.assertRaises(InterruptedError):
+                c()
+            return value
+        with self.assertRaises(InterruptedError):
+            self.run_job(run_worker=worker)
+        self.assert_unpublished()
+
+    def test_checkpoint_owner_thread_only_and_no_full_before_witness(self):
+        self.enqueue()
+        def worker(r,s,p,c):
+            errors=[]
+            def foreign():
+                try:
+                    c()
+                except BaseException as exc:
+                    errors.append(exc)
+            t=threading.Thread(target=foreign)
+            t.start()
+            t.join(2)
+            self.assertFalse(t.is_alive())
+            self.assertEqual(len(errors),1)
+            self.assertIsInstance(errors[0],PermissionError)
+            value=self.worker(r,s,p,c)
+            self.assertEqual(c(),len(DATA)-len(PIECES[-1]))
+            self.assertEqual(c(),len(DATA)-len(PIECES[-1]))
+            self.assertEqual(self.count(),0)
+            return b"X"+value[1:]
+        with self.assertRaises(PermissionError):
+            self.run_job(run_worker=worker)
+        cp=storage._read_checkpoint(self.db,ID)
+        self.assertEqual(cp.size,len(DATA)-len(PIECES[-1]))
+        self.assertEqual(self.count(),0)
+
+    def test_valid_storage_digest_but_wrong_torrent_piece_refused(self):
+        saved=self.save_and_requeue(b"X"*len(PIECES[0]))
+        with self.assertRaises(PermissionError):
+            self.run_job(3)
+        self.assertEqual(self.calls,0)
+        self.assertEqual(storage._read_checkpoint(self.db,ID),saved)
+
+    def test_unaligned_checkpoint_refused_and_preserved(self):
+        saved=self.save_and_requeue(PIECES[0][:-1])
+        with self.assertRaises(PermissionError):
+            self.run_job(3)
+        self.assertEqual(self.calls,0)
+        self.assertEqual(storage._read_checkpoint(self.db,ID),saved)
+
+    def test_full_exact_checkpoint_needs_no_native_worker(self):
+        self.save_and_requeue(DATA)
+        self.assert_staged(self.run_job(3,run_worker=lambda *args:self.fail("Unneeded download")),6)
+        self.assertEqual(self.calls,0)
+
+    def test_outbound_request_for_retained_piece_rejected(self):
+        saved=self.save_and_requeue(PIECES[0])
+        with self.assertRaises(WireRejected):
+            self.run_job(3,run_worker=lambda r,s,p,c:self.worker(r,s,p,c,request_retained=True))
+        self.assertEqual(storage._read_checkpoint(self.db,ID),saved)
+        self.assertEqual(self.count(),0)
+
+    def test_unsolicited_retained_piece_rejected(self):
+        saved=self.save_and_requeue(PIECES[0])
+        with self.assertRaises(WireRejected):
+            self.run_job(3,run_worker=lambda r,s,p,c:self.worker(r,s,p,c,send_retained=True))
+        self.assertEqual(storage._read_checkpoint(self.db,ID),saved)
+        self.assertEqual(self.count(),0)
 
     def test_reserved_handoff_retry_no_native_relaunch(self):
         self.enqueue()
@@ -367,7 +479,7 @@ class NativeJobTests(unittest.TestCase):
         self.guardian.set_stopped(False)
         gates.guarded_recover(self.guardian,self.db,self.fd,ID,2,cancelled=STOP)
         gates.guarded_control(self.guardian,self.db,ID,3,Event.REQUEUE,cancelled=STOP)
-        self.assert_staged(self.run_job(4,run_worker=lambda r,s:self.fail("Unexpected relaunch")),7)
+        self.assert_staged(self.run_job(4,run_worker=lambda r,s,p,c:self.fail("Unexpected relaunch")),7)
         self.assertEqual(self.calls,1)
 
 
@@ -408,8 +520,10 @@ exact(68)
 exact(6)
 s.sendall(struct.pack('>IB',1,2))
 assert exact(5)==struct.pack('>IB',1,1)
-data=bytearray()
-for i in range(4):
+first=int(sys.argv[4])
+path=Path(sys.argv[2],'fixture.bin')
+data=bytearray(path.read_bytes()[:first*16384] if first else b"")
+for i in range(first,4):
     s.sendall(struct.pack('>IBIII',13,6,i,0,16384))
     assert exact(13)==struct.pack('>IBII',16393,7,i,0)
     data.extend(exact(16384))
@@ -419,7 +533,11 @@ assert not s.recv(1)
 s.close()
 print(sys.argv[3])
 """
-            return [sys.executable,"-c",code,MANIFEST.info_hash.hex(),str(destination),json.dumps(report(s))]
+            result=report(s)
+            first=s.get("resume_size",0)//16384
+            if "resume_size" in s:
+                result["rechecked_pieces"]=first
+            return [sys.executable,"-c",code,MANIFEST.info_hash.hex(),str(destination),json.dumps(result),str(first)]
         with TemporaryDirectory() as tmp:
             root=Path(tmp)
             with job_harness.fixture_volume(root) as (uuid,mountpoint), \

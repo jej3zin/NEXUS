@@ -143,6 +143,8 @@ def validate_report(raw, spec):
                 "unix_path": True, "unix_abstract": True, "private_path": True,
                 "environment": True, "raw_denied": True, "nested_userns_denied": True,
                 "descriptor_inventory": True, "sha256": DIGEST}
+    if "resume_size" in spec:
+        expected["rechecked_pieces"] = spec["resume_size"] // len(PIECES[0])
     if (type(report) is not dict or set(report) != set(expected) | {"netns"}
             or any(type(report[k]) is not type(v) or report[k] != v for k, v in expected.items())
             or not isinstance(report["netns"], str)
@@ -152,7 +154,7 @@ def validate_report(raw, spec):
     return report
 
 
-def _bounded_report(process, cancelled, timeout=45):
+def _bounded_report(process, cancelled, timeout=45, progress=None):
     """Read finite reporting pipes; poll cancellation while the process runs."""
     buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
     pending = set(buffers)
@@ -162,6 +164,10 @@ def _bounded_report(process, cancelled, timeout=45):
             raise InterruptedError("Isolated worker cancelled")
         if time.monotonic() >= deadline:
             raise TimeoutError("Isolated worker deadline")
+        if progress is not None:
+            progress()
+        if cancelled():
+            raise InterruptedError("Isolated worker cancelled")
         if not pending:
             time.sleep(.05)
             continue
@@ -205,10 +211,20 @@ def _read_worker_output(directory):
 
 
 def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, return_data=False,
-                    source_runner=serve_fixture):
+                    source_runner=serve_fixture, prefix=None, progress=None):
     """Trusted qualification controller; the worker cannot access the Guardian DB."""
     destination = root / "destination"
     destination.mkdir(mode=0o700)
+    if prefix is not None:
+        if (type(prefix) is not bytes or len(prefix) >= len(DATA)
+                or len(prefix) % len(PIECES[0]) or not DATA.startswith(prefix)):
+            raise ValueError("Invalid fixture disk seed")
+        if prefix:
+            with (destination/"fixture.bin").open("xb") as seed:
+                seed.write(prefix)
+                seed.truncate(len(DATA))
+                seed.flush()
+                os.fsync(seed.fileno())
     guardian = (RuntimeGuardian(root / "guardian.sqlite",
                                Policy(allowed=frozenset({QUALIFY}))) if bound_relay is None else None)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
@@ -219,6 +235,8 @@ def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, 
     stop = threading.Event()
     process = None
     spec = decoys.spec()
+    if prefix is not None:
+        spec.update(resume_size=len(prefix),resume_sha256=hashlib.sha256(prefix).hexdigest())
 
     def cancelled_worker():
         return stop.is_set() or cancelled()
@@ -250,7 +268,7 @@ def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, 
                                    close_fds=True, env={"PATH": "/usr/bin", "LC_ALL": "C",
                                                         "NEXUS_ISOLATION_SENTINEL": "synthetic"})
         a.close()
-        out, err = _bounded_report(process,cancelled_worker)
+        out, err = _bounded_report(process,cancelled_worker,progress=progress)
         if cancelled_worker():
             raise InterruptedError("Isolated worker cancelled")
         if process.returncode:
@@ -261,7 +279,8 @@ def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, 
             t.join(3)
         if any(t.is_alive() for t in threads) or errors:
             raise RuntimeError(f"Outer relay teardown: {errors}")
-        if requested != set(range(len(PIECES))):
+        first_missing = len(prefix or b"") // len(PIECES[0])
+        if requested != set(range(first_missing,len(PIECES))):
             raise AssertionError("Synthetic relay did not serve every piece")
         data = _read_worker_output(dst_fd)
         decoys.assert_quiet()

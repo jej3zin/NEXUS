@@ -1,25 +1,24 @@
 #!/usr/bin/env python3
-"""R6b native job-to-quarantine acceptance; synthetic isolated source only.
+"""R6c native checkpoint-resume-to-quarantine acceptance; synthetic isolated source only.
 
 Select an actual non-root ext4 data directory, or explicitly use the test-only
 filesystem fixture mode. Never connect to external peers or production data.
 """
 import argparse
 from contextlib import contextmanager, ExitStack
-from functools import partial
+import hashlib
 import json
 import os
 from pathlib import Path
 import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
-import threading
 from time import monotonic
 from unittest.mock import patch
 
 from qualify_library_torrent_isolation import Decoys, exercise_worker, META, DIGEST, DATA
-from qualify_library_torrent_relay import check_namespace, serve_fixture
-from qualify_library_torrent_resume import ResumeSource
+from qualify_library_torrent_relay import check_namespace
+from qualify_library_torrent_resume import ResumeSource, FIRST, MISSING, PIECE_SIZE
 from nexus.guardian import Policy, RuntimeGuardian
 from nexus import library_acquisition_guardian as gates
 from nexus import library_acquisition_handoff as handoff
@@ -102,39 +101,30 @@ def qualify(root,uuid,mountpoint):
             return native.guarded_native_job(guardian,db,df,qdb,qf,REQUEST,revision,
                                              run_worker=worker,**opts)
 
-        def native_worker(root_name, relay, stop, source_runner):
+        def native_worker(root_name, relay, stop, prefix, progress, source):
             folder=root/root_name
             folder.mkdir(mode=0o700)
+            def serve(sock,info,requested):
+                source.serve(sock,info,monotonic()+30)
+                requested.update(source.ledger.ranges)
             with Decoys(folder) as decoys:
-                _,data=exercise_worker(folder,decoys,bound_relay=relay,cancelled=stop,
-                                       return_data=True,source_runner=source_runner)
+                report,data=exercise_worker(folder,decoys,bound_relay=relay,cancelled=stop,
+                    return_data=True,source_runner=serve,prefix=prefix,progress=progress)
+                assert report["rechecked_pieces"]==len(prefix)//PIECE_SIZE
                 return data
 
-        # Use a real native peer and stall an outstanding missing-piece request.
-        # Guardian, not the worker, initiates cancellation before checkpoint.
+        # First engine serves only the first two complete pieces. Revocation
+        # happens on the DB owner thread after the independent relay has
+        # committed those pieces and native has an outstanding missing request.
         source=ResumeSource(interrupt=True)
-        watch_done=threading.Event()
-        watcher_errors=[]
-        def watch():
-            try:
-                deadline=monotonic()+30
-                while not watch_done.is_set() and monotonic()<deadline:
-                    if source.stalled.wait(.05):
-                        guardian.set_stopped(True)
-                        return
-            except BaseException as exc:
-                watcher_errors.append(exc)
-        def interrupted(relay,stop):
-            watcher=threading.Thread(target=watch,daemon=True)
-            watcher.start()
-            try:
-                return native_worker("worker-interrupted",relay,stop,
-                    lambda sock,info,requested:source.serve(sock,info,monotonic()+30))
-            finally:
-                watch_done.set()
-                watcher.join(3)
-                if watcher.is_alive() or watcher_errors:
-                    raise RuntimeError("Revocation watcher teardown failed")
+        expected=len(FIRST)*PIECE_SIZE
+        def interrupted(relay,stop,prefix,checkpoint):
+            assert prefix==b""
+            def progress():
+                saved=checkpoint()
+                if saved==expected and source.stalled.is_set():
+                    guardian.set_stopped(True)
+            return native_worker("worker-interrupted",relay,stop,prefix,progress,source)
 
         try:
             run(0,interrupted)
@@ -142,20 +132,39 @@ def qualify(root,uuid,mountpoint):
             assert source.stalled.is_set() and guardian.status()["stopped"]
         else:
             raise AssertionError("Interrupted native job unexpectedly published")
+        assert source.ledger.verify()==expected
         assert queue._get(db,REQUEST).state is State.TRANSFERRING
-        assert storage._read_checkpoint(db,REQUEST) is None
+        cp=storage._read_checkpoint(db,REQUEST)
+        assert cp.size==expected and cp.sha256==hashlib.sha256(DATA[:expected]).hexdigest()
+        assert (partial_dir/(REQUEST+".partial")).read_bytes()==DATA[:expected]
         assert qdb.execute("SELECT count(*) FROM quarantine_items").fetchone()[0]==0
         with worker_lease(df):
             pass
-        print("PASS: real native outstanding request revoked; no checkpoint or quarantine receipt",flush=True)
+        db.close()
+        qdb.close()
+        db=sqlite3.connect(jobs/"jobs.sqlite",timeout=.15)
+        qdb=sqlite3.connect(qroot/"quarantine.sqlite",timeout=.15)
+        stack.callback(db.close)
+        stack.callback(qdb.close)
+        assert storage._read_checkpoint(db,REQUEST)==cp
+        assert queue._get(db,REQUEST).state is State.TRANSFERRING
+        assert qdb.execute("SELECT count(*) FROM quarantine_items").fetchone()[0]==0
+        print(f"PASS: durable checkpoint {expected} verified bytes after DB reopen; Guardian revoked; no quarantine receipt",flush=True)
 
-        # Recovery is explicitly authorized, and restart gets a different epoch
-        # and revision. This is full fixture replay, not piece-efficient resume.
+        # Exact durable bytes are supplied to a fresh isolated worker. It must
+        # recheck the seed on disk; neither the relay nor the synthetic peer
+        # permits retransmission of retained pieces.
         guardian.set_stopped(False)
         gates.guarded_recover(guardian,db,df,REQUEST,1,cancelled=lambda:False)
         gates.guarded_control(guardian,db,REQUEST,2,Event.REQUEUE,cancelled=lambda:False)
-        receipt=run(3,lambda relay,stop:native_worker("worker-restarted",relay,stop,
-                        partial(serve_fixture,peer_id=PEER)))
+        resumed=ResumeSource(interrupt=False)
+        def restart(relay,stop,prefix,checkpoint):
+            assert prefix==DATA[:expected]
+            return native_worker("worker-restarted",relay,stop,prefix,checkpoint,resumed)
+        receipt=run(3,restart)
+        missing=resumed.ledger.verify()
+        assert missing==len(MISSING)*PIECE_SIZE and missing==len(DATA)-expected
+        print(f"PASS: fresh native disk recheck; only {missing} missing bytes transferred",flush=True)
         assert receipt.sha256==DIGEST and receipt.size==len(DATA) and receipt.revision==6
         assert queue._get(db,REQUEST).state is State.QUARANTINED
         row=qdb.execute("""SELECT i.state,o.object_name FROM quarantine_items i
@@ -187,12 +196,12 @@ def main():
             with fixture_volume(root) as (uuid,mountpoint):
                 qualify(root,uuid,mountpoint)
         print("NOTE: volume discovery substituted; physical ext4 not qualified")
-        print("=== R6b NATIVE JOB FIXTURE PASS ===")
+        print("=== R6c NATIVE RESUME FIXTURE PASS ===")
     else:
         parent,uuid,mountpoint=physical_volume(args.data_dir)
         with TemporaryDirectory(prefix="nexus-native-job-",dir=parent) as tmp:
             qualify(Path(tmp),uuid,mountpoint)
-        print("=== R6b NATIVE JOB PHYSICAL EXT4 PASS ===")
+        print("=== R6c NATIVE RESUME PHYSICAL EXT4 PASS ===")
 
 
 if __name__=="__main__":

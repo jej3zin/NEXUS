@@ -22,6 +22,7 @@ from .library_inventory import _mount_id
 from .library_quarantine_worker import worker_lease
 from .library_torrent_relay_guardian import QUALIFY
 from .library_torrent_wire_relay import relay_bound_native_fixture
+from .library_torrent_wire_policy import verified_prefix, WireRejected
 from .library_volumes import _UUID
 
 NATIVE = "library.acquisition.torrent.native.fixture"
@@ -34,10 +35,12 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
                        relative_dir, reserve_bytes, cancelled, timeout_seconds=90):
     """Admit an exact queued fixture; own the queue lease through all phases.
 
-    run_worker(relay, stop) is trusted internal fixture code, not an external
+    run_worker(relay, stop, prefix, checkpoint) is trusted internal fixture code, not an external
     callback: it owns process/transport teardown and returns bounded bytes only
     after that teardown. relay(engine, peer) can be used exactly once and is
-    bound to this immutable job, peer and epoch. On failure, no automatic
+    bound to this immutable job, peer and epoch. checkpoint() publishes only
+    a proper contiguous verified prefix, on the owner thread before revocation.
+    On failure, no automatic
     restart: explicit recovery/requeue or R6a handoff retry is required.
     """
     queue._validate_id(request_id)
@@ -129,6 +132,7 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
                 storage._capacity(quarantine_fd,manifest.size,reserve_bytes)
                 active,cp,intent,others = transaction(admit)
                 offset = cp.size if cp else 0
+                prefix = b""
                 if intent is None:
                     storage._capacity(directory,others+active.max_bytes-offset,reserve_bytes)
                     name = request_id+".partial"
@@ -148,16 +152,62 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
                                     or storage._stamp(storage._check_file(fd,directory,name,device,_mount_id(directory)))
                                        != storage._stamp(info)):
                                 raise PermissionError("Native job prefix changed")
-            if intent is None:
+                            prefix = data
+                            try:
+                                verified_prefix(prefix,pieces,manifest.hashes)
+                            except WireRejected as exc:
+                                raise PermissionError("Native checkpoint is not complete verified pieces") from exc
+                            if offset == manifest.size and cp.sha256 != fixture.expected_sha256:
+                                raise PermissionError("Complete checkpoint digest mismatch")
+            if intent is None and len(prefix) != manifest.size:
                 lock = threading.Lock()
                 attempted = False
                 received = None
+                observed = prefix
+                durable = prefix
+                controller = threading.get_ident()
+                worker_open = True
+
+                def observe(candidate):
+                    nonlocal observed
+                    with lock:
+                        if not worker_open or not candidate.startswith(observed):
+                            raise PermissionError("Native relay progress changed")
+                        observed = candidate
+
+                def persist(candidate):
+                    nonlocal durable
+                    recheck()
+                    if not candidate.startswith(durable):
+                        raise PermissionError("Native checkpoint progress changed")
+                    if len(candidate) == len(durable):
+                        return len(durable)
+                    saved = storage._append_owned(guardian,db,owned,request_id,active.revision,
+                        uuid=uuid,mountpoint=mountpoint,relative_dir=relative_dir,
+                        expected_offset=len(durable),data=candidate[len(durable):],reserve_bytes=reserve_bytes,
+                        cancelled=stopped,timeout_seconds=timeout_seconds,epoch=epoch,actions=ACTIONS)
+                    if (saved.size,saved.sha256) != (len(candidate),hashlib.sha256(candidate).hexdigest()):
+                        raise RuntimeError("Native checkpoint mismatch")
+                    durable = candidate
+                    return len(durable)
+
+                def checkpoint():
+                    """Trusted owner-thread poll; no bytes or offsets supplied by worker."""
+                    if threading.get_ident() != controller:
+                        raise PermissionError("Native checkpoint must run on owner thread")
+                    with lock:
+                        if not worker_open:
+                            raise PermissionError("Native worker session closed")
+                        # A complete checkpoint is published only after the
+                        # whole digest and independently read worker match.
+                        candidate = observed[:manifest.size-pieces[-1]]
+                    return persist(candidate)
 
                 def relay(engine,peer):
                     nonlocal attempted,received
                     try:
                         with lock:
-                            if attempted:
+                            if attempted or not worker_open:
                                 raise PermissionError("Native fixture relay already used")
                             attempted=True
                         check()
@@ -166,11 +216,14 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
                             piece_hashes=manifest.hashes,peer_id=fixture.peer_id,
                             sha256=fixture.expected_sha256,cancelled=stop,
                             timeout_seconds=min(fixture.timeout_seconds,max(.001,deadline-monotonic())),
-                            max_bytes=min(1048576,2*manifest.size+65536))
+                            max_bytes=min(1048576,2*(manifest.size-offset)+65536),
+                            prefix=prefix,progress=observe)
                         with guardian.authorized_publication(epoch,ACTIONS):
                             if stopped():
                                 raise InterruptedError("Native fixture relay interrupted")
                             with lock:
+                                if not worker_open:
+                                    raise PermissionError("Native worker returned before relay teardown")
                                 received=result
                     finally:
                         try:
@@ -180,22 +233,20 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
 
                 try:
                     recheck()
-                    output = run_worker(relay,stop)
+                    try:
+                        output = run_worker(relay,stop,prefix,checkpoint)
+                    finally:
+                        with lock:
+                            worker_open=False
                     check()
                     with lock:
                         if type(output) is not bytes or received is None or output != received:
                             raise PermissionError("Native output lacks exact completed relay witness")
                     if (len(output) != manifest.size
                             or hashlib.sha256(output).hexdigest() != fixture.expected_sha256
-                            or (cp is not None and hashlib.sha256(output[:offset]).hexdigest() != cp.sha256)):
+                            or not output.startswith(prefix)):
                         raise PermissionError("Native output or saved prefix mismatch")
-                    recheck()
-                    saved = storage._append_owned(guardian,db,owned,request_id,active.revision,
-                        uuid=uuid,mountpoint=mountpoint,relative_dir=relative_dir,
-                        expected_offset=offset,data=output[offset:],reserve_bytes=reserve_bytes,
-                        cancelled=stopped,timeout_seconds=timeout_seconds,epoch=epoch,actions=ACTIONS)
-                    if (saved.size,saved.sha256) != (manifest.size,fixture.expected_sha256):
-                        raise RuntimeError("Native checkpoint mismatch")
+                    persist(output)
                 except BaseException:
                     closing.set()
                     raise

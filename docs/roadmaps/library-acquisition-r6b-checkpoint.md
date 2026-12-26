@@ -102,3 +102,17 @@ supervised recovery. Capacity checks are admission, not physical reservations.
 No production network, upload/seeding, automatic release, merge or deployment.
 R7 continues adversarial qualification, resource benchmarking, production
 policy integration only within separately authorized scope.
+
+## Operator receipt
+
+Launcher at exact 455f815a98454b1937e18528e74bae29f2df7ec6:
+659 passed, 342 subtests passed, no warnings or failures, 12.44 seconds.
+Actual libtorrent/bwrap native job cancellation and fresh authorized replay:
+R6b NATIVE JOB FIXTURE PASS. Independent SHA-256 matched
+ae5e9e2129fa62ddee77be3e0315a1c4a14e468804831b71820b17fa628de16d;
+one pending quarantine item, original unchanged, Guardian audit and leases
+released. Operator selected explicit fixture-filesystem mode. Physical
+ext4 volume discovery not qualified. Visible ext4 targets were / and
+/mnt/nexus-r8-ext4, but no data directory was selected.
+Both CI workflows succeeded: NEXUS validation 51882147100 and NEXUS Foundation
+51882147137. R6c supersedes the full-fixture replay with verified prefix resume.

@@ -102,6 +102,20 @@ def download(spec, unix):
     errors = []
     deadline = time.monotonic() + 25
     thread = None
+    resume_count = None
+    if "resume_size" in spec:
+        size = spec["resume_size"]
+        require(type(size) is int and 0 <= size < spec["size"] and size % 16384 == 0,
+                "Invalid resume boundary")
+        resume_count = size // 16384
+        seed = Path("/destination/fixture.bin")
+        if size:
+            data = seed.read_bytes()
+            require(len(data) == spec["size"]
+                    and hashlib.sha256(data[:size]).hexdigest() == spec["resume_sha256"]
+                    and not any(data[size:]), "Native disk seed failed verification")
+        else:
+            require(not seed.exists(), "Unexpected native disk seed")
     try:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
@@ -117,6 +131,8 @@ def download(spec, unix):
         p.flags = ((p.flags | f.disable_dht | f.disable_lsd | f.disable_pex)
                    & ~(f.paused | f.auto_managed | f.seed_mode |
                        f.upload_mode | f.no_verify_files))
+        if resume_count == 0:
+            p.piece_priorities = [7, 7, 1, 1]
         def run():
             try:
                 bridge(listener, unix, deadline)
@@ -125,6 +141,13 @@ def download(spec, unix):
         thread = threading.Thread(target=run, daemon=True)
         thread.start()
         target = session.add_torrent(p)
+        if resume_count is not None:
+            expected = frozenset(range(resume_count))
+            while (int(target.status().state) != 3 or
+                   frozenset(i for i in range(info.num_pieces()) if target.have_piece(i)) != expected):
+                if errors or time.monotonic() >= deadline:
+                    raise RuntimeError("Native disk recheck did not establish exact saved pieces")
+                time.sleep(.05)
         target.connect_peer(endpoint)
         while not target.status().is_seeding:
             if errors:
@@ -139,7 +162,7 @@ def download(spec, unix):
         data = Path("/destination/fixture.bin").read_bytes()
         require(len(data) == spec["size"] and hashlib.sha256(data).hexdigest() == spec["sha256"],
                 "Worker fixture mismatch")
-        return hashlib.sha256(data).hexdigest()
+        return hashlib.sha256(data).hexdigest(),resume_count
     finally:
         if session is not None:
             session.pause()
@@ -160,13 +183,16 @@ def main():
                 and unix.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) == socket.SOCK_STREAM
                 and not unix.getsockname() and not unix.getpeername(),
                 "Invalid inherited relay endpoint")
-        digest = download(spec, unix)
-    print(json.dumps({"netns": netns, "sha256": digest, "tcp4": True,
+        digest,rechecked = download(spec, unix)
+    report = {"netns": netns, "sha256": digest, "tcp4": True,
                       "tcp6": spec["tcp6"] is not None, "udp4_probe": True,
                       "unix_path": True, "unix_abstract": True,
                       "private_path": True, "environment": True,
                       "raw_denied": True, "nested_userns_denied": True,
-                      "descriptor_inventory": True}, separators=(",", ":")))
+                      "descriptor_inventory": True}
+    if rechecked is not None:
+        report["rechecked_pieces"] = rechecked
+    print(json.dumps(report,separators=(",", ":")))
 
 
 if __name__ == "__main__":

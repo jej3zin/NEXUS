@@ -1,5 +1,6 @@
 """Experimental outbound wire validator, not a network sandbox."""
 import struct
+import hashlib
 
 MAX_FRAME = 16393
 HANDSHAKE = b"\x13BitTorrent protocol"
@@ -87,13 +88,16 @@ class NativeFixtureWire(DownloadOnlyWire):
     # BEP 4/5/6/10: LTEP, DHT, fast and NAT traversal advertisements.
     _CAPABILITIES = bytes((0, 0, 0, 0, 0, 0x10, 0, 0x0d))
 
-    def __init__(self, info_hash, piece_lengths):
+    def __init__(self, info_hash, piece_lengths, first_missing=0):
         super().__init__(info_hash)
         if (type(piece_lengths) is not tuple or not 1 <= len(piece_lengths) <= 64
                 or any(type(n) is not int or not 1 <= n <= 16384
                        for n in piece_lengths)):
             raise ValueError("fixture piece lengths")
+        if type(first_missing) is not int or not 0 <= first_missing <= len(piece_lengths):
+            raise ValueError("fixture resume boundary")
         self._pieces = piece_lengths
+        self._first_missing = first_missing
 
     def _validate_handshake(self, h):
         if any(bit & ~mask for bit, mask in zip(h[20:28], self._CAPABILITIES)):
@@ -125,20 +129,39 @@ class NativeFixtureWire(DownloadOnlyWire):
                 return b""
             if kind in (6, 8) and size == 13:
                 index, offset, length = struct.unpack(">III", frame[5:])
-                if (index >= len(self._pieces)
+                if (index < self._first_missing or index >= len(self._pieces)
                         or offset + length > self._pieces[index]):
-                    raise WireRejected("fixture block range")
+                    raise WireRejected("fixture block range or retained piece")
         return super()._validate_frame(frame, size)
 
 
+def verified_prefix(prefix, piece_lengths, piece_hashes):
+    """Accept only contiguous, complete pieces matching the exact metainfo."""
+    if type(prefix) is not bytes:
+        raise ValueError("fixture prefix type")
+    offset = 0
+    result = []
+    for length, expected in zip(piece_lengths,piece_hashes):
+        if offset == len(prefix):
+            break
+        block = prefix[offset:offset+length]
+        if len(block) != length or hashlib.sha1(block).digest() != expected:
+            raise WireRejected("saved prefix is not exact complete fixture pieces")
+        result.append(block)
+        offset += length
+    if offset != len(prefix):
+        raise WireRejected("saved prefix exceeds fixture")
+    return tuple(result)
+
+
 class FixtureInbound:
-    """Receive-only, full-transfer synthetic peer profile for a bound job.
+    """Receive-only, prefix-resumable synthetic peer profile for a bound job.
 
     Each fixture piece is one v1 block (at most 16 KiB). No duplicate ranges,
     extensions, or incomplete result; whole SHA-256 is authoritative alongside
     the metainfo's individual SHA-1 hashes. Never used for arbitrary peers.
     """
-    def __init__(self, info_hash, peer_id, piece_lengths, piece_hashes, sha256):
+    def __init__(self, info_hash, peer_id, piece_lengths, piece_hashes, sha256, prefix=b""):
         if (type(peer_id) is not bytes or len(peer_id) != 20
                 or type(piece_hashes) is not tuple or len(piece_hashes) != len(piece_lengths)
                 or any(type(h) is not bytes or len(h) != 20 for h in piece_hashes)):
@@ -148,13 +171,13 @@ class FixtureInbound:
         self._hashes = piece_hashes
         self._digest = sha256
         self._buffer = bytearray()
-        self._pieces = [None] * len(piece_lengths)
+        retained = verified_prefix(prefix,piece_lengths,piece_hashes)
+        self._pieces = list(retained) + [None] * (len(piece_lengths)-len(retained))
         self._handshake = False
         self._bitfield = False
         self._failed = False
 
     def feed(self, chunk):
-        import hashlib
         if self._failed:
             raise WireRejected("closed inbound stream")
         try:
@@ -207,8 +230,18 @@ class FixtureInbound:
             self._buffer.clear()
             raise
 
+    def contiguous_prefix(self):
+        """Only complete verified pieces, with no gap or unverified bytes."""
+        if self._failed:
+            raise WireRejected("closed inbound stream")
+        result = []
+        for piece in self._pieces:
+            if piece is None:
+                break
+            result.append(piece)
+        return b"".join(result)
+
     def finish(self):
-        import hashlib
         if (self._failed or not self._handshake or self._buffer
                 or any(piece is None for piece in self._pieces)):
             self._failed = True
