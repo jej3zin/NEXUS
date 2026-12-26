@@ -10,7 +10,7 @@ from nexus.library_acquisition_native_job import ACTIONS
 
 PACKAGE = Path(__file__).resolve().parents[1] / "nexus"
 MAIN = PACKAGE / "main.py"
-PREFIXES = ("library_acquisition_", "library_torrent_")
+PREFIXES = ("library_acquisition_", "library_torrent_", "library_seeding_")
 
 
 def experimental(name):
@@ -59,7 +59,7 @@ def route_inventory(router, prefix="", ancestors=frozenset()):
 def assert_no_acquisition_routes(test, routes):
     for path, endpoint in routes:
         parts = path.lower().strip("/").split("/")
-        test.assertFalse({"acquisition", "torrent", "quarantine"} & set(parts), path)
+        test.assertFalse({"acquisition", "torrent", "quarantine", "seeding", "reseeding"} & set(parts), path)
         test.assertFalse(experimental(getattr(endpoint, "__module__", "")), path)
 
 
@@ -96,7 +96,7 @@ class RouteInventoryTests(unittest.TestCase):
     def test_forbidden_effective_prefix_and_hidden_endpoint_are_rejected(self):
         from fastapi import APIRouter, FastAPI
 
-        for forbidden_path in ("acquisition", "torrent", "quarantine"):
+        for forbidden_path in ("acquisition", "torrent", "quarantine", "seeding", "reseeding"):
             with self.subTest(prefix=forbidden_path):
                 app = FastAPI()
                 outer, inner = APIRouter(), APIRouter()
@@ -112,19 +112,21 @@ class RouteInventoryTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "/api/" + forbidden_path):
                     assert_no_acquisition_routes(self, routes)
 
-        app = FastAPI()
-        inner = APIRouter()
+        for module in ("nexus.library_acquisition_native_job", "nexus.library_seeding_state"):
+            with self.subTest(module=module):
+                app = FastAPI()
+                inner = APIRouter()
 
-        def disguised():
-            raise AssertionError("Endpoint must not be executed")
+                def disguised():
+                    raise AssertionError("Endpoint must not be executed")
 
-        disguised.__module__ = "nexus.library_acquisition_native_job"
-        inner.add_api_route("/innocent", disguised, include_in_schema=False)
-        app.include_router(inner, prefix="/api")
-        routes = list(route_inventory(app.router))
-        self.assertIn(("/api/innocent", disguised), routes)
-        with self.assertRaisesRegex(AssertionError, "/api/innocent"):
-            assert_no_acquisition_routes(self, routes)
+                disguised.__module__ = module
+                inner.add_api_route("/innocent", disguised, include_in_schema=False)
+                app.include_router(inner, prefix="/api")
+                routes = list(route_inventory(app.router))
+                self.assertIn(("/api/innocent", disguised), routes)
+                with self.assertRaisesRegex(AssertionError, "/api/innocent"):
+                    assert_no_acquisition_routes(self, routes)
 
     def test_opaque_mount_fails_closed(self):
         from fastapi import FastAPI
@@ -242,7 +244,7 @@ class BoundaryTests(unittest.TestCase):
             for node in ast.walk(tree):
                 if isinstance(node, ast.Constant) and isinstance(node.value, str):
                     value = node.value
-                    if value.startswith(("nexus.library_acquisition_", "nexus.library_torrent_")):
+                    if value.startswith(tuple("nexus." + prefix for prefix in PREFIXES)):
                         self.fail(f"{path}: experimental module reference {value}")
 
     @unittest.skipUnless((PACKAGE / "core.py").is_file(), "Requires full backend checkout")
