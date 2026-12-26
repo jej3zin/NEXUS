@@ -129,3 +129,92 @@ class NativeFixtureWire(DownloadOnlyWire):
                         or offset + length > self._pieces[index]):
                     raise WireRejected("fixture block range")
         return super()._validate_frame(frame, size)
+
+
+class FixtureInbound:
+    """Receive-only, full-transfer synthetic peer profile for a bound job.
+
+    Each fixture piece is one v1 block (at most 16 KiB). No duplicate ranges,
+    extensions, or incomplete result; whole SHA-256 is authoritative alongside
+    the metainfo's individual SHA-1 hashes. Never used for arbitrary peers.
+    """
+    def __init__(self, info_hash, peer_id, piece_lengths, piece_hashes, sha256):
+        if (type(peer_id) is not bytes or len(peer_id) != 20
+                or type(piece_hashes) is not tuple or len(piece_hashes) != len(piece_lengths)
+                or any(type(h) is not bytes or len(h) != 20 for h in piece_hashes)):
+            raise ValueError("fixture peer identity")
+        self._hello = HANDSHAKE + bytes(8) + info_hash + peer_id
+        self._lengths = piece_lengths
+        self._hashes = piece_hashes
+        self._digest = sha256
+        self._buffer = bytearray()
+        self._pieces = [None] * len(piece_lengths)
+        self._handshake = False
+        self._bitfield = False
+        self._failed = False
+
+    def feed(self, chunk):
+        import hashlib
+        if self._failed:
+            raise WireRejected("closed inbound stream")
+        try:
+            if type(chunk) is not bytes or len(chunk) > MAX_FRAME+4:
+                raise WireRejected("inbound chunk")
+            self._buffer.extend(chunk)
+            result = bytearray()
+            if not self._handshake:
+                if len(self._buffer) < 68:
+                    return b""
+                hello = bytes(self._buffer[:68])
+                if hello != self._hello:
+                    raise WireRejected("fixture peer handshake or identity")
+                result.extend(hello)
+                del self._buffer[:68]
+                self._handshake = True
+            while len(self._buffer) >= 4:
+                size = struct.unpack_from(">I", self._buffer)[0]
+                if size > MAX_FRAME:
+                    raise WireRejected("inbound frame size")
+                if len(self._buffer) < size+4:
+                    break
+                frame = bytes(self._buffer[:size+4])
+                if size:
+                    kind = frame[4]
+                    if kind == 5:
+                        count = len(self._pieces)
+                        if (self._bitfield or size != 1+(count+7)//8
+                                or frame[-1] & ((1 << (-count % 8))-1)):
+                            raise WireRejected("inbound bitfield")
+                        self._bitfield = True
+                    elif kind in (0,1) and size == 1:
+                        pass
+                    elif kind == 7 and size >= 10:
+                        index,offset = struct.unpack(">II",frame[5:13])
+                        block = frame[13:]
+                        if (index >= len(self._pieces) or offset != 0
+                                or self._pieces[index] is not None
+                                or len(block) != self._lengths[index]
+                                or hashlib.sha1(block).digest() != self._hashes[index]):
+                            raise WireRejected("unexpected, duplicate or invalid fixture piece")
+                        self._pieces[index] = block
+                    else:
+                        raise WireRejected("inbound message forbidden")
+                result.extend(frame)
+                del self._buffer[:size+4]
+            return bytes(result)
+        except BaseException:
+            self._failed = True
+            self._buffer.clear()
+            raise
+
+    def finish(self):
+        import hashlib
+        if (self._failed or not self._handshake or self._buffer
+                or any(piece is None for piece in self._pieces)):
+            self._failed = True
+            raise WireRejected("incomplete fixture peer stream")
+        self._failed = True
+        data = b"".join(self._pieces)
+        if hashlib.sha256(data).hexdigest() != self._digest:
+            raise WireRejected("fixture full digest mismatch")
+        return data

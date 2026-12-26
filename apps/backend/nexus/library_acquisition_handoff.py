@@ -157,6 +157,20 @@ def guarded_handoff(guardian, db, db_directory_fd, quarantine_db, quarantine_fd,
     interrupted job requires normal requeue/start before retry. A committed
     receipt is idempotent only after its object is reverified.
     """
+    epoch = _authorize(guardian, _ACTIONS)
+    with worker_lease(db_directory_fd) as owned:
+        return _handoff_owned(guardian, db, owned, quarantine_db, quarantine_fd,
+            request_id,revision,source=source,policy=policy,uuid=uuid,mountpoint=mountpoint,
+            relative_dir=relative_dir,reserve_bytes=reserve_bytes,cancelled=cancelled,
+            timeout_seconds=timeout_seconds,epoch=epoch,actions=_ACTIONS)
+
+
+def _handoff_owned(guardian, db, db_directory_fd, quarantine_db, quarantine_fd,
+                   request_id, revision, *, source, policy, uuid, mountpoint,
+                   relative_dir, reserve_bytes, cancelled, timeout_seconds, epoch, actions):
+    """Private coordinator primitive; caller holds the DB directory lease."""
+    if not set(_ACTIONS).issubset(actions):
+        raise PermissionError("Handoff and staging permissions required")
     queue._validate_id(request_id)
     if (type(revision) is not int or not 0 <= revision <= queue.MAX_REVISION
             or type(uuid) is not str or not _UUID.fullmatch(uuid)
@@ -166,7 +180,6 @@ def guarded_handoff(guardian, db, db_directory_fd, quarantine_db, quarantine_fd,
         raise ValueError("Invalid handoff binding or budget")
     parts = storage._directory_parts(relative_dir)
     key = _digest([uuid, mountpoint, parts])
-    epoch = _authorize(guardian, _ACTIONS)
     deadline = monotonic()+timeout_seconds
 
     def stopped():
@@ -180,119 +193,118 @@ def guarded_handoff(guardian, db, db_directory_fd, quarantine_db, quarantine_fd,
             raise InterruptedError("Acquisition handoff interrupted")
 
     def transaction(operation):
-        return _transaction(guardian, db, _ACTIONS, operation, cancelled=stopped, epoch=epoch)
+        return _transaction(guardian, db, actions, operation, cancelled=stopped, epoch=epoch)
 
     check()
-    with worker_lease(db_directory_fd):
-        _check_db_directory(db, db_directory_fd)
-        _durable(db)
-        db_identity = _database_identity(db)
-        with storage.pin_volume(uuid,mountpoint) as root, storage._walk(root,parts) as directory:
-            with worker_lease(directory), worker_lease(quarantine_fd) as destination:
-                _durable(quarantine_db)
-                _check_link_schema(quarantine_db)
-                q_identity = _database_identity(quarantine_db)
-                if db_identity == q_identity:
-                    raise PermissionError("Separate quarantine database required")
-                target = _digest([q_identity, storage._identity(os.fstat(destination))])
-                device, directory_inode = storage._identity(os.fstat(directory))
-                mount = _mount_id(directory)
+    _check_db_directory(db, db_directory_fd)
+    _durable(db)
+    db_identity = _database_identity(db)
+    with storage.pin_volume(uuid,mountpoint) as root, storage._walk(root,parts) as directory:
+        with worker_lease(directory), worker_lease(quarantine_fd) as destination:
+            _durable(quarantine_db)
+            _check_link_schema(quarantine_db)
+            q_identity = _database_identity(quarantine_db)
+            if db_identity == q_identity:
+                raise PermissionError("Separate quarantine database required")
+            target = _digest([q_identity, storage._identity(os.fstat(destination))])
+            device, directory_inode = storage._identity(os.fstat(directory))
+            mount = _mount_id(directory)
 
-                def metadata():
-                    queue._require_transaction(db)
-                    job = queue._get(db,request_id)
-                    if job.revision != revision or job.state not in (
-                            State.TRANSFERRING, State.VERIFYING, State.QUARANTINED):
-                        raise PermissionError("Current active or confirmed acquisition required")
-                    digest,size,manifest = _expected(job,source,policy)
-                    cp = storage._read_checkpoint(db,request_id)
-                    if cp is None or (cp.volume_uuid,cp.storage_key,cp.device,cp.directory_inode,
-                                      cp.sha256,cp.size) != (uuid,key,device,directory_inode,digest,size):
-                        raise PermissionError("Exact complete checkpoint required")
-                    binding = _digest([request_id,job.protocol.value,job.source_digest,
-                                        job.policy_digest,job.max_bytes,asdict(cp)])
-                    intent = db.execute("SELECT binding,target,item_id FROM main.acquisition_handoffs WHERE request_id=?",
-                                        (request_id,)).fetchone()
-                    if intent is not None and intent[:2] != (binding,target):
-                        raise PermissionError("Reserved handoff destination or checkpoint changed")
+            def metadata():
+                queue._require_transaction(db)
+                job = queue._get(db,request_id)
+                if job.revision != revision or job.state not in (
+                        State.TRANSFERRING, State.VERIFYING, State.QUARANTINED):
+                    raise PermissionError("Current active or confirmed acquisition required")
+                digest,size,manifest = _expected(job,source,policy)
+                cp = storage._read_checkpoint(db,request_id)
+                if cp is None or (cp.volume_uuid,cp.storage_key,cp.device,cp.directory_inode,
+                                  cp.sha256,cp.size) != (uuid,key,device,directory_inode,digest,size):
+                    raise PermissionError("Exact complete checkpoint required")
+                binding = _digest([request_id,job.protocol.value,job.source_digest,
+                                    job.policy_digest,job.max_bytes,asdict(cp)])
+                intent = db.execute("SELECT binding,target,item_id FROM main.acquisition_handoffs WHERE request_id=?",
+                                    (request_id,)).fetchone()
+                if intent is not None and intent[:2] != (binding,target):
+                    raise PermissionError("Reserved handoff destination or checkpoint changed")
+                if job.state is State.QUARANTINED:
+                    if intent is None or intent[2] is None:
+                        raise RuntimeError("Missing confirmed handoff receipt")
+                elif intent is not None and intent[2] is not None:
+                    raise RuntimeError("Unexpected confirmed handoff receipt")
+                return job,cp,binding,intent,manifest
+
+            job,cp,binding,intent,manifest = transaction(metadata)
+            name = request_id+".partial"
+            storage._check_directory(root,directory,parts,uuid,mountpoint)
+            with storage._open_partial(directory,name,cp,readonly=True) as fd:
+                def recheck():
+                    check()
+                    storage._check_directory(root,directory,parts,uuid,mountpoint)
+                    info = storage._check_file(fd,directory,name,device,mount)
+                    if (info.st_ino,*storage._stamp(info)) != (cp.file_inode,cp.size,cp.mtime_ns,cp.ctime_ns):
+                        raise PermissionError("Partial identity changed")
+                    if (_database_identity(db),_database_identity(quarantine_db)) != (db_identity,q_identity):
+                        raise PermissionError("Database identity changed")
+                _verify_partial(fd,cp.size,cp.sha256,manifest,check)
+                recheck()
+
+                def reserve():
+                    if metadata() != (job,cp,binding,intent,manifest):
+                        raise RuntimeError("Acquisition metadata changed")
                     if job.state is State.QUARANTINED:
-                        if intent is None or intent[2] is None:
-                            raise RuntimeError("Missing confirmed handoff receipt")
-                    elif intent is not None and intent[2] is not None:
-                        raise RuntimeError("Unexpected confirmed handoff receipt")
-                    return job,cp,binding,intent,manifest
+                        return job
+                    needed = 2 if job.state is State.TRANSFERRING else 1
+                    if job.revision + needed >= queue.MAX_REVISION:
+                        raise RuntimeError("Insufficient handoff revision budget")
+                    if intent is None:
+                        db.execute("INSERT INTO main.acquisition_handoffs VALUES(?,?,?,NULL)",
+                                   (request_id,binding,target))
+                    return (queue.apply_event(db,request_id,job.revision,Event.TRANSFER_FINISHED)
+                            if job.state is State.TRANSFERRING else job)
 
-                job,cp,binding,intent,manifest = transaction(metadata)
-                name = request_id+".partial"
-                storage._check_directory(root,directory,parts,uuid,mountpoint)
-                with storage._open_partial(directory,name,cp,readonly=True) as fd:
-                    def recheck():
-                        check()
-                        storage._check_directory(root,directory,parts,uuid,mountpoint)
+                active = transaction(reserve)
+                linked = _linked(quarantine_db,request_id,binding,cp.sha256,cp.size)
+                if active.state is State.QUARANTINED:
+                    if linked is None or linked[0] != intent[2]:
+                        raise RuntimeError("Confirmed quarantine link missing or changed")
+                elif linked is None:
+                    recheck()
+                    _stage_owned(guardian,quarantine_db,fd,destination,"acquisition:"+binding,
+                        max_bytes=cp.size,reserve_bytes=reserve_bytes,cancelled=stopped,
+                        timeout_seconds=timeout_seconds,epoch=epoch,
+                        acquisition_link=(request_id,binding),expected=(cp.sha256,cp.size),actions=actions)
+                    linked = _linked(quarantine_db,request_id,binding,cp.sha256,cp.size)
+                    if linked is None:
+                        raise RuntimeError("Missing staged acquisition link")
+                item,object_name = linked
+                with verified_input(destination,object_name,sha256=cp.sha256,size=cp.size,
+                        max_bytes=cp.size,cancelled=stop,timeout_seconds=timeout_seconds) as stored:
+                    stamp = object_stamp(os.fstat(stored))
+                    recheck()
+                    if (_mount_id(stored) != _mount_id(destination)
+                            or object_stamp(os.stat(object_name,dir_fd=destination,follow_symlinks=False)) != stamp):
+                        raise PermissionError("Quarantine object changed")
+
+                    def confirm():
+                        queue._require_transaction(db)
                         info = storage._check_file(fd,directory,name,device,mount)
                         if (info.st_ino,*storage._stamp(info)) != (cp.file_inode,cp.size,cp.mtime_ns,cp.ctime_ns):
-                            raise PermissionError("Partial identity changed")
-                        if (_database_identity(db),_database_identity(quarantine_db)) != (db_identity,q_identity):
-                            raise PermissionError("Database identity changed")
-                    _verify_partial(fd,cp.size,cp.sha256,manifest,check)
-                    recheck()
-
-                    def reserve():
-                        if metadata() != (job,cp,binding,intent,manifest):
-                            raise RuntimeError("Acquisition metadata changed")
-                        if job.state is State.QUARANTINED:
-                            return job
-                        needed = 2 if job.state is State.TRANSFERRING else 1
-                        if job.revision + needed >= queue.MAX_REVISION:
-                            raise RuntimeError("Insufficient handoff revision budget")
-                        if intent is None:
-                            db.execute("INSERT INTO main.acquisition_handoffs VALUES(?,?,?,NULL)",
-                                       (request_id,binding,target))
-                        return (queue.apply_event(db,request_id,job.revision,Event.TRANSFER_FINISHED)
-                                if job.state is State.TRANSFERRING else job)
-
-                    active = transaction(reserve)
-                    linked = _linked(quarantine_db,request_id,binding,cp.sha256,cp.size)
-                    if active.state is State.QUARANTINED:
-                        if linked is None or linked[0] != intent[2]:
-                            raise RuntimeError("Confirmed quarantine link missing or changed")
-                    elif linked is None:
-                        recheck()
-                        _stage_owned(guardian,quarantine_db,fd,destination,"acquisition:"+binding,
-                            max_bytes=cp.size,reserve_bytes=reserve_bytes,cancelled=stopped,
-                            timeout_seconds=timeout_seconds,epoch=epoch,
-                            acquisition_link=(request_id,binding),expected=(cp.sha256,cp.size),actions=_ACTIONS)
-                        linked = _linked(quarantine_db,request_id,binding,cp.sha256,cp.size)
-                        if linked is None:
-                            raise RuntimeError("Missing staged acquisition link")
-                    item,object_name = linked
-                    with verified_input(destination,object_name,sha256=cp.sha256,size=cp.size,
-                            max_bytes=cp.size,cancelled=stop,timeout_seconds=timeout_seconds) as stored:
-                        stamp = object_stamp(os.fstat(stored))
-                        recheck()
-                        if (_mount_id(stored) != _mount_id(destination)
+                            raise PermissionError("Partial changed before confirmation")
+                        if (queue._get(db,request_id) != active or storage._read_checkpoint(db,request_id) != cp
+                                or _linked(quarantine_db,request_id,binding,cp.sha256,cp.size) != linked
+                                or object_stamp(os.fstat(stored)) != stamp
                                 or object_stamp(os.stat(object_name,dir_fd=destination,follow_symlinks=False)) != stamp):
-                            raise PermissionError("Quarantine object changed")
+                            raise RuntimeError("Handoff changed before confirmation")
+                        expected = (binding,target,item if active.state is State.QUARANTINED else None)
+                        if db.execute("SELECT binding,target,item_id FROM main.acquisition_handoffs WHERE request_id=?",
+                                      (request_id,)).fetchone() != expected:
+                            raise RuntimeError("Handoff intent changed")
+                        if active.state is State.QUARANTINED:
+                            return active
+                        db.execute("UPDATE main.acquisition_handoffs SET item_id=? WHERE request_id=?",
+                                   (item,request_id))
+                        return queue._apply_event(db,request_id,active.revision,Event.QUARANTINE_CONFIRMED)
 
-                        def confirm():
-                            queue._require_transaction(db)
-                            info = storage._check_file(fd,directory,name,device,mount)
-                            if (info.st_ino,*storage._stamp(info)) != (cp.file_inode,cp.size,cp.mtime_ns,cp.ctime_ns):
-                                raise PermissionError("Partial changed before confirmation")
-                            if (queue._get(db,request_id) != active or storage._read_checkpoint(db,request_id) != cp
-                                    or _linked(quarantine_db,request_id,binding,cp.sha256,cp.size) != linked
-                                    or object_stamp(os.fstat(stored)) != stamp
-                                    or object_stamp(os.stat(object_name,dir_fd=destination,follow_symlinks=False)) != stamp):
-                                raise RuntimeError("Handoff changed before confirmation")
-                            expected = (binding,target,item if active.state is State.QUARANTINED else None)
-                            if db.execute("SELECT binding,target,item_id FROM main.acquisition_handoffs WHERE request_id=?",
-                                          (request_id,)).fetchone() != expected:
-                                raise RuntimeError("Handoff intent changed")
-                            if active.state is State.QUARANTINED:
-                                return active
-                            db.execute("UPDATE main.acquisition_handoffs SET item_id=? WHERE request_id=?",
-                                       (item,request_id))
-                            return queue._apply_event(db,request_id,active.revision,Event.QUARANTINE_CONFIRMED)
-
-                        final = transaction(confirm)
-                        return Receipt(request_id,item,cp.sha256,cp.size,final.revision)
+                    final = transaction(confirm)
+                    return Receipt(request_id,item,cp.sha256,cp.size,final.revision)

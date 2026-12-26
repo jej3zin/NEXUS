@@ -56,14 +56,16 @@ def receive(sock, size, *, eof=False):
     return bytes(data)
 
 
-def serve_fixture(sock, info_hash, requested):
+def serve_fixture(sock, info_hash, requested, *, peer_id=b"-NX0001-"+b"0"*12):
     """The synthetic source has no TCP listener of its own."""
     with sock:
+        if type(peer_id) is not bytes or len(peer_id) != 20:
+            raise ValueError("Invalid synthetic peer identity")
         sock.settimeout(TIMEOUT)
         hello = receive(sock, 68)
         if hello[:48] != HANDSHAKE + bytes(8) + info_hash:
             raise ValueError("Invalid normalized handshake")
-        sock.sendall(HANDSHAKE + bytes(8) + info_hash + b"-NX0001-" + b"0" * 12)
+        sock.sendall(HANDSHAKE + bytes(8) + info_hash + peer_id)
         count = len(PIECES)
         bitfield = bytes((0xff,)) * (count // 8)
         if count % 8:

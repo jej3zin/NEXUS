@@ -75,3 +75,12 @@ temporary fixture directory, does not use network/sudo or touch other files:
 
 Expected R6a PHYSICAL HANDOFF PASS. The native worker's job binding and full
 transport-to-quarantine integration are the next stages; no merge/deploy.
+
+## Operator receipt
+
+Launcher at exact ca8fd93e2abae709daf84203aa68a789802bd2f5:
+Python 3.12.16 full library pytest suite: 642 passed, 337 subtests passed,
+1 collection warning (TestGuardian is a helper with an explicit constructor),
+11.92 seconds. Marker R6a PASS. Both CI workflows succeeded:
+NEXUS validation 51880630058 and NEXUS Foundation 51880630041.
+Physical non-root ext4 discovery remains unqualified by this receipt.

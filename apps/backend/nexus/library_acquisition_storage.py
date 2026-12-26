@@ -182,6 +182,20 @@ def guarded_append(guardian, db, db_directory_fd, request_id, revision, *,
     A crash after a file write but before SQLite commit leaves an unmatched tail:
     refuse subsequent resume rather than silently truncate or overwrite.
     """
+    epoch = _authorize(guardian, (STORAGE,))
+    with worker_lease(db_directory_fd) as owned:
+        return _append_owned(guardian, db, owned, request_id, revision,
+            uuid=uuid,mountpoint=mountpoint,relative_dir=relative_dir,
+            expected_offset=expected_offset,data=data,reserve_bytes=reserve_bytes,
+            cancelled=cancelled,timeout_seconds=timeout_seconds,epoch=epoch,actions=(STORAGE,))
+
+
+def _append_owned(guardian, db, db_directory_fd, request_id, revision, *,
+                   uuid, mountpoint, relative_dir, expected_offset, data,
+                   reserve_bytes, cancelled, timeout_seconds, epoch, actions):
+    """Private coordinator primitive; caller holds the DB directory lease."""
+    if STORAGE not in actions:
+        raise PermissionError("Storage permission required")
     queue._validate_id(request_id)
     if (type(uuid) is not str or not _UUID.fullmatch(uuid)
             or type(mountpoint) is not str or not Path(mountpoint).is_absolute()
@@ -193,7 +207,6 @@ def guarded_append(guardian, db, db_directory_fd, request_id, revision, *,
     parts = _directory_parts(relative_dir)
     key = hashlib.sha256(json.dumps([uuid, mountpoint, parts],
                                 ensure_ascii=True, separators=(",", ":")).encode()).hexdigest()
-    epoch = _authorize(guardian, (STORAGE,))
     deadline = monotonic() + timeout_seconds
 
     def stopped():
@@ -207,94 +220,93 @@ def guarded_append(guardian, db, db_directory_fd, request_id, revision, *,
         return _read_metadata(db, request_id, revision, uuid, key, device, directory_inode)
 
     check()
-    with worker_lease(db_directory_fd):
-        _check_db_directory(db, db_directory_fd)
-        with pin_volume(uuid, mountpoint) as root, _walk(root, parts) as directory:
-            with worker_lease(directory):
+    _check_db_directory(db, db_directory_fd)
+    with pin_volume(uuid, mountpoint) as root, _walk(root, parts) as directory:
+        with worker_lease(directory):
+            check()
+            _check_directory(root, directory, parts, uuid, mountpoint)
+            device, directory_inode = _identity(os.fstat(directory))
+            job, previous, others = _transaction(guardian, db, actions, metadata,
+                cancelled=stopped, epoch=epoch)
+            offset = previous.size if previous else 0
+            if expected_offset != offset or len(data) > job.max_bytes - offset:
+                raise ValueError("Acquisition offset or byte budget mismatch")
+            _capacity(directory, others + job.max_bytes - offset, reserve_bytes)
+            name = request_id + ".partial"
+            check()
+            _check_directory(root, directory, parts, uuid, mountpoint)
+            with _open_partial(directory, name, previous) as fd:
+                mount = _mount_id(directory)
+                before = _check_file(fd, directory, name, device, mount)
+                if before.st_size != offset:
+                    raise RuntimeError("Unexpected partial length")
+                digest = hashlib.sha256()
+                read = 0
+                while read < offset:
+                    check()
+                    chunk = os.pread(fd, min(MAX_CHUNK, offset-read), read)
+                    if not chunk:
+                        raise RuntimeError("Partial shortened")
+                    digest.update(chunk)
+                    read += len(chunk)
+                if (previous and (digest.hexdigest() != previous.sha256
+                        or _stamp(before) != (previous.size, previous.mtime_ns, previous.ctime_ns))):
+                    raise PermissionError("Partial checkpoint digest changed")
                 check()
                 _check_directory(root, directory, parts, uuid, mountpoint)
-                device, directory_inode = _identity(os.fstat(directory))
-                job, previous, others = _transaction(guardian, db, STORAGE, metadata,
-                    cancelled=stopped, epoch=epoch)
-                offset = previous.size if previous else 0
-                if expected_offset != offset or len(data) > job.max_bytes - offset:
-                    raise ValueError("Acquisition offset or byte budget mismatch")
+                if _stamp(_check_file(fd, directory, name, device, mount)) != _stamp(before):
+                    raise PermissionError("Partial changed during verification")
                 _capacity(directory, others + job.max_bytes - offset, reserve_bytes)
-                name = request_id + ".partial"
+                view = memoryview(data)
+                written = 0
+                while view:
+                    check()
+                    _check_directory(root, directory, parts, uuid, mountpoint)
+                    count = os.pwrite(fd, view, offset+written)
+                    if count <= 0:
+                        raise OSError("Partial write failed")
+                    written += count
+                    view = view[count:]
+                digest.update(data)
+                os.fsync(fd)
+                os.fsync(directory)
                 check()
                 _check_directory(root, directory, parts, uuid, mountpoint)
-                with _open_partial(directory, name, previous) as fd:
-                    mount = _mount_id(directory)
-                    before = _check_file(fd, directory, name, device, mount)
-                    if before.st_size != offset:
-                        raise RuntimeError("Unexpected partial length")
-                    digest = hashlib.sha256()
-                    read = 0
-                    while read < offset:
-                        check()
-                        chunk = os.pread(fd, min(MAX_CHUNK, offset-read), read)
-                        if not chunk:
-                            raise RuntimeError("Partial shortened")
-                        digest.update(chunk)
-                        read += len(chunk)
-                    if (previous and (digest.hexdigest() != previous.sha256
-                            or _stamp(before) != (previous.size, previous.mtime_ns, previous.ctime_ns))):
-                        raise PermissionError("Partial checkpoint digest changed")
+                after = _check_file(fd, directory, name, device, mount)
+                if after.st_size != offset + len(data):
+                    raise RuntimeError("Unconfirmed acquisition size")
+                # Read back the entire durable prefix, not just the caller's
+                # bytes. This is bounded by the job budget and deadline.
+                actual = hashlib.sha256()
+                read = 0
+                while read < after.st_size:
                     check()
-                    _check_directory(root, directory, parts, uuid, mountpoint)
-                    if _stamp(_check_file(fd, directory, name, device, mount)) != _stamp(before):
-                        raise PermissionError("Partial changed during verification")
-                    _capacity(directory, others + job.max_bytes - offset, reserve_bytes)
-                    view = memoryview(data)
-                    written = 0
-                    while view:
-                        check()
-                        _check_directory(root, directory, parts, uuid, mountpoint)
-                        count = os.pwrite(fd, view, offset+written)
-                        if count <= 0:
-                            raise OSError("Partial write failed")
-                        written += count
-                        view = view[count:]
-                    digest.update(data)
-                    os.fsync(fd)
-                    os.fsync(directory)
-                    check()
-                    _check_directory(root, directory, parts, uuid, mountpoint)
-                    after = _check_file(fd, directory, name, device, mount)
-                    if after.st_size != offset + len(data):
-                        raise RuntimeError("Unconfirmed acquisition size")
-                    # Read back the entire durable prefix, not just the caller's
-                    # bytes. This is bounded by the job budget and deadline.
-                    actual = hashlib.sha256()
-                    read = 0
-                    while read < after.st_size:
-                        check()
-                        chunk = os.pread(fd, min(MAX_CHUNK, after.st_size-read), read)
-                        if not chunk:
-                            raise RuntimeError("Partial shortened during readback")
-                        actual.update(chunk)
-                        read += len(chunk)
-                    check()
-                    _check_directory(root, directory, parts, uuid, mountpoint)
-                    if (actual.digest() != digest.digest()
-                            or _stamp(_check_file(fd, directory, name, device, mount)) != _stamp(after)):
-                        raise PermissionError("Partial readback not confirmed")
-                    _capacity(directory, others + job.max_bytes - after.st_size, reserve_bytes)
-                    result = Checkpoint(request_id, uuid, key, device, directory_inode,
-                        after.st_ino, after.st_size, actual.hexdigest(), after.st_mtime_ns, after.st_ctime_ns)
+                    chunk = os.pread(fd, min(MAX_CHUNK, after.st_size-read), read)
+                    if not chunk:
+                        raise RuntimeError("Partial shortened during readback")
+                    actual.update(chunk)
+                    read += len(chunk)
+                check()
+                _check_directory(root, directory, parts, uuid, mountpoint)
+                if (actual.digest() != digest.digest()
+                        or _stamp(_check_file(fd, directory, name, device, mount)) != _stamp(after)):
+                    raise PermissionError("Partial readback not confirmed")
+                _capacity(directory, others + job.max_bytes - after.st_size, reserve_bytes)
+                result = Checkpoint(request_id, uuid, key, device, directory_inode,
+                    after.st_ino, after.st_size, actual.hexdigest(), after.st_mtime_ns, after.st_ctime_ns)
 
-                    def publish():
-                        if metadata() != (job, previous, others):
-                            raise RuntimeError("Acquisition metadata changed")
-                        # The pinned file/path were checked immediately before the short
-                        # publication lease. Trusted same-UID writers must cooperate.
-                        db.execute("""INSERT INTO main.acquisition_partials VALUES(?,?,?,?,?,?,?,?,?,?)
-                            ON CONFLICT(request_id) DO UPDATE SET size=excluded.size,sha256=excluded.sha256,
-                            mtime_ns=excluded.mtime_ns,ctime_ns=excluded.ctime_ns""",
-                            (result.request_id, result.volume_uuid, result.storage_key, result.device,
-                             result.directory_inode, result.file_inode, result.size, result.sha256,
-                             result.mtime_ns, result.ctime_ns))
-                        return result
+                def publish():
+                    if metadata() != (job, previous, others):
+                        raise RuntimeError("Acquisition metadata changed")
+                    # The pinned file/path were checked immediately before the short
+                    # publication lease. Trusted same-UID writers must cooperate.
+                    db.execute("""INSERT INTO main.acquisition_partials VALUES(?,?,?,?,?,?,?,?,?,?)
+                        ON CONFLICT(request_id) DO UPDATE SET size=excluded.size,sha256=excluded.sha256,
+                        mtime_ns=excluded.mtime_ns,ctime_ns=excluded.ctime_ns""",
+                        (result.request_id, result.volume_uuid, result.storage_key, result.device,
+                         result.directory_inode, result.file_inode, result.size, result.sha256,
+                         result.mtime_ns, result.ctime_ns))
+                    return result
 
-                    return _transaction(guardian, db, STORAGE, publish,
-                                        cancelled=stopped, epoch=epoch)
+                return _transaction(guardian, db, actions, publish,
+                                    cancelled=stopped, epoch=epoch)

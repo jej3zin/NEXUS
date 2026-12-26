@@ -13,6 +13,7 @@ import os
 import re
 import select
 import socket
+import stat
 import subprocess
 import tempfile
 import threading
@@ -25,6 +26,8 @@ from qualify_library_torrent_relay import (
     DATA, PIECES, PIECE_SIZE, TIMEOUT, check_namespace, serve_fixture,
 )
 from nexus.guardian import Policy, RuntimeGuardian
+from nexus.library_inventory import _mount_id
+from nexus.library_scanner_input import object_stamp
 from nexus.library_acquisition_torrent import parse_fixture
 from nexus.library_quarantine_worker import worker_lease
 from nexus.library_torrent_relay_guardian import QUALIFY, guarded_native_fixture_relay
@@ -149,13 +152,67 @@ def validate_report(raw, spec):
     return report
 
 
-def exercise_worker(root, decoys):
+def _bounded_report(process, cancelled, timeout=45):
+    """Read finite reporting pipes; poll cancellation while the process runs."""
+    buffers = {process.stdout: bytearray(), process.stderr: bytearray()}
+    pending = set(buffers)
+    deadline = time.monotonic()+timeout
+    while pending or process.poll() is None:
+        if cancelled():
+            raise InterruptedError("Isolated worker cancelled")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("Isolated worker deadline")
+        if not pending:
+            time.sleep(.05)
+            continue
+        readable,_,_ = select.select(list(pending),[],[],.05)
+        for stream in readable:
+            chunk = os.read(stream.fileno(),4096)
+            if not chunk:
+                pending.remove(stream)
+                continue
+            buffers[stream].extend(chunk)
+            if len(buffers[stream]) > 16384:
+                raise ValueError("Isolated worker output budget")
+    return bytes(buffers[process.stdout]),bytes(buffers[process.stderr])
+
+
+def _read_worker_output(directory):
+    """Read after process/relay teardown, pin exact regular private object first."""
+    flags = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
+    name = "fixture.bin"
+    pin = os.open(name,flags,dir_fd=directory)
+    try:
+        info = os.fstat(pin)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_nlink != 1 or info.st_size != len(DATA)
+                or info.st_dev != os.fstat(directory).st_dev
+                or _mount_id(pin) != _mount_id(directory)):
+            raise PermissionError("Invalid native worker output object")
+        fd = os.open(f"/proc/self/fd/{pin}",os.O_RDONLY|os.O_NONBLOCK|os.O_CLOEXEC)
+        try:
+            if object_stamp(os.fstat(fd)) != object_stamp(info):
+                raise PermissionError("Native worker output replaced")
+            data = os.pread(fd,len(DATA)+1,0)
+            if (data != DATA or object_stamp(os.fstat(fd)) != object_stamp(info)
+                    or object_stamp(os.stat(name,dir_fd=directory,follow_symlinks=False)) != object_stamp(info)):
+                raise PermissionError("Native worker exact output mismatch")
+            return data
+        finally:
+            os.close(fd)
+    finally:
+        os.close(pin)
+
+
+def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, return_data=False,
+                    source_runner=serve_fixture):
     """Trusted qualification controller; the worker cannot access the Guardian DB."""
     destination = root / "destination"
     destination.mkdir(mode=0o700)
-    guardian = RuntimeGuardian(root / "guardian.sqlite",
-                               Policy(allowed=frozenset({QUALIFY})))
+    guardian = (RuntimeGuardian(root / "guardian.sqlite",
+                               Policy(allowed=frozenset({QUALIFY}))) if bound_relay is None else None)
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+    dst_fd = os.open(destination,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW|os.O_CLOEXEC)
     a, engine = socket.socketpair()
     b, peer = socket.socketpair()
     errors, threads, requested = [], [], set()
@@ -163,21 +220,29 @@ def exercise_worker(root, decoys):
     process = None
     spec = decoys.spec()
 
+    def cancelled_worker():
+        return stop.is_set() or cancelled()
+
     def start(function, *args, **kwargs):
         def run():
             try:
                 function(*args, **kwargs)
-            except Exception as exc:
-                errors.append((function.__name__, exc))
+            except BaseException as exc:
+                errors.append((getattr(function,"__name__",type(function).__name__),exc))
         t = threading.Thread(target=run, daemon=True)
         threads.append(t)
         t.start()
 
     try:
-        start(serve_fixture, b, MANIFEST.info_hash, requested)
-        start(guarded_native_fixture_relay, guardian, fd, engine, peer,
-              info_hash=MANIFEST.info_hash, piece_lengths=tuple(map(len, PIECES)),
-              cancelled=stop.is_set, timeout_seconds=TIMEOUT)
+        start(source_runner, b, MANIFEST.info_hash, requested)
+        if bound_relay is None:
+            start(guarded_native_fixture_relay, guardian, fd, engine, peer,
+                  info_hash=MANIFEST.info_hash, piece_lengths=tuple(map(len, PIECES)),
+                  cancelled=cancelled_worker, timeout_seconds=TIMEOUT)
+        else:
+            start(bound_relay,engine,peer)
+        if cancelled_worker():
+            raise InterruptedError("Worker launch cancelled")
         # Only fd 0 carries bidirectional wire bytes. stdout/stderr are pipes.
         # No connected host TCP/UDP, namespace FD, DB FD or arbitrary fd inherited.
         process = subprocess.Popen(build_command(destination, spec), stdin=a,
@@ -185,7 +250,9 @@ def exercise_worker(root, decoys):
                                    close_fds=True, env={"PATH": "/usr/bin", "LC_ALL": "C",
                                                         "NEXUS_ISOLATION_SENTINEL": "synthetic"})
         a.close()
-        out, err = process.communicate(timeout=45)
+        out, err = _bounded_report(process,cancelled_worker)
+        if cancelled_worker():
+            raise InterruptedError("Isolated worker cancelled")
         if process.returncode:
             raise RuntimeError(f"Isolated worker failed ({process.returncode}): "
                                + err[-4096:].decode(errors="replace"))
@@ -196,26 +263,38 @@ def exercise_worker(root, decoys):
             raise RuntimeError(f"Outer relay teardown: {errors}")
         if requested != set(range(len(PIECES))):
             raise AssertionError("Synthetic relay did not serve every piece")
-        if (destination / "fixture.bin").read_bytes() != DATA:
-            raise AssertionError("Outer exact-byte verification failed")
+        data = _read_worker_output(dst_fd)
         decoys.assert_quiet()
-        if not guardian.audit(action=QUALIFY, decision="allow"):
-            raise AssertionError("Outer Guardian authorization not audited")
-        with worker_lease(fd):
-            pass
-        return report
+        if guardian is not None:
+            if not guardian.audit(action=QUALIFY, decision="allow"):
+                raise AssertionError("Outer Guardian authorization not audited")
+            with worker_lease(fd):
+                pass
+        if cancelled_worker():
+            raise InterruptedError("Worker completion cancelled")
+        return (report,data) if return_data else report
     finally:
         stop.set()
         try:
             if process is not None and process.poll() is None:
                 process.kill()
-                process.communicate(timeout=5)
+                process.wait(timeout=5)
+            if process is not None:
+                process.stdout.close()
+                process.stderr.close()
         finally:
             for s in (a, b, engine, peer):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 s.close()
             for t in threads:
-                t.join(2)
+                t.join(3)
+            os.close(dst_fd)
             os.close(fd)
+            if any(t.is_alive() for t in threads):
+                raise RuntimeError("Fixture transport teardown incomplete")
 
 
 def main():

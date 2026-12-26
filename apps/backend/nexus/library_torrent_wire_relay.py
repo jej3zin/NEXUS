@@ -6,7 +6,7 @@ import select
 import socket
 import time
 
-from .library_torrent_wire_policy import DownloadOnlyWire, NativeFixtureWire
+from .library_torrent_wire_policy import DownloadOnlyWire, NativeFixtureWire, FixtureInbound
 
 def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1048576):
     """Own and close both distinct, connected anonymous Unix sockets."""
@@ -22,7 +22,16 @@ def relay_native_fixture(engine, peer, *, info_hash, piece_lengths, cancelled,
                   cancelled=cancelled, timeout_seconds=timeout_seconds, max_bytes=max_bytes)
 
 
-def _relay(engine, peer, *, policy_factory, cancelled, timeout_seconds, max_bytes):
+def relay_bound_native_fixture(engine, peer, *, info_hash, piece_lengths, piece_hashes,
+                               peer_id, sha256, cancelled, timeout_seconds, max_bytes):
+    """Bound synthetic transfer with independently verified inbound data."""
+    return _relay(engine, peer,
+                  policy_factory=partial(NativeFixtureWire, info_hash, piece_lengths),
+                  inbound_factory=partial(FixtureInbound,info_hash,peer_id,piece_lengths,piece_hashes,sha256),
+                  cancelled=cancelled,timeout_seconds=timeout_seconds,max_bytes=max_bytes)
+
+
+def _relay(engine, peer, *, policy_factory, cancelled, timeout_seconds, max_bytes, inbound_factory=None):
     try:
         if (type(timeout_seconds) not in (int, float)
                 or not math.isfinite(timeout_seconds)
@@ -40,6 +49,7 @@ def _relay(engine, peer, *, policy_factory, cancelled, timeout_seconds, max_byte
         if identities[0] == identities[1]:
             raise ValueError("distinct endpoints required")
         policy = policy_factory()
+        inbound = inbound_factory() if inbound_factory is not None else None
         deadline = time.monotonic() + timeout_seconds
         total = 0
         for s in (engine, peer):
@@ -56,7 +66,7 @@ def _relay(engine, peer, *, policy_factory, cancelled, timeout_seconds, max_byte
         while True:
             check()
             if eof and not any(pending.values()):
-                return
+                return inbound.finish() if inbound is not None else None
             readers = [] if eof else [
                 s for s in (engine, peer)
                 if len(pending[opposite[s]]) <= limit - 32768
@@ -78,7 +88,8 @@ def _relay(engine, peer, *, policy_factory, cancelled, timeout_seconds, max_byte
                 total += len(chunk)
                 if total > max_bytes:
                     raise ValueError("relay budget")
-                outgoing = policy.feed(chunk) if src is engine else chunk
+                outgoing = (policy.feed(chunk) if src is engine else
+                            inbound.feed(chunk) if inbound is not None else chunk)
                 dst = opposite[src]
                 if len(pending[dst]) + len(outgoing) > limit:
                     raise ValueError("relay queue budget")
