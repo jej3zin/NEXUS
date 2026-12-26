@@ -155,6 +155,14 @@ def guarded_checkpoint(guardian, db, source, raw, *, expected_revision,
                        expected_wire_sha256, status, cancelled, **inputs):
     """Commit one complete response at the next ordinal, never launch a model."""
     epoch = _authorize(guardian, (CHECKPOINT,))
+    return _checkpoint(guardian, db, source, raw, expected_revision=expected_revision,
+        expected_wire_sha256=expected_wire_sha256, status=status, cancelled=cancelled,
+        epoch=epoch, actions=(CHECKPOINT,), **inputs)
+
+
+def _checkpoint(guardian, db, source, raw, *, expected_revision,
+                expected_wire_sha256, status, cancelled, epoch, actions, **inputs):
+    """Trusted internal checkpoint under the original operation epoch."""
     _stop(cancelled)
     p = plan(source, **inputs)
     if (type(expected_revision) is not int or not 0 <= expected_revision < len(p.batches)
@@ -162,7 +170,7 @@ def guarded_checkpoint(guardian, db, source, raw, *, expected_revision,
             or expected_wire_sha256 != p.batches[expected_revision].wire_sha256):
         raise ValueError("Unexpected checkpoint revision or request identity")
     candidate = _accepted(p.batches[expected_revision], raw, inputs)
-    with guardian.authorized_publication(epoch, (CHECKPOINT,)), _transaction(db):
+    with guardian.authorized_publication(epoch, actions), _transaction(db):
         progress, _ = _load(db, p, inputs, cancelled)
         if progress.completed != expected_revision:
             raise ValueError("Stale translation checkpoint")
