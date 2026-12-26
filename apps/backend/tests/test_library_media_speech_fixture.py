@@ -16,6 +16,38 @@ from nexus.library_scanner_seals import is_sealed
 
 
 class SpeechFixtureTests(unittest.TestCase):
+    def test_exact_model_profiles_do_not_cross_bind(self):
+        tiny = "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21"
+        base = "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9"
+        self.assertEqual(speech.qualification_model("tiny", tiny, size=77691713).model_type, "tiny")
+        selected = speech.qualification_model("base-q8_0", base, size=81768585)
+        self.assertEqual(selected.model_type, "base")
+        self.assertEqual(selected.sha256, base)
+        self.assertLess(selected.size, speech.MAX_NATIVE_MODEL)
+        for name, digest, size in (
+            ("tiny", base, 81768585), ("base-q8_0", tiny, 77691713),
+            ("base-q8_0", base, 81768584), ("base-q8_0", base, True),
+            ("base", base, 81768585), ("base-q8_0", "f"*64, 81768585),
+        ):
+            with self.subTest(profile=name), self.assertRaises(ValueError):
+                speech.qualification_model(name, digest, size=size)
+
+    def test_profile_forwarded_to_isolated_worker(self):
+        script = Path(__file__).resolve().parents[3]/"scripts/qualify_library_media_speech_native.py"
+        spec = importlib.util.spec_from_file_location("speech_native_transport_test", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        digest = "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9"
+        with patch.object(module.os, "readlink", return_value="net:[123]"),                 patch.object(module.os.path, "exists", return_value=False):
+            argv = module.sandbox_command("/tmp/nexus-speech-host-test/private.txt",
+                                          10, 11, "a"*64, digest, 81768585, "base-q8_0")
+        worker = argv[argv.index("--")+1:]
+        self.assertEqual(worker[worker.index("--model-profile")+1], "base-q8_0")
+        self.assertEqual(worker[worker.index("--model-sha256")+1], digest)
+        self.assertEqual(worker[worker.index("--model-bytes")+1], "81768585")
+        self.assertIn("--unshare-all", argv)
+        self.assertIn("--ro-bind-data", argv)
+
     def test_pin_exact_snapshot_and_source_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/"model.bin"

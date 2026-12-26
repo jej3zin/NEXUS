@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R4b: synthetic multilingual speech qualification, isolated and CPU-only."""
+"""R4b2: pinned multilingual speech qualification, isolated and CPU-only."""
 import argparse
 from dataclasses import asdict
 import json
@@ -63,34 +63,38 @@ def verify_isolation():
     print("PASS: network namespace, loopback only, private paths, no GPU/capabilities, pinned read-only artifacts", flush=True)
 
 
-def report_evidence(item):
+def report_evidence(item, *, model_profile):
     record = asdict(item)
-    record.update(expected_language=item.language, language_match=item.language_match,
+    record.update(model_profile=model_profile, expected_language=item.language,
+                  language_match=item.language_match,
                   word_error_gate=item.word_error_gate, quality_passed=item.quality_passed)
     print("SPEECH EVIDENCE:", json.dumps(record, sort_keys=True), flush=True)
 
 
 def inside(args):
     sys.path.insert(0, "/qualify")
-    from nexus.library_media_speech_fixture import qualify_speech
+    from nexus.library_media_speech_fixture import qualify_speech, qualification_model
     from nexus.library_media_transcription import SpeechProfile
     verify_isolation()
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_FSIZE, (4*1024*1024, 4*1024*1024))
+    selected = qualification_model(args.model_profile, args.model_sha256, size=args.model_bytes)
     profile = SpeechProfile(args.engine_sha256, args.model_sha256,
-                            args.model_bytes, "tiny", 2)
+                            args.model_bytes, selected.model_type, 2)
+    print("MODEL PROFILE:", args.model_profile, flush=True)
     print("ENGINE SHA-256:", profile.engine_sha256, flush=True)
     print("MODEL SHA-256:", profile.model_sha256, "bytes:", profile.model_bytes, flush=True)
-    evidence = qualify_speech(profile, cancelled=lambda: False, report=report_evidence)
+    evidence = qualify_speech(profile, cancelled=lambda: False,
+                              report=lambda item: report_evidence(item, model_profile=args.model_profile))
     require([item.language for item in evidence] == ["en", "pt"]
             and all(item.quality_passed for item in evidence), "Incomplete synthetic fixture evidence")
     print("PASS: two authored synthetic fixtures, automatic language and bounded transcription; review required", flush=True)
     print("NOTE: dynamic dependencies are host /usr read-only, not individually pinned; no production/GPU qualification", flush=True)
-    print("=== R4b1 SANDBOX SPEECH FIXTURE PASS ===", flush=True)
+    print("=== R4b2 SANDBOX SPEECH FIXTURE PASS ===", flush=True)
 
 
-def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, size):
+def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, size, model_profile):
     argv = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
             "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
             "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
@@ -117,14 +121,17 @@ def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, siz
                  "--remount-ro", "/", "--chdir", "/tmp", "--",
                  PYTHON, "-I", "-S", "/qualify/worker.py", "--inside",
                  "--engine-sha256", engine_digest, "--model-sha256", model_digest,
-                 "--model-bytes", str(size)))
+                 "--model-bytes", str(size), "--model-profile", model_profile))
     return argv
 
 
 def service(args):
     sys.path.insert(0, str(PKG.parent))
     from qualify_library_acquisition_resources import CGROOT, MANAGER, fields, snapshot, singleton, delta
-    from nexus.library_media_speech_fixture import artifact_identity, pin_artifact, MAX_ENGINE, MAX_NATIVE_MODEL
+    from nexus.library_media_speech_fixture import (
+        artifact_identity, pin_artifact, qualification_model, MAX_ENGINE,
+    )
+    selected = qualification_model(args.model_profile, args.model_sha256)
     uid = os.getuid()
     group = expected_path(uid)
     require(uid != 0 and Path("/proc/self/cgroup").read_text().splitlines() == ["0::"+group],
@@ -145,12 +152,14 @@ def service(args):
     start = time.monotonic()
     engine_digest, _ = artifact_identity(HOST_ENGINE, MAX_ENGINE)
     with pin_artifact(HOST_ENGINE, engine_digest, MAX_ENGINE) as (engine_fd, _):
-        with pin_artifact(args.model, args.model_sha256, MAX_NATIVE_MODEL) as (model_fd, size):
+        with pin_artifact(args.model, args.model_sha256, selected.size) as (model_fd, size):
+            qualification_model(args.model_profile, args.model_sha256, size=size)
             with tempfile.TemporaryDirectory(prefix="nexus-speech-host-", dir="/tmp") as scratch:
                 decoy = Path(scratch)/"private.txt"
                 decoy.write_text("generated host-only decoy")
                 process = subprocess.Popen(
-                    sandbox_command(decoy, engine_fd, model_fd, engine_digest, args.model_sha256, size),
+                    sandbox_command(decoy, engine_fd, model_fd, engine_digest, args.model_sha256,
+                                    size, args.model_profile),
                     cwd="/", env={"PATH": "/usr/bin", "LC_ALL": "C"},
                     stdin=subprocess.DEVNULL, close_fds=True, pass_fds=(engine_fd, model_fd))
                 try:
@@ -163,7 +172,7 @@ def service(args):
                         process.kill()
                         process.wait(timeout=5)
                 require(decoy.read_text() == "generated host-only decoy", "Host decoy changed")
-            require(artifact_identity(args.model, MAX_NATIVE_MODEL) == (args.model_sha256, size)
+            require(artifact_identity(args.model, selected.size) == (args.model_sha256, size)
                     and artifact_identity(HOST_ENGINE, MAX_ENGINE)[0] == engine_digest,
                     "Host model/engine changed")
     singleton(path, os.getpid())
@@ -185,7 +194,9 @@ def confirm_collection(listed, group_exists, exit_code):
 
 
 def launch(args):
+    sys.path.insert(0, str(PKG.parent))
     from qualify_library_acquisition_resources import CGROOT, PROPERTIES, RUNTIME
+    from nexus.library_media_speech_fixture import qualification_model
     uid = os.getuid()
     require(uid != 0, "Run as regular user, without sudo")
     require(args.model and Path(args.model).is_absolute()
@@ -193,6 +204,7 @@ def launch(args):
             "Explicit absolute local model and independently verified SHA-256 required")
     require(args.model_bytes is None and args.engine_sha256 is None,
             "Unexpected internal arguments")
+    qualification_model(args.model_profile, args.model_sha256)
     path = CGROOT/expected_path(uid).lstrip("/")
     env = environment()
     def listed():
@@ -205,10 +217,10 @@ def launch(args):
                "--unit="+UNIT, "--slice=app.slice", "--service-type=exec"]
     command.extend("-p"+p for p in PROPERTIES)
     command.extend((PYTHON, str(SCRIPT), "--service", "--model", args.model,
-                    "--model-sha256", args.model_sha256))
+                    "--model-sha256", args.model_sha256, "--model-profile", args.model_profile))
     result = subprocess.run(command, check=False, env=env, timeout=RUNTIME+30)
     confirm_collection(listed, path.exists, result.returncode)
-    print("=== V1.2.6 R4b1 NATIVE SPEECH RESOURCE PASS ===", flush=True)
+    print("=== V1.2.6 R4b2 NATIVE SPEECH RESOURCE PASS ===", flush=True)
 
 
 def main():
@@ -216,7 +228,9 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--model", help="Explicit local multilingual tiny GGML model")
+    parser.add_argument("--model", help="Explicit local multilingual GGML model")
+    parser.add_argument("--model-profile", choices=("tiny", "base-q8_0"), default="tiny",
+                        help="Exact pinned qualification profile; no fallback")
     parser.add_argument("--model-sha256", help="Independently verified exact model digest")
     parser.add_argument("--engine-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--model-bytes", type=int, help=argparse.SUPPRESS)

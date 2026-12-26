@@ -88,6 +88,19 @@ class SpeechTests(unittest.TestCase):
         self.assertFalse(candidate.production_qualified)
         self.assertNotIn("quiet room", repr(candidate))
 
+    def test_base_metadata_matches_only_explicit_base_profile(self):
+        base = SpeechProfile("a"*64, "b"*64, 81768585, "base")
+        data = fixture()
+        data["model"]["type"] = "base"
+        candidate = accept(data, profile=base)
+        self.assertEqual(candidate.model_type_claim, "base")
+        self.assertEqual(candidate_argv(base), candidate_argv(PROFILE))
+        self.assertFalse(candidate.production_qualified)
+        with self.assertRaises(ValueError):
+            accept(data, profile=PROFILE)
+        with self.assertRaises(ValueError):
+            accept(fixture(), profile=base)
+
     def test_reject_invalid_json_or_exit(self):
         for raw in (b"", b"{", b'{"a":0,"a":1}', b"\xff", b"x"*(MAX_JSON+1),
                     b"["*2000+b"]"*2000):

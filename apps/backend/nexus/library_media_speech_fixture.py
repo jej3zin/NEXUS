@@ -19,7 +19,7 @@ from .library_media_transcription import (
 )
 from .library_scanner_seals import seal_fd
 
-# Narrow first native profile, not a claim about general model memory usage.
+# Narrow native fixture budget, not a claim about general model memory usage.
 MAX_NATIVE_MODEL = 128 * 1024 * 1024
 MAX_ENGINE = 32 * 1024 * 1024
 MAX_WAV = 4 * 1024 * 1024
@@ -35,6 +35,39 @@ FIXTURES = (
     ("pt", "pt-br", "O dia está claro. Abra a porta e leia o livro. "
      "O sol está brilhando e o céu está azul."),
 )
+
+
+@dataclass(frozen=True)
+class QualificationModel:
+    model_type: str
+    sha256: str
+    size: int
+
+
+# Individually pinned upstream file revisions. A profile is a candidate,
+# not an authorization or a statement that it fits the runtime cgroup.
+_QUALIFICATION_MODELS = {
+    "tiny": QualificationModel(
+        "tiny", "be07e048e1e599ad46341c8d2a135645097a538221678b7acdd1b1919c6e1b21",
+        77691713),
+    "base-q8_0": QualificationModel(
+        "base", "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9",
+        81768585),
+}
+
+
+def qualification_model(name, digest, *, size=None):
+    """Bind an explicitly selected qualification profile to exact upstream bytes."""
+    if type(name) is not str or name not in _QUALIFICATION_MODELS:
+        raise ValueError("Unknown native speech qualification profile")
+    model = _QUALIFICATION_MODELS[name]
+    if type(digest) is not str or digest != model.sha256:
+        raise ValueError("Digest does not match selected speech qualification profile")
+    if size is not None and (type(size) is not int or size != model.size):
+        raise ValueError("Size does not match selected speech qualification profile")
+    if not 1 <= model.size <= MAX_NATIVE_MODEL:
+        raise ValueError("Selected speech qualification profile exceeds file budget")
+    return model
 
 
 def _stamp(info):
