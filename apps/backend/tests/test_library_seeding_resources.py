@@ -1,6 +1,6 @@
 """R6 resource evidence parsers and actual process/Guardian fixture qualification."""
 from pathlib import Path
-from ipaddress import IPv4Address
+import json
 import subprocess
 import sys
 import tempfile
@@ -69,38 +69,51 @@ class SeedingResourceTests(unittest.TestCase):
                 r.service()
             execute.assert_not_called()
 
-    @staticmethod
-    def route(interface="lo", destination="127.0.0.0", gateway="0.0.0.0",
-              mask="255.0.0.0", flags="0001"):
-        def native(value):
-            return int(IPv4Address(value)).to_bytes(4,sys.byteorder).hex().upper()
-        return f"{interface} {native(destination)} {native(gateway)} {flags} 0 0 0 {native(mask)} 0 0 0"
-
-    def test_route_parser_accepts_only_whitespace_and_local_prefix(self):
-        header="Iface\tDestination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT  "
-        self.assertEqual(r.validate_ipv4_routes(header+"\n"),0)
-        self.assertEqual(r.validate_ipv4_routes(header+"\n \t\n\n"),0)
-        local=self.route()
-        host=self.route(destination="127.0.0.1",mask="255.255.255.255")
-        self.assertEqual(r.validate_ipv4_routes(header+"\n"+local+"\n"+host+"\n"),2)
+    def test_route_parser_accepts_empty_and_kernel_local_prefixes(self):
+        self.assertEqual(r.validate_ipv4_routes("[]\n"),0)
+        local={"type":"local","dst":"127.0.0.1","dev":"lo","table":"local",
+               "protocol":"kernel","scope":"host","prefsrc":"127.0.0.1","flags":[]}
+        loop={"dst":"127.0.0.0/8","dev":"lo","protocol":"kernel",
+              "scope":"link","flags":["linkdown"]}
+        self.assertEqual(r.validate_ipv4_routes(json.dumps([local,loop])),2)
 
     def test_route_parser_fails_closed_on_external_gateway_and_malformed_rows(self):
-        header="Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n"
-        bad=(self.route(interface="eth0"),
-             self.route(destination="0.0.0.0",mask="0.0.0.0"),
-             self.route(destination="10.0.0.0"),
-             self.route(mask="254.0.0.0",destination="126.0.0.0"),
-             self.route(gateway="127.0.0.1"),self.route(flags="0003"),
-             self.route(mask="255.0.255.0"),self.route(mask="0.255.255.255"),
-             self.route(destination="127.1.0.1"),
-             self.route(flags="bad!"),self.route()+" extra",
-             "lo truncated",header.strip())
-        for row in bad:
-            with self.subTest(row=row),self.assertRaises(RuntimeError):
-                r.validate_ipv4_routes(header+row+"\n")
-        for text in ("", "unexpected", "Iface Destination"):
-            with self.subTest(text=text),self.assertRaises(RuntimeError):
+        base={"dst":"127.0.0.0/8","dev":"lo","protocol":"kernel","scope":"link"}
+        bad=({"dev":"eth0"},{"dst":"default"},{"dst":"0.0.0.0/0"},
+             {"dst":"10.0.0.0/8"},{"dst":"126.0.0.0/7"},{"gateway":"127.0.0.1"},
+             {"dst":"127.1.0.1/8"},{"dst":"127.0.0.0/0.0.0.1"},{"nexthops":[]},{"nhid":1},{"encap":{}},
+             {"table":"100"},{"protocol":"static"},{"scope":"global"},
+             {"prefsrc":"10.0.0.1"},{"flags":["onlink"]},{"metric":True},
+             {"type":"blackhole"},{"dst":7})
+        for changes in bad:
+            with self.subTest(changes=changes),self.assertRaises(RuntimeError):
+                r.validate_ipv4_routes(json.dumps([dict(base,**changes)]))
+        for text in ("", "unexpected", "{}", "[null]", "[[]]",
+                     '[{"dst":"127.0.0.1","dst":"127.0.0.2","dev":"lo"}]',
+                     json.dumps([base]*33)," "*65537):
+            with self.subTest(text=text[:60]),self.assertRaises(RuntimeError):
                 r.validate_ipv4_routes(text)
+
+    def test_netlink_query_exact_locked_namespace_and_failure(self):
+        with patch.object(r,"check_namespace") as identity, \
+             patch.object(r.subprocess,"check_output",return_value="[]") as query:
+            self.assertEqual(r.read_ipv4_routes(),0)
+            self.assertEqual(identity.call_count,2)
+            query.assert_called_once_with(
+                ["/usr/bin/ip","-j","-4","route","show","table","all"],
+                text=True,timeout=5,env={"LC_ALL":"C","PATH":"/usr/bin:/bin"},
+                stderr=subprocess.DEVNULL)
+        for error in (FileNotFoundError(),subprocess.TimeoutExpired("ip",5),
+                      subprocess.CalledProcessError(2,"ip")):
+            with self.subTest(error=type(error).__name__),patch.object(r,"check_namespace"), \
+                 patch.object(r.subprocess,"check_output",side_effect=error):
+                with self.assertRaises(RuntimeError):
+                    r.read_ipv4_routes()
+        with patch.object(r,"check_namespace",side_effect=RuntimeError("wrong namespace")), \
+             patch.object(r.subprocess,"check_output") as query:
+            with self.assertRaises(RuntimeError):
+                r.read_ipv4_routes()
+            query.assert_not_called()
 
     def test_no_new_privileges_exact_unique_value(self):
         for value in ("NoNewPrivs:\t1\n","NoNewPrivs: 1\n"):

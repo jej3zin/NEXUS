@@ -335,40 +335,72 @@ def run_fixture(*,path=None):
 
 
 def validate_ipv4_routes(text):
-    """Validate semantic route isolation, not kernel procfs line count.
+    """Validate the JSON IPv4 route dump from all tables in this namespace."""
+    require(isinstance(text,str) and len(text)<=65536,"Invalid route evidence size")
 
-    Only the canonical header, whitespace, and gateway-free routes wholly
-    within 127/8 on lo are acceptable. Reject malformed or nonlocal routes.
-    /proc/net/route encodes IPv4 addresses in native byte order.
-    """
-    lines = [line.split() for line in text.splitlines() if line.strip()]
-    header = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT".split()
-    require(bool(lines) and lines[0] == header, "Malformed IPv4 route header")
+    def unique(pairs):
+        result={}
+        for key,value in pairs:
+            require(key not in result,"Duplicate IPv4 route field")
+            result[key]=value
+        return result
 
-    def address(value):
-        require(re.fullmatch(r"[0-9a-fA-F]{8}", value) is not None,
-                "Malformed IPv4 route address")
-        return IPv4Address(int.from_bytes(bytes.fromhex(value), sys.byteorder))
-
-    for index, row in enumerate(lines[1:], 1):
-        require(len(row) == len(header), f"Malformed IPv4 route row {index}")
-        require(row[0] == "lo", f"Non-loopback IPv4 route at row {index}")
-        require(re.fullmatch(r"[0-9a-fA-F]{1,8}", row[3]) is not None,
-                f"Malformed IPv4 route flags at row {index}")
-        require(int(row[3], 16) & 2 == 0 and int(address(row[2])) == 0,
-                f"IPv4 gateway route at row {index}")
-        require(all(re.fullmatch(r"[0-9]+", row[i]) for i in (4,5,6,8,9,10)),
-                f"Malformed IPv4 route counters at row {index}")
-        mask = int(address(row[7]))
-        inverse = mask ^ 0xffffffff
-        require(inverse & (inverse+1) == 0, f"Noncontiguous IPv4 netmask at row {index}")
+    try:
+        routes=json.loads(text,object_pairs_hook=unique)
+    except (ValueError,RecursionError) as exc:
+        raise RuntimeError("Malformed IPv4 netlink route evidence") from exc
+    require(type(routes) is list and len(routes)<=32,"Invalid IPv4 route list")
+    allowed={"dst","dev","type","table","protocol","scope","prefsrc","flags","metric"}
+    loopback=IPv4Network("127.0.0.0/8")
+    for index,row in enumerate(routes,1):
+        # Fail closed on gateway, nexthop, multipath, encap and unknown fields.
+        require(type(row) is dict and set(row)<=allowed,
+                f"Unsupported IPv4 route attributes at row {index}")
+        require(row.get("dev")=="lo",f"Non-loopback IPv4 route at row {index}")
+        require(row.get("type","unicast") in ("unicast","local","broadcast"),
+                f"Unsupported IPv4 route type at row {index}")
+        require(row.get("table","main") in ("main","local",254,255),
+                f"Unexpected IPv4 route table at row {index}")
+        require(row.get("protocol","kernel")=="kernel" and
+                row.get("scope","link") in ("host","link"),
+                f"Unexpected IPv4 route provenance at row {index}")
+        flags=row.get("flags",[])
+        require(type(flags) is list and all(type(flag) is str and flag=="linkdown"
+                                            for flag in flags),
+                f"Unexpected IPv4 route flags at row {index}")
+        metric=row.get("metric",0)
+        require(type(metric) is int and 0<=metric<=2**32-1,
+                f"Invalid IPv4 route metric at row {index}")
         try:
-            network = IPv4Network((address(row[1]), mask.bit_count()), strict=True)
+            # Strings only, reject default and noncanonical prefixes.
+            dst=row.get("dst")
+            require(type(dst) is str and re.fullmatch(
+                        r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?:/(?:[0-9]|[12][0-9]|3[0-2]))?",dst),
+                    f"Invalid IPv4 destination at row {index}")
+            network=IPv4Network(dst,strict=True)
+            if "prefsrc" in row:
+                require(type(row["prefsrc"]) is str and
+                        IPv4Address(row["prefsrc"]) in loopback,
+                        f"Nonlocal IPv4 preferred source at row {index}")
         except ValueError as exc:
             raise RuntimeError(f"Invalid IPv4 route prefix at row {index}") from exc
-        require(network.subnet_of(IPv4Network("127.0.0.0/8")),
+        require(network.subnet_of(loopback),
                 f"Nonlocal IPv4 destination at row {index}")
-    return len(lines)-1
+    return len(routes)
+
+
+def read_ipv4_routes():
+    """Ask the kernel via trusted iproute2, not the procfs text formatter."""
+    check_namespace()
+    try:
+        raw=subprocess.check_output(
+            ["/usr/bin/ip","-j","-4","route","show","table","all"],
+            text=True,timeout=5,env={"LC_ALL":"C","PATH":"/usr/bin:/bin"},
+            stderr=subprocess.DEVNULL)
+    except (OSError,subprocess.SubprocessError,UnicodeError) as exc:
+        raise RuntimeError("IPv4 netlink query failed; qualification denied") from exc
+    check_namespace()
+    return validate_ipv4_routes(raw)
 
 
 def no_new_privileges(status):
@@ -380,8 +412,8 @@ def no_new_privileges(status):
 def inside(uid):
     check_namespace()
     path=CGROOT/bind_group(uid,Path("/proc/self/cgroup").read_text()).lstrip("/")
-    routes=validate_ipv4_routes(Path("/proc/self/net/route").read_text())
     no_new_privileges(Path("/proc/self/status").read_text())
+    routes=read_ipv4_routes()
     print(f"PASS: separate network namespace, loopback only, no external IPv4 route "
           f"(local routes={routes}), NoNewPrivileges",flush=True)
     run_fixture(path=path)
