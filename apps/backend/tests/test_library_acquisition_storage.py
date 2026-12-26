@@ -296,7 +296,7 @@ class StorageTests(unittest.TestCase):
             db.commit()
             queue.initialize(db)
             queue.initialize(db)
-            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 2)
+            self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], 3)
             self.assertEqual(queue._get(db, OTHER).state, State.PAUSED)
             self.assertEqual(db.execute("SELECT count(*) FROM acquisition_history").fetchone()[0], 1)
             self.assertIsNone(storage._read_checkpoint(db, OTHER))

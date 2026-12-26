@@ -13,8 +13,9 @@ RECOVER = "library.acquisition.recover"
 
 
 def _transaction(guardian, db, action, operation, *, cancelled, epoch=None):
+    actions = action if isinstance(action, tuple) else (action,)
     if epoch is None:
-        epoch = _authorize(guardian, (action,))
+        epoch = _authorize(guardian, actions)
     if db.in_transaction:
         raise RuntimeError("Expected idle acquisition connection")
     if cancelled():
@@ -26,7 +27,7 @@ def _transaction(guardian, db, action, operation, *, cancelled, epoch=None):
         raise ValueError("Acquisition busy timeout must be at most 250 ms")
     db.execute("BEGIN IMMEDIATE")
     try:
-        with guardian.authorized_publication(epoch, (action,)):
+        with guardian.authorized_publication(epoch, actions):
             if cancelled():
                 raise InterruptedError("Acquisition operation cancelled")
             result = operation()

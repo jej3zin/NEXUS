@@ -90,3 +90,15 @@ After acceptance, separate production broker/Guardian job binding and exact
 R6 quarantine handoff are the next tasks. Master, active installation and
 production permissions remain untouched; rollback by reverting this feature
 branch commit.
+
+## Operator receipt
+
+Launcher returned R5e R14 NATIVE ISOLATION PASS at exact candidate
+63221ec7345573d67bc85d748ec0393c942cdcf3. Outer TCP, UDP and Unix positive
+controls passed; inner namespace, capabilities, inherited descriptors, outer
+TCP/UDP/filesystem and abstract Unix decoys, IPv6 TCP, private path/environment,
+raw socket and nested user namespace checks passed. Actual native transfer
+through the outer Guardian and independent relay matched SHA-256
+ae5e9e2129fa62ddee77be3e0315a1c4a14e468804831b71820b17fa628de16d.
+CI: NEXUS validation 51879490778 and NEXUS Foundation 51879490792 succeeded.
+This does not qualify a public broker or production job binding.

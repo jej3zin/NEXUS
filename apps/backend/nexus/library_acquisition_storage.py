@@ -101,6 +101,8 @@ def _read_metadata(db, request_id, revision, uuid, key, device, directory_inode)
     job = queue._get(db, request_id)
     if type(revision) is not int or job.revision != revision or job.state is not State.TRANSFERRING:
         raise PermissionError("Active acquisition revision required")
+    if db.execute("SELECT 1 FROM main.acquisition_handoffs WHERE request_id=?", (request_id,)).fetchone():
+        raise PermissionError("Completed partial is sealed for handoff")
     previous = _read_checkpoint(db, request_id)
     if previous and (previous.volume_uuid, previous.storage_key, previous.device,
                      previous.directory_inode) != (uuid, key, device, directory_inode):
@@ -141,8 +143,10 @@ def _check_file(fd, directory, name, device, mount):
 
 
 @contextmanager
-def _open_partial(directory, name, previous):
+def _open_partial(directory, name, previous, *, readonly=False):
     if previous is None:
+        if readonly:
+            raise PermissionError("Verified partial required")
         fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW |
                      os.O_CLOEXEC, 0o600, dir_fd=directory)
     else:
@@ -153,7 +157,7 @@ def _open_partial(directory, name, previous):
             if (info.st_ino, *_stamp(info)) != (previous.file_inode, previous.size,
                                                previous.mtime_ns, previous.ctime_ns):
                 raise PermissionError("Partial checkpoint identity changed")
-            fd = os.open(f"/proc/self/fd/{handle}", os.O_RDWR | os.O_NONBLOCK | os.O_CLOEXEC)
+            fd = os.open(f"/proc/self/fd/{handle}", (os.O_RDONLY if readonly else os.O_RDWR) | os.O_NONBLOCK | os.O_CLOEXEC)
             try:
                 if _identity(os.fstat(fd)) != _identity(info):
                     raise PermissionError("Partial descriptor changed")

@@ -54,7 +54,7 @@ _SCHEMA_V1 = {
     ) WITHOUT ROWID""",
 }
 
-_SCHEMA = {**_SCHEMA_V1, "acquisition_partials": """CREATE TABLE acquisition_partials(
+_SCHEMA_V2 = {**_SCHEMA_V1, "acquisition_partials": """CREATE TABLE acquisition_partials(
         request_id TEXT PRIMARY KEY,
         volume_uuid TEXT NOT NULL,
         storage_key TEXT NOT NULL CHECK(length(storage_key)=64),
@@ -68,6 +68,13 @@ _SCHEMA = {**_SCHEMA_V1, "acquisition_partials": """CREATE TABLE acquisition_par
     ) WITHOUT ROWID"""}
 
 
+_SCHEMA = {**_SCHEMA_V2, "acquisition_handoffs": """CREATE TABLE acquisition_handoffs(
+        request_id TEXT PRIMARY KEY,
+        binding TEXT NOT NULL CHECK(length(binding)=64),
+        target TEXT NOT NULL CHECK(length(target)=64),
+        item_id TEXT UNIQUE CHECK(item_id IS NULL OR length(item_id)=32)
+    ) WITHOUT ROWID"""}
+
 def _objects(db):
     return dict(db.execute("""SELECT name,sql FROM main.sqlite_schema
         WHERE name NOT GLOB 'sqlite_*'"""))
@@ -75,13 +82,13 @@ def _objects(db):
 
 def _check_schema(db):
     if (db.execute("PRAGMA main.application_id").fetchone()[0] != _APPLICATION_ID
-            or db.execute("PRAGMA main.user_version").fetchone()[0] != 2
+            or db.execute("PRAGMA main.user_version").fetchone()[0] != 3
             or _objects(db) != _SCHEMA):
         raise RuntimeError("Unsupported acquisition database schema")
 
 
 def initialize(db):
-    """Provision a dedicated database or migrate the exact R2 schema."""
+    """Provision a dedicated database or migrate the exact R2/R3 schemas."""
     if db.in_transaction:
         raise RuntimeError("Expected idle connection")
     db.execute("BEGIN IMMEDIATE")
@@ -92,10 +99,14 @@ def initialize(db):
             for sql in _SCHEMA.values():
                 db.execute(sql)
             db.execute(f"PRAGMA main.application_id={_APPLICATION_ID}")
-            db.execute("PRAGMA main.user_version=2")
+            db.execute("PRAGMA main.user_version=3")
         elif app == _APPLICATION_ID and version == 1 and _objects(db) == _SCHEMA_V1:
             db.execute(_SCHEMA["acquisition_partials"])
-            db.execute("PRAGMA main.user_version=2")
+            db.execute(_SCHEMA["acquisition_handoffs"])
+            db.execute("PRAGMA main.user_version=3")
+        elif app == _APPLICATION_ID and version == 2 and _objects(db) == _SCHEMA_V2:
+            db.execute(_SCHEMA["acquisition_handoffs"])
+            db.execute("PRAGMA main.user_version=3")
         _check_schema(db)
         db.commit()
     except BaseException:
@@ -182,12 +193,20 @@ def page(db, *, after=0, limit=MAX_PAGE, state=None):
 
 
 def apply_event(db, request_id, revision, event):
-    """Trusted internal metadata primitive; no quarantine confirmation in R2."""
+    """Generic metadata events cannot confirm quarantine."""
+    if event is Event.QUARANTINE_CONFIRMED:
+        raise PermissionError("Verified quarantine receipt required")
+    return _apply_event(db, request_id, revision, event)
+
+
+def _apply_event(db, request_id, revision, event):
     _require_transaction(db)
     if type(revision) is not int or not 0 <= revision < MAX_REVISION:
         raise ValueError("Invalid or exhausted acquisition revision")
     if event is Event.QUARANTINE_CONFIRMED:
-        raise PermissionError("Quarantine receipt integration not qualified")
+        receipt = db.execute("SELECT item_id FROM main.acquisition_handoffs WHERE request_id=?", (request_id,)).fetchone()
+        if not receipt or receipt[0] is None or not _ID.fullmatch(receipt[0]):
+            raise PermissionError("Verified quarantine receipt required")
     job = _get(db, request_id)
     if job.revision != revision:
         raise RuntimeError("Stale acquisition revision")

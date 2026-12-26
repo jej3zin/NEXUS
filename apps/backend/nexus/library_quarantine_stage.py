@@ -20,25 +20,31 @@ def guarded_stage_copy(guardian,db,source_fd,directory_fd,source_ref,*,max_bytes
         return _stage_owned(guardian,db,source_fd,owned,source_ref,max_bytes=max_bytes,
             reserve_bytes=reserve_bytes,cancelled=cancelled,timeout_seconds=timeout_seconds,epoch=epoch)
 
-def _stage_owned(guardian,db,source_fd,directory_fd,source_ref,*,max_bytes,reserve_bytes,cancelled,timeout_seconds,epoch):
+def _stage_owned(guardian,db,source_fd,directory_fd,source_ref,*,max_bytes,reserve_bytes,cancelled,timeout_seconds,epoch,acquisition_link=None,expected=None,actions=(STAGE,)):
+    if STAGE not in actions:
+        raise PermissionError("Staging permission required")
     if db.in_transaction:
         raise RuntimeError("Expected idle connection")
     def stop():
         return _cancelled(guardian,epoch,cancelled)
     @contextmanager
     def publication():
-        with guardian.authorized_publication(epoch,(STAGE,)):
+        with guardian.authorized_publication(epoch,actions):
             if stop():
                 raise InterruptedError("Staging cancelled")
             yield
     name,digest,size=stage_copy(source_fd,directory_fd,max_bytes=max_bytes,
         reserve_bytes=reserve_bytes,cancelled=stop,publication=publication,
         timeout_seconds=timeout_seconds)
+    if expected is not None and (digest,size)!=expected:
+        raise RuntimeError("Acquisition staging digest or size mismatch")
     with publication():
         db.execute("BEGIN IMMEDIATE")
         try:
             item=register(db,digest,size,source_ref)
             db.execute("INSERT INTO quarantine_objects VALUES(?,?)",(item,name))
+            if acquisition_link is not None:
+                db.execute("INSERT INTO quarantine_acquisition_links VALUES(?,?,?)", (*acquisition_link,item))
             if stop():
                 raise InterruptedError("Staging cancelled")
             db.commit()
