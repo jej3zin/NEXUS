@@ -38,3 +38,10 @@ native session with missing-piece-only requests. See
 [library-acquisition-r5e-r13-checkpoint.md](library-acquisition-r5e-r13-checkpoint.md).
 It deliberately does not trust or qualify crash recovery through fast-resume
 metadata, and it does not establish production isolation.
+
+R14 separates the native fixture in a rootless inner bubblewrap network
+namespace from an outer Guardian relay, with live synthetic TCP/UDP/Unix
+decoys to test bypass resistance. See
+[library-acquisition-r5e-r14-checkpoint.md](library-acquisition-r5e-r14-checkpoint.md).
+The trial remains offline and does not qualify a public broker, production job
+binding or a general-purpose hostile-code sandbox.

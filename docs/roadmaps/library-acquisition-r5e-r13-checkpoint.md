@@ -70,3 +70,15 @@ Next: qualify a topology that denies alternate routes independently of the
 native engine before any production runtime binding, then R6 exact quarantine
 handoff. Master and active installation remain untouched. Rollback: revert
 this feature-branch commit.
+
+## Operator acceptance
+
+Launcher operator terminal receipt for 91b297322987eea08b0f541cb40cf4b4b4f58ba9:
+R5e R13 NATIVE RESUME PASS. Guardian stopped active relay and preserved
+32768 verified bytes; stopped Guardian denied a new relay; fresh session
+rechecked disk and received only 32768 missing bytes. Both relay leases
+released and all transport workers terminated. Final SHA-256:
+ae5e9e2129fa62ddee77be3e0315a1c4a14e468804831b71820b17fa628de16d.
+Both CI workflows succeeded (NEXUS validation 51878070029,
+NEXUS Foundation 51878070056). Graceful rechecked resume only; crash recovery
+and production isolation remain unqualified. R14 is the next checkpoint.
