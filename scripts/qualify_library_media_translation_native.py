@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """R5c: synthetic subtitle generation in a separate capped Ollama instance."""
 import argparse
+import base64
+from contextlib import redirect_stdout
 from contextlib import closing
 from hashlib import sha256
 import http.client
@@ -9,6 +11,8 @@ import os
 from pathlib import Path
 import re
 import resource
+import selectors
+import sqlite3
 import signal
 import socket
 import subprocess
@@ -97,22 +101,51 @@ def verify_isolation():
     print("PASS: separate loopback namespace, private paths, no GPU or capabilities", flush=True)
 
 
-def local_http(path, *, body=None, timeout=5, limit=128*1024):
+def local_http(path, *, body=None, timeout=5, limit=128*1024, sent=None):
     require((path in ("/api/version", "/api/tags") and body is None)
             or (path == "/api/generate" and type(body) is bytes),
             "Unexpected fixture endpoint")
     with closing(http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)) as conn:
         conn.request("GET" if body is None else "POST", path, body=body,
                      headers={"Accept": "application/json", "Content-Type": "application/json"})
+        if sent is not None:
+            require(path == "/api/generate", "Unexpected request observer")
+            sent()
         response = conn.getresponse()
         raw = response.read(limit+1)
         require(len(raw) <= limit, "Ollama response exceeds budget")
         return response.status, raw
 
 
-def run_fixture(engine_digest):
+def fixture_inputs(engine_digest, *, multi=False, batch=None):
     from nexus.library_media_translation_artifacts import DIGEST
-    from nexus.library_media_translation import GlossaryTerm, TranslationProfile, _unique
+    from nexus.library_media_translation import GlossaryTerm, TranslationProfile
+    from nexus import library_media_subtitles as subtitles
+    source = (b"1\n00:00:01,000 --> 00:00:05,000\nRead the book, Alice.\n\n"
+              b"2\n00:00:05,000 --> 00:00:09,000\nThe train leaves at seven.\n")
+    if multi:
+        cues = subtitles.parse_srt(source) + (
+            subtitles.Cue(3, 9000, 13000, "Alice reads the book."),
+            subtitles.Cue(4, 13000, 17000, "The train is here."),
+            subtitles.Cue(5, 17000, 21000, "Seven books."),
+        )
+        if batch is not None:
+            require(type(batch) is int and batch in (0, 1), "Unknown fixture batch")
+            cues = cues[batch*4:batch*4+4]
+            cues = tuple(subtitles.Cue(i, c.start_ms, c.end_ms, c.text)
+                         for i, c in enumerate(cues, 1))
+        source = subtitles.render_srt(cues)
+    source_sha = sha256(source).hexdigest()
+    kw = dict(expected_source_sha256=source_sha, source_language_claim="en",
+              glossary=(GlossaryTerm("Alice", "Alice"), GlossaryTerm("book", "livro"),
+                        GlossaryTerm("train", "trem"), GlossaryTerm("seven", "sete")),
+              profile=TranslationProfile(engine_digest, DIGEST))
+    return source, kw
+
+
+def run_fixture(engine_digest, batch=None, *, sent=None):
+    from nexus.library_media_translation_artifacts import DIGEST
+    from nexus.library_media_translation import _unique
     from nexus import library_media_translation_ollama as ollama
     env = {"PATH": "/usr/bin", "HOME": "/tmp/home", "LC_ALL": "C",
            "OLLAMA_MODELS": "/models", "OLLAMA_HOST": f"127.0.0.1:{PORT}",
@@ -122,13 +155,8 @@ def run_fixture(engine_digest):
            "GOMAXPROCS": "2", "OMP_NUM_THREADS": "2",
            "CUDA_VISIBLE_DEVICES": "-1", "ROCR_VISIBLE_DEVICES": "-1"}
     Path(env["HOME"]).mkdir(mode=0o700)
-    source = (b"1\n00:00:01,000 --> 00:00:05,000\nRead the book, Alice.\n\n"
-              b"2\n00:00:05,000 --> 00:00:09,000\nThe train leaves at seven.\n")
-    source_sha = sha256(source).hexdigest()
-    kw = dict(expected_source_sha256=source_sha, source_language_claim="en",
-              glossary=(GlossaryTerm("Alice", "Alice"), GlossaryTerm("book", "livro"),
-                        GlossaryTerm("train", "trem"), GlossaryTerm("seven", "sete")),
-              profile=TranslationProfile(engine_digest, DIGEST))
+    source, kw = fixture_inputs(engine_digest, multi=batch is not None, batch=batch)
+    source_sha = kw["expected_source_sha256"]
     prepared = ollama.prepare(source, **kw)
     # The instance has a private PID and network namespace, exact read-only
     # model file mounts, no GPU device; no host server or other model is used.
@@ -158,7 +186,7 @@ def run_fixture(engine_digest):
         print("PASS: isolated Ollama version and one exact model manifest", flush=True)
         start = time.monotonic()
         status, raw = local_http("/api/generate", body=prepared.body, timeout=180,
-                                 limit=ollama.MAX_ENVELOPE)
+                                 limit=ollama.MAX_ENVELOPE, **({"sent": sent} if sent is not None else {}))
         result = ollama.accept(source, raw, expected_wire_sha256=prepared.wire_sha256,
                                status=status, **kw)
         candidate = result.candidate
@@ -166,6 +194,8 @@ def run_fixture(engine_digest):
                 and candidate.review_required and not result.production_qualified
                 and sha256(source).hexdigest() == source_sha,
                 "Unexpected translation provenance")
+        if batch is not None:
+            return prepared.wire_sha256, status, raw
         print("SYNTHETIC TRANSLATION EVIDENCE:", json.dumps({
             "model": ollama.MODEL, "manifest_sha256": DIGEST, "engine_sha256": engine_digest,
             "source_sha256": source_sha, "wire_sha256": result.wire_sha256,
@@ -197,7 +227,8 @@ def run_fixture(engine_digest):
 def inside(args):
     sys.path.insert(0, "/qualify")
     from nexus.library_media_translation_artifacts import TAG, manifest_relative, tag_target, descriptors
-    verify_isolation()
+    with redirect_stdout(sys.stderr if args.batch is not None else sys.stdout):
+        verify_isolation()
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     manifest = Path("/models")/manifest_relative()
@@ -213,10 +244,19 @@ def inside(args):
         require(not os.access(path, os.W_OK), "Unexpected writable artifact")
     require(re.fullmatch(r"[a-f0-9]{64}", args.engine_sha256 or "") is not None,
             "Missing engine digest")
-    run_fixture(args.engine_sha256)
+    if args.batch is None:
+        run_fixture(args.engine_sha256)
+    else:
+        # Only the bounded fixed-fixture protocol uses stdout. Diagnostics
+        # remain on stderr; raw model response is never printed to terminal.
+        with redirect_stdout(sys.stderr):
+            wire, status, raw = run_fixture(args.engine_sha256, args.batch,
+                sent=lambda: print("REQUEST_SENT", file=sys.__stdout__, flush=True))
+        print("RESULT "+wire+" "+str(status)+" "+base64.b64encode(raw).decode("ascii"),
+              flush=True)
 
 
-def sandbox_command(decoy, engine_fd, engine_digest, artifacts):
+def sandbox_command(decoy, engine_fd, engine_digest, artifacts, *, batch=None):
     from nexus.library_media_translation_artifacts import TAG, manifest_relative, tag_target
     manifest_digest = artifacts[0].sha256
     require(artifacts[0].relative == manifest_relative(manifest_digest),
@@ -246,7 +286,183 @@ def sandbox_command(decoy, engine_fd, engine_digest, artifacts):
     command.extend(("--ro-bind", str(SCRIPT), "/qualify/worker.py", "--remount-ro", "/",
                     "--chdir", "/tmp", "--", PYTHON, "-I", "-S", "/qualify/worker.py",
                     "--inside", "--engine-sha256", engine_digest))
+    if batch is not None:
+        require(type(batch) is int and batch in (0, 1), "Unknown fixture batch")
+        command.extend(("--batch", str(batch)))
     return command
+
+
+# Bounded ASCII protocol between the trusted fixed-fixture sandbox and its
+# supervisor. A marker describes an actual HTTP send, not inference completion.
+MAX_FRAME = 4*((128*1024+2)//3)+256
+MARKER = b"REQUEST_SENT\n"
+
+
+def receive_batch(process, stop, deadline, on_sent):
+    data = bytearray()
+    marked = False
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        while True:
+            if stop() or time.monotonic() >= deadline:
+                raise InterruptedError("Native translation batch interrupted")
+            if not selector.select(.1):
+                continue
+            chunk = os.read(process.stdout.fileno(), 8192)
+            if not chunk:
+                break
+            data.extend(chunk)
+            require(len(data) <= MAX_FRAME, "Native response frame exceeded bound")
+            if not marked and b"\n" in data:
+                require(data.startswith(MARKER), "Unexpected native request marker")
+                del data[:len(MARKER)]
+                marked = True
+                on_sent()
+        if stop() or time.monotonic() >= deadline:
+            raise InterruptedError("Native translation batch interrupted")
+        require(process.wait(timeout=min(5, max(.1, deadline-time.monotonic()))) == 0,
+                "Native batch process failed")
+    require(marked and data.endswith(b"\n") and data.count(b"\n") == 1,
+            "Incomplete native batch frame")
+    parts = bytes(data[:-1]).split(b" ")
+    require(len(parts) == 4 and parts[0] == b"RESULT"
+            and re.fullmatch(rb"[a-f0-9]{64}", parts[1]) is not None
+            and parts[2] == b"200", "Invalid native response frame")
+    raw = base64.b64decode(parts[3], validate=True)
+    require(0 < len(raw) <= 128*1024, "Native envelope exceeds bound")
+    return parts[1].decode("ascii"), 200, raw
+
+
+def wait_empty_group(group):
+    from qualify_library_acquisition_resources import singleton
+    deadline = time.monotonic()+5
+    while True:
+        try:
+            singleton(group, os.getpid())
+            return
+        except RuntimeError:
+            require(time.monotonic() < deadline, "Native batch cleanup unconfirmed")
+            time.sleep(.05)
+
+
+def native_batch(decoy, fd, digest, artifacts, group, batch, prepared, stop, deadline, on_sent):
+    from nexus.library_media_translation_worker import Response
+    if stop():
+        raise InterruptedError("Native translation batch interrupted before launch")
+    process = subprocess.Popen(sandbox_command(decoy, fd, digest, artifacts, batch=batch),
+        cwd="/", env={"PATH": "/usr/bin", "LC_ALL": "C"},
+        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, close_fds=True,
+        pass_fds=(fd, *(artifact.fd for artifact in artifacts)))
+    try:
+        require(Path(f"/proc/{process.pid}/cgroup").read_text().splitlines() == ["0::"+group_path()],
+                "Sandbox outside capped group")
+        wire, status, raw = receive_batch(process, stop, deadline, on_sent)
+        require(wire == prepared.wire_sha256, "Sandbox response not bound to exact request")
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        finally:
+            process.stdout.close()
+            wait_empty_group(group)
+    snapshot(group)
+    return Response(wire, status, raw)
+
+
+def run_queue_fixture(root, decoy, fd, digest, artifacts, group):
+    from nexus.guardian import Policy, RuntimeGuardian
+    from nexus import library_media_translation_progress as progress
+    from nexus import library_media_translation_worker as worker
+    from nexus import library_media_subtitles as subtitles
+    source, kw = fixture_inputs(digest, multi=True)
+    original = root/"fixture.srt"
+    original.write_bytes(source)
+    plan = progress.plan(source, **kw)
+    require([(b.first,b.count) for b in plan.batches] == [(1,4),(5,1)],
+            "Fixture must produce exactly two batches")
+    for index, batch in enumerate(plan.batches):
+        inner, _ = fixture_inputs(digest, multi=True, batch=index)
+        require(inner == batch.source, "Host and sandbox batch mismatch")
+    folder = root/"queue"
+    folder.mkdir(mode=0o700)
+    db_path = folder/"progress.sqlite"
+    guardian = RuntimeGuardian(root/"guardian.sqlite", Policy(frozenset({
+        *worker.ACTIONS, progress.CREATE, "guardian.stop", "guardian.resume"})))
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    db = sqlite3.connect(db_path, timeout=.1)
+    db_path.chmod(0o600)
+    sent = []
+
+    def execute(index, cancel=False):
+        def runner(prepared, stop, deadline):
+            def observed():
+                sent.append(index)
+                if cancel:
+                    guardian.set_stopped(True)
+            return native_batch(decoy, fd, digest, artifacts, group, index,
+                                prepared, stop, deadline, observed)
+        return worker.guarded_execute_batch(guardian, db, directory, source,
+            expected_revision=index, run_fixture=runner, cancelled=lambda: False, **kw)
+
+    try:
+        progress.initialize(db)
+        progress.guarded_create(guardian, db, source, cancelled=lambda: False, **kw)
+        require(execute(0).completed == 1, "First native checkpoint missing")
+        first = db.execute("SELECT ordinal,envelope_sha256 FROM media_translation_checkpoints").fetchall()
+        require(len(first) == 1 and first[0][0] == 0, "Unexpected first checkpoint")
+        print("PASS: first real batch committed after native cleanup", flush=True)
+        try:
+            execute(1, cancel=True)
+        except InterruptedError:
+            require(guardian.status()["stopped"] and sent == [0,1],
+                    "Cancellation was not bound to live request")
+        else:
+            raise RuntimeError("Revoked native batch unexpectedly committed")
+        wait_empty_group(group)
+        snapshot(group)
+        guardian.set_stopped(False)
+        db.close()
+        db = sqlite3.connect(db_path, timeout=.1)
+        state, review = progress.guarded_inspect(guardian, db, source,
+            cancelled=lambda: False, **kw)
+        require(state.completed == 1 and review is None
+                and db.execute("SELECT ordinal,envelope_sha256 FROM media_translation_checkpoints").fetchall() == first,
+                "Interrupted batch was committed or prior checkpoint changed")
+        print("PASS: Guardian STOP after request send; no checkpoint; DB reopened", flush=True)
+        require(execute(1).completed == 2 and sent == [0,1,1],
+                "Exact missing batch resume failed")
+        state, review = progress.guarded_inspect(guardian, db, source,
+            cancelled=lambda: False, **kw)
+        require(state.completed == state.total == 2 and state.review_required
+                and not state.production_qualified and review is not None,
+                "Incomplete review candidate")
+        require(original.read_bytes() == source
+                and review.derivative.source_sha256 == sha256(source).hexdigest()
+                and [(c.index,c.start_ms,c.end_ms) for c in subtitles.parse_srt(source)]
+                == [(c.index,c.start_ms,c.end_ms) for c in subtitles.parse_srt(review.derivative.output)],
+                "Original identity or cue timing changed")
+        require(all("glossary_review" not in c.flags and "unchanged_text" not in c.flags
+                    for c in review.cues), "Synthetic glossary or unchanged-text review failed")
+        for cue in review.cues:
+            print("SYNTHETIC REVIEW:", json.dumps({
+                "index": cue.index, "start_ms": cue.start_ms, "end_ms": cue.end_ms,
+                "original": cue.original_text, "translated": cue.translated_text,
+                "flags": cue.flags}, ensure_ascii=True), flush=True)
+        print("PASS: resumed only missing batch; original and exact timing preserved", flush=True)
+        receipts = db.execute("SELECT ordinal,envelope_sha256 FROM media_translation_checkpoints ORDER BY ordinal").fetchall()
+        require(len(receipts) == 2 and receipts[:1] == first and receipts[1][0] == 1
+                and guardian.audit(action=worker.RUN) and guardian.audit(action="guardian.stop")
+                and guardian.audit(action="guardian.resume"), "Missing exact checkpoint or Guardian audit")
+        print("QUEUE EVIDENCE:", json.dumps({"source_sha256": sha256(source).hexdigest(),
+            "plan_sha256": plan.identity, "wire_sha256": [b.wire_sha256 for b in plan.batches],
+            "envelope_sha256": [row[1] for row in receipts], "engine_sha256": digest,
+            "manifest_sha256": kw["profile"].model_sha256_claim,
+            "output_sha256": review.derivative.output_sha256,
+            "review_required": True, "production_qualified": False},sort_keys=True), flush=True)
+    finally:
+        db.close()
+        os.close(directory)
 
 
 def service(args):
@@ -269,6 +485,7 @@ def service(args):
     before = snapshot(group)
     print("PASS: exact manager/kernel caps: RAM=5GiB, CPU=100%, swap=0, tasks=96", flush=True)
     started = time.monotonic()
+    failure = None
     fd = os.open(ENGINE, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC)
     try:
         identity = stamp(fd)
@@ -280,18 +497,26 @@ def service(args):
             with tempfile.TemporaryDirectory(prefix="nexus-translation-host-", dir="/tmp") as tmp:
                 decoy = Path(tmp)/"private.txt"
                 decoy.write_bytes(b"host-only fixture")
-                process = subprocess.Popen(sandbox_command(decoy, fd, digest, artifacts),
-                    cwd="/", env={"PATH": "/usr/bin", "LC_ALL": "C"},
-                    stdin=subprocess.DEVNULL, close_fds=True,
-                    pass_fds=(fd, *(artifact.fd for artifact in artifacts)))
-                try:
-                    require(Path(f"/proc/{process.pid}/cgroup").read_text().splitlines() == ["0::"+group_path()],
-                            "Sandbox outside capped group")
-                    exit_code = process.wait(timeout=max(1, 255-(time.monotonic()-started)))
-                finally:
-                    if process.poll() is None:
-                        process.kill()
-                        process.wait(timeout=5)
+                if args.queue_fixture:
+                    try:
+                        run_queue_fixture(Path(tmp), decoy, fd, digest, artifacts, group)
+                        exit_code = 0
+                    except Exception as exc:
+                        failure = exc
+                        exit_code = 1
+                else:
+                    process = subprocess.Popen(sandbox_command(decoy, fd, digest, artifacts),
+                        cwd="/", env={"PATH": "/usr/bin", "LC_ALL": "C"},
+                        stdin=subprocess.DEVNULL, close_fds=True,
+                        pass_fds=(fd, *(artifact.fd for artifact in artifacts)))
+                    try:
+                        require(Path(f"/proc/{process.pid}/cgroup").read_text().splitlines() == ["0::"+group_path()],
+                                "Sandbox outside capped group")
+                        exit_code = process.wait(timeout=max(1, 255-(time.monotonic()-started)))
+                    finally:
+                        if process.poll() is None:
+                            process.kill()
+                            process.wait(timeout=5)
                 require(decoy.read_bytes() == b"host-only fixture", "Host decoy modified")
         engine.verify(rehash=True)
     finally:
@@ -301,6 +526,8 @@ def service(args):
     metrics["wall_seconds"] = round(time.monotonic()-started, 3)
     print("GROUP RESOURCE METRICS:", json.dumps(metrics, sort_keys=True), flush=True)
     print("PASS: model and engine unchanged, no ceiling/OOM events or remaining descendants", flush=True)
+    if failure is not None:
+        raise failure
     require(exit_code == 0, "Native fixture failed; resource cleanup checked")
 
 
@@ -324,6 +551,8 @@ def launch(args):
            "--unit="+UNIT, "--slice=app.slice", "--service-type=exec"]
     cmd.extend("-p"+prop for prop in PROPERTIES)
     cmd.extend((PYTHON, str(SCRIPT), "--service", "--models-dir", args.models_dir))
+    if args.queue_fixture:
+        cmd.append("--queue-fixture")
     result = subprocess.run(cmd, check=False, env=env, timeout=RUNTIME+30)
     deadline = time.monotonic()+10
     while listed() or path.exists():
@@ -331,7 +560,8 @@ def launch(args):
         time.sleep(.2)
     print("PASS: qualification unit and cgroup collected", flush=True)
     require(result.returncode == 0, "Native translation qualification failed (unit collected)")
-    print("=== R5c SYNTHETIC TRANSLATION STRUCTURE AND RESOURCES PASS (REVIEW REQUIRED) ===")
+    print("=== V1.2.6 R6c NATIVE QUEUE FIXTURE PASS (REVIEW REQUIRED) ===" if args.queue_fixture
+          else "=== R5c SYNTHETIC TRANSLATION STRUCTURE AND RESOURCES PASS (REVIEW REQUIRED) ===")
 
 
 def main():
@@ -340,8 +570,12 @@ def main():
     mode.add_argument("--inside", action="store_true", help=argparse.SUPPRESS)
     mode.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--models-dir")
+    parser.add_argument("--queue-fixture", action="store_true")
+    parser.add_argument("--batch", type=int, choices=(0,1), help=argparse.SUPPRESS)
     parser.add_argument("--engine-sha256", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    require(args.batch is None or args.inside, "Batch mode is sandbox-only")
+    require(not args.queue_fixture or not args.inside, "Queue supervisor is host-only")
     if args.inside:
         inside(args)
     elif args.service:
