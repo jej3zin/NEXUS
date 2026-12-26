@@ -6,12 +6,14 @@ import json
 import io
 import os
 from pathlib import Path
+import signal
 import socket
 import sqlite3
 import struct
 import sys
 from tempfile import TemporaryDirectory
 import threading
+from time import monotonic, sleep
 import unittest
 from unittest.mock import patch
 
@@ -128,7 +130,7 @@ class NativeJobTests(unittest.TestCase):
 
     def worker(self, relay, stop, prefix, checkpoint, *, peer_id=PEER, corruption=False,
                duplicate=False, revoke=False, altered_output=False, save_before_revoke=False,
-               request_retained=False, send_retained=False):
+               request_retained=False, send_retained=False, after_piece=None):
         self.calls+=1
         first = len(prefix)//len(PIECES[0])
         self.received_indices=[]
@@ -186,6 +188,8 @@ class NativeJobTests(unittest.TestCase):
                 self.assertEqual(receive(a,13),struct.pack(">IBII",9+len(part),7,i,0))
                 output.extend(receive(a,len(part)))
                 self.received_indices.append(i)
+                if after_piece is not None:
+                    after_piece(i,checkpoint)
                 if revoke and i==first:
                     if save_before_revoke:
                         self.assertEqual(checkpoint(),len(output))
@@ -437,6 +441,7 @@ class NativeJobTests(unittest.TestCase):
             self.run_job(3)
         self.assertEqual(self.calls,0)
         self.assertEqual(storage._read_checkpoint(self.db,ID),saved)
+        self.assertEqual((self.job().state,self.job().revision),(State.QUEUED,3))
 
     def test_unaligned_checkpoint_refused_and_preserved(self):
         saved=self.save_and_requeue(PIECES[0][:-1])
@@ -444,6 +449,204 @@ class NativeJobTests(unittest.TestCase):
             self.run_job(3)
         self.assertEqual(self.calls,0)
         self.assertEqual(storage._read_checkpoint(self.db,ID),saved)
+        self.assertEqual((self.job().state,self.job().revision),(State.QUEUED,3))
+
+    def test_insufficient_space_keeps_queued_revision(self):
+        self.enqueue()
+        original=storage._capacity
+        def capacity(fd,required,reserve):
+            if os.fstat(fd).st_ino==self.partial.stat().st_ino:
+                raise OSError("fixture capacity exhausted")
+            return original(fd,required,reserve)
+        with patch.object(storage,"_capacity",capacity):
+            with self.assertRaises(OSError):
+                self.run_job()
+        self.assertEqual((self.job().state,self.job().revision),(State.QUEUED,0))
+        self.assertEqual(self.calls,0)
+
+    def test_preflight_revocation_leaves_job_queued(self):
+        self.save_and_requeue(PIECES[0])
+        original=native.verified_prefix
+        def verify(*args):
+            value=original(*args)
+            self.guardian.set_stopped(True)
+            self.guardian.set_stopped(False)
+            return value
+        with patch.object(native,"verified_prefix",verify):
+            with self.assertRaises(InterruptedError):
+                self.run_job(3)
+        self.assertEqual((self.job().state,self.job().revision),(State.QUEUED,3))
+        self.assertEqual(self.calls,0)
+
+    def test_preflight_concurrent_pause_is_not_overwritten(self):
+        self.save_and_requeue(PIECES[0])
+        original=native.verified_prefix
+        def verify(*args):
+            value=original(*args)
+            gates.guarded_control(self.guardian,self.db,ID,3,Event.PAUSE,cancelled=STOP)
+            return value
+        with patch.object(native,"verified_prefix",verify):
+            with self.assertRaises(PermissionError):
+                self.run_job(3)
+        self.assertEqual((self.job().state,self.job().revision),(State.PAUSED,4))
+        self.assertEqual(self.calls,0)
+
+    def kill_fixture_controller(self, operation):
+        """Kill only our own forked synthetic controller at an exact barrier.
+
+        No inherited live SQLite connections and no external network or child
+        native process: the peer/engine in these tests are socketpair threads.
+        A timeout is a failure, never an accepted simulated crash.
+        """
+        self.db.close()
+        self.qdb.close()
+        pid=os.fork()
+        if pid==0:
+            try:
+                self.db=sqlite3.connect(self.jobs/"jobs.sqlite",timeout=.15)
+                self.qdb=sqlite3.connect(self.qroot/"objects.sqlite",timeout=.15)
+                self.guardian=self.guard({gates.ENQUEUE,gates.RECOVER,gates.CONTROL,*native.ACTIONS,
+                                           "guardian.stop","guardian.resume"})
+                operation()
+            except BaseException:
+                import traceback
+                traceback.print_exc()
+                os._exit(78)
+            os._exit(79)
+        try:
+            deadline=monotonic()+15
+            while True:
+                finished,status=os.waitpid(pid,os.WNOHANG)
+                if finished==pid:
+                    pid=None
+                    break
+                if monotonic()>=deadline:
+                    self.fail("Fixture controller did not reach crash barrier")
+                sleep(.02)
+            self.assertTrue(os.WIFSIGNALED(status),os.waitstatus_to_exitcode(status))
+            self.assertEqual(os.WTERMSIG(status),signal.SIGKILL)
+        finally:
+            if pid is not None:
+                try:
+                    os.kill(pid,signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(pid,0)
+            self.db=sqlite3.connect(self.jobs/"jobs.sqlite",timeout=.15)
+            self.qdb=sqlite3.connect(self.qroot/"objects.sqlite",timeout=.15)
+            self.addCleanup(self.db.close)
+            self.addCleanup(self.qdb.close)
+        with worker_lease(self.fd),worker_lease(self.qfd):
+            pass
+        self.assertEqual(self.db.execute("PRAGMA quick_check").fetchone(),("ok",))
+        self.assertEqual(self.qdb.execute("PRAGMA quick_check").fetchone(),("ok",))
+
+    @staticmethod
+    def hard_exit():
+        os.kill(os.getpid(),signal.SIGKILL)
+        raise AssertionError("Expected process death")
+
+    def recover_and_requeue(self,revision):
+        gates.guarded_recover(self.guardian,self.db,self.fd,ID,revision,cancelled=STOP)
+        gates.guarded_control(self.guardian,self.db,ID,revision+1,Event.REQUEUE,cancelled=STOP)
+        return revision+2
+
+    @unittest.skipUnless(hasattr(os,"fork"),"Linux process-crash fixture")
+    def test_sigkill_after_committed_prefix_restores_only_missing_pieces(self):
+        self.enqueue()
+        def kill_after_piece(index,checkpoint):
+            if index==0:
+                self.assertEqual(checkpoint(),len(PIECES[0]))
+                self.hard_exit()
+        self.kill_fixture_controller(lambda:self.run_job(run_worker=lambda r,s,p,c:
+            self.worker(r,s,p,c,after_piece=kill_after_piece)))
+        cp=storage._read_checkpoint(self.db,ID)
+        self.assertEqual(cp.size,len(PIECES[0]))
+        self.assertEqual(cp.sha256,hashlib.sha256(PIECES[0]).hexdigest())
+        self.assertEqual(self.count(),0)
+        self.assertEqual(self.job().state,State.TRANSFERRING)
+        revision=self.recover_and_requeue(1)
+        self.assert_staged(self.run_job(revision),revision+3)
+        self.assertEqual(self.received_indices,[1,2,3])
+
+    def crash_before_partial_commit(self, prior):
+        self.enqueue()
+        original=storage._transaction
+        publications=0
+        def kill_before_commit(guardian,db,actions,operation,**kwargs):
+            nonlocal publications
+            if operation.__name__=="publish":
+                publications+=1
+                if publications==prior+1:
+                    def pending():
+                        operation() # metadata written but NOT committed
+                        self.hard_exit()
+                    return original(guardian,db,actions,pending,**kwargs)
+            return original(guardian,db,actions,operation,**kwargs)
+        def controller():
+            with patch.object(storage,"_transaction",kill_before_commit):
+                self.run_job(run_worker=lambda r,s,p,c:self.worker(r,s,p,c,
+                    after_piece=lambda i,checkpoint:checkpoint()))
+        self.kill_fixture_controller(controller)
+        cp=storage._read_checkpoint(self.db,ID)
+        if prior:
+            self.assertEqual(cp.size,len(PIECES[0]))
+            self.assertEqual(cp.sha256,hashlib.sha256(PIECES[0]).hexdigest())
+        else:
+            self.assertIsNone(cp)
+        path=self.partial/(ID+".partial")
+        retained=b"".join(PIECES[:prior+1])
+        self.assertEqual(path.read_bytes(),retained)
+        stamp=storage._stamp(path.stat())
+        self.assertEqual(self.count(),0)
+        revision=self.recover_and_requeue(1)
+        with self.assertRaises(PermissionError):
+            self.run_job(revision)
+        self.assertEqual((self.job().state,self.job().revision),(State.QUEUED,revision))
+        self.assertEqual(self.calls,0)
+        self.assertEqual(storage._read_checkpoint(self.db,ID),cp)
+        self.assertEqual(path.read_bytes(),retained)
+        self.assertEqual(storage._stamp(path.stat()),stamp)
+        self.assertEqual(self.count(),0)
+
+    @unittest.skipUnless(hasattr(os,"fork"),"Linux process-crash fixture")
+    def test_sigkill_before_first_checkpoint_retains_unmatched_file(self):
+        self.crash_before_partial_commit(0)
+
+    @unittest.skipUnless(hasattr(os,"fork"),"Linux process-crash fixture")
+    def test_sigkill_before_next_checkpoint_retains_unmatched_tail(self):
+        self.crash_before_partial_commit(1)
+
+    @unittest.skipUnless(hasattr(os,"fork"),"Linux process-crash fixture")
+    def test_sigkill_after_complete_checkpoint_needs_no_retransmission(self):
+        self.enqueue()
+        def controller():
+            with patch.object(handoff,"_handoff_owned",side_effect=lambda *a,**k:self.hard_exit()):
+                self.run_job()
+        self.kill_fixture_controller(controller)
+        self.assertEqual(storage._read_checkpoint(self.db,ID).sha256,DIGEST)
+        self.assertEqual(self.count(),0)
+        revision=self.recover_and_requeue(1)
+        self.assert_staged(self.run_job(revision,run_worker=lambda *a:self.fail("Unexpected relaunch")),revision+3)
+
+    @unittest.skipUnless(hasattr(os,"fork"),"Linux process-crash fixture")
+    def test_sigkill_after_quarantine_commit_reuses_exact_receipt(self):
+        self.enqueue()
+        original=handoff._stage_owned
+        def stage(*args,**kwargs):
+            original(*args,**kwargs)
+            self.hard_exit()
+        def controller():
+            with patch.object(handoff,"_stage_owned",stage):
+                self.run_job()
+        self.kill_fixture_controller(controller)
+        self.assertEqual(self.job().state,State.VERIFYING)
+        self.assertEqual(self.count(),1)
+        item=self.qdb.execute("SELECT id FROM quarantine_items").fetchone()[0]
+        revision=self.recover_and_requeue(2)
+        result=self.run_job(revision,run_worker=lambda *a:self.fail("Unexpected relaunch"))
+        self.assert_staged(result,revision+3)
+        self.assertEqual(result.item_id,item)
 
     def test_full_exact_checkpoint_needs_no_native_worker(self):
         self.save_and_requeue(DATA)
@@ -481,6 +684,22 @@ class NativeJobTests(unittest.TestCase):
         gates.guarded_control(self.guardian,self.db,ID,3,Event.REQUEUE,cancelled=STOP)
         self.assert_staged(self.run_job(4,run_worker=lambda r,s,p,c:self.fail("Unexpected relaunch")),7)
         self.assertEqual(self.calls,1)
+
+    def test_reserved_handoff_corrupt_checkpoint_fails_before_start(self):
+        self.enqueue()
+        with patch.object(handoff,"_stage_owned",side_effect=RuntimeError("fixture stop at intent")):
+            with self.assertRaises(RuntimeError):
+                self.run_job()
+        self.assertEqual(self.job().state,State.VERIFYING)
+        rev=self.recover_and_requeue(2)
+        path=self.partial/(ID+".partial")
+        path.write_bytes(b"X"+DATA[1:])
+        with self.assertRaises(PermissionError):
+            self.run_job(rev)
+        self.assertEqual((self.job().state,self.job().revision),(State.QUEUED,rev))
+        self.assertEqual(self.calls,1)
+        self.assertEqual(self.count(),0)
+        self.assertEqual(path.read_bytes(),b"X"+DATA[1:])
 
 
 class NativeControllerHarnessTests(unittest.TestCase):

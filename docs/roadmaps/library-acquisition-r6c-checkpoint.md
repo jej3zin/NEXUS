@@ -93,3 +93,18 @@ sandbox assurance or production public transport. Verified out-of-order pieces
 after the first gap can be re-downloaded because they were not checkpointed.
 Physical filesystem discovery pending until explicit ext4 pass. Native
 integration qualification pending on Launcher; no merge or policy changes.
+
+## Operator receipt
+
+Launcher at exact bf2671e2c13b218d260d3817d33f8e9412999a3b:
+671 passed, 345 subtests passed, no failures or warnings, 13.55 seconds.
+Actual libtorrent/bwrap integrated fixture: R6c NATIVE RESUME FIXTURE PASS.
+32768 verified bytes committed before Guardian revocation, preserved after
+DB reopen; fresh native disk check requested only remaining 32768 bytes.
+Whole SHA-256 ae5e9e2129fa62ddee77be3e0315a1c4a14e468804831b71820b17fa628de16d,
+exact retained original, one pending quarantine item, Guardian audit and leases
+released. This is 50% of the content bytes on the second attempt, not a
+measurement of protocol overhead or general network throughput. Explicit
+fixture-filesystem mode; physical ext4 discovery not qualified.
+CI runs 51884459090 (validation) and 51884459095 (Foundation) were still
+in progress when preparing R6d.

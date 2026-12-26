@@ -92,15 +92,20 @@ def _read_checkpoint(db, request_id):
     return Checkpoint(*row) if row is not None else None
 
 
-def _read_metadata(db, request_id, revision, uuid, key, device, directory_inode):
+def _read_metadata(db, request_id, revision, uuid, key, device, directory_inode, *,
+                   expected_state=State.TRANSFERRING):
+    # The native coordinator may inspect a queued reservation before START.
+    # Actual append always uses the default active-state check.
+    if expected_state not in (State.QUEUED, State.TRANSFERRING):
+        raise ValueError("Invalid acquisition metadata state")
     queue._require_transaction(db)
     if (db.execute("PRAGMA main.synchronous").fetchone()[0] < 2
             or db.execute("PRAGMA main.journal_mode").fetchone()[0] not in
             ("delete", "truncate", "persist", "wal")):
         raise RuntimeError("Durable acquisition database settings required")
     job = queue._get(db, request_id)
-    if type(revision) is not int or job.revision != revision or job.state is not State.TRANSFERRING:
-        raise PermissionError("Active acquisition revision required")
+    if type(revision) is not int or job.revision != revision or job.state is not expected_state:
+        raise PermissionError("Expected acquisition state and revision required")
     if db.execute("SELECT 1 FROM main.acquisition_handoffs WHERE request_id=?", (request_id,)).fetchone():
         raise PermissionError("Completed partial is sealed for handoff")
     previous = _read_checkpoint(db, request_id)

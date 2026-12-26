@@ -11,6 +11,7 @@ from pathlib import Path
 import threading
 from time import monotonic
 
+from dataclasses import asdict
 from . import library_acquisition_handoff as handoff
 from . import library_acquisition_queue as queue
 from . import library_acquisition_storage as storage
@@ -101,7 +102,7 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
                         or qdir != storage._identity(os.fstat(quarantine_fd))):
                     raise PermissionError("Native job destination changed")
 
-            def admit():
+            def plan():
                 queue._require_transaction(db)
                 job = queue._get(db,request_id)
                 if (job.state is not State.QUEUED or job.revision != revision
@@ -115,50 +116,65 @@ def guarded_native_job(guardian, db, db_directory_fd, quarantine_db, quarantine_
                         (cp.volume_uuid,cp.storage_key,cp.device,cp.directory_inode) != (uuid,key,device,inode)
                         or not 0 <= cp.size <= size):
                     raise PermissionError("Native job checkpoint binding mismatch")
-                if intent is not None and (cp is None or cp.size != size or cp.sha256 != digest
-                                           or intent[1:] != (target,None)):
-                    raise PermissionError("Native job reserved handoff mismatch")
-                active = queue.apply_event(db,request_id,revision,Event.START)
+                if intent is not None:
+                    if cp is None or cp.size != size or cp.sha256 != digest:
+                        raise PermissionError("Native job reserved handoff checkpoint mismatch")
+                    binding = handoff._digest([request_id,job.protocol.value,job.source_digest,
+                                               job.policy_digest,job.max_bytes,asdict(cp)])
+                    if intent != (binding,target,None):
+                        raise PermissionError("Native job reserved handoff mismatch")
                 if intent is None:
-                    _,_,others = storage._read_metadata(db,request_id,active.revision,uuid,key,device,inode)
+                    _,_,others = storage._read_metadata(db,request_id,revision,uuid,key,device,inode,
+                                                        expected_state=State.QUEUED)
                 else:
                     others = 0
-                return active,cp,intent,others
+                return job,cp,intent,others
 
             # Refuse an unavailable/unsafe new destination before opening sockets.
             # This is admission rather than preallocation; append/handoff recheck.
             with worker_lease(directory), worker_lease(quarantine_fd):
                 recheck()
                 storage._capacity(quarantine_fd,manifest.size,reserve_bytes)
-                active,cp,intent,others = transaction(admit)
+                queued,cp,intent,others = transaction(plan)
                 offset = cp.size if cp else 0
                 prefix = b""
                 if intent is None:
-                    storage._capacity(directory,others+active.max_bytes-offset,reserve_bytes)
-                    name = request_id+".partial"
-                    if cp is None:
-                        try:
-                            os.stat(name,dir_fd=directory,follow_symlinks=False)
-                        except FileNotFoundError:
-                            pass
-                        else:
-                            raise PermissionError("Unmatched partial retained")
+                    storage._capacity(directory,others+queued.max_bytes-offset,reserve_bytes)
+                name = request_id+".partial"
+                if cp is None:
+                    try:
+                        os.stat(name,dir_fd=directory,follow_symlinks=False)
+                    except FileNotFoundError:
+                        pass
                     else:
-                        # Preflight exact checkpoint file (not merely stored hash).
-                        with storage._open_partial(directory,name,cp,readonly=True) as fd:
-                            info = storage._check_file(fd,directory,name,device,_mount_id(directory))
-                            data = os.pread(fd,cp.size+1,0)
-                            if (len(data) != cp.size or hashlib.sha256(data).hexdigest() != cp.sha256
-                                    or storage._stamp(storage._check_file(fd,directory,name,device,_mount_id(directory)))
-                                       != storage._stamp(info)):
-                                raise PermissionError("Native job prefix changed")
-                            prefix = data
-                            try:
-                                verified_prefix(prefix,pieces,manifest.hashes)
-                            except WireRejected as exc:
-                                raise PermissionError("Native checkpoint is not complete verified pieces") from exc
-                            if offset == manifest.size and cp.sha256 != fixture.expected_sha256:
-                                raise PermissionError("Complete checkpoint digest mismatch")
+                        raise PermissionError("Unmatched partial retained")
+                else:
+                    # Preflight exact checkpoint file (not merely stored hash),
+                    # including a reserved handoff. Refuse before START.
+                    with storage._open_partial(directory,name,cp,readonly=True) as fd:
+                        info = storage._check_file(fd,directory,name,device,_mount_id(directory))
+                        data = os.pread(fd,cp.size+1,0)
+                        if (len(data) != cp.size or hashlib.sha256(data).hexdigest() != cp.sha256
+                                or storage._stamp(storage._check_file(fd,directory,name,device,_mount_id(directory)))
+                                   != storage._stamp(info)):
+                            raise PermissionError("Native job prefix changed")
+                        prefix = data
+                        try:
+                            verified_prefix(prefix,pieces,manifest.hashes)
+                        except WireRejected as exc:
+                            raise PermissionError("Native checkpoint is not complete verified pieces") from exc
+                        if offset == manifest.size and cp.sha256 != fixture.expected_sha256:
+                            raise PermissionError("Complete checkpoint digest mismatch")
+
+                # Do not consume START on rejected recovery files. Hold all
+                # cooperating leases and compare the exact queued plan again
+                # under the same Guardian epoch before committing the event.
+                recheck()
+                def admit():
+                    if plan() != (queued,cp,intent,others):
+                        raise RuntimeError("Native job admission metadata changed")
+                    return queue.apply_event(db,request_id,revision,Event.START)
+                active = transaction(admit)
             if intent is None and len(prefix) != manifest.size:
                 lock = threading.Lock()
                 attempted = False
