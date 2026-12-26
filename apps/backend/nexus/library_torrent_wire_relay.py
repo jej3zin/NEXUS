@@ -1,4 +1,5 @@
 """Offline relay qualification only; no external sockets or Guardian grants."""
+import os
 import select
 import socket
 import time
@@ -15,7 +16,9 @@ def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1
                     or s.getsockopt(socket.SOL_SOCKET, socket.SO_TYPE) != socket.SOCK_STREAM
                     or s.getsockname() or s.getpeername()):
                 raise ValueError("anonymous Unix socket required")
-        if engine.fileno() == peer.fileno():
+        identities = [(st.st_dev, st.st_ino) for st in
+                      (os.fstat(engine.fileno()), os.fstat(peer.fileno()))]
+        if identities[0] == identities[1]:
             raise ValueError("distinct endpoints required")
         policy = DownloadOnlyWire(info_hash)
         deadline = time.monotonic() + timeout_seconds
@@ -59,5 +62,7 @@ def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1
                             raise ConnectionError("relay write")
                         pending = pending[n:]
     finally:
-        engine.close()
-        peer.close()
+        try:
+            engine.close()
+        finally:
+            peer.close()
