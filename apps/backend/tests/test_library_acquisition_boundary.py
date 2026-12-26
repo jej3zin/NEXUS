@@ -1,5 +1,6 @@
 """Regression gates for the dormant acquisition feature, without app startup."""
 import ast
+from importlib.util import find_spec
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -23,6 +24,115 @@ def modules(tree):
         elif isinstance(node, ast.ImportFrom):
             yield node.module or ""
             yield from (alias.name for alias in node.names)
+
+
+def route_inventory(router, prefix="", ancestors=frozenset()):
+    """Enumerate effective leaf routes, or fail closed on unsupported topology."""
+    from fastapi import APIRouter, routing
+    from starlette.routing import Route, WebSocketRoute
+
+    if not isinstance(router, APIRouter) or id(router) in ancestors:
+        raise AssertionError("Unsupported or recursive router topology")
+    ancestors = ancestors | {id(router)}
+    # Older FastAPI versions flatten includes; newer versions retain them.
+    included = getattr(routing, "_IncludedRouter", ())
+    # Also account for low-priority routes in versions supporting them.
+    entries = [*router.routes, *getattr(router, "_low_priority_routes", ())]
+    for route in entries:
+        if isinstance(route, included):
+            context = route.include_context
+            child = route.original_router
+            if (context.included_router is not child
+                    or not isinstance(context.prefix, str)):
+                raise AssertionError("Unsupported router inclusion context")
+            yield from route_inventory(child, prefix + context.prefix, ancestors)
+        elif isinstance(route, (Route, WebSocketRoute)):
+            if not isinstance(route.path, str) or not callable(route.endpoint):
+                raise AssertionError("Unsupported route leaf")
+            yield prefix + route.path, route.endpoint
+        else:
+            # Opaque ASGI mounts/hosts and unknown future types need explicit
+            # review rather than silently disappearing from the security audit.
+            raise AssertionError(f"Unsupported route type: {type(route).__name__}")
+
+
+def assert_no_acquisition_routes(test, routes):
+    for path, endpoint in routes:
+        parts = path.lower().strip("/").split("/")
+        test.assertFalse({"acquisition", "torrent", "quarantine"} & set(parts), path)
+        test.assertFalse(experimental(getattr(endpoint, "__module__", "")), path)
+
+
+# Full checkouts must have FastAPI: absence there is an import failure, not
+# grounds for skipping. The minimal development checkout may lack dependencies.
+@unittest.skipUnless(find_spec("fastapi") or (PACKAGE / "core.py").is_file(),
+                     "FastAPI unavailable in partial backend checkout")
+class RouteInventoryTests(unittest.TestCase):
+    def test_effective_nested_paths_including_repeated_router_and_hidden_routes(self):
+        from fastapi import APIRouter, FastAPI
+
+        app = FastAPI()
+        outer = APIRouter(prefix="/outer")
+        inner = APIRouter(prefix="/inner")
+
+        @inner.get("/hidden", include_in_schema=False)
+        def hidden():
+            raise AssertionError("Endpoint must not be executed")
+
+        @inner.websocket("/socket")
+        async def socket(websocket):
+            raise AssertionError("WebSocket must not be executed")
+
+        outer.include_router(inner, prefix="/first")
+        outer.include_router(inner, prefix="/second")
+        app.include_router(outer, prefix="/api")
+        routes = dict(route_inventory(app.router))
+        for added in ("first", "second"):
+            base = "/api/outer/" + added + "/inner"
+            self.assertIs(routes[base + "/hidden"], hidden)
+            self.assertIs(routes[base + "/socket"], socket)
+        assert_no_acquisition_routes(self, routes.items())
+
+    def test_forbidden_effective_prefix_and_hidden_endpoint_are_rejected(self):
+        from fastapi import APIRouter, FastAPI
+
+        for forbidden_path in ("acquisition", "torrent", "quarantine"):
+            with self.subTest(prefix=forbidden_path):
+                app = FastAPI()
+                outer, inner = APIRouter(), APIRouter()
+
+                @inner.get("/innocent", include_in_schema=False)
+                def innocent():
+                    raise AssertionError("Endpoint must not be executed")
+
+                outer.include_router(inner, prefix="/" + forbidden_path)
+                app.include_router(outer, prefix="/api")
+                routes = list(route_inventory(app.router))
+                self.assertIn(("/api/" + forbidden_path + "/innocent", innocent), routes)
+                with self.assertRaisesRegex(AssertionError, "/api/" + forbidden_path):
+                    assert_no_acquisition_routes(self, routes)
+
+        app = FastAPI()
+        inner = APIRouter()
+
+        def disguised():
+            raise AssertionError("Endpoint must not be executed")
+
+        disguised.__module__ = "nexus.library_acquisition_native_job"
+        inner.add_api_route("/innocent", disguised, include_in_schema=False)
+        app.include_router(inner, prefix="/api")
+        routes = list(route_inventory(app.router))
+        self.assertIn(("/api/innocent", disguised), routes)
+        with self.assertRaisesRegex(AssertionError, "/api/innocent"):
+            assert_no_acquisition_routes(self, routes)
+
+    def test_opaque_mount_fails_closed(self):
+        from fastapi import FastAPI
+
+        app = FastAPI()
+        app.mount("/opaque", FastAPI())
+        with self.assertRaisesRegex(AssertionError, "Unsupported route type"):
+            list(route_inventory(app.router))
 
 
 class BoundaryTests(unittest.TestCase):
@@ -140,11 +250,7 @@ class BoundaryTests(unittest.TestCase):
         # Import a route table only. Do not run lifespan or open any live DB.
         from nexus.main import app
 
-        self.assertTrue(any(route.path == "/health" for route in app.routes))
-        for route in app.routes:
-            parts = route.path.lower().strip("/").split("/")
-            self.assertFalse({"acquisition", "torrent", "quarantine"} & set(parts),
-                             route.path)
-            endpoint = getattr(route, "endpoint", None)
-            self.assertFalse(experimental(getattr(endpoint, "__module__", "")),
-                             route.path)
+        routes = list(route_inventory(app.router))
+        self.assertTrue(any(path == "/health" for path, _ in routes))
+        self.assertGreater(len(routes), 1)
+        assert_no_acquisition_routes(self, routes)

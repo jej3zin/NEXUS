@@ -77,3 +77,34 @@ another volume. Otherwise record the physical condition still unmet,
 not a physical PASS. No release to real networking, production
 deployment, automatic merge or automatic release. Independent acceptance
 and owner integration authorization remain required.
+
+## R7f1 correction — router inventory compatibility (26 Dec 2026)
+
+Operator ran full Launcher library suite on
+dfd88301107252202da81c51232309f674ac451f: 712 passed, 442 subtests,
+one failed in 18.94 s. Failure: actual FastAPI route table includes
+_IncludedRouter lacking .path. Not a demonstrated acquisition runtime
+failure; the route exclusion gate had not yet been completed.
+
+Test-only correction traverses included routers recursively, accumulates
+effective prefixes (including repeated inclusion of the same router),
+audits HTTP and WebSocket leaves even when excluded from OpenAPI,
+checks low-priority route entries when present, and rejects unsupported
+or cyclic topology instead of skipping it. Opaque ASGI mounts/hosts are
+not considered audited; their introduction requires explicit review.
+Flat route tables also remain supported. No lifespan startup or endpoint
+execution. No production route, dependency, permissions or behavior
+changed. Three synthetic tests on actual FastAPI 0.141.1 verify nested
+and repeated includes, hidden route and WebSocket inventory, forbidden
+prefixes, disguised module endpoint and opaque mount refusal.
+
+Development: Python 3.12.16 targeted unittest regression 271 cases,
+270 passed, one skipped (actual Foundation route table requires full
+checkout). Python 3.13.5 has no FastAPI in the partial development
+checkout: 267 passed, four skipped (actual app and three FastAPI fixture
+tests). Full checkout must run all new route tests; missing FastAPI
+is not accepted as a skip there. Focused final boundary suite: six
+passed, one skipped on Python 3.12; py_compile passed.
+Neither the full application route table nor a new native/physical
+qualification was tested in this workspace. Fetch the correction SHA
+and rerun full Launcher pytest and CI before R8.
