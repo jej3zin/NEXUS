@@ -10,7 +10,7 @@ from nexus.library_acquisition_native_job import ACTIONS
 
 PACKAGE = Path(__file__).resolve().parents[1] / "nexus"
 MAIN = PACKAGE / "main.py"
-PREFIXES = ("library_acquisition_", "library_torrent_", "library_seeding_")
+PREFIXES = ("library_acquisition_", "library_torrent_", "library_seeding_", "library_media_")
 
 
 def experimental(name):
@@ -59,7 +59,7 @@ def route_inventory(router, prefix="", ancestors=frozenset()):
 def assert_no_acquisition_routes(test, routes):
     for path, endpoint in routes:
         parts = path.lower().strip("/").split("/")
-        test.assertFalse({"acquisition", "torrent", "quarantine", "seeding", "reseeding"} & set(parts), path)
+        test.assertFalse({"acquisition", "torrent", "quarantine", "seeding", "reseeding", "library-media", "library_media"} & set(parts), path)
         test.assertFalse(experimental(getattr(endpoint, "__module__", "")), path)
 
 
@@ -96,7 +96,7 @@ class RouteInventoryTests(unittest.TestCase):
     def test_forbidden_effective_prefix_and_hidden_endpoint_are_rejected(self):
         from fastapi import APIRouter, FastAPI
 
-        for forbidden_path in ("acquisition", "torrent", "quarantine", "seeding", "reseeding"):
+        for forbidden_path in ("acquisition", "torrent", "quarantine", "seeding", "reseeding", "library-media", "library_media"):
             with self.subTest(prefix=forbidden_path):
                 app = FastAPI()
                 outer, inner = APIRouter(), APIRouter()
@@ -112,7 +112,7 @@ class RouteInventoryTests(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "/api/" + forbidden_path):
                     assert_no_acquisition_routes(self, routes)
 
-        for module in ("nexus.library_acquisition_native_job", "nexus.library_seeding_state"):
+        for module in ("nexus.library_acquisition_native_job", "nexus.library_seeding_state", "nexus.library_media_subtitles"):
             with self.subTest(module=module):
                 app = FastAPI()
                 inner = APIRouter()
@@ -138,6 +138,16 @@ class RouteInventoryTests(unittest.TestCase):
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_media_boundary_rejects_paths_and_disguised_endpoint(self):
+        def harmless():
+            raise AssertionError("Endpoint must not be executed")
+        for path in ("/api/library-media", "/api/library_media"):
+            with self.subTest(path=path), self.assertRaises(AssertionError):
+                assert_no_acquisition_routes(self, [(path, harmless)])
+        harmless.__module__ = "nexus.library_media_subtitles"
+        with self.assertRaises(AssertionError):
+            assert_no_acquisition_routes(self, [("/api/innocent", harmless)])
+
     def policy(self):
         # Read the actual Foundation policy instead of reproducing its allowlist.
         tree = ast.parse(MAIN.read_text())
