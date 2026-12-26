@@ -1,4 +1,5 @@
 """Offline relay qualification only; no external sockets or Guardian grants."""
+import math
 import os
 import select
 import socket
@@ -9,7 +10,11 @@ from .library_torrent_wire_policy import DownloadOnlyWire
 def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1048576):
     """Own and close both distinct, connected anonymous Unix sockets."""
     try:
-        if not 0 < timeout_seconds <= 30 or not 0 < max_bytes <= 1048576:
+        if (type(timeout_seconds) not in (int, float)
+                or not math.isfinite(timeout_seconds)
+                or not 0 < timeout_seconds <= 30
+                or type(max_bytes) is not int
+                or not 0 < max_bytes <= 1048576):
             raise ValueError("limits")
         for s in (engine, peer):
             if (s.getsockopt(socket.SOL_SOCKET, socket.SO_DOMAIN) != socket.AF_UNIX
@@ -51,8 +56,9 @@ def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1
                 except BlockingIOError:
                     continue
                 if not chunk:
-                    if src is engine:
-                        policy.finish()
+                    if src is peer:
+                        raise ConnectionError("peer disconnected")
+                    policy.finish()
                     eof = True
                     break
                 total += len(chunk)
