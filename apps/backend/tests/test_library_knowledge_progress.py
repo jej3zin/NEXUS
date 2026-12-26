@@ -2,6 +2,9 @@ from contextlib import contextmanager
 from dataclasses import replace
 from hashlib import sha256
 import os
+import multiprocessing
+import signal
+import time
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -14,6 +17,7 @@ from nexus.library_knowledge_preview import SourceClaim, preview
 from nexus import library_knowledge_classification as c
 from nexus import library_knowledge_reader as reader
 from nexus import library_knowledge_progress as p
+from nexus import library_knowledge_reference as ref
 from nexus.library_quarantine_worker import worker_lease, WorkerBusy
 
 NO = lambda: False
@@ -227,6 +231,178 @@ class ProgressTests(unittest.TestCase):
             self.create()
         self.path.chmod(0o600)
         self.create()
+
+    def reference_guard(self):
+        return self.guard("reference", ALLOWED | {ref.REFERENCE}, APPROVALS | {ref.APPROVE})
+
+    def reference_token(self, g, purpose, ordinal):
+        return g.approve(ref.APPROVE, ref.approval_scope(
+            self.scope,self.claim,self.preview,self.decisions,purpose=purpose,ordinal=ordinal))
+
+    def reference(self, g, purpose, ordinal, *, token=None, source=None, cancelled=NO):
+        return ref.guarded_reference(g,self.db,self.fd,self.scope,self.claim,
+            self.preview,self.decisions,expected_job_sha256=self.job.identity,
+            purpose=purpose,ordinal=ordinal,approval=token if token is not None else
+            self.reference_token(g,purpose,ordinal),
+            source_approval=self.source_token(g) if source is None else source,
+            cancelled=cancelled)
+
+    def completed(self):
+        self.create()
+        self.checkpoint(0)
+        return self.checkpoint(8)
+
+    def test_reference_exact_class_and_no_canonical_writes(self):
+        self.source.write_bytes(b'{"text":"same occurrence"}\n'*10)
+        self.claim,self.preview,self.decisions,self.job=self.inputs()
+        end=self.completed()
+        g=self.reference_guard()
+        # Identical content at distinct ordinals has distinct classification.
+        for ordinal,purpose in enumerate(
+                (c.ReferencePurpose.FACT_CLAIMS,c.ReferencePurpose.HYPOTHESES,
+                 c.ReferencePurpose.OPINIONS,c.ReferencePurpose.FICTION,
+                 c.ReferencePurpose.UNKNOWN),1):
+            with self.subTest(ordinal=ordinal):
+                result=self.reference(g,purpose,ordinal)
+                self.assertEqual(result.ordinal,ordinal)
+                self.assertEqual(result.record_sha256,self.preview.record_sha256[ordinal-1])
+                self.assertEqual(result.checkpoint_sha256,end.checkpoint_sha256[ordinal-1])
+                self.assertEqual(result.content,'{"text":"same occurrence"}')
+                self.assertEqual(result.evidence_class,self.decisions[ordinal-1].evidence_class)
+                self.assertFalse(result.factual_verification)
+                self.assertTrue(result.review_required)
+                self.assertNotIn("same occurrence",repr(result))
+        self.assertNotIn(b"same occurrence",self.path.read_bytes())
+        self.assertEqual(self.inspect(),end)
+        self.assertTrue(g.audit(action=ref.APPROVE,decision="allow"))
+
+    def test_reference_incomplete_wrong_class_verified_denied_before_io(self):
+        self.create()
+        g=self.reference_guard()
+        with patch.object(reader,"_observe",side_effect=AssertionError("unexpected source read")):
+            with self.assertRaises(PermissionError):
+                self.reference(g,c.ReferencePurpose.FACT_CLAIMS,1)
+        self.checkpoint(0)
+        self.checkpoint(8)
+        with patch.object(reader,"_observe",side_effect=AssertionError("unexpected source read")):
+            for purpose in (c.ReferencePurpose.VERIFIED_FACTS,c.ReferencePurpose.FICTION):
+                with self.subTest(purpose=purpose), self.assertRaises(PermissionError):
+                    self.reference(g,purpose,1,token="invalid")
+            with self.assertRaises(ValueError):
+                self.reference(g,c.ReferencePurpose.FACT_CLAIMS,True,token="invalid")
+
+    def test_reference_independent_exact_one_use_approvals(self):
+        self.completed()
+        g=self.reference_guard()
+        purpose=c.ReferencePurpose.FACT_CLAIMS
+        token=self.reference_token(g,purpose,1)
+        source=self.source_token(g)
+        with patch.object(reader,"_observe",side_effect=AssertionError("unexpected source read")):
+            with self.assertRaises(PermissionError):
+                self.reference(g,purpose,6,token=token)
+        # Guardian burns a mismatched grant; request a new exact grant.
+        token=self.reference_token(g,purpose,1)
+        self.reference(g,purpose,1,token=token,source=source)
+        with self.assertRaises(PermissionError):
+            self.reference(g,purpose,1,token=token)
+        with self.assertRaises(PermissionError):
+            self.reference(g,purpose,1,source=source)
+        for action in (ref.REFERENCE,p.INSPECT,reader.READ,reader.PREVIEW):
+            denied=self.guard("deny-"+action,(ALLOWED | {ref.REFERENCE})-{action},
+                              APPROVALS | {ref.APPROVE})
+            with patch.object(reader,"_observe",side_effect=AssertionError("unexpected source read")):
+                with self.assertRaises(PermissionError):
+                    self.reference(denied,purpose,1)
+        always=self.guard("always-reference",ALLOWED | {ref.REFERENCE,ref.APPROVE},APPROVALS)
+        with self.assertRaises(PermissionError):
+            self.reference(always,purpose,1,token="invalid")
+
+    def test_reference_tampering_revocation_and_changed_source(self):
+        self.completed()
+        g=self.reference_guard()
+        purpose=c.ReferencePurpose.FACT_CLAIMS
+        actual=reader._observe
+        def revoke(*args,**kwargs):
+            result=actual(*args,**kwargs)
+            g.set_stopped(True)
+            g.set_stopped(False)
+            return result
+        with patch.object(reader,"_observe",side_effect=revoke):
+            with self.assertRaises((PermissionError,InterruptedError)):
+                self.reference(g,purpose,1)
+        self.db.execute("UPDATE knowledge_library_checkpoints SET checkpoint_sha256=? WHERE ordinal=1",("e"*64,))
+        self.db.commit()
+        with patch.object(reader,"_observe",side_effect=AssertionError("corrupt chain read")):
+            with self.assertRaises(ValueError):
+                self.reference(g,purpose,1)
+        self.db.execute("UPDATE knowledge_library_checkpoints SET checkpoint_sha256=? WHERE ordinal=1",
+                        (p._checkpoint_digest(self.job,self.job.identity,self.decisions[0]),))
+        self.db.commit()
+        self.source.write_bytes(DATA.replace(b"fixture",b"changed"))
+        with self.assertRaises(PermissionError):
+            self.reference(g,purpose,1)
+
+    @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(),"Linux fork crash fixture")
+    def test_sigkill_checkpoint_rollback_and_committed_resume(self):
+        self.create()
+        first=self.checkpoint(0)
+        path=self.guardian.path
+        ctx=multiprocessing.get_context("fork")
+
+        def crash(committed):
+            # No inherited SQLite connection. Child owns fresh connections and
+            # uses an independently issued approval for the real checkpoint.
+            self.db.close()
+            recv,send=ctx.Pipe(duplex=False)
+            def worker():
+                recv.close()
+                self.db=sqlite3.connect(self.path,timeout=.1)
+                self.guardian=RuntimeGuardian(path,Policy(ALLOWED,APPROVALS))
+                def cut():
+                    count=self.db.execute("SELECT count(*) FROM knowledge_library_checkpoints").fetchone()[0]
+                    if not committed and count==9:
+                        send.send("mid-transaction")
+                        time.sleep(30)
+                        raise RuntimeError("parent did not terminate fixture")
+                    return False
+                result=self.checkpoint(8,cancelled=cut)
+                if committed and result.completed==10:
+                    send.send("after-commit")
+                    time.sleep(30)
+            process=ctx.Process(target=worker)
+            process.start()
+            send.close()
+            try:
+                self.assertTrue(recv.poll(10),"Child did not reach crash point")
+                self.assertEqual(recv.recv(),"after-commit" if committed else "mid-transaction")
+                if not committed:
+                    with self.assertRaises(WorkerBusy):
+                        with worker_lease(self.fd):
+                            pass
+                process.kill()
+                process.join(5)
+                self.assertEqual(process.exitcode,-signal.SIGKILL)
+            finally:
+                if process.is_alive():
+                    process.kill()
+                    process.join(5)
+                process.close()
+                recv.close()
+                self.db=sqlite3.connect(self.path,timeout=.1)
+                self.guardian=RuntimeGuardian(path,Policy(ALLOWED,APPROVALS))
+            self.assertEqual(self.db.execute("PRAGMA quick_check").fetchall(),[("ok",)])
+            with worker_lease(self.fd):
+                pass
+
+        crash(False)
+        self.assertEqual(self.inspect(),first)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM knowledge_library_checkpoints").fetchone()[0],8)
+        crash(True)
+        end=self.inspect()
+        self.assertEqual((end.completed,end.total),(10,10))
+        self.assertEqual(end.checkpoint_sha256[:8],first.checkpoint_sha256)
+        self.assertEqual(self.source.read_bytes(),DATA)
+        self.assertFalse(end.production_qualified)
 
     def test_orphan_checkpoint_rejected_before_source_read(self):
         self.db.execute("INSERT INTO knowledge_library_checkpoints VALUES (?,?,?,?,?)",

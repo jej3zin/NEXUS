@@ -73,7 +73,13 @@ def _read_exact(fd, root, claim, check):
 
 
 def guarded_preview(guardian, scope, claim, *, approval, cancelled):
-    """Return an ephemeral digest-only observation after one-use approval.
+    """Return only the digest preview, never source bytes."""
+    result, _ = _observe(guardian, scope, claim, approval=approval, cancelled=cancelled)
+    return result
+
+
+def _observe(guardian, scope, claim, *, approval, cancelled):
+    """Internal trusted observation after one-use approval.
 
     Caller must establish eligibility independently; approval binds an exact
     evidence reference but does not attest malware absence, rights or truth.
@@ -132,4 +138,4 @@ def guarded_preview(guardian, scope, claim, *, approval, cancelled):
                                 or not _source_matches(os.fstat(fd), root, claim.entry)):
                             raise PermissionError("Knowledge source path changed")
                     check()
-                    return result
+                    return result, data
