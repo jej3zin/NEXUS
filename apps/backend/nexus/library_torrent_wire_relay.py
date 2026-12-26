@@ -30,9 +30,20 @@ def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1
                 raise InterruptedError("relay cancelled")
             if time.monotonic() >= deadline:
                 raise TimeoutError("relay deadline")
+        pending = {engine: bytearray(), peer: bytearray()}
+        opposite = {engine: peer, peer: engine}
+        limit = 65536
+        eof = False
         while True:
             check()
-            readable, _, _ = select.select([engine, peer], [], [], .05)
+            if eof and not any(pending.values()):
+                return
+            readers = [] if eof else [
+                s for s in (engine, peer)
+                if len(pending[opposite[s]]) <= limit - 32768
+            ]
+            writers = [s for s in (engine, peer) if pending[s]]
+            readable, writable, _ = select.select(readers, writers, [], .05)
             for src in readable:
                 check()
                 try:
@@ -42,25 +53,25 @@ def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1
                 if not chunk:
                     if src is engine:
                         policy.finish()
-                    return
+                    eof = True
+                    break
                 total += len(chunk)
                 if total > max_bytes:
                     raise ValueError("relay budget")
                 outgoing = policy.feed(chunk) if src is engine else chunk
-                dst = peer if src is engine else engine
-                pending = memoryview(outgoing)
-                while pending:
-                    check()
-                    _, writable, _ = select.select([], [dst], [], .05)
-                    if writable:
-                        check()
-                        try:
-                            n = dst.send(pending)
-                        except BlockingIOError:
-                            continue
-                        if n <= 0:
-                            raise ConnectionError("relay write")
-                        pending = pending[n:]
+                dst = opposite[src]
+                if len(pending[dst]) + len(outgoing) > limit:
+                    raise ValueError("relay queue budget")
+                pending[dst].extend(outgoing)
+            for dst in writable:
+                check()
+                try:
+                    n = dst.send(pending[dst])
+                except BlockingIOError:
+                    continue
+                if n <= 0:
+                    raise ConnectionError("relay write")
+                del pending[dst][:n]
     finally:
         try:
             engine.close()
