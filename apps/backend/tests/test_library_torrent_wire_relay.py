@@ -1,0 +1,73 @@
+import socket
+import struct
+import threading
+import unittest
+
+from nexus.library_torrent_wire_relay import relay
+from nexus.library_torrent_wire_policy import WireRejected
+
+HASH = bytes(20)
+HELLO = b"\x13BitTorrent protocol" + bytes(48)
+
+class RelayTests(unittest.TestCase):
+    def setup_relay(self, **options):
+        a, engine = socket.socketpair()
+        b, peer = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        a.settimeout(3)
+        b.settimeout(3)
+        errors = []
+        def run():
+            try:
+                relay(engine, peer, info_hash=HASH,
+                      cancelled=options.pop("cancelled", lambda: False),
+                      **options)
+            except Exception as exc:
+                errors.append(exc)
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        self.addCleanup(t.join, 4)
+        return a, b, t, errors
+
+    def test_bidirectional_and_piece_rejection(self):
+        a, b, t, errors = self.setup_relay(timeout_seconds=5)
+        a.sendall(HELLO)
+        self.assertEqual(b.recv(68, socket.MSG_WAITALL), HELLO)
+        b.sendall(b"fixture")
+        self.assertEqual(a.recv(7, socket.MSG_WAITALL), b"fixture")
+        a.sendall(struct.pack(">I", 10) + b"\x07" + bytes(9))
+        self.assertEqual(b.recv(1), b"")
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertIsInstance(errors[0], WireRejected)
+
+    def test_cancel(self):
+        event = threading.Event()
+        a, b, t, errors = self.setup_relay(cancelled=event.is_set)
+        event.set()
+        self.assertEqual(b.recv(1), b"")
+        t.join(3)
+        self.assertIsInstance(errors[0], InterruptedError)
+
+    def test_budget(self):
+        a, b, t, errors = self.setup_relay(max_bytes=67)
+        a.sendall(HELLO)
+        self.assertEqual(b.recv(1), b"")
+        t.join(3)
+        self.assertIsInstance(errors[0], ValueError)
+
+    def test_deadline(self):
+        a, b, t, errors = self.setup_relay(timeout_seconds=.1)
+        self.assertEqual(b.recv(1), b"")
+        t.join(3)
+        self.assertIsInstance(errors[0], TimeoutError)
+
+    def test_reject_inet(self):
+        a = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        b, c = socket.socketpair()
+        self.addCleanup(c.close)
+        with self.assertRaises(ValueError):
+            relay(a, b, info_hash=HASH, cancelled=lambda: False)
+        self.assertEqual(a.fileno(), -1)
+        self.assertEqual(b.fileno(), -1)
