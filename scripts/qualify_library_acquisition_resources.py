@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import qualify_library_torrent_crash as crash
+import qualify_library_native_scan as native_scan
 from qualify_library_torrent_job import fixture_volume, physical_volume
 from qualify_library_torrent_relay import check_namespace
 
@@ -34,7 +35,7 @@ PROPERTIES=(
     f"CPUQuota={CPU_PERCENT}%", "CPUQuotaPeriodSec=100ms", f"TasksMax={TASKS}",
     f"RuntimeMaxSec={RUNTIME}", "TimeoutStopSec=5", "KillMode=control-group",
     "NoNewPrivileges=yes", "UMask=0077", "Delegate=no",
-    "CPUAccounting=yes", "MemoryAccounting=yes", "TasksAccounting=yes",
+    "MemoryAccounting=yes", "TasksAccounting=yes",
 )
 MANAGER={
     "MemoryMax":str(MEMORY), "MemorySwapMax":"0", "TasksMax":str(TASKS),
@@ -168,7 +169,11 @@ def inside(args):
         parent,uuid,mountpoint=physical_volume(args.data_dir)
     else:
         parent=None
-    root=Path(tempfile.mkdtemp(prefix="nexus-r7d-",dir=parent))
+    if args.retained_root:
+        root=Path(args.retained_root)
+        native_scan.check_root(root,args.root_identity,empty=True,parent=parent)
+    else:
+        root=Path(tempfile.mkdtemp(prefix="nexus-r7d-",dir=parent))
     start=time.monotonic()
     supervisor=os.getpid()
 
@@ -180,10 +185,10 @@ def inside(args):
         print("PASS: exact kernel caps: memory=768MiB swap=0 CPU=50% tasks=64",flush=True)
         with crash.subreaper():
             if args.data_dir:
-                crash.qualify(root,uuid,mountpoint,contention=True,active_check=active_check)
+                receipt=crash.qualify(root,uuid,mountpoint,contention=True,active_check=active_check)
             else:
                 with fixture_volume(root) as (uuid,mountpoint):
-                    crash.qualify(root,uuid,mountpoint,contention=True,active_check=active_check)
+                    receipt=crash.qualify(root,uuid,mountpoint,contention=True,active_check=active_check)
         require(unified_path(Path("/proc/self/cgroup").read_text(),args.host_uid)==cgroup,
                 "Cgroup changed during qualification")
         singleton(path,os.getpid())
@@ -192,7 +197,12 @@ def inside(args):
         require(metrics["wall_seconds"]<RUNTIME,"Fixture runtime exceeded policy")
         print("GROUP RESOURCE METRICS:",json.dumps(metrics,sort_keys=True),flush=True)
         print("PASS: no ceiling/OOM events, no remaining group processes except supervisor",flush=True)
-        shutil.rmtree(root)
+        if args.retained_root:
+            native_scan.check_root(root,args.root_identity,parent=parent)
+            native_scan.write_receipt(root,receipt)
+            print("PASS: exact native receipt retained for host scanner",flush=True)
+        else:
+            shutil.rmtree(root)
     except BaseException:
         print("R7d FAILED; private synthetic evidence retained:",root,flush=True)
         raise
@@ -205,6 +215,12 @@ def inside(args):
 
 def storage_args(args):
     return ["--data-dir",args.data_dir] if args.data_dir else ["--fixture-filesystem"]
+
+
+def retained_args(args):
+    if args.retained_root:
+        return ["--retained-root",args.retained_root,"--root-identity",args.root_identity]
+    return []
 
 
 def service(args):
@@ -225,7 +241,8 @@ def service(args):
     env["NEXUS_HOST_NETNS"]=os.readlink("/proc/self/ns/net")
     argv=["/usr/bin/unshare","--user","--map-root-user","--net","/usr/bin/bash","-c",
           'set -Eeuo pipefail; /usr/bin/ip link set lo up; exec "$@"',"bash",
-          PYTHON,SCRIPT,"--inside","--host-uid",str(uid),"--cgroup",cgroup,*storage_args(args)]
+          PYTHON,SCRIPT,"--inside","--host-uid",str(uid),"--cgroup",cgroup,
+          *storage_args(args),*retained_args(args)]
     os.execve(argv[0],argv,env)
 
 
@@ -235,18 +252,15 @@ def listed(env):
     return bool(output.strip())
 
 
-def launch(args):
+def launch_service(args):
     uid=os.getuid()
     require(uid!=0,"Run without sudo")
-    # Resolve and validate the optional data directory before any service start.
-    if args.data_dir:
-        physical_volume(args.data_dir)
     env={**os.environ,"LC_ALL":"C"}
     require(not listed(env),"An existing qualification service is present; no replacement")
     cmd=["/usr/bin/systemd-run","--user","--wait","--pipe","--collect",
          "--unit="+UNIT,"--slice=app.slice","--service-type=exec"]
     cmd.extend("-p"+p for p in PROPERTIES)
-    cmd.extend((PYTHON,SCRIPT,"--service",*storage_args(args)))
+    cmd.extend((PYTHON,SCRIPT,"--service",*storage_args(args),*retained_args(args)))
     # The fixed unit name is atomic admission by the user manager for this
     # qualification profile. Never stop/replace a competing invocation.
     subprocess.run(cmd,check=True,timeout=RUNTIME+30,env=env)
@@ -260,6 +274,49 @@ def launch(args):
     print("=== R7d RESOURCE QUALIFICATION PASS ===",flush=True)
 
 
+def launch(args):
+    require(os.getuid()!=0,"Run without sudo")
+    approved=physical_volume(args.data_dir) if args.data_dir else None
+    if not args.scan_after:
+        return launch_service(args)
+    # New directory owned by this invocation only. Do not point this at an
+    # existing acquisition store. The child retains it until verified host scan.
+    root=Path(tempfile.mkdtemp(prefix="nexus-r7e-",dir=approved[0] if approved else None)).resolve()
+    identity=native_scan.root_identity(root)
+    args.retained_root=str(root)
+    args.root_identity=identity
+
+    def recheck():
+        native_scan.check_root(root,identity,parent=approved[0] if approved else None)
+        if approved:
+            require(physical_volume(args.data_dir)==approved,"Physical volume identity changed")
+
+    try:
+        recheck()
+        # Require scanner admission before starting acquisition; don't keep
+        # its lease during the native phase (the scanner executor owns it).
+        native_scan.idle()
+        launch_service(args)
+        recheck()
+        if approved:
+            _,uuid,mountpoint=approved
+        else:
+            uuid,mountpoint="synthetic-volume",str(root)
+        # Service is collected, so run the actual ClamAV in the original host
+        # namespace and normal uid. This invocation's native and scanner phases do not overlap.
+        native_scan.qualify(root,identity=identity,uuid=uuid,mountpoint=mountpoint,recheck=recheck)
+        recheck()
+        shutil.rmtree(root)
+    except BaseException:
+        print("R7e FAILED; private synthetic evidence retained:",root,flush=True)
+        raise
+    if approved:
+        print("=== R7e NATIVE SCAN PHYSICAL EXT4 PASS ===",flush=True)
+    else:
+        print("NOTE: volume discovery substituted; physical ext4 not qualified",flush=True)
+        print("=== R7e NATIVE SCAN FIXTURE PASS ===",flush=True)
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     target=parser.add_mutually_exclusive_group(required=True)
@@ -268,9 +325,17 @@ def main():
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument("--service",action="store_true",help=argparse.SUPPRESS)
     mode.add_argument("--inside",action="store_true",help=argparse.SUPPRESS)
+    parser.add_argument("--scan-after",action="store_true",
+                        help="R7e: scan the retained native fixture after unit collection")
+    parser.add_argument("--retained-root",help=argparse.SUPPRESS)
+    parser.add_argument("--root-identity",help=argparse.SUPPRESS)
     parser.add_argument("--host-uid",type=int,help=argparse.SUPPRESS)
     parser.add_argument("--cgroup",help=argparse.SUPPRESS)
     args=parser.parse_args()
+    require(bool(args.retained_root)==bool(args.root_identity)
+            and (not args.retained_root or args.service or args.inside)
+            and (not args.scan_after or not(args.service or args.inside)),
+            "Unexpected retained-root flags")
     if args.inside:
         require(args.host_uid is not None and args.host_uid>0 and args.cgroup,
                 "Missing host cgroup binding")

@@ -1,9 +1,11 @@
 """Resource acceptance parser and controls: fixture cgroup files, not enforcement."""
 from dataclasses import replace
+from types import SimpleNamespace
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 SCRIPTS=Path(__file__).resolve().parents[3]/"scripts"
 sys.path.insert(0,str(SCRIPTS))
@@ -91,6 +93,46 @@ class ResourceTests(unittest.TestCase):
                     replace(start,cpu_usage_usec=start.cpu_usage_usec+1,cpu_throttled_periods=0)):
             with self.assertRaises(RuntimeError):
                 r.delta(start,end)
+
+    def test_scan_after_only_once_service_collected_then_cleanup(self):
+        if r.os.getuid()==0:
+            self.skipTest("Host launcher intentionally refuses uid 0")
+        args=SimpleNamespace(data_dir=None,scan_after=True,retained_root=None,root_identity=None)
+        events=[]
+        def service(options):
+            root=Path(options.retained_root)
+            r.native_scan.check_root(root,options.root_identity,empty=True)
+            events.append("service returned after collection")
+        def scanner(root,**kwargs):
+            self.assertEqual(events,["service returned after collection"])
+            self.assertTrue(root.is_dir())
+            events.append("scan")
+        # The temp directory is created inside this test's private scratch.
+        def temp(**kw):
+            root=self.path/"nexus-r7e-test"
+            root.mkdir(mode=0o700)
+            return str(root)
+        with patch.object(r.tempfile,"mkdtemp",side_effect=temp),patch.object(r,"launch_service",service), \
+             patch.object(r.native_scan,"idle"),patch.object(r.native_scan,"qualify",scanner):
+            r.launch(args)
+        self.assertEqual(events,["service returned after collection","scan"])
+        self.assertFalse(Path(args.retained_root).exists())
+
+    def test_failed_service_never_scans_or_deletes_private_evidence(self):
+        if r.os.getuid()==0:
+            self.skipTest("Host launcher intentionally refuses uid 0")
+        args=SimpleNamespace(data_dir=None,scan_after=True,retained_root=None,root_identity=None)
+        def temp(**kw):
+            root=self.path/"nexus-r7e-test"
+            root.mkdir(mode=0o700)
+            return str(root)
+        with patch.object(r.tempfile,"mkdtemp",side_effect=temp), \
+             patch.object(r,"launch_service",side_effect=RuntimeError("not collected")), \
+             patch.object(r.native_scan,"idle"),patch.object(r.native_scan,"qualify") as scanner:
+            with self.assertRaisesRegex(RuntimeError,"not collected"):
+                r.launch(args)
+            scanner.assert_not_called()
+        self.assertTrue(Path(args.retained_root).is_dir())
 
     def test_manager_and_cgroup_identity_exact(self):
         uid=1000

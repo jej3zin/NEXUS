@@ -11,6 +11,7 @@ from unittest.mock import patch
 SCRIPTS=Path(__file__).resolve().parents[3]/"scripts"
 sys.path.insert(0,str(SCRIPTS))
 import qualify_library_torrent_crash as crash
+import qualify_library_native_scan as native_scan
 import qualify_library_torrent_isolation as isolation
 from test_library_torrent_isolation_fixture import report,spec
 sys.path.remove(str(SCRIPTS))
@@ -63,7 +64,7 @@ print(sys.argv[3])
 """
 
 
-def synthetic_integrated(helper="none",*,contention=False):
+def synthetic_integrated(helper="none",*,contention=False,scan_after=False,tamper=False):
     class Decoys:
         def __init__(self,root):
             pass
@@ -83,7 +84,7 @@ def synthetic_integrated(helper="none",*,contention=False):
         return [sys.executable,"-c",ENGINE,isolation.MANIFEST.info_hash.hex(),
                 str(destination),json.dumps(value),str(first),helper]
 
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory(prefix="nexus-r7e-" if scan_after else "nexus-crash-") as tmp:
         root=Path(tmp)
         original=crash.confirm_resume_exit
         try:
@@ -92,7 +93,7 @@ def synthetic_integrated(helper="none",*,contention=False):
                  patch.object(isolation,"build_command",side_effect=command), \
                  patch.object(crash,"confirm_resume_exit",side_effect=(
                      lambda:original(.15 if helper=="slow" else 5))):
-                crash.qualify(root,uuid,mountpoint,contention=contention)
+                receipt=crash.qualify(root,uuid,mountpoint,contention=contention or scan_after)
         except TimeoutError as exc:
             if helper!="slow" or "live fixture descendants" not in str(exc):
                 raise
@@ -115,6 +116,37 @@ def synthetic_integrated(helper="none",*,contention=False):
         else:
             if helper=="slow":
                 raise AssertionError("Live resume helper was accepted")
+            if scan_after:
+                from nexus.library_scanner_contract import Evidence,Verdict
+                from dataclasses import replace
+                calls=[]
+                def scanner(fd,*,sha256: str,size,policy_id,cancelled):
+                    data=os.pread(fd,size,0)
+                    assert data==isolation.DATA and sha256==isolation.DIGEST
+                    calls.append(data)
+                    return Evidence(Verdict.SUSPICIOUS,sha256,size,"fixture","fixture",
+                                    "cvd:fixture:sha256:"+sha256,policy_id)
+                native_scan.write_receipt(root,replace(receipt,item_id="0"*32) if tamper else receipt)
+                with patch.object(native_scan,"idle"),patch(
+                        "nexus.library_scanner_executor.execute_signature_candidate",scanner):
+                    try:
+                        native_scan.qualify(root,identity=native_scan.root_identity(root),
+                                            uuid=uuid,mountpoint=mountpoint)
+                    except RuntimeError as exc:
+                        if not tamper or calls or "pending stored object" not in str(exc):
+                            raise
+                        print("FORGED NATIVE RECEIPT REFUSED BEFORE SCAN")
+                    else:
+                        assert not tamper and len(calls)==1
+                        print("EXACT NATIVE RECEIPT SCANNED AFTER CHILD CLEANUP")
+
+
+def synthetic_scan():
+    synthetic_integrated(scan_after=True)
+
+
+def synthetic_bad_receipt():
+    synthetic_integrated(scan_after=True,tamper=True)
 
 
 def synthetic_contention():
@@ -191,6 +223,15 @@ class CrashQualificationTests(unittest.TestCase):
         output=self.run_isolated("synthetic_contention","busy native queue denied second job")
         self.assertIn("one pending quarantine item",output)
         self.assertLess(output.index("busy native queue denied"),output.index("controller SIGKILL"))
+
+    def test_recovered_native_receipt_scanned_after_child_cleanup(self):
+        output=self.run_isolated("synthetic_scan","EXACT NATIVE RECEIPT SCANNED AFTER CHILD CLEANUP")
+        self.assertIn("review audited, release blocked, contender unchanged",output)
+        self.assertLess(output.index("no remaining descendants"),output.index("exact native receipt from recovered job scanned"))
+
+    def test_forged_native_receipt_refused_before_scan(self):
+        output=self.run_isolated("synthetic_bad_receipt","FORGED NATIVE RECEIPT REFUSED BEFORE SCAN")
+        self.assertNotIn("exact native receipt from recovered job scanned",output)
 
     def test_adopted_exited_helper_is_reaped_before_quarantine(self):
         output=self.run_isolated("synthetic_reaped_helper","only 32768 missing bytes")

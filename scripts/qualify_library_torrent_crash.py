@@ -410,6 +410,7 @@ def qualify(root,uuid,mountpoint,*,contention=False,active_check=None):
     print(f"PASS: fresh native recheck; only {missing} missing bytes; one pending quarantine item",flush=True)
     print("SHA-256:",receipt.sha256)
     print(f"Fixture wall time: crash phase {crash_time:.3f}s; resume {resume_time:.3f}s",flush=True)
+    return receipt
 
 
 def main():

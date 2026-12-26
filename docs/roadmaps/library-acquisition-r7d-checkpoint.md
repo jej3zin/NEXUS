@@ -81,3 +81,22 @@ fixture-filesystem option.
 Remaining: physical volume acceptance, public network broker/production
 policy and resource budget (not granted or enabled), final independent
 acceptance and explicit owner authorization before merge.
+
+## Launcher receipt — 2026-12-26
+
+Exact SHA a3ba94c9638a2f16aae61e51a921b8033a01fd17. Full library
+pytest: 704 passed, 368 subtests passed, 15.61s. Operator reported final
+R7d RESOURCE QUALIFICATION PASS. Actual user systemd identity, CPU/memory/
+swap/tasks caps, shared cgroup at live native barrier, competing job
+denied before START, controller SIGKILL (0.020s), no live descendants,
+32768 retained bytes and missing-only 32768-byte transfer, final native
+fixture digest ae5e9e2129fa62ddee77be3e0315a1c4a14e468804831b71820b17fa628de16d.
+One pending quarantine item; resource counters: group peak 40140800 bytes
+(~38.3 MiB), 13 peak tasks, swap 0, fixture CPU 287463 us, 2 throttled
+periods / 91566 us, fixture wall 2.053s, service wall 2.847s, service CPU
+720ms. No ceiling/OOM events; unit/cgroup collected. User selected
+fixture-filesystem; physical ext4 not qualified. The manager warned that
+CPUAccounting=yes was ignored as deprecated, but kernel CPU quota and
+actual cpu.stat were checked. R7e removes the redundant property without
+changing quota or measurement. GitHub validation 51889238470 success;
+Foundation 51889238475 in progress at time of checkpoint.
