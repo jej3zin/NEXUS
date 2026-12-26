@@ -20,6 +20,7 @@ from nexus import library_knowledge_reader as reader
 from nexus import library_knowledge_progress as p
 from nexus import library_knowledge_reference as ref
 from nexus import library_knowledge_search as search
+from nexus import library_knowledge_search_batch as batch
 from nexus.library_quarantine_worker import worker_lease, WorkerBusy
 
 NO = lambda: False
@@ -502,6 +503,252 @@ class ProgressTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,"occurrence changed"):
                 self.search(g)
         self.assertEqual(self.search(g).total_matches,2)
+
+    def batch_source(self,name,*,complete=True):
+        lines=("café trem","café","café trem trem trem","other")
+        data="".join(json.dumps({"text":line},ensure_ascii=False)+"\n" for line in lines).encode()
+        path=self.source.parent/(name+".jsonl")
+        path.write_bytes(data)
+        st=path.stat()
+        entry=InventoryEntry(ROOT+b"/"+path.name.encode(),st.st_size,st.st_mtime_ns,
+                             st.st_ino,st.st_ctime_ns)
+        claim=SourceClaim(self.scope.uuid,ROOT,entry,"jsonl",sha256(data).hexdigest(),"a"*64)
+        candidate=preview(claim,data,cancelled=NO)
+        decisions=tuple(c.ClassDecision(i,h,c.EvidenceClass.FICTION if i==3 else
+                        c.EvidenceClass.FACT_CLAIM) for i,h in enumerate(candidate.record_sha256,1))
+        job=p.plan(self.scope,claim,candidate,decisions)
+        g=self.guardian
+        def source_token():
+            return g.approve(reader.ELIGIBILITY,self.scope.approval_scope(claim))
+        p.guarded_create(g,self.db,self.fd,self.scope,claim,candidate,decisions,
+            expected_job_sha256=job.identity,source_approval=source_token(),
+            classification_approval=g.approve(c.REVIEW,c.approval_scope(candidate,decisions)),
+            cancelled=NO)
+        if complete:
+            p.guarded_checkpoint(g,self.db,self.fd,self.scope,claim,candidate,decisions,
+                expected_job_sha256=job.identity,expected_revision=0,
+                source_approval=source_token(),cancelled=NO)
+        return batch.Source(self.scope,claim,candidate,decisions,job.identity)
+
+    def batch_guard(self,name="batch",extra=()):
+        return self.guard(name,ALLOWED|{search.SEARCH,batch.SEARCH}|set(extra),
+                          APPROVALS|{search.APPROVE,batch.APPROVE,ref.APPROVE})
+
+    def batch_grants(self,g,sources,query,limit,purpose):
+        return tuple(batch.Grant(s.expected_job_sha256,
+            g.approve(search.APPROVE,search.approval_scope(s.scope,s.claim,s.candidate,s.decisions,
+                        purpose=purpose,query=query,limit=limit)),
+            g.approve(reader.ELIGIBILITY,s.scope.approval_scope(s.claim))) for s in sources)
+
+    def batch_token(self,g,sources,query,limit,purpose):
+        return g.approve(batch.APPROVE,batch.approval_scope(
+            sources,purpose=purpose,query=query,limit=limit))
+
+    def batch_search(self,g,sources,*,query="café trem",limit=10,
+                     purpose=c.ReferencePurpose.FACT_CLAIMS,grants=None,token=None,cancelled=NO):
+        return batch.guarded_search(g,self.db,self.fd,sources,purpose=purpose,query=query,limit=limit,
+            grants=self.batch_grants(g,sources,query,limit,purpose) if grants is None else grants,
+            approval=self.batch_token(g,sources,query,limit,purpose) if token is None else token,
+            cancelled=cancelled)
+
+    def test_batch_rank_across_sources_preserves_identical_occurrences(self):
+        sources=(self.batch_source("first"),self.batch_source("second"))
+        g=self.batch_guard(extra={ref.REFERENCE})
+        purpose=c.ReferencePurpose.FACT_CLAIMS
+        query="café trem"
+        ids=sorted(s.expected_job_sha256 for s in sources)
+        self.assertEqual(batch.approval_scope(sources,purpose=purpose,query=query,limit=3),
+                         batch.approval_scope(sources[::-1],purpose=purpose,query=query,limit=3))
+        before=self.path.read_bytes()
+        first=self.batch_search(g,sources,limit=3)
+        second=self.batch_search(g,sources[::-1],limit=3)
+        self.assertEqual(first,second)
+        self.assertEqual([s.job_sha256 for s in first.sources],ids)
+        self.assertEqual([(r.job_sha256,r.hit.ordinal) for r in first.hits],
+                         [(ids[0],1),(ids[1],1),(ids[0],2)])
+        self.assertEqual(first.total_matches,4)
+        self.assertEqual(first.eligible_occurrences,6)
+        self.assertEqual(first.hits[0].hit.record_sha256,first.hits[1].hit.record_sha256)
+        self.assertNotEqual(first.hits[0].hit.checkpoint_sha256,first.hits[1].hit.checkpoint_sha256)
+        self.assertFalse(first.factual_verification)
+        self.assertTrue(first.review_required)
+        self.assertFalse(first.production_qualified)
+        self.assertNotIn(query,repr(first))
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertNotIn(query.encode(),g.path.read_bytes())
+        # A hit must be opened against its original exact source with new R4b grants.
+        hit=first.hits[0]
+        source=next(s for s in sources if s.expected_job_sha256==hit.job_sha256)
+        args=(g,self.db,self.fd,source.scope,source.claim,source.candidate,source.decisions)
+        kw=dict(expected_job_sha256=hit.job_sha256,purpose=purpose,ordinal=hit.hit.ordinal,
+                cancelled=NO)
+        with self.assertRaises(PermissionError):
+            ref.guarded_reference(*args,**kw,approval="invalid",source_approval="invalid")
+        opened=ref.guarded_reference(*args,**kw,
+            approval=g.approve(ref.APPROVE,ref.approval_scope(source.scope,source.claim,
+                source.candidate,source.decisions,purpose=purpose,ordinal=hit.hit.ordinal)),
+            source_approval=g.approve(reader.ELIGIBILITY,source.scope.approval_scope(source.claim)))
+        self.assertEqual(opened.record_sha256,hit.hit.record_sha256)
+        self.assertEqual(opened.checkpoint_sha256,hit.hit.checkpoint_sha256)
+        self.assertTrue(g.audit(action=batch.APPROVE,decision="allow"))
+        fiction=self.batch_search(g,sources,purpose=c.ReferencePurpose.FICTION)
+        self.assertEqual([r.hit.ordinal for r in fiction.hits],[3,3])
+        empty=self.batch_search(g,sources,query="notfound")
+        self.assertEqual((empty.total_matches,empty.hits,len(empty.sources)),(0,(),2))
+
+    def test_batch_rejects_duplicate_changed_or_oversized_selection(self):
+        a=self.batch_source("first")
+        b=self.batch_source("second")
+        g=self.batch_guard()
+        altered=replace(a,decisions=(replace(a.decisions[0],evidence_class=c.EvidenceClass.UNKNOWN),)+a.decisions[1:])
+        altered=replace(altered,expected_job_sha256=p.plan(
+            altered.scope,altered.claim,altered.candidate,altered.decisions).identity)
+        purpose=c.ReferencePurpose.FACT_CLAIMS
+        with patch.object(reader,"_observe",side_effect=AssertionError("invalid selection read")):
+            for sources in ((),(a,a),(a,altered),(a,b)*3,[a,b],(replace(a,expected_job_sha256="b"*64),b)):
+                with self.subTest(sources=type(sources)),self.assertRaises(ValueError):
+                    self.batch_search(g,sources,grants=(),token="invalid")
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,(a,b),purpose=c.ReferencePurpose.VERIFIED_FACTS,grants=(),token="invalid")
+            with patch.object(batch,"MAX_SOURCE_BYTES",1):
+                with self.assertRaises(ValueError):
+                    self.batch_search(g,(a,b),grants=(),token="invalid")
+        token=self.batch_token(g,(a,b),"café trem",10,purpose)
+        third=self.batch_source("third")
+        with patch.object(reader,"_observe",side_effect=AssertionError("changed selection read")):
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,(a,third),token=token)
+
+    def test_batch_four_sources_global_limit_and_source_grant_binding(self):
+        sources=tuple(self.batch_source("source-"+str(i)) for i in range(4))
+        g=self.batch_guard()
+        result=self.batch_search(g,sources,limit=5)
+        self.assertEqual((len(result.sources),len(result.hits),result.total_matches),(4,5,8))
+        fifth=self.batch_source("fifth")
+        with self.assertRaises(ValueError):
+            self.batch_search(g,sources+(fifth,),grants=(),token="invalid")
+        grants=self.batch_grants(g,sources,"café trem",10,c.ReferencePurpose.FACT_CLAIMS)
+        swapped=(replace(grants[0],source_approval=grants[1].source_approval),
+                 replace(grants[1],source_approval=grants[0].source_approval))+grants[2:]
+        with self.assertRaises(PermissionError):
+            self.batch_search(g,sources,grants=swapped)
+
+    def test_batch_exact_grant_pairs_and_one_use(self):
+        sources=(self.batch_source("first"),self.batch_source("second"))
+        g=self.batch_guard()
+        purpose=c.ReferencePurpose.FACT_CLAIMS
+        query="café trem"
+        grants=self.batch_grants(g,sources,query,10,purpose)
+        with patch.object(reader,"_observe",side_effect=AssertionError("bad grant read")):
+            for bad in ((),grants[:1],(grants[0],grants[0]),
+                        (grants[0],replace(grants[1],job_sha256="b"*64)),
+                        (grants[0],replace(grants[1],source_approval=grants[0].source_approval))):
+                with self.assertRaises(PermissionError):
+                    self.batch_search(g,sources,grants=bad,token="invalid")
+            token=self.batch_token(g,sources,query,10,purpose)
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,sources,query=query.upper(),grants=grants,token=token)
+            swapped=(replace(grants[0],search_approval=grants[1].search_approval),
+                     replace(grants[1],search_approval=grants[0].search_approval))
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,sources,grants=swapped)
+        grants=self.batch_grants(g,sources,query,10,purpose)
+        token=self.batch_token(g,sources,query,10,purpose)
+        self.assertEqual(self.batch_search(g,sources,grants=grants[::-1],token=token).total_matches,4)
+        with patch.object(reader,"_observe",side_effect=AssertionError("replayed grant read")):
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,sources,token=token)
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,sources,grants=grants)
+
+    def test_batch_all_complete_before_reads_and_permissions(self):
+        a=self.batch_source("first")
+        b=self.batch_source("second",complete=False)
+        g=self.batch_guard()
+        with patch.object(reader,"_observe",side_effect=AssertionError("incomplete selection read")):
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,(a,b))
+        good=(a,self.batch_source("third"))
+        with patch.object(reader,"_observe",side_effect=AssertionError("denied batch read")):
+            for action in batch._ACTIONS:
+                denied=self.guard("batch-deny-"+action,(ALLOWED|{search.SEARCH,batch.SEARCH})-{action},
+                    APPROVALS|{search.APPROVE,batch.APPROVE})
+                with self.subTest(action=action),self.assertRaises(PermissionError):
+                    self.batch_search(denied,good)
+            always=self.guard("always-batch",ALLOWED|{search.SEARCH,batch.SEARCH,batch.APPROVE},
+                              APPROVALS|{search.APPROVE})
+            with self.assertRaises(PermissionError):
+                self.batch_search(always,good,token="invalid")
+            with worker_lease(self.fd):
+                with self.assertRaises(WorkerBusy):
+                    self.batch_search(g,good)
+            self.db.execute("UPDATE knowledge_library_checkpoints SET checkpoint_sha256=? WHERE identity=? AND ordinal=1",
+                            ("e"*64,good[1].expected_job_sha256))
+            self.db.commit()
+            with self.assertRaises(ValueError):
+                self.batch_search(g,good)
+
+    def test_batch_late_source_failure_no_partial_return(self):
+        sources=tuple(sorted((self.batch_source("first"),self.batch_source("second")),
+                             key=lambda s:s.expected_job_sha256))
+        g=self.batch_guard()
+        path=self.volume/sources[1].claim.entry.path.decode()
+        path.write_bytes(path.read_bytes().replace(b"trem",b"xxxx"))
+        before=self.path.read_bytes()
+        actual=ref._canonical_records
+        seen=[]
+        def record(*args,**kwargs):
+            result=actual(*args,**kwargs)
+            seen.append(result[0].identity)
+            return result
+        with patch.object(ref,"_canonical_records",side_effect=record):
+            with self.assertRaises(PermissionError):
+                self.batch_search(g,sources)
+        self.assertEqual(seen,[sources[0].candidate.identity])
+        self.assertEqual(before,self.path.read_bytes())
+        with worker_lease(self.fd):
+            pass
+
+    def test_batch_cancel_revoke_deadline_and_final_chain_recheck(self):
+        sources=(self.batch_source("first"),self.batch_source("second"))
+        g=self.batch_guard()
+        actual=search._rank
+        count=[]
+        def revoke(*args,**kwargs):
+            value=actual(*args,**kwargs)
+            count.append(1)
+            g.set_stopped(True)
+            g.set_stopped(False)
+            return value
+        with patch.object(search,"_rank",side_effect=revoke):
+            with self.assertRaises((PermissionError,InterruptedError)):
+                self.batch_search(g,sources)
+        self.assertEqual(count,[1])
+        clock=[0]
+        def expire(*args,**kwargs):
+            value=actual(*args,**kwargs)
+            clock[0]=61
+            return value
+        with patch.object(batch,"monotonic",side_effect=lambda:clock[0]),patch.object(search,"_rank",side_effect=expire):
+            with self.assertRaises(InterruptedError):
+                self.batch_search(g,sources)
+        with self.assertRaises(InterruptedError):
+            self.batch_search(g,sources,cancelled=lambda:True)
+        calls=[]
+        def alter(*args,**kwargs):
+            result=actual(*args,**kwargs)
+            calls.append(1)
+            if len(calls)==2:
+                self.db.execute("UPDATE knowledge_library_checkpoints SET checkpoint_sha256=? WHERE identity=? AND ordinal=1",
+                                ("c"*64,sources[0].expected_job_sha256))
+                self.db.commit()
+            return result
+        with patch.object(search,"_rank",side_effect=alter):
+            with self.assertRaises(ValueError):
+                self.batch_search(g,sources)
+        self.assertEqual(calls,[1,1])
+        with worker_lease(self.fd):
+            pass
 
     @unittest.skipUnless("fork" in multiprocessing.get_all_start_methods(),"Linux fork crash fixture")
     def test_sigkill_checkpoint_rollback_and_committed_resume(self):
