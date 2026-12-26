@@ -15,7 +15,8 @@ import unicodedata
 from .library_media_subtitles import parse_srt
 from .library_media_transcription import (
     AUDIO_PATH, ENGINE_PATH, MAX_JSON, MAX_PCM, MODEL_PATH, OUTPUT_PREFIX,
-    SpeechProfile, accept_candidate, candidate_argv, prepare_audio,
+    SpeechProfile, accept_candidate, accept_forced_pt_diagnostic, candidate_argv,
+    diagnostic_pt_argv, prepare_audio,
 )
 from .library_scanner_seals import seal_fd
 
@@ -243,6 +244,7 @@ class FixtureEvidence:
     wall_seconds: float
     review_required: bool = True
     production_qualified: bool = False
+    requested_language: str = "auto"
 
     @property
     def language_match(self):
@@ -255,7 +257,8 @@ class FixtureEvidence:
 
     @property
     def quality_passed(self):
-        return self.language_match and self.word_error_gate
+        return (self.requested_language == "auto" and self.language_match
+                and self.word_error_gate)
 
 
 class SpeechQualityError(ValueError):
@@ -268,6 +271,8 @@ def score_words(candidate, reference):
 
 
 def check_quality(candidate, expected_language, reference):
+    if candidate.requested_language != "auto":
+        raise SpeechQualityError("Forced language cannot qualify automatic language detection")
     if candidate.language_claim != expected_language:
         raise SpeechQualityError("Synthetic fixture language mismatch")
     errors, count = score_words(candidate, reference)
@@ -278,69 +283,77 @@ def check_quality(candidate, expected_language, reference):
     return errors, count
 
 
-def qualify_speech(profile: SpeechProfile, *, cancelled, report=lambda evidence: None):
-    """Run both fixed fixtures; report valid evidence, then fail closed.
-
-    A quality disagreement alone permits the second independent synthetic
-    trial. Structural/identity/cancellation errors still abort immediately.
-    No transcript or native diagnostics are included in the report.
-    """
+def _tool_identities(profile):
     if (artifact_identity(ENGINE_PATH, MAX_ENGINE)[0] != profile.engine_sha256
             or artifact_identity(MODEL_PATH, MAX_NATIVE_MODEL) !=
             (profile.model_sha256, profile.model_bytes)):
         raise ValueError("Mounted engine/model identity mismatch")
-    espeak_sha = artifact_identity(ESPEAK, MAX_ENGINE)[0]
-    ffmpeg_sha = artifact_identity(FFMPEG, MAX_ENGINE)[0]
+    return artifact_identity(ESPEAK, MAX_ENGINE)[0], artifact_identity(FFMPEG, MAX_ENGINE)[0]
+
+
+def _synthesize_pcm(source, voice, reference, *, cancelled, utf8=False):
+    encoding = ("-b", "1") if utf8 else ()
+    run_native((ESPEAK, "-v", voice, "-s", "145", *encoding, "-w", str(source),
+                reference), maximum=4096, timeout=10, cancelled=cancelled)
+    source_identity = artifact_identity(source, MAX_WAV)
+    pcm = run_native((FFMPEG, "-hide_banner", "-nostdin", "-v", "error",
+                      "-xerror", "-protocol_whitelist", "file,pipe",
+                      "-f", "wav", "-i", str(source), "-map", "0:a:0",
+                      "-ac", "1", "-ar", "16000", "-threads", "1",
+                      "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"),
+                     maximum=MAX_PCM, timeout=10, cancelled=cancelled)
+    # Exactly the original fixture's leading/trailing padding.
+    pcm = bytes(8000) + pcm + bytes(48000)
+    digest = sha256(pcm).hexdigest()
+    audio = prepare_audio(pcm, expected_sha256=digest)
+    if artifact_identity(source, MAX_WAV) != source_identity:
+        raise ValueError("Generated source changed during synthesis")
+    return pcm, audio, source_identity
+
+
+def _run_fixture(profile, fixture, identities, *, cancelled, forced_pt=False):
+    language, voice, reference = fixture
+    if forced_pt and fixture != FIXTURES[1]:
+        raise ValueError("Forced language permitted only for the fixed Portuguese diagnostic")
     wav_path = Path(AUDIO_PATH)
     output = Path(OUTPUT_PREFIX + ".json")
     source = Path(SOURCE_WAV)
+    if any(p.exists() or p.is_symlink() for p in (wav_path, output, source)):
+        raise ValueError("Unexpected existing fixture file")
+    try:
+        start = monotonic()
+        pcm, audio, source_identity = _synthesize_pcm(source, voice, reference,
+                                                        cancelled=cancelled)
+        with wav_path.open("xb") as stream:
+            stream.write(audio.wav)
+        wav_path.chmod(0o400)
+        argv = diagnostic_pt_argv(profile) if forced_pt else candidate_argv(profile)
+        run_native(argv, maximum=MAX_JSON, timeout=40, cancelled=cancelled)
+        raw = _bounded_bytes(output, MAX_JSON)
+        accept = accept_forced_pt_diagnostic if forced_pt else accept_candidate
+        candidate = accept(pcm, raw, expected_sha256=audio.pcm_sha256,
+                           profile=profile, exit_code=0)
+        errors, words = score_words(candidate, reference)
+        if (artifact_identity(source, MAX_WAV) != source_identity
+                or artifact_identity(wav_path, MAX_WAV)[0] != audio.wav_sha256
+                or _tool_identities(profile) != identities or cancelled()):
+            raise ValueError("Speech fixture identity changed or cancelled")
+        return FixtureEvidence(language, candidate.language_claim,
+                               candidate.samples, candidate.cue_count,
+                               errors, words, audio.pcm_sha256, audio.wav_sha256,
+                               candidate.native_output_sha256, candidate.subtitle_sha256,
+                               round(monotonic()-start, 3), requested_language=candidate.requested_language)
+    finally:
+        for path in (wav_path, output, source):
+            path.unlink(missing_ok=True)
+
+
+def qualify_speech(profile: SpeechProfile, *, cancelled, report=lambda evidence: None):
+    """Run both fixed automatic fixtures; report valid evidence, then fail closed."""
+    identities = _tool_identities(profile)
     results = []
-    for language, voice, reference in FIXTURES:
-        if any(p.exists() or p.is_symlink() for p in (wav_path, output, source)):
-            raise ValueError("Unexpected existing fixture file")
-        try:
-            start = monotonic()
-            run_native((ESPEAK, "-v", voice, "-s", "145", "-w", str(source),
-                        reference), maximum=4096, timeout=10, cancelled=cancelled)
-            source_identity = artifact_identity(source, MAX_WAV)
-            pcm = run_native((FFMPEG, "-hide_banner", "-nostdin", "-v", "error",
-                              "-xerror", "-protocol_whitelist", "file,pipe",
-                              "-f", "wav", "-i", str(source), "-map", "0:a:0",
-                              "-ac", "1", "-ar", "16000", "-threads", "1",
-                              "-c:a", "pcm_s16le", "-f", "s16le", "pipe:1"),
-                             maximum=MAX_PCM, timeout=10, cancelled=cancelled)
-            # Give the ASR real trailing silence rather than extending reported
-            # timestamps beyond available samples.
-            pcm = bytes(8000) + pcm + bytes(48000)
-            digest = sha256(pcm).hexdigest()
-            audio = prepare_audio(pcm, expected_sha256=digest)
-            with wav_path.open("xb") as stream:
-                stream.write(audio.wav)
-            wav_path.chmod(0o400)
-            run_native(candidate_argv(profile), maximum=MAX_JSON, timeout=40,
-                       cancelled=cancelled)
-            raw = _bounded_bytes(output, MAX_JSON)
-            candidate = accept_candidate(pcm, raw, expected_sha256=digest,
-                                         profile=profile, exit_code=0)
-            errors, words = score_words(candidate, reference)
-            if (artifact_identity(source, MAX_WAV) != source_identity
-                    or artifact_identity(wav_path, MAX_WAV)[0] != audio.wav_sha256
-                    or artifact_identity(ENGINE_PATH, MAX_ENGINE)[0] != profile.engine_sha256
-                    or artifact_identity(MODEL_PATH, MAX_NATIVE_MODEL) !=
-                    (profile.model_sha256, profile.model_bytes)
-                    or artifact_identity(ESPEAK, MAX_ENGINE)[0] != espeak_sha
-                    or artifact_identity(FFMPEG, MAX_ENGINE)[0] != ffmpeg_sha
-                    or cancelled()):
-                raise ValueError("Speech fixture identity changed or cancelled")
-            evidence = FixtureEvidence(language, candidate.language_claim,
-                                       candidate.samples, candidate.cue_count,
-                                       errors, words, digest, audio.wav_sha256,
-                                       candidate.native_output_sha256, candidate.subtitle_sha256,
-                                       round(monotonic()-start, 3))
-        finally:
-            for path in (wav_path, output, source):
-                path.unlink(missing_ok=True)
-        # Report only after artifact identity checks and scratch cleanup.
+    for fixture in FIXTURES:
+        evidence = _run_fixture(profile, fixture, identities, cancelled=cancelled)
         results.append(evidence)
         report(evidence)
         if cancelled():
@@ -348,3 +361,38 @@ def qualify_speech(profile: SpeechProfile, *, cancelled, report=lambda evidence:
     if not all(item.quality_passed for item in results):
         raise SpeechQualityError("One or more synthetic fixtures failed the unchanged language/word error gate")
     return tuple(results)
+
+
+@dataclass(frozen=True)
+class PortugueseDiagnostic:
+    forced: FixtureEvidence
+    explicit_utf8_pcm_sha256: str
+    explicit_utf8_samples: int
+    utf8_matches_original: bool
+    auto_language_qualified: bool = False
+    production_qualified: bool = False
+
+
+def diagnose_portuguese(profile: SpeechProfile, *, cancelled):
+    """One forced-PT inference and encoding comparison; never qualification."""
+    identities = _tool_identities(profile)
+    forced = _run_fixture(profile, FIXTURES[1], identities,
+                          cancelled=cancelled, forced_pt=True)
+    if forced.requested_language != "pt" or forced.quality_passed:
+        raise ValueError("Unexpected forced diagnostic evidence")
+    # No second inference: check whether explicit UTF-8 changes the source.
+    source = Path(SOURCE_WAV)
+    if source.exists() or source.is_symlink():
+        raise ValueError("Unexpected existing diagnostic file")
+    try:
+        _, voice, reference = FIXTURES[1]
+        _, audio, _ = _synthesize_pcm(source, voice, reference,
+                                      cancelled=cancelled, utf8=True)
+        if _tool_identities(profile) != identities or cancelled():
+            raise ValueError("Diagnostic artifact changed or cancelled")
+        diagnostic = PortugueseDiagnostic(
+            forced, audio.pcm_sha256, audio.samples,
+            audio.pcm_sha256 == forced.pcm_sha256)
+    finally:
+        source.unlink(missing_ok=True)
+    return diagnostic

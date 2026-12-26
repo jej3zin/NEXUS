@@ -8,7 +8,8 @@ import wave
 from nexus.library_media_subtitles import parse_srt
 from nexus.library_media_transcription import (
     SpeechProfile, MAX_PCM, MAX_JSON, MAX_MODEL, MODEL_PATH,
-    prepare_audio, candidate_argv, accept_candidate,
+    prepare_audio, candidate_argv, accept_candidate, diagnostic_pt_argv,
+    accept_forced_pt_diagnostic,
 )
 
 PCM = b"\x01\x00" * 32000
@@ -87,6 +88,29 @@ class SpeechTests(unittest.TestCase):
         self.assertTrue(candidate.review_required)
         self.assertFalse(candidate.production_qualified)
         self.assertNotIn("quiet room", repr(candidate))
+
+    def test_forced_portuguese_is_separate_from_automatic_contract(self):
+        auto = candidate_argv(PROFILE)
+        forced = diagnostic_pt_argv(PROFILE)
+        index = auto.index("-l") + 1
+        self.assertEqual(forced, auto[:index] + ("pt",) + auto[index+1:])
+        data = fixture()
+        data["params"]["language"] = "pt"
+        data["result"]["language"] = "pt"
+        raw = json.dumps(data).encode()
+        result = accept_forced_pt_diagnostic(PCM, raw, expected_sha256=DIGEST,
+                                              profile=PROFILE, exit_code=0)
+        self.assertEqual(result.requested_language, "pt")
+        self.assertFalse(result.production_qualified)
+        with self.assertRaises(ValueError):
+            accept(data)
+        for requested, reported in (("auto", "pt"), ("pt", "es")):
+            data["params"]["language"] = requested
+            data["result"]["language"] = reported
+            with self.assertRaises(ValueError):
+                accept_forced_pt_diagnostic(PCM, json.dumps(data).encode(),
+                                             expected_sha256=DIGEST, profile=PROFILE, exit_code=0)
+        self.assertEqual(accept().requested_language, "auto")
 
     def test_base_metadata_matches_only_explicit_base_profile(self):
         base = SpeechProfile("a"*64, "b"*64, 81768585, "base")

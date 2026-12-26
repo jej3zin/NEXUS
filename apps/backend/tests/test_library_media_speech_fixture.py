@@ -40,11 +40,12 @@ class SpeechFixtureTests(unittest.TestCase):
         digest = "c577b9a86e7e048a0b7eada054f4dd79a56bbfa911fbdacf900ac5b567cbb7d9"
         with patch.object(module.os, "readlink", return_value="net:[123]"),                 patch.object(module.os.path, "exists", return_value=False):
             argv = module.sandbox_command("/tmp/nexus-speech-host-test/private.txt",
-                                          10, 11, "a"*64, digest, 81768585, "base-q8_0")
+                                          10, 11, "a"*64, digest, 81768585, "base-q8_0", True)
         worker = argv[argv.index("--")+1:]
         self.assertEqual(worker[worker.index("--model-profile")+1], "base-q8_0")
         self.assertEqual(worker[worker.index("--model-sha256")+1], digest)
         self.assertEqual(worker[worker.index("--model-bytes")+1], "81768585")
+        self.assertIn("--diagnose-pt", worker)
         self.assertIn("--unshare-all", argv)
         self.assertIn("--ro-bind-data", argv)
 
@@ -127,15 +128,18 @@ class SpeechFixtureTests(unittest.TestCase):
         from types import SimpleNamespace
         for language, _, reference in speech.FIXTURES:
             subtitle = render_srt((Cue(1, 0, 1000, reference),))
-            good = SimpleNamespace(language_claim=language, subtitle=subtitle)
+            good = SimpleNamespace(language_claim=language, subtitle=subtitle, requested_language="auto")
             self.assertEqual(speech.check_quality(good, language, reference)[0], 0)
-            wrong = SimpleNamespace(language_claim="xx", subtitle=subtitle)
+            wrong = SimpleNamespace(language_claim="xx", subtitle=subtitle, requested_language="auto")
             with self.assertRaises(ValueError):
                 speech.check_quality(wrong, language, reference)
-            bad = SimpleNamespace(language_claim=language,
+            bad = SimpleNamespace(language_claim=language, requested_language="auto",
                                   subtitle=render_srt((Cue(1, 0, 1000, "wrong"),)))
             with self.assertRaises(ValueError):
                 speech.check_quality(bad, language, reference)
+            forced = SimpleNamespace(language_claim=language, subtitle=subtitle, requested_language="pt")
+            with self.assertRaises(speech.SpeechQualityError):
+                speech.check_quality(forced, language, reference)
 
     def test_native_stream_limits_timeout_failure_and_cancel(self):
         actual_popen = subprocess.Popen
@@ -177,23 +181,30 @@ class SpeechFixtureTests(unittest.TestCase):
                                     hashlib.sha256(b"MODEL_PATH").hexdigest(),
                                     len(b"MODEL_PATH"), "tiny")
             heard = []
+            syntheses = []
+            native_modes = []
             mismatches = {}
+            variant = {"different_utf8": False}
             def run(argv, **kwargs):
                 if argv[0] == names["ESPEAK"]:
                     heard.append(argv[-1])
+                    syntheses.append(argv)
                     Path(names["SOURCE_WAV"]).write_bytes(b"synthetic wav")
                     return b""
                 if argv[0] == names["FFMPEG"]:
-                    return b"\x01\x00" * 32000
+                    sample = b"\x02\x00" if variant["different_utf8"] and "-b" in syntheses[-1] else b"\x01\x00"
+                    return sample * 32000
                 self.assertEqual(argv[0], "/engine/whisper-cli")
-                language = speech.FIXTURES[len(heard)-1][0]
+                mode = argv[argv.index("-l")+1]
+                native_modes.append(mode)
+                language = "pt" if mode == "pt" else speech.FIXTURES[len(heard)-1][0]
                 detected, text = mismatches.get(language, (language, heard[-1]))
                 dims = {"ctx": 1, "state": 1, "head": 1, "layer": 1}
                 native = {
                     "systeminfo": "mock",
                     "model": {"type": "tiny", "multilingual": True, "vocab": 1,
                               "audio": dims, "text": dims, "mels": 80, "ftype": 1},
-                    "params": {"model": "/model/model.bin", "language": "auto", "translate": False},
+                    "params": {"model": "/model/model.bin", "language": mode, "translate": False},
                     "result": {"language": detected},
                     "transcription": [{"timestamps": {"from": "00:00:00,000", "to": "00:00:02,000"},
                                        "offsets": {"from": 0, "to": 2000}, "text": text}],
@@ -224,6 +235,25 @@ class SpeechFixtureTests(unittest.TestCase):
                 self.assertEqual([item.detected_language for item in reported], ["es", "pt"])
                 self.assertEqual([(item.language_match, item.word_error_gate, item.quality_passed)
                                   for item in reported], [(False, True, False), (True, False, False)])
+                # Diagnostic: same original Portuguese PCM, one forced inference,
+                # independently synthesize with explicit UTF-8 without another ASR run.
+                for different in (False, True):
+                    heard.clear()
+                    syntheses.clear()
+                    native_modes.clear()
+                    mismatches.clear()
+                    variant["different_utf8"] = different
+                    diagnostic = speech.diagnose_portuguese(profile, cancelled=lambda: False)
+                    self.assertEqual(heard, [speech.FIXTURES[1][2]]*2)
+                    self.assertEqual(native_modes, ["pt"])
+                    self.assertNotIn("-b", syntheses[0])
+                    self.assertEqual(syntheses[1][syntheses[1].index("-b")+1], "1")
+                    self.assertEqual(diagnostic.utf8_matches_original, not different)
+                    self.assertEqual(diagnostic.forced.word_errors, 0)
+                    self.assertTrue(diagnostic.forced.word_error_gate)
+                    self.assertFalse(diagnostic.forced.quality_passed)
+                    self.assertFalse(diagnostic.auto_language_qualified)
+                    self.assertFalse(diagnostic.production_qualified)
             for name in scratch:
                 self.assertFalse(Path(name).exists())
 

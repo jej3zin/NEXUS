@@ -85,6 +85,13 @@ def candidate_argv(profile: SpeechProfile) -> tuple[str, ...]:
             OUTPUT_PREFIX)
 
 
+def diagnostic_pt_argv(profile: SpeechProfile) -> tuple[str, ...]:
+    """Only the explicit, nonqualifying Portuguese diagnostic differs."""
+    argv = candidate_argv(profile)
+    index = argv.index("-l") + 1
+    return argv[:index] + ("pt",) + argv[index+1:]
+
+
 def _unique(pairs):
     result = {}
     for key, value in pairs:
@@ -130,18 +137,31 @@ class SpeechCandidate:
     subtitle_sha256: str
     cue_count: int
     subtitle: bytes = field(repr=False)
+    requested_language: str = "auto"
     review_required: bool = field(default=True, init=False)
     production_qualified: bool = field(default=False, init=False)
 
 
 def accept_candidate(pcm: bytes, raw: bytes, *, expected_sha256: str,
                      profile: SpeechProfile, exit_code: int) -> SpeechCandidate:
-    """Validate the restricted non-full Whisper.cpp JSON shape.
+    """Validate automatic-language output; never accept forced language."""
+    return _accept_candidate(pcm, raw, expected_sha256=expected_sha256,
+                             profile=profile, exit_code=exit_code, requested_language="auto")
 
-    Returns only a review-required candidate. A native process could lie,
-    and neither semantic correctness nor source-media identity is proven.
-    No publication, translation, persistence, network or native execution.
-    """
+
+def accept_forced_pt_diagnostic(pcm: bytes, raw: bytes, *, expected_sha256: str,
+                                profile: SpeechProfile, exit_code: int) -> SpeechCandidate:
+    """Accept only explicit Portuguese output, not automatic language evidence."""
+    return _accept_candidate(pcm, raw, expected_sha256=expected_sha256,
+                             profile=profile, exit_code=exit_code, requested_language="pt")
+
+
+def _accept_candidate(pcm: bytes, raw: bytes, *, expected_sha256: str,
+                      profile: SpeechProfile, exit_code: int,
+                      requested_language: str) -> SpeechCandidate:
+    """Restricted non-full JSON; review required, no production authority."""
+    if requested_language not in ("auto", "pt"):
+        raise ValueError("Unsupported speech request mode")
     if type(exit_code) is not int or exit_code != 0:
         raise ValueError("Speech engine failed")
     candidate_argv(profile)
@@ -158,13 +178,14 @@ def accept_candidate(pcm: bytes, raw: bytes, *, expected_sha256: str,
     _model_metadata(data["model"], profile)
     params, result = data["params"], data["result"]
     _keys(params, "model language translate")
-    if (params["model"] != MODEL_PATH or params["language"] != "auto"
+    if (params["model"] != MODEL_PATH or params["language"] != requested_language
             or params["translate"] is not False):
         raise ValueError("Unexpected speech execution claim")
     _keys(result, "language")
     language = result["language"]
     if (type(language) is not str or not _LANGUAGE.fullmatch(language)
-            or language == "und"):
+            or language == "und"
+            or (requested_language == "pt" and language != "pt")):
         raise ValueError("Invalid language claim")
     segments = data["transcription"]
     if type(segments) is not list or not 1 <= len(segments) <= MAX_SEGMENTS:
@@ -188,4 +209,5 @@ def accept_candidate(pcm: bytes, raw: bytes, *, expected_sha256: str,
                            profile.engine_sha256, profile.model_sha256,
                            profile.model_bytes, profile.model_type, profile.threads,
                            audio.samples, language, sha256(raw).hexdigest(),
-                           sha256(subtitle).hexdigest(), len(cues), subtitle)
+                           sha256(subtitle).hexdigest(), len(cues), subtitle,
+                           requested_language=requested_language)
