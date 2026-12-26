@@ -1,4 +1,5 @@
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -144,6 +145,7 @@ class SpeechFixtureTests(unittest.TestCase):
                                     hashlib.sha256(b"MODEL_PATH").hexdigest(),
                                     len(b"MODEL_PATH"), "tiny")
             heard = []
+            mismatches = {}
             def run(argv, **kwargs):
                 if argv[0] == names["ESPEAK"]:
                     heard.append(argv[-1])
@@ -153,25 +155,67 @@ class SpeechFixtureTests(unittest.TestCase):
                     return b"\x01\x00" * 32000
                 self.assertEqual(argv[0], "/engine/whisper-cli")
                 language = speech.FIXTURES[len(heard)-1][0]
+                detected, text = mismatches.get(language, (language, heard[-1]))
                 dims = {"ctx": 1, "state": 1, "head": 1, "layer": 1}
                 native = {
                     "systeminfo": "mock",
                     "model": {"type": "tiny", "multilingual": True, "vocab": 1,
                               "audio": dims, "text": dims, "mels": 80, "ftype": 1},
                     "params": {"model": "/model/model.bin", "language": "auto", "translate": False},
-                    "result": {"language": language},
+                    "result": {"language": detected},
                     "transcription": [{"timestamps": {"from": "00:00:00,000", "to": "00:00:02,000"},
-                                       "offsets": {"from": 0, "to": 2000}, "text": heard[-1]}],
+                                       "offsets": {"from": 0, "to": 2000}, "text": text}],
                 }
                 Path(names["OUTPUT_PREFIX"]+".json").write_text(json.dumps(native))
                 return b""
+            scratch = (names["SOURCE_WAV"], names["AUDIO_PATH"], names["OUTPUT_PREFIX"]+".json")
+            reported = []
+            def report(item):
+                self.assertTrue(all(not Path(name).exists() for name in scratch))
+                reported.append(item)
             with patch.multiple(speech, **names), patch.object(speech, "run_native", side_effect=run):
-                results = list(speech.qualify_speech(profile, cancelled=lambda: False))
-            self.assertEqual([item.language for item in results], ["en", "pt"])
-            self.assertTrue(all(item.word_errors == 0 and item.review_required
-                                and not item.production_qualified for item in results))
-            for name in (names["SOURCE_WAV"], names["AUDIO_PATH"], names["OUTPUT_PREFIX"]+".json"):
+                results = speech.qualify_speech(profile, cancelled=lambda: False, report=report)
+                self.assertEqual(tuple(reported), results)
+                self.assertEqual([item.language for item in results], ["en", "pt"])
+                self.assertTrue(all(item.language_match and item.word_error_gate
+                                    and item.quality_passed and item.word_errors == 0
+                                    and item.review_required and not item.production_qualified
+                                    for item in results))
+                # A wrong language with perfect words must still fail; a
+                # correct language with poor words must independently fail.
+                heard.clear()
+                reported.clear()
+                mismatches.update(en=("es", speech.FIXTURES[0][2]), pt=("pt", "wrong"))
+                with self.assertRaises(speech.SpeechQualityError):
+                    speech.qualify_speech(profile, cancelled=lambda: False, report=report)
+                self.assertEqual([item.language for item in reported], ["en", "pt"])
+                self.assertEqual([item.detected_language for item in reported], ["es", "pt"])
+                self.assertEqual([(item.language_match, item.word_error_gate, item.quality_passed)
+                                  for item in reported], [(False, True, False), (True, False, False)])
+            for name in scratch:
                 self.assertFalse(Path(name).exists())
+
+    def test_word_error_boundary_unchanged(self):
+        from dataclasses import replace
+        item = speech.FixtureEvidence("en", "en", 16000, 1, 35, 100,
+                                      "a"*64, "b"*64, "c"*64, "d"*64, 1.0)
+        self.assertTrue(item.quality_passed)
+        self.assertFalse(replace(item, word_errors=36).quality_passed)
+        self.assertFalse(replace(item, detected_language="pt").quality_passed)
+        self.assertFalse(replace(item, reference_words=0).quality_passed)
+
+    def test_collection_checked_even_after_native_failure(self):
+        script = Path(__file__).resolve().parents[3]/"scripts/qualify_library_media_speech_native.py"
+        spec = importlib.util.spec_from_file_location("speech_native_test", script)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with patch("builtins.print") as printed:
+            with self.assertRaisesRegex(RuntimeError, "unit collected"):
+                module.confirm_collection(lambda: False, lambda: False, 1)
+            printed.assert_called_once_with("PASS: systemd service and cgroup collected", flush=True)
+        with patch.object(module.time, "monotonic", side_effect=[0, 11]):
+            with self.assertRaisesRegex(RuntimeError, "cleanup unconfirmed"):
+                module.confirm_collection(lambda: True, lambda: False, 1)
 
     def test_no_launch_before_cancel_or_invalid_tool(self):
         with patch.object(speech.subprocess, "Popen", side_effect=AssertionError("unexpected launch")):

@@ -63,6 +63,13 @@ def verify_isolation():
     print("PASS: network namespace, loopback only, private paths, no GPU/capabilities, pinned read-only artifacts", flush=True)
 
 
+def report_evidence(item):
+    record = asdict(item)
+    record.update(expected_language=item.language, language_match=item.language_match,
+                  word_error_gate=item.word_error_gate, quality_passed=item.quality_passed)
+    print("SPEECH EVIDENCE:", json.dumps(record, sort_keys=True), flush=True)
+
+
 def inside(args):
     sys.path.insert(0, "/qualify")
     from nexus.library_media_speech_fixture import qualify_speech
@@ -73,15 +80,14 @@ def inside(args):
     resource.setrlimit(resource.RLIMIT_FSIZE, (4*1024*1024, 4*1024*1024))
     profile = SpeechProfile(args.engine_sha256, args.model_sha256,
                             args.model_bytes, "tiny", 2)
-    evidence = list(qualify_speech(profile, cancelled=lambda: False))
-    require([item.language for item in evidence] == ["en", "pt"], "Incomplete synthetic fixture evidence")
     print("ENGINE SHA-256:", profile.engine_sha256, flush=True)
     print("MODEL SHA-256:", profile.model_sha256, "bytes:", profile.model_bytes, flush=True)
-    for item in evidence:
-        print("SPEECH EVIDENCE:", json.dumps(asdict(item), sort_keys=True), flush=True)
+    evidence = qualify_speech(profile, cancelled=lambda: False, report=report_evidence)
+    require([item.language for item in evidence] == ["en", "pt"]
+            and all(item.quality_passed for item in evidence), "Incomplete synthetic fixture evidence")
     print("PASS: two authored synthetic fixtures, automatic language and bounded transcription; review required", flush=True)
     print("NOTE: dynamic dependencies are host /usr read-only, not individually pinned; no production/GPU qualification", flush=True)
-    print("=== R4b SANDBOX SPEECH FIXTURE PASS ===", flush=True)
+    print("=== R4b1 SANDBOX SPEECH FIXTURE PASS ===", flush=True)
 
 
 def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, size):
@@ -151,7 +157,7 @@ def service(args):
                     require(Path(f"/proc/{process.pid}/cgroup").read_text().splitlines() == ["0::"+group],
                             "Sandbox launcher outside capped cgroup")
                     remaining = max(1, 105-(time.monotonic()-start))
-                    require(process.wait(timeout=remaining) == 0, "Isolated native speech fixture failed")
+                    exit_code = process.wait(timeout=remaining)
                 finally:
                     if process.poll() is None:
                         process.kill()
@@ -165,6 +171,17 @@ def service(args):
     metrics["wall_seconds"] = round(time.monotonic()-start, 3)
     print("GROUP RESOURCE METRICS:", json.dumps(metrics, sort_keys=True), flush=True)
     print("PASS: exact model preserved; no ceiling/OOM events or remaining descendants", flush=True)
+    require(exit_code == 0, "Isolated native speech fixture failed; resource cleanup verified")
+
+
+def confirm_collection(listed, group_exists, exit_code):
+    deadline = time.monotonic()+10
+    while listed() or group_exists():
+        require(time.monotonic() < deadline, "Speech unit/cgroup cleanup unconfirmed")
+        time.sleep(.2)
+    print("PASS: systemd service and cgroup collected", flush=True)
+    # Collection is independent of the speech result, never a substitute.
+    require(exit_code == 0, "Native speech qualification failed (unit collected)")
 
 
 def launch(args):
@@ -189,13 +206,9 @@ def launch(args):
     command.extend("-p"+p for p in PROPERTIES)
     command.extend((PYTHON, str(SCRIPT), "--service", "--model", args.model,
                     "--model-sha256", args.model_sha256))
-    subprocess.run(command, check=True, env=env, timeout=RUNTIME+30)
-    deadline = time.monotonic()+10
-    while listed() or path.exists():
-        require(time.monotonic() < deadline, "Speech unit/cgroup cleanup unconfirmed")
-        time.sleep(.2)
-    print("PASS: systemd service and cgroup collected", flush=True)
-    print("=== V1.2.6 R4b NATIVE SPEECH RESOURCE PASS ===", flush=True)
+    result = subprocess.run(command, check=False, env=env, timeout=RUNTIME+30)
+    confirm_collection(listed, path.exists, result.returncode)
+    print("=== V1.2.6 R4b1 NATIVE SPEECH RESOURCE PASS ===", flush=True)
 
 
 def main():

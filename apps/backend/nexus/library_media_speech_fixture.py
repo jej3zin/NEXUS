@@ -24,6 +24,7 @@ MAX_NATIVE_MODEL = 128 * 1024 * 1024
 MAX_ENGINE = 32 * 1024 * 1024
 MAX_WAV = 4 * 1024 * 1024
 DIAGNOSTICS = 128 * 1024
+MAX_WORD_ERROR_PERCENT = 35
 ESPEAK = "/usr/bin/espeak-ng"
 FFMPEG = "/usr/bin/ffmpeg"
 SOURCE_WAV = "/tmp/speech.wav"
@@ -196,7 +197,8 @@ def word_distance(expected, actual):
 
 @dataclass(frozen=True)
 class FixtureEvidence:
-    language: str
+    language: str  # expected language of the authored fixture
+    detected_language: str
     samples: int
     cues: int
     word_errors: int
@@ -209,21 +211,47 @@ class FixtureEvidence:
     review_required: bool = True
     production_qualified: bool = False
 
+    @property
+    def language_match(self):
+        return self.language == self.detected_language
+
+    @property
+    def word_error_gate(self):
+        return (self.reference_words > 0 and
+                self.word_errors * 100 <= self.reference_words * MAX_WORD_ERROR_PERCENT)
+
+    @property
+    def quality_passed(self):
+        return self.language_match and self.word_error_gate
+
+
+class SpeechQualityError(ValueError):
+    """Structurally valid synthetic results failed an unchanged quality gate."""
+
+
+def score_words(candidate, reference):
+    actual = " ".join(cue.text for cue in parse_srt(candidate.subtitle))
+    return word_distance(reference, actual)
+
 
 def check_quality(candidate, expected_language, reference):
     if candidate.language_claim != expected_language:
-        raise ValueError("Synthetic fixture language mismatch")
-    actual = " ".join(cue.text for cue in parse_srt(candidate.subtitle))
-    errors, count = word_distance(reference, actual)
+        raise SpeechQualityError("Synthetic fixture language mismatch")
+    errors, count = score_words(candidate, reference)
     # A conservative initial gate on two authored, clean synthetic phrases.
     # Not an accuracy estimate for real recordings or a semantic review.
-    if errors * 100 > count * 35:
-        raise ValueError("Synthetic fixture exceeded word error gate")
+    if errors * 100 > count * MAX_WORD_ERROR_PERCENT:
+        raise SpeechQualityError("Synthetic fixture exceeded word error gate")
     return errors, count
 
 
-def qualify_speech(profile: SpeechProfile, *, cancelled):
-    """Run fixed fixtures only in a separately qualified sandbox."""
+def qualify_speech(profile: SpeechProfile, *, cancelled, report=lambda evidence: None):
+    """Run both fixed fixtures; report valid evidence, then fail closed.
+
+    A quality disagreement alone permits the second independent synthetic
+    trial. Structural/identity/cancellation errors still abort immediately.
+    No transcript or native diagnostics are included in the report.
+    """
     if (artifact_identity(ENGINE_PATH, MAX_ENGINE)[0] != profile.engine_sha256
             or artifact_identity(MODEL_PATH, MAX_NATIVE_MODEL) !=
             (profile.model_sha256, profile.model_bytes)):
@@ -233,6 +261,7 @@ def qualify_speech(profile: SpeechProfile, *, cancelled):
     wav_path = Path(AUDIO_PATH)
     output = Path(OUTPUT_PREFIX + ".json")
     source = Path(SOURCE_WAV)
+    results = []
     for language, voice, reference in FIXTURES:
         if any(p.exists() or p.is_symlink() for p in (wav_path, output, source)):
             raise ValueError("Unexpected existing fixture file")
@@ -260,7 +289,7 @@ def qualify_speech(profile: SpeechProfile, *, cancelled):
             raw = _bounded_bytes(output, MAX_JSON)
             candidate = accept_candidate(pcm, raw, expected_sha256=digest,
                                          profile=profile, exit_code=0)
-            errors, words = check_quality(candidate, language, reference)
+            errors, words = score_words(candidate, reference)
             if (artifact_identity(source, MAX_WAV) != source_identity
                     or artifact_identity(wav_path, MAX_WAV)[0] != audio.wav_sha256
                     or artifact_identity(ENGINE_PATH, MAX_ENGINE)[0] != profile.engine_sha256
@@ -270,10 +299,19 @@ def qualify_speech(profile: SpeechProfile, *, cancelled):
                     or artifact_identity(FFMPEG, MAX_ENGINE)[0] != ffmpeg_sha
                     or cancelled()):
                 raise ValueError("Speech fixture identity changed or cancelled")
-            yield FixtureEvidence(language, candidate.samples, candidate.cue_count,
-                                  errors, words, digest, audio.wav_sha256,
-                                  candidate.native_output_sha256, candidate.subtitle_sha256,
-                                  round(monotonic()-start, 3))
+            evidence = FixtureEvidence(language, candidate.language_claim,
+                                       candidate.samples, candidate.cue_count,
+                                       errors, words, digest, audio.wav_sha256,
+                                       candidate.native_output_sha256, candidate.subtitle_sha256,
+                                       round(monotonic()-start, 3))
         finally:
             for path in (wav_path, output, source):
                 path.unlink(missing_ok=True)
+        # Report only after artifact identity checks and scratch cleanup.
+        results.append(evidence)
+        report(evidence)
+        if cancelled():
+            raise InterruptedError("Speech fixture cancelled")
+    if not all(item.quality_passed for item in results):
+        raise SpeechQualityError("One or more synthetic fixtures failed the unchanged language/word error gate")
+    return tuple(results)
