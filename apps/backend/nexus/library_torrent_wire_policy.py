@@ -7,6 +7,10 @@ HANDSHAKE = b"\x13BitTorrent protocol"
 class WireRejected(ValueError):
     pass
 
+class WireUploadRejected(WireRejected):
+    """A structurally valid native fixture PIECE was refused in its entirety."""
+
+
 class DownloadOnlyWire:
     """Validate complete frames before forwarding; discard instance on rejection."""
     def __init__(self, info_hash: bytes):
@@ -99,6 +103,15 @@ class NativeFixtureWire(DownloadOnlyWire):
     def _validate_frame(self, frame, size):
         if size:
             kind = frame[4]
+            if kind == 7:
+                if size < 10:
+                    raise WireRejected("malformed native piece")
+                index, offset = struct.unpack(">II", frame[5:13])
+                length = size - 9
+                if (index >= len(self._pieces)
+                        or offset + length > self._pieces[index]):
+                    raise WireRejected("malformed native piece range")
+                raise WireUploadRejected("native PIECE payload forbidden")
             if kind == 1 and size == 1:  # Never unchoke the peer.
                 return b""
             if kind == 4 and size == 5:

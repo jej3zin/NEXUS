@@ -27,3 +27,8 @@ R11 adds a separate, bounded native-fixture profile and an operator acceptance
 script; the default strict profile remains unchanged. See
 [library-acquisition-r5e-r11-checkpoint.md](library-acquisition-r5e-r11-checkpoint.md)
 for evidence, namespace invocation and outstanding native tests.
+
+R12 adds a paired positive/negative native upload challenge for partially and
+fully available synthetic content; see
+[library-acquisition-r5e-r12-checkpoint.md](library-acquisition-r5e-r12-checkpoint.md).
+The positive control is isolated and is not an available runtime fallback.

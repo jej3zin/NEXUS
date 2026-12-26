@@ -101,7 +101,7 @@ def serve_fixture(sock, info_hash, requested):
                 raise ValueError("Forbidden message reached synthetic peer")
 
 
-def bridge(listener, unix, deadline):
+def bridge(listener, unix, deadline, *, observe_engine=None):
     """Single accepted loopback connection; pump only between it and the relay."""
     with listener, unix:
         listener.settimeout(max(.1, deadline - time.monotonic()))
@@ -123,6 +123,8 @@ def bridge(listener, unix, deadline):
                         if not data:
                             dst.shutdown(socket.SHUT_WR)
                             return
+                        if src is tcp and observe_engine is not None:
+                            observe_engine(data)
                         dst.sendall(data)
                     raise TimeoutError("Fixture bridge deadline")
                 except Exception as exc:
@@ -142,21 +144,30 @@ def bridge(listener, unix, deadline):
                 raise failures[0]
 
 
-def main():
-    check_namespace()
-    import libtorrent as lt
+def fixture_info(lt):
     # Explicit single-file v1 metainfo, no tracker/web seed or external source.
     metadata = {b"name": b"fixture.bin", b"length": len(DATA),
                 b"piece length": PIECE_SIZE,
                 b"pieces": b"".join(hashlib.sha1(piece).digest() for piece in PIECES)}
     info_hash = hashlib.sha1(bytes(lt.bencode(metadata))).digest()
     info = lt.torrent_info(lt.bdecode(lt.bencode({b"info": metadata})))
-    settings = {"enable_dht": False, "enable_lsd": False, "enable_upnp": False,
-                "enable_natpmp": False, "enable_incoming_tcp": False,
-                "enable_incoming_utp": False, "enable_outgoing_utp": False,
-                "enable_outgoing_tcp": True, "listen_interfaces": "127.0.0.1:0",
-                "out_enc_policy": 2, "in_enc_policy": 2, "proxy_type": 0,
-                "connections_limit": 4}
+    return info, info_hash
+
+
+def native_settings():
+    return {"enable_dht": False, "enable_lsd": False, "enable_upnp": False,
+            "enable_natpmp": False, "enable_incoming_tcp": False,
+            "enable_incoming_utp": False, "enable_outgoing_utp": False,
+            "enable_outgoing_tcp": True, "listen_interfaces": "127.0.0.1:0",
+            "out_enc_policy": 2, "in_enc_policy": 2, "proxy_type": 0,
+            "connections_limit": 4}
+
+
+def main():
+    check_namespace()
+    import libtorrent as lt
+    info, info_hash = fixture_info(lt)
+    settings = native_settings()
     with tempfile.TemporaryDirectory(prefix="nexus-native-relay-") as tmp:
         root = Path(tmp)
         dst = root / "destination"

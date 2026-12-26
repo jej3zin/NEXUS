@@ -67,3 +67,13 @@ partially and completely downloaded, cancellation/teardown, resume and independe
 production topology qualification. Never infer those guarantees from the
 positive fixture. Master and active installation are untouched; rollback
 consists of reverting this experimental commit on the feature branch.
+
+## Operator acceptance (25 Dec 2026, America/Sao_Paulo)
+
+The Launcher operator supplied the terminal output for exact commit
+a6b9be908eb5d1ecbfa5c7f0144dd12359eea3b0: R5e R11 NATIVE TRANSFER PASS,
+including SHA-256 ae5e9e2129fa62ddee77be3e0315a1c4a14e468804831b71820b17fa628de16d.
+Both GitHub workflows subsequently completed successfully (NEXUS validation
+51875287738 and NEXUS Foundation 51875287724). This establishes the positive
+native download in the isolated fixture; not a native upload, resume or
+production topology qualification. See the R12 checkpoint for paired controls.
