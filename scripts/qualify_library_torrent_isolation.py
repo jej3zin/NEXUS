@@ -211,7 +211,7 @@ def _read_worker_output(directory):
 
 
 def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, return_data=False,
-                    source_runner=serve_fixture, prefix=None, progress=None):
+                    source_runner=serve_fixture, prefix=None, progress=None, on_process=None):
     """Trusted qualification controller; the worker cannot access the Guardian DB."""
     destination = root / "destination"
     destination.mkdir(mode=0o700)
@@ -268,6 +268,9 @@ def exercise_worker(root, decoys, *, bound_relay=None, cancelled=lambda: False, 
                                    close_fds=True, env={"PATH": "/usr/bin", "LC_ALL": "C",
                                                         "NEXUS_ISOLATION_SENTINEL": "synthetic"})
         a.close()
+        if on_process is not None:
+            # Trusted qualification supervisor only; never exposed to a peer.
+            on_process(process)
         out, err = _bounded_report(process,cancelled_worker,progress=progress)
         if cancelled_worker():
             raise InterruptedError("Isolated worker cancelled")

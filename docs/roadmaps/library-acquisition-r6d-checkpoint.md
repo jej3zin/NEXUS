@@ -81,3 +81,13 @@ Remaining: actual non-root ext4 qualification, native-child abrupt-death
 cleanup qualification, production broker/policy/resource qualification and
 R7 adversarial regression/independent acceptance. R6d is a candidate, not
 production or certification. CI and merge remain pending; no merge/deploy.
+
+## Operator receipt
+
+Launcher at exact 1969205bfb8a3bc1265dc349f69a045cdedc8647:
+680 passed, 345 subtests passed, no failures or warnings, 13.37 seconds,
+R6d REGRESSION PASS. Actual native controller SIGKILL and physical ext4 were
+not included in this receipt. The R6c CI runs both later completed successfully
+(51884459090 validation and 51884459095 Foundation). R6d validation
+51885053126 completed successfully; Foundation 51885053131 was still in
+progress when preparing R7a.
