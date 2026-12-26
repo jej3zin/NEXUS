@@ -129,3 +129,34 @@ class RelayTests(unittest.TestCase):
         t.join(3)
         self.assertFalse(t.is_alive())
         self.assertIsInstance(errors[0], WireRejected)
+
+    def test_peer_disconnect_is_failure(self):
+        a, b, t, errors = self.setup_relay()
+        b.shutdown(socket.SHUT_WR)
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(len(errors), 1)
+        self.assertIsInstance(errors[0], ConnectionError)
+
+    def test_invalid_limits(self):
+        for options in (
+            {"timeout_seconds": float("nan")},
+            {"timeout_seconds": float("inf")},
+            {"timeout_seconds": True},
+            {"timeout_seconds": 0},
+            {"max_bytes": True},
+            {"max_bytes": 1.5},
+            {"max_bytes": 1048577},
+        ):
+            with self.subTest(options=options):
+                a, engine = socket.socketpair()
+                b, peer = socket.socketpair()
+                try:
+                    with self.assertRaisesRegex(ValueError, "limits"):
+                        relay(engine, peer, info_hash=HASH,
+                              cancelled=lambda: False, **options)
+                    self.assertEqual(engine.fileno(), -1)
+                    self.assertEqual(peer.fileno(), -1)
+                finally:
+                    for s in (a, b, engine, peer):
+                        s.close()
