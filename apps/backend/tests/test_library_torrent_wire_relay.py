@@ -91,3 +91,41 @@ class RelayTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct endpoints"):
             relay(b, b, info_hash=HASH, cancelled=lambda: False)
         self.assertEqual(b.fileno(), -1)
+
+    def test_congested_inbound_does_not_block_outbound(self):
+        a, b, t, errors = self.setup_relay(timeout_seconds=5)
+        a.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        a.sendall(HELLO)
+        self.assertEqual(b.recv(68, socket.MSG_WAITALL), HELLO)
+        payload = bytes(512 * 1024)
+        def flood():
+            try:
+                b.sendall(payload)
+            except OSError:
+                pass
+        sender = threading.Thread(target=flood, daemon=True)
+        sender.start()
+        self.addCleanup(sender.join, 4)
+        a.sendall(bytes(4))
+        self.assertEqual(b.recv(4, socket.MSG_WAITALL), bytes(4))
+        received = bytearray()
+        while len(received) < len(payload):
+            chunk = a.recv(min(8192, len(payload) - len(received)))
+            self.assertTrue(chunk)
+            received.extend(chunk)
+        self.assertEqual(received, payload)
+        sender.join(3)
+        self.assertFalse(sender.is_alive())
+        a.shutdown(socket.SHUT_WR)
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertEqual(errors, [])
+
+    def test_truncated_engine_stream(self):
+        a, b, t, errors = self.setup_relay()
+        a.sendall(HELLO[:20])
+        a.shutdown(socket.SHUT_WR)
+        self.assertEqual(b.recv(1), b"")
+        t.join(3)
+        self.assertFalse(t.is_alive())
+        self.assertIsInstance(errors[0], WireRejected)
