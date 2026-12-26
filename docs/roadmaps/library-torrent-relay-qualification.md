@@ -32,3 +32,9 @@ R12 adds a paired positive/negative native upload challenge for partially and
 fully available synthetic content; see
 [library-acquisition-r5e-r12-checkpoint.md](library-acquisition-r5e-r12-checkpoint.md).
 The positive control is isolated and is not an available runtime fallback.
+
+R13 adds a Guardian-revoked partial download and a fresh, disk-rechecked
+native session with missing-piece-only requests. See
+[library-acquisition-r5e-r13-checkpoint.md](library-acquisition-r5e-r13-checkpoint.md).
+It deliberately does not trust or qualify crash recovery through fast-resume
+metadata, and it does not establish production isolation.

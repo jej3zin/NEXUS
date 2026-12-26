@@ -68,3 +68,14 @@ cancellation, external-route isolation design and independent review, then
 remaining acquisition-to-quarantine handoff. Production remains disabled,
 master and active installation untouched. Rollback: revert this feature-branch
 commit.
+
+## Operator acceptance (25 Dec 2026, America/Sao_Paulo)
+
+Launcher operator terminal receipt for commit 7e360537da39862a6c185ed44e224ddbe6505871:
+R5e R12 NATIVE UPLOAD CONTROL PASS. Both unfiltered controls delivered
+16384 bytes; both guarded challenges rejected the actual native PIECE with
+zero delivered bytes. Challenged synthetic piece SHA-256:
+e9d59d409c63c8b0f896bf79ba5d2d2b36642d5d113ebedcfa1be828336544cf.
+GitHub validation 51876910148 and Foundation 51876910161 both passed.
+This proves the isolated paired fixture, not production containment or
+mediated resume. Next checkpoint: R13.
