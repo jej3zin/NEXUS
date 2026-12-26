@@ -1,0 +1,31 @@
+"""Internal offline qualification gate; no external network authorization."""
+from .library_catalog_guardian import _authorize, _cancelled
+from .library_quarantine_worker import worker_lease
+from .library_torrent_wire_relay import relay
+
+QUALIFY = "library.acquisition.torrent.relay.qualify"
+
+def guarded_relay(guardian, directory_fd, engine, peer, *, info_hash,
+                  cancelled, timeout_seconds=10, max_bytes=1048576):
+    """Trusted controller supplies connected fixture endpoints and private lease directory.
+
+    Revocation is cooperative; bytes already handed to the kernel cannot be recalled.
+    This gate does not bind a production acquisition job or establish OS isolation.
+    """
+    try:
+        epoch = _authorize(guardian, (QUALIFY,))
+        with worker_lease(directory_fd):
+            def stop():
+                return _cancelled(guardian, epoch, cancelled)
+            if stop():
+                raise InterruptedError("relay authorization revoked")
+            relay(engine, peer, info_hash=info_hash, cancelled=stop,
+                  timeout_seconds=timeout_seconds, max_bytes=max_bytes)
+            with guardian.authorized_publication(epoch, (QUALIFY,)):
+                if cancelled():
+                    raise InterruptedError("relay cancelled")
+    finally:
+        try:
+            engine.close()
+        finally:
+            peer.close()
