@@ -3,6 +3,7 @@ from contextlib import ExitStack
 from hashlib import sha256
 import json
 import os
+import sqlite3
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -12,6 +13,7 @@ from unittest.mock import patch
 SCRIPTS=Path(__file__).resolve().parents[3]/"scripts"
 sys.path.insert(0,str(SCRIPTS))
 import qualify_library_knowledge as q
+import audit_library_knowledge_evidence as audit
 sys.path.remove(str(SCRIPTS))
 
 UUID="808244f3-573c-4993-8c38-910e7080de2f"
@@ -69,6 +71,10 @@ class QualificationTests(unittest.TestCase):
         try:
             with q.fixture_volume(self.root) as (uuid,mountpoint,volume):
                 result=q.qualifies(volume,uuid,mountpoint)
+                before=(result/"evidence.json").read_bytes()
+                self.assertEqual(audit.audit(volume,uuid,mountpoint,result.name,physical=False),
+                                 sha256(before).hexdigest())
+                self.assertEqual((result/"evidence.json").read_bytes(),before)
         finally:
             os.umask(previous)
         evidence=json.loads((result/"evidence.json").read_bytes())
@@ -84,6 +90,32 @@ class QualificationTests(unittest.TestCase):
             path=result/"Originals"/source["filename"]
             self.assertEqual(source["source_sha256"],sha256(path.read_bytes()).hexdigest())
             self.assertEqual(source["stamp"],list(q.stamp(path.stat())))
+
+    @unittest.skipUnless(hasattr(os,"fork"),"Linux crash fixture")
+    def test_independent_audit_rejects_modified_manifest_and_rehashed_database(self):
+        previous=os.umask(0o077)
+        try:
+            with q.fixture_volume(self.root) as (uuid,mountpoint,volume):
+                result=q.qualifies(volume,uuid,mountpoint)
+                manifest=result/"evidence.json"
+                original=manifest.read_bytes()
+                manifest.chmod(0o600)
+                evidence=json.loads(original)
+                evidence["hits"][0]["ordinal"]=2
+                manifest.write_text(json.dumps(evidence))
+                with self.assertRaisesRegex(RuntimeError,"Manifest provenance"):
+                    audit.audit(volume,uuid,mountpoint,result.name,physical=False)
+                evidence=json.loads(original)
+                database=result/"queue/progress.sqlite"
+                with sqlite3.connect(database) as db:
+                    db.execute("UPDATE knowledge_library_checkpoints SET checkpoint_sha256=? WHERE ordinal=1",("f"*64,))
+                db.close()
+                evidence["ledger_sha256"]=sha256(database.read_bytes()).hexdigest()
+                manifest.write_text(json.dumps(evidence))
+                with self.assertRaisesRegex(RuntimeError,"Exact checkpoint ledger"):
+                    audit.audit(volume,uuid,mountpoint,result.name,physical=False)
+        finally:
+            os.umask(previous)
 
 
 if __name__=="__main__":
