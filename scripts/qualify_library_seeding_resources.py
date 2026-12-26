@@ -8,6 +8,7 @@ without claiming kernel resource or network namespace qualification.
 import argparse
 from contextlib import closing, contextmanager
 from hashlib import sha256
+from ipaddress import IPv4Address, IPv4Network
 import json
 import os
 from pathlib import Path
@@ -333,14 +334,56 @@ def run_fixture(*,path=None):
         print("NOTE: local fixture only; cgroup and namespace not qualified",flush=True)
 
 
+def validate_ipv4_routes(text):
+    """Validate semantic route isolation, not kernel procfs line count.
+
+    Only the canonical header, whitespace, and gateway-free routes wholly
+    within 127/8 on lo are acceptable. Reject malformed or nonlocal routes.
+    /proc/net/route encodes IPv4 addresses in native byte order.
+    """
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    header = "Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT".split()
+    require(bool(lines) and lines[0] == header, "Malformed IPv4 route header")
+
+    def address(value):
+        require(re.fullmatch(r"[0-9a-fA-F]{8}", value) is not None,
+                "Malformed IPv4 route address")
+        return IPv4Address(int.from_bytes(bytes.fromhex(value), sys.byteorder))
+
+    for index, row in enumerate(lines[1:], 1):
+        require(len(row) == len(header), f"Malformed IPv4 route row {index}")
+        require(row[0] == "lo", f"Non-loopback IPv4 route at row {index}")
+        require(re.fullmatch(r"[0-9a-fA-F]{1,8}", row[3]) is not None,
+                f"Malformed IPv4 route flags at row {index}")
+        require(int(row[3], 16) & 2 == 0 and int(address(row[2])) == 0,
+                f"IPv4 gateway route at row {index}")
+        require(all(re.fullmatch(r"[0-9]+", row[i]) for i in (4,5,6,8,9,10)),
+                f"Malformed IPv4 route counters at row {index}")
+        mask = int(address(row[7]))
+        inverse = mask ^ 0xffffffff
+        require(inverse & (inverse+1) == 0, f"Noncontiguous IPv4 netmask at row {index}")
+        try:
+            network = IPv4Network((address(row[1]), mask.bit_count()), strict=True)
+        except ValueError as exc:
+            raise RuntimeError(f"Invalid IPv4 route prefix at row {index}") from exc
+        require(network.subnet_of(IPv4Network("127.0.0.0/8")),
+                f"Nonlocal IPv4 destination at row {index}")
+    return len(lines)-1
+
+
+def no_new_privileges(status):
+    values = [line.split(":",1)[1].strip() for line in status.splitlines()
+              if line.startswith("NoNewPrivs:")]
+    require(values == ["1"], "NoNewPrivileges missing or ambiguous")
+
+
 def inside(uid):
     check_namespace()
     path=CGROOT/bind_group(uid,Path("/proc/self/cgroup").read_text()).lstrip("/")
-    require(len(Path("/proc/net/route").read_text().splitlines())==1,
-            "Unexpected IPv4 route")
-    require("NoNewPrivs:\t1" in Path("/proc/self/status").read_text().splitlines(),
-            "NoNewPrivileges missing")
-    print("PASS: separate network namespace, loopback only, no IPv4 route, NoNewPrivileges",flush=True)
+    routes=validate_ipv4_routes(Path("/proc/self/net/route").read_text())
+    no_new_privileges(Path("/proc/self/status").read_text())
+    print(f"PASS: separate network namespace, loopback only, no external IPv4 route "
+          f"(local routes={routes}), NoNewPrivileges",flush=True)
     run_fixture(path=path)
 
 
