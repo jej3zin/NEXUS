@@ -243,8 +243,34 @@ class NativeJobTests(unittest.TestCase):
                 with patch.object(self,"guardian",self.guard(set(native.ACTIONS)-{action})):
                     with self.assertRaises(PermissionError):
                         self.run_job()
+                    self.assertTrue(self.guardian.audit(action=action,decision="deny"))
+                self.assertEqual(self.job().revision,0)
+                self.assertIsNone(storage._read_checkpoint(self.db,ID))
+                self.assertEqual(self.count(),0)
+                self.assertFalse(tuple(self.partial.iterdir()))
+                self.assertFalse(tuple(self.objects.iterdir()))
         self.assertEqual(self.calls,0)
         self.assertEqual(self.job().state,State.QUEUED)
+
+    def test_approval_required_is_not_an_independent_native_grant(self):
+        self.enqueue()
+        for action in native.ACTIONS:
+            with self.subTest(action=action):
+                guardian=RuntimeGuardian(self.root/"guardian.sqlite",Policy(
+                    allowed=frozenset(native.ACTIONS)-{action},
+                    approval_required=frozenset({action})))
+                guardian.approve(action,ID)
+                with patch.object(self,"guardian",guardian):
+                    with self.assertRaises(PermissionError):
+                        self.run_job()
+                self.assertTrue(guardian.audit(action=action,decision="approval_required"))
+        self.assertEqual(self.calls,0)
+        self.assertEqual(self.job().state,State.QUEUED)
+        self.assertEqual(self.job().revision,0)
+        self.assertIsNone(storage._read_checkpoint(self.db,ID))
+        self.assertEqual(self.count(),0)
+        self.assertFalse(tuple(self.partial.iterdir()))
+        self.assertFalse(tuple(self.objects.iterdir()))
 
     def test_busy_or_unavailable_destination_refused_before_launch(self):
         self.enqueue()
