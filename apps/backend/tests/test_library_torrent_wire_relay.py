@@ -71,3 +71,23 @@ class RelayTests(unittest.TestCase):
             relay(a, b, info_hash=HASH, cancelled=lambda: False)
         self.assertEqual(a.fileno(), -1)
         self.assertEqual(b.fileno(), -1)
+
+    def test_reject_duplicate_socket(self):
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        duplicate = b.dup()
+        self.addCleanup(duplicate.close)
+        self.assertNotEqual(b.fileno(), duplicate.fileno())
+        with self.assertRaisesRegex(ValueError, "distinct endpoints"):
+            relay(b, duplicate, info_hash=HASH, cancelled=lambda: False)
+        self.assertEqual(b.fileno(), -1)
+        self.assertEqual(duplicate.fileno(), -1)
+
+    def test_reject_same_socket(self):
+        a, b = socket.socketpair()
+        self.addCleanup(a.close)
+        self.addCleanup(b.close)
+        with self.assertRaisesRegex(ValueError, "distinct endpoints"):
+            relay(b, b, info_hash=HASH, cancelled=lambda: False)
+        self.assertEqual(b.fileno(), -1)
