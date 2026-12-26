@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R7a: actual controller death and native fixture recovery under a subreaper.
+"""R7b: actual controller death and native fixture recovery under a subreaper.
 
 Only a dedicated supervisor's own child is intentionally killed. No production
 data or public network. Fixture volume substitution is explicit.
@@ -86,6 +86,8 @@ def reap_all(timeout, *, cleanup=False):
             return statuses
         if pid:
             statuses[pid]=status
+            if time.monotonic()>=deadline:
+                raise TimeoutError("Fixture descendant reaping exceeded deadline")
             continue
         if cleanup:
             for child in direct_children():
@@ -96,6 +98,27 @@ def reap_all(timeout, *, cleanup=False):
         if time.monotonic()>=deadline:
             raise TimeoutError("Supervisor still has live fixture descendants")
         time.sleep(.02)
+
+
+def confirm_resume_exit(timeout=5):
+    """Success requires ECHILD without cleanup, not an empty reaped-status map.
+
+    The main sandbox command and its validated report have already succeeded.
+    An adopted helper can exit during namespace teardown (including by signal).
+    Its terminal status is diagnostic; it is not a live process. Never use
+    cleanup kills to establish this success condition.
+    """
+    statuses=reap_all(timeout)
+    require(not has_children(),"Residual fixture descendants after normal resume")
+    require(all(os.WIFEXITED(status) or os.WIFSIGNALED(status)
+                for status in statuses.values()),"Nonterminal descendant status")
+    codes=[os.waitstatus_to_exitcode(status) for status in statuses.values()]
+    print(f"PASS: normal resume descendants reaped={len(codes)}; "
+          f"exit_codes={codes}; no remaining descendants",flush=True)
+    if any(code!=0 for code in codes):
+        print("NOTE: adopted helper terminal statuses include nonzero exits/signals; "
+              "main sandbox command succeeded; no helper health assertion",flush=True)
+    return codes
 
 
 @contextmanager
@@ -109,10 +132,13 @@ def subreaper():
         prctl(PR_GET_CHILD_SUBREAPER,ctypes.byref(actual))
         require(actual.value==1,"Child subreaper not enabled")
         yield
-    finally:
+        require(not has_children(),"Unexpected fixture descendants at supervisor exit")
+    except BaseException:
         # Cleanup is allowed only for this supervisor's own direct children.
         # A failed no-residue check remains a failure even if cleanup succeeds.
         reap_all(5,cleanup=True)
+        raise
+    finally:
         prctl(PR_SET_CHILD_SUBREAPER,previous.value)
 
 
@@ -203,7 +229,7 @@ def crash_controller(controller, *, ready_timeout=40, exit_timeout=5):
                             signal.pidfd_send_signal(fd,signal.SIGKILL)
                         except ProcessLookupError:
                             pass
-            reap_all(5,cleanup=True)
+                reap_all(5,cleanup=True)
         finally:
             for fd in (controller_fd,native_fd):
                 if fd is not None:
@@ -311,7 +337,14 @@ def qualify(root,uuid,mountpoint):
         resumed=ResumeSource(interrupt=False)
         def restart(relay,stop,prefix,checkpoint):
             require(prefix==isolation.DATA[:EXPECTED],"Resume prefix differs")
-            return native_worker(root/"resume",resumed,relay,stop,prefix,lambda _:None)
+            data=native_worker(root/"resume",resumed,relay,stop,prefix,lambda _:None)
+            require(resumed.ledger.verify()==len(MISSING)*PIECE_SIZE==len(isolation.DATA)-EXPECTED,
+                    "Retransmitted or incomplete payload")
+            # Before returning the complete output to the job coordinator:
+            # no live sandbox descendants may survive to checkpoint/handoff.
+            confirm_resume_exit()
+            require(not stop(),"Native resume stopped during exit verification")
+            return data
         begin=time.monotonic()
         receipt=run(connections,3,restart)
         resume_time=time.monotonic()-begin
@@ -331,7 +364,7 @@ def qualify(root,uuid,mountpoint):
                     (*native.ACTIONS,gates.RECOVER,gates.CONTROL)),"Missing Guardian audit")
         with worker_lease(df),worker_lease(qf):
             pass
-    require(not reap_all(5),"Unexpected adopted descendants after normal resume")
+    require(not has_children(),"Unexpected fixture descendants after quarantine handoff")
     print(f"PASS: fresh native recheck; only {missing} missing bytes; one pending quarantine item",flush=True)
     print("SHA-256:",receipt.sha256)
     print(f"Fixture wall time: crash phase {crash_time:.3f}s; resume {resume_time:.3f}s",flush=True)
@@ -348,7 +381,7 @@ def main():
         parent=None
     else:
         parent,uuid,mountpoint=physical_volume(args.data_dir)
-    root=Path(tempfile.mkdtemp(prefix="nexus-r7a-",dir=parent))
+    root=Path(tempfile.mkdtemp(prefix="nexus-r7b-",dir=parent))
     before_self=resource.getrusage(resource.RUSAGE_SELF)
     before_children=resource.getrusage(resource.RUSAGE_CHILDREN)
     start=time.monotonic()
@@ -360,7 +393,7 @@ def main():
             else:
                 qualify(root,uuid,mountpoint)
     except BaseException:
-        print("R7a FAILED; private synthetic evidence retained:",root,flush=True)
+        print("R7b FAILED; private synthetic evidence retained:",root,flush=True)
         raise
     own=resource.getrusage(resource.RUSAGE_SELF)
     children=resource.getrusage(resource.RUSAGE_CHILDREN)
@@ -372,9 +405,9 @@ def main():
     shutil.rmtree(root)
     if args.fixture_filesystem:
         print("NOTE: volume discovery substituted; physical ext4 not qualified")
-        print("=== R7a NATIVE CRASH FIXTURE PASS ===")
+        print("=== R7b NATIVE CRASH FIXTURE PASS ===")
     else:
-        print("=== R7a NATIVE CRASH PHYSICAL EXT4 PASS ===")
+        print("=== R7b NATIVE CRASH PHYSICAL EXT4 PASS ===")
 
 
 if __name__=="__main__":

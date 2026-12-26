@@ -90,3 +90,23 @@ of unmatched tails. Public broker, policy, resource budgets and R7
 integrated scanner/release-boundary audit remain separate work. R8
 independent acceptance and explicit owner approval precede integration.
 No merge or deployment performed.
+
+## Operator receipt — partial, not accepted
+
+Launcher at exact c60944638c56f087fb759638ffa4508491e1c1ea:
+683 passed, 345 subtests passed, no tests failed, 14.36 seconds.
+Actual isolated libtorrent/bwrap controller SIGKILL, captured native pidfd
+exit and no remaining children: PASS in 0.021 seconds. Both databases
+reopened, 32768 bytes verified, no receipt at the crash boundary, leases
+free. The script reached the last check after the fresh-resume handoff
+checks, but failed at require(not reap_all(5), ...). reap_all returns its
+reaped-status map only after wait4 ECHILD; hence this specific failure
+means the map was nonempty, not that the deadline was exceeded. The exact
+terminal status codes were not printed in R7a. Retained synthetic evidence:
+operator's private /tmp/nexus-r7a-ih1gyk5k directory. Do not delete it
+automatically. No final PASS, no resource summary. Fixture-filesystem
+mode selected; physical ext4 still unqualified. Both CI workflows completed
+successfully: validation 51885699735 and Foundation 51885699544.
+R7b corrects the liveness/terminal-status distinction and gates complete
+output publication before handoff. A fresh real native qualification is
+required; this receipt is not retroactively marked successful.
