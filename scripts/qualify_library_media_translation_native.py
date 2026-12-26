@@ -13,6 +13,7 @@ import re
 import resource
 import selectors
 import sqlite3
+from uuid import uuid4
 import signal
 import socket
 import subprocess
@@ -370,14 +371,152 @@ def native_batch(decoy, fd, digest, artifacts, group, batch, prepared, stop, dea
     return Response(wire, status, raw)
 
 
-def run_queue_fixture(root, decoy, fd, digest, artifacts, group):
+def physical_target(data_dir, expected_uuid):
+    """Explicit whole ext4 data mount, not root, not arbitrary subdirectory."""
+    from qualify_library_torrent_job import physical_volume
+    from nexus.library_volume_handle import pin_volume
+    from nexus.library_acquisition_storage import _capacity
+    require(type(expected_uuid) is str and re.fullmatch(r"[0-9a-fA-F-]{36}", expected_uuid),
+            "Explicit expected physical volume UUID required")
+    parent, uuid, mountpoint = physical_volume(data_dir)
+    require(str(parent) == mountpoint and uuid == expected_uuid,
+            "Physical mount or UUID mismatch")
+    with pin_volume(uuid, mountpoint) as root:
+        _capacity(root, 1024*1024, 64*1024*1024)
+        require(os.access(parent, os.W_OK | os.X_OK), "Physical mount not writable")
+    return uuid, mountpoint
+
+
+def fresh_fixture_dirs(volume_fd, uuid, mountpoint, name):
+    """Create only two uniquely named synthetic leaves; no existing leaf reuse."""
+    from contextlib import ExitStack
+    from nexus.library_media_store import Scope, _mount
+    require(re.fullmatch(r"nexus-r7b-[0-9a-f]{32}", name) is not None,
+            "Invalid fresh fixture identity")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    with ExitStack() as stack:
+        def child(parent, component, *, fresh=False):
+            try:
+                os.mkdir(component, mode=0o700, dir_fd=parent)
+            except FileExistsError:
+                if fresh:
+                    raise
+            fd = os.open(component, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            _mount(fd, volume_fd)
+            info = os.fstat(fd)
+            require(info.st_uid == os.getuid() and not info.st_mode & (0o077 if fresh else 0o022),
+                    "Unsafe shared parent or nonprivate fixture directory")
+            os.fsync(parent)
+            return fd
+        library = child(volume_fd, "Library")
+        derivatives = child(library, "Derivatives")
+        private = child(library, name, fresh=True)
+        child(private, "Originals", fresh=True)
+        child(derivatives, name, fresh=True)
+    return Scope(uuid, mountpoint, f"Library/{name}/Originals",
+                 f"Library/Derivatives/{name}")
+
+
+def prepare_physical_fixture(data_dir, expected_uuid):
+    from nexus.library_volume_handle import pin_volume
+    uuid, mountpoint = physical_target(data_dir, expected_uuid)
+    name = "nexus-r7b-"+uuid4().hex
+    print("PHYSICAL SYNTHETIC ROOT:", str(Path(mountpoint)/"Library"/name), flush=True)
+    print("PHYSICAL SYNTHETIC DERIVATIVES:", str(Path(mountpoint)/"Library"/"Derivatives"/name), flush=True)
+    with pin_volume(uuid, mountpoint) as root:
+        return fresh_fixture_dirs(root, uuid, mountpoint, name)
+
+
+def write_physical_source(scope, source):
+    from nexus.library_media_store import _parts, _write
+    from nexus.library_acquisition_storage import _walk, _check_directory
+    from nexus.library_volume_handle import pin_volume
+    parts = _parts(scope.source_root)
+    with pin_volume(scope.uuid, scope.mountpoint) as root, _walk(root, parts) as directory:
+        _check_directory(root, directory, parts, scope.uuid, scope.mountpoint)
+        _write(directory, "fixture.srt", source, lambda: None)
+        os.fsync(directory)
+    return Path(scope.mountpoint)/scope.source_root/"fixture.srt"
+
+
+def reviewed_physical_handoff(guardian, db, source, original, scope, candidate, kw):
+    from nexus import library_media_store as store
+    from nexus import library_media_subtitles as subtitles
+    from nexus import library_media_translation_review as review
+    from nexus.library_inventory import InventoryEntry
+    # Authored reference decisions for this synthetic fixture ONLY. They
+    # are not automatically chosen from the model and not a real-media grant.
+    reference = ("Leia o livro, Alice.", "O trem parte às sete.", "Alice lê o livro.",
+                 "O trem está aqui.", "Sete livros.")
+    decisions = tuple(subtitles.Translation(i,text) for i,text in enumerate(reference,1))
+    before = original.stat()
+    entry = InventoryEntry(os.fsencode(str(original.relative_to(scope.mountpoint))),
+        before.st_size, before.st_mtime_ns, before.st_ino, before.st_ctime_ns)
+    require(original.read_bytes() == source, "Original changed before fixture review")
+    # Synthetic authored source eligibility, NOT antivirus or copyright attestation.
+    eligibility = sha256(b"nexus-r7b-authored-synthetic-source-v1:"+source).hexdigest()
+    plan = review.guarded_prepare_review(guardian, db, source, scope, entry, decisions,
+        expected_candidate_sha256=candidate.identity, eligibility_evidence_sha256=eligibility,
+        cancelled=lambda: False, **kw)
+    approval_scope = plan.intent.approval_scope(scope)
+    target = Path(scope.mountpoint)/scope.store_root
+    require(not any(target.iterdir()), "Fresh derivative directory must be empty")
+    opts = dict(expected_candidate_sha256=candidate.identity, expected_review_sha256=plan.review_sha256,
+        eligibility_evidence_sha256=eligibility, cancelled=lambda: False, **kw)
+    def publish(source_token, review_token):
+        return review.guarded_publish_reviewed(guardian, db, source, scope, entry, decisions,
+            eligibility_approval=source_token, review_approval=review_token, **opts)
+    # Prove independent denial before making the synthetic fixture grants.
+    token = guardian.approve(store.ELIGIBILITY, approval_scope)
+    try:
+        publish(token, "missing-review-approval")
+    except PermissionError:
+        require(not any(target.iterdir()), "Denied review staged derivative")
+    else:
+        raise RuntimeError("Missing review approval accepted")
+    result = publish(guardian.approve(store.ELIGIBILITY, approval_scope),
+                     guardian.approve(store.REVIEW_APPROVAL, approval_scope))
+    inspected = store.guarded_inspect(guardian, scope, plan.intent, result.version_id,
+                                      cancelled=lambda: False)
+    require(inspected == result and result.review_required and not result.production_qualified,
+            "Incorrect reviewed derivative receipt")
+    bundle = target/result.version_id
+    output = (bundle/"subtitle.srt").read_bytes()
+    manifest = json.loads((bundle/"manifest.json").read_bytes())
+    require(output == subtitles.derive_ptbr(source,decisions,source_language_claim="en").output
+            and sha256(output).hexdigest() == result.output_sha256
+            and manifest["schema"] == 2 and manifest["review_evidence_sha256"] == plan.review_sha256
+            and manifest["eligibility_evidence_sha256"] == eligibility
+            and original.read_bytes() == source and store._stamp(original.stat()) == store._stamp(before)
+            and list(target.iterdir()) == [bundle], "Reviewed physical handoff mismatch")
+    require(guardian.audit(action=store.REVIEW_APPROVAL,decision="allow")
+            and guardian.audit(action=store.ELIGIBILITY,decision="allow"),
+            "Independent review or eligibility audit missing")
+    print("PASS: absent review denied; exact reference decisions, independent approvals and immutable sidecar", flush=True)
+    print("REVIEWED SIDECAR EVIDENCE:", json.dumps({
+        "machine_candidate_sha256": candidate.identity, "review_sha256": plan.review_sha256,
+        "changed_indices": plan.changed_indices, "source_sha256": result.source_sha256,
+        "output_sha256": result.output_sha256, "version_id": result.version_id,
+        "review_required": True, "production_qualified": False}, sort_keys=True), flush=True)
+    print("PASS: exact original bytes/inode/timestamps, sidecar inspection and audit", flush=True)
+    return result
+
+
+def run_queue_fixture(root, decoy, fd, digest, artifacts, group, *, physical_scope=None):
     from nexus.guardian import Policy, RuntimeGuardian
     from nexus import library_media_translation_progress as progress
     from nexus import library_media_translation_worker as worker
     from nexus import library_media_subtitles as subtitles
     source, kw = fixture_inputs(digest, multi=True)
-    original = root/"fixture.srt"
-    original.write_bytes(source)
+    if physical_scope is None:
+        original = root/"fixture.srt"
+        original.write_bytes(source)
+    else:
+        original = write_physical_source(physical_scope, source)
+        require(original.parent.parent == root, "Synthetic source root mismatch")
+    from nexus.library_media_store import _stamp
+    original_stamp = _stamp(original.stat())
     plan = progress.plan(source, **kw)
     require([(b.first,b.count) for b in plan.batches] == [(1,4),(5,1)],
             "Fixture must produce exactly two batches")
@@ -387,8 +526,13 @@ def run_queue_fixture(root, decoy, fd, digest, artifacts, group):
     folder = root/"queue"
     folder.mkdir(mode=0o700)
     db_path = folder/"progress.sqlite"
-    guardian = RuntimeGuardian(root/"guardian.sqlite", Policy(frozenset({
-        *worker.ACTIONS, progress.CREATE, "guardian.stop", "guardian.resume"})))
+    allowed = {*worker.ACTIONS, progress.CREATE, "guardian.stop", "guardian.resume"}
+    approvals = set()
+    if physical_scope is not None:
+        from nexus import library_media_store as store
+        allowed.update((store.READ, store.PUBLISH, store.INSPECT))
+        approvals.update((store.ELIGIBILITY, store.REVIEW_APPROVAL))
+    guardian = RuntimeGuardian(root/"guardian.sqlite", Policy(frozenset(allowed),frozenset(approvals)))
     directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     db = sqlite3.connect(db_path, timeout=.1)
     db_path.chmod(0o600)
@@ -437,7 +581,7 @@ def run_queue_fixture(root, decoy, fd, digest, artifacts, group):
         require(state.completed == state.total == 2 and state.review_required
                 and not state.production_qualified and review is not None,
                 "Incomplete review candidate")
-        require(original.read_bytes() == source
+        require(original.read_bytes() == source and _stamp(original.stat()) == original_stamp
                 and review.derivative.source_sha256 == sha256(source).hexdigest()
                 and [(c.index,c.start_ms,c.end_ms) for c in subtitles.parse_srt(source)]
                 == [(c.index,c.start_ms,c.end_ms) for c in subtitles.parse_srt(review.derivative.output)],
@@ -460,6 +604,10 @@ def run_queue_fixture(root, decoy, fd, digest, artifacts, group):
             "manifest_sha256": kw["profile"].model_sha256_claim,
             "output_sha256": review.derivative.output_sha256,
             "review_required": True, "production_qualified": False},sort_keys=True), flush=True)
+        if physical_scope is not None:
+            reviewed_physical_handoff(guardian, db, source, original, physical_scope, review, kw)
+            require(_stamp(original.stat()) == original_stamp and original.read_bytes() == source,
+                    "Physical original changed across complete fixture")
     finally:
         db.close()
         os.close(directory)
@@ -499,7 +647,15 @@ def service(args):
                 decoy.write_bytes(b"host-only fixture")
                 if args.queue_fixture:
                     try:
-                        run_queue_fixture(Path(tmp), decoy, fd, digest, artifacts, group)
+                        if args.data_dir:
+                            scope = prepare_physical_fixture(args.data_dir, args.expected_uuid)
+                            root = (Path(scope.mountpoint)/scope.source_root).parent
+                            run_queue_fixture(root, decoy, fd, digest, artifacts, group, physical_scope=scope)
+                            require(physical_target(args.data_dir,args.expected_uuid)
+                                    == (scope.uuid,scope.mountpoint), "Physical volume changed")
+                            print("PASS: physical synthetic evidence retained in new private directories", flush=True)
+                        else:
+                            run_queue_fixture(Path(tmp), decoy, fd, digest, artifacts, group)
                         exit_code = 0
                     except Exception as exc:
                         failure = exc
@@ -538,6 +694,9 @@ def launch(args):
     require(model_root.resolve(strict=True) == model_root
             and not any(model_root.is_relative_to(Path(base)) for base in ("/usr/bin", "/usr/lib")),
             "Canonical model root must be outside mounted runtime directories")
+    if args.data_dir:
+        sys.path.insert(0,str(PKG.parent))
+        physical_target(args.data_dir,args.expected_uuid)
     meminfo = Path("/proc/meminfo").read_text()
     match = re.search(r"^MemAvailable:\s+(\d+) kB$", meminfo, re.MULTILINE)
     require(match and int(match[1])*1024 >= 6*1024**3, "Need at least 6GiB available RAM")
@@ -553,6 +712,8 @@ def launch(args):
     cmd.extend((PYTHON, str(SCRIPT), "--service", "--models-dir", args.models_dir))
     if args.queue_fixture:
         cmd.append("--queue-fixture")
+    if args.data_dir:
+        cmd.extend(("--data-dir",args.data_dir,"--expected-uuid",args.expected_uuid))
     result = subprocess.run(cmd, check=False, env=env, timeout=RUNTIME+30)
     deadline = time.monotonic()+10
     while listed() or path.exists():
@@ -560,8 +721,13 @@ def launch(args):
         time.sleep(.2)
     print("PASS: qualification unit and cgroup collected", flush=True)
     require(result.returncode == 0, "Native translation qualification failed (unit collected)")
-    print("=== V1.2.6 R6c NATIVE QUEUE FIXTURE PASS (REVIEW REQUIRED) ===" if args.queue_fixture
-          else "=== R5c SYNTHETIC TRANSLATION STRUCTURE AND RESOURCES PASS (REVIEW REQUIRED) ===")
+    if args.data_dir:
+        require(physical_target(args.data_dir,args.expected_uuid) == (args.expected_uuid,args.data_dir),
+                "Physical volume changed after unit collection")
+        print("=== V1.2.6 R7b PHYSICAL EXT4 REVIEWED FIXTURE PASS ===")
+    else:
+        print("=== V1.2.6 R6c NATIVE QUEUE FIXTURE PASS (REVIEW REQUIRED) ===" if args.queue_fixture
+              else "=== R5c SYNTHETIC TRANSLATION STRUCTURE AND RESOURCES PASS (REVIEW REQUIRED) ===")
 
 
 def main():
@@ -571,9 +737,14 @@ def main():
     mode.add_argument("--service", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--models-dir")
     parser.add_argument("--queue-fixture", action="store_true")
+    parser.add_argument("--data-dir", help="Explicit consented physical ext4 mount for reviewed synthetic fixture")
+    parser.add_argument("--expected-uuid")
     parser.add_argument("--batch", type=int, choices=(0,1), help=argparse.SUPPRESS)
     parser.add_argument("--engine-sha256", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    require(bool(args.data_dir) == bool(args.expected_uuid)
+            and (not args.data_dir or (args.queue_fixture and not args.inside)),
+            "Physical test requires queue mode, mount and expected UUID")
     require(args.batch is None or args.inside, "Batch mode is sandbox-only")
     require(not args.queue_fixture or not args.inside, "Queue supervisor is host-only")
     if args.inside:
