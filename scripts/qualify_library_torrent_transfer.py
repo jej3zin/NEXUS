@@ -2,6 +2,7 @@
 """Operator acceptance fixture; run only in a fresh isolated network namespace."""
 import hashlib
 import os
+import re
 from pathlib import Path
 import socket
 import tempfile
@@ -9,8 +10,9 @@ import time
 import libtorrent as lt
 
 def main():
-    if os.readlink("/proc/self/ns/net") == os.readlink("/proc/1/ns/net"):
-        raise RuntimeError("Expected separate network namespace")
+    host = os.environ.get("NEXUS_HOST_NETNS")
+    if not host or not re.fullmatch(r"net:\[\d+\]", host) or host == os.readlink("/proc/self/ns/net"):
+        raise RuntimeError("Expected operator-created separate network namespace")
     if {name for _, name in socket.if_nameindex()} != {"lo"}:
         raise RuntimeError("Unexpected network interfaces")
     settings = dict(enable_dht=False, enable_lsd=False, enable_upnp=False,

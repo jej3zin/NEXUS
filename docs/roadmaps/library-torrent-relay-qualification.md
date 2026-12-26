@@ -22,3 +22,8 @@ Native handshake reserved bits and legitimate availability messages may be incom
 If native compatibility cannot be qualified, retain the native engine as disabled for download-only acquisition. Continue the existing bounded R5a protocol implementation and evaluate interoperability separately. No automatic fallback to an unmediated native connection.
 
 The current Guardian wrapper is a fixture gate, not a production job authorization. Its cancellation is cooperative and cannot recall kernel-buffered bytes. No new permission defaults, external connectivity, production installation or redistribution authorization are introduced by this checkpoint.
+
+R11 adds a separate, bounded native-fixture profile and an operator acceptance
+script; the default strict profile remains unchanged. See
+[library-acquisition-r5e-r11-checkpoint.md](library-acquisition-r5e-r11-checkpoint.md)
+for evidence, namespace invocation and outstanding native tests.

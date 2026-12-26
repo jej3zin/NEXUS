@@ -1,14 +1,28 @@
 """Offline relay qualification only; no external sockets or Guardian grants."""
+from functools import partial
 import math
 import os
 import select
 import socket
 import time
 
-from .library_torrent_wire_policy import DownloadOnlyWire
+from .library_torrent_wire_policy import DownloadOnlyWire, NativeFixtureWire
 
 def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1048576):
     """Own and close both distinct, connected anonymous Unix sockets."""
+    return _relay(engine, peer, policy_factory=partial(DownloadOnlyWire, info_hash),
+                  cancelled=cancelled, timeout_seconds=timeout_seconds, max_bytes=max_bytes)
+
+
+def relay_native_fixture(engine, peer, *, info_hash, piece_lengths, cancelled,
+                         timeout_seconds=10, max_bytes=1048576):
+    """Explicit synthetic peer profile; never use with arbitrary network peers."""
+    return _relay(engine, peer,
+                  policy_factory=partial(NativeFixtureWire, info_hash, piece_lengths),
+                  cancelled=cancelled, timeout_seconds=timeout_seconds, max_bytes=max_bytes)
+
+
+def _relay(engine, peer, *, policy_factory, cancelled, timeout_seconds, max_bytes):
     try:
         if (type(timeout_seconds) not in (int, float)
                 or not math.isfinite(timeout_seconds)
@@ -25,7 +39,7 @@ def relay(engine, peer, *, info_hash, cancelled, timeout_seconds=10, max_bytes=1
                       (os.fstat(engine.fileno()), os.fstat(peer.fileno()))]
         if identities[0] == identities[1]:
             raise ValueError("distinct endpoints required")
-        policy = DownloadOnlyWire(info_hash)
+        policy = policy_factory()
         deadline = time.monotonic() + timeout_seconds
         total = 0
         for s in (engine, peer):
