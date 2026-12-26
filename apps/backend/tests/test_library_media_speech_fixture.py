@@ -48,6 +48,17 @@ class SpeechFixtureTests(unittest.TestCase):
         self.assertIn("--diagnose-pt", worker)
         self.assertIn("--unshare-all", argv)
         self.assertIn("--ro-bind-data", argv)
+        with patch.object(module.os, "readlink", return_value="net:[123]"), patch.object(module.os.path, "exists", return_value=False):
+            known = module.sandbox_command("/tmp/nexus-speech-host-test/private.txt",
+                                           10, 11, "a"*64, digest, 81768585,
+                                           "base-q8_0", False, True)
+            with self.assertRaises(RuntimeError):
+                module.sandbox_command("/tmp/nexus-speech-host-test/private.txt",
+                                       10, 11, "a"*64, digest, 81768585,
+                                       "base-q8_0", True, True)
+        self.assertIn("--qualify-known-pt", known)
+        self.assertNotIn("--diagnose-pt", known)
+        self.assertNotIn("--qualify-known-pt", argv)
 
     def test_pin_exact_snapshot_and_source_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -254,6 +265,46 @@ class SpeechFixtureTests(unittest.TestCase):
                     self.assertFalse(diagnostic.forced.quality_passed)
                     self.assertFalse(diagnostic.auto_language_qualified)
                     self.assertFalse(diagnostic.production_qualified)
+
+                # A separate known-language qualification must run both fixed
+                # phrases, keep the original sample, and never claim auto.
+                for bad in (False, True):
+                    heard.clear()
+                    syntheses.clear()
+                    native_modes.clear()
+                    mismatches.clear()
+                    variant["different_utf8"] = False
+                    known_reports = []
+                    def report_known(name, item):
+                        self.assertTrue(all(not Path(path).exists() for path in scratch))
+                        known_reports.append((name, item))
+                    if bad:
+                        mismatches["pt"] = ("pt", "wrong")
+                        with self.assertRaises(speech.SpeechQualityError):
+                            speech.qualify_known_portuguese(profile, cancelled=lambda: False,
+                                                            report=report_known)
+                    else:
+                        known = speech.qualify_known_portuguese(profile, cancelled=lambda: False,
+                                                                report=report_known)
+                        self.assertEqual(tuple(item for _, item in known_reports), known)
+                    self.assertEqual([name for name, _ in known_reports], ["pt-original", "pt-distinct"])
+                    self.assertEqual(heard, [fixture[2] for _, fixture in speech.KNOWN_PT_FIXTURES])
+                    self.assertEqual(heard[0], speech.FIXTURES[1][2])
+                    self.assertNotEqual(heard[0], heard[1])
+                    self.assertEqual(native_modes, ["pt", "pt"])
+                    self.assertTrue(all(item.known_pt_passed == (not bad)
+                                        and not item.quality_passed
+                                        and item.review_required and not item.production_qualified
+                                        for _, item in known_reports))
+                heard.clear()
+                native_modes.clear()
+                mismatches.clear()
+                stop = []
+                with self.assertRaises(InterruptedError):
+                    speech.qualify_known_portuguese(profile,
+                        cancelled=lambda: bool(stop),
+                        report=lambda name, item: stop.append(name))
+                self.assertEqual(native_modes, ["pt"])
             for name in scratch:
                 self.assertFalse(Path(name).exists())
 
@@ -265,6 +316,14 @@ class SpeechFixtureTests(unittest.TestCase):
         self.assertFalse(replace(item, word_errors=36).quality_passed)
         self.assertFalse(replace(item, detected_language="pt").quality_passed)
         self.assertFalse(replace(item, reference_words=0).quality_passed)
+        known = replace(item, language="pt", detected_language="pt", requested_language="pt")
+        self.assertTrue(known.known_pt_passed)
+        self.assertFalse(known.quality_passed)
+        self.assertFalse(replace(known, word_errors=36).known_pt_passed)
+        self.assertFalse(replace(known, reference_words=0).known_pt_passed)
+        self.assertFalse(replace(known, detected_language="es").known_pt_passed)
+        self.assertFalse(replace(known, language="en").known_pt_passed)
+        self.assertFalse(replace(known, requested_language="auto").known_pt_passed)
 
     def test_collection_checked_even_after_native_failure(self):
         script = Path(__file__).resolve().parents[3]/"scripts/qualify_library_media_speech_native.py"

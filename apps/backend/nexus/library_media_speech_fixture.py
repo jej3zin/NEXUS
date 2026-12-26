@@ -38,6 +38,16 @@ FIXTURES = (
 )
 
 
+# The original automatic gate is unchanged. This separately authored
+# Portuguese sample is used only for the explicit-known-language gate.
+KNOWN_PT_FIXTURES = (
+    ("pt-original", FIXTURES[1]),
+    ("pt-distinct", ("pt", "pt-br",
+                     "Minha irmã chegou de manhã. João comprou pão e queijo. "
+                     "Amanhã vamos à estação e depois comemos feijão com arroz.")),
+)
+
+
 @dataclass(frozen=True)
 class QualificationModel:
     model_type: str
@@ -260,6 +270,12 @@ class FixtureEvidence:
         return (self.requested_language == "auto" and self.language_match
                 and self.word_error_gate)
 
+    @property
+    def known_pt_passed(self):
+        """Only the explicit Portuguese fixture gate, never language identification."""
+        return (self.requested_language == "pt" and self.language == "pt"
+                and self.detected_language == "pt" and self.word_error_gate)
+
 
 class SpeechQualityError(ValueError):
     """Structurally valid synthetic results failed an unchanged quality gate."""
@@ -313,8 +329,8 @@ def _synthesize_pcm(source, voice, reference, *, cancelled, utf8=False):
 
 def _run_fixture(profile, fixture, identities, *, cancelled, forced_pt=False):
     language, voice, reference = fixture
-    if forced_pt and fixture != FIXTURES[1]:
-        raise ValueError("Forced language permitted only for the fixed Portuguese diagnostic")
+    if forced_pt and fixture not in tuple(item for _, item in KNOWN_PT_FIXTURES):
+        raise ValueError("Forced language permitted only for fixed Portuguese fixtures")
     wav_path = Path(AUDIO_PATH)
     output = Path(OUTPUT_PREFIX + ".json")
     source = Path(SOURCE_WAV)
@@ -360,6 +376,28 @@ def qualify_speech(profile: SpeechProfile, *, cancelled, report=lambda evidence:
             raise InterruptedError("Speech fixture cancelled")
     if not all(item.quality_passed for item in results):
         raise SpeechQualityError("One or more synthetic fixtures failed the unchanged language/word error gate")
+    return tuple(results)
+
+
+def qualify_known_portuguese(profile: SpeechProfile, *, cancelled,
+                             report=lambda fixture_id, evidence: None):
+    """Separate two-fixture gate for already explicitly known Portuguese.
+
+    Neither passing this gate nor a correct forced language claim is
+    evidence of automatic language detection or production authority.
+    """
+    identities = _tool_identities(profile)
+    results = []
+    for fixture_id, fixture in KNOWN_PT_FIXTURES:
+        evidence = _run_fixture(profile, fixture, identities, cancelled=cancelled, forced_pt=True)
+        if evidence.requested_language != "pt" or evidence.quality_passed:
+            raise ValueError("Unexpected automatic evidence in known-language qualification")
+        results.append(evidence)
+        report(fixture_id, evidence)
+        if cancelled():
+            raise InterruptedError("Known-language fixture cancelled")
+    if not all(item.known_pt_passed for item in results):
+        raise SpeechQualityError("One or more known-Portuguese fixtures exceeded the unchanged word error gate")
     return tuple(results)
 
 

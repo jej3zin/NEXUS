@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R4b3: pinned multilingual speech qualification and isolated PT diagnostic."""
+"""R4b4: separate automatic and explicitly known Portuguese fixture gates."""
 import argparse
 from dataclasses import asdict
 import json
@@ -82,9 +82,21 @@ def report_portuguese_diagnostic(item, *, model_profile):
     print("PORTUGUESE DIAGNOSTIC:", json.dumps(record, sort_keys=True), flush=True)
 
 
+def report_known_portuguese(fixture_id, item, *, model_profile):
+    record = asdict(item)
+    record["reported_language"] = record.pop("detected_language")
+    record.update(fixture_id=fixture_id, model_profile=model_profile,
+                  expected_language=item.language, word_error_gate=item.word_error_gate,
+                  known_pt_passed=item.known_pt_passed, auto_quality_passed=item.quality_passed,
+                  auto_language_qualified=False)
+    print("KNOWN PORTUGUESE EVIDENCE:", json.dumps(record, sort_keys=True), flush=True)
+
+
 def inside(args):
     sys.path.insert(0, "/qualify")
-    from nexus.library_media_speech_fixture import qualify_speech, qualification_model, diagnose_portuguese
+    from nexus.library_media_speech_fixture import (
+        qualify_speech, qualification_model, diagnose_portuguese, qualify_known_portuguese,
+    )
     from nexus.library_media_transcription import SpeechProfile
     verify_isolation()
     os.umask(0o077)
@@ -104,6 +116,16 @@ def inside(args):
         print("NOTE: forced Portuguese diagnostic only; no automatic language or production qualification",
               flush=True)
         return
+    if args.qualify_known_pt:
+        evidence = qualify_known_portuguese(
+            profile, cancelled=lambda: False,
+            report=lambda fixture_id, item: report_known_portuguese(
+                fixture_id, item, model_profile=args.model_profile))
+        require(len(evidence) == 2 and all(item.known_pt_passed and not item.quality_passed
+                                          for item in evidence), "Incomplete known-Portuguese fixture evidence")
+        print("NOTE: explicit known Portuguese synthetic gate only; auto language and production not qualified",
+              flush=True)
+        return
     evidence = qualify_speech(profile, cancelled=lambda: False,
                               report=lambda item: report_evidence(item, model_profile=args.model_profile))
     require([item.language for item in evidence] == ["en", "pt"]
@@ -114,7 +136,8 @@ def inside(args):
 
 
 def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, size, model_profile,
-                    diagnose_pt=False):
+                    diagnose_pt=False, qualify_known_pt=False):
+    require(not (diagnose_pt and qualify_known_pt), "Conflicting speech modes")
     argv = ["/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
             "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
             "--setenv", "PATH", "/usr/bin", "--setenv", "HOME", "/tmp",
@@ -144,6 +167,8 @@ def sandbox_command(decoy, engine_fd, model_fd, engine_digest, model_digest, siz
                  "--model-bytes", str(size), "--model-profile", model_profile))
     if diagnose_pt:
         argv.append("--diagnose-pt")
+    if qualify_known_pt:
+        argv.append("--qualify-known-pt")
     return argv
 
 
@@ -181,7 +206,7 @@ def service(args):
                 decoy.write_text("generated host-only decoy")
                 process = subprocess.Popen(
                     sandbox_command(decoy, engine_fd, model_fd, engine_digest, args.model_sha256,
-                                    size, args.model_profile, args.diagnose_pt),
+                                    size, args.model_profile, args.diagnose_pt, args.qualify_known_pt),
                     cwd="/", env={"PATH": "/usr/bin", "LC_ALL": "C"},
                     stdin=subprocess.DEVNULL, close_fds=True, pass_fds=(engine_fd, model_fd))
                 try:
@@ -242,10 +267,14 @@ def launch(args):
                     "--model-sha256", args.model_sha256, "--model-profile", args.model_profile))
     if args.diagnose_pt:
         command.append("--diagnose-pt")
+    if args.qualify_known_pt:
+        command.append("--qualify-known-pt")
     result = subprocess.run(command, check=False, env=env, timeout=RUNTIME+30)
     confirm_collection(listed, path.exists, result.returncode)
     if args.diagnose_pt:
         print("=== V1.2.6 R4b3 PT DIAGNOSTIC COMPLETE (NOT QUALIFIED) ===", flush=True)
+    elif args.qualify_known_pt:
+        print("=== V1.2.6 R4b4 KNOWN PORTUGUESE SYNTHETIC PASS (AUTO NOT QUALIFIED) ===", flush=True)
     else:
         print("=== V1.2.6 R4b2 NATIVE SPEECH RESOURCE PASS ===", flush=True)
 
@@ -259,8 +288,11 @@ def main():
     parser.add_argument("--model-profile", choices=("tiny", "base-q8_0"), default="tiny",
                         help="Exact pinned qualification profile; no fallback")
     parser.add_argument("--model-sha256", help="Independently verified exact model digest")
-    parser.add_argument("--diagnose-pt", action="store_true",
-                        help="Only forced Portuguese and UTF-8 source comparison; never qualification")
+    purpose = parser.add_mutually_exclusive_group()
+    purpose.add_argument("--diagnose-pt", action="store_true",
+                         help="Only forced Portuguese and UTF-8 source comparison; never qualification")
+    purpose.add_argument("--qualify-known-pt", action="store_true",
+                         help="Two explicit Portuguese fixtures; never automatic or production qualification")
     parser.add_argument("--engine-sha256", help=argparse.SUPPRESS)
     parser.add_argument("--model-bytes", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
