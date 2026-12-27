@@ -24,7 +24,7 @@ from nexus import library_knowledge_search_batch as batch
 from nexus import library_knowledge_semantic_plan as plan
 from nexus import library_knowledge_semantic_worker as worker
 from nexus import library_knowledge_semantic_ollama as wire
-from nexus.library_quarantine_worker import worker_lease
+from nexus.library_quarantine_worker import worker_lease, WorkerBusy
 
 NO=storage.NO
 FACT=classes.EvidenceClass.FACT_CLAIM
@@ -45,7 +45,7 @@ def grants(guardian,sources,intent):
         publication_approval=guardian.approve(worker.PUBLISH_APPROVE,scopes[worker.PUBLISH_APPROVE]))
 
 
-def qualifies(root,decoy,bundle,group,*,probe=native.native_probe):
+def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=False):
     """The only corpus is generated under a fresh temporary fixture root."""
     import qualify_library_semantic_isolation as iso
     root=Path(root)
@@ -95,18 +95,24 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe):
         before=db_path.read_bytes()
         profile=native.fixture_item().request.profile
         result={}
+        challenge_evidence={}
         for purpose,label,count in ((classes.ReferencePurpose.FACT_CLAIMS,FACT,3),
                                    (classes.ReferencePurpose.FICTION,FICTION,2)):
             intent=dict(purpose=purpose,query=QUERY,limit=4,profile=profile)
             planned=plan.plan(sources,**intent)
             intent["expected_plan_sha256"]=planned.identity
             accepted=[]
+            stage="positive"
+            markers=[]
+            attempts=[]
+            changed_name=FILES[0][0]
             @contextmanager
             def admission(attempt,stop,deadline):
                 if stop():
                     raise InterruptedError("Fixture revoked before admission")
                 iso.wait_empty(group)
                 iso.snapshot(group)
+                attempts.append(attempt.identity)
                 def run(actual,inputs,stop,deadline):
                     native.require(actual==attempt and tuple(x.request.identity for x in inputs)==
                                    attempt.request_sha256,"Exact native attempt coverage changed")
@@ -123,22 +129,66 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe):
                                            "Unexpected semantic evidence class")
                         prepared=wire.prepare(item)
                         native.require(prepared.body==native.fixed_body(case),"Exact fixture wire mismatch")
-                        status,raw=probe(decoy,bundle,group,stop,prepared,case=case)
+                        if stage=="stop" and item.request.occurrence is not None:
+                            def revoke():
+                                # Another independent open description cannot
+                                # take the coordinator's live directory lease.
+                                storage.denied(lambda:storage.acquire(queue),WorkerBusy)
+                                markers.append(item.request.identity)
+                                guardian.set_stopped(True)
+                            status,raw=probe(decoy,bundle,group,stop,prepared,case=case,on_sent=revoke)
+                        else:
+                            status,raw=probe(decoy,bundle,group,stop,prepared,case=case)
                         candidate=wire.accept(item,raw,expected_wire_sha256=prepared.wire_sha256,status=status)
                         if stop():
                             raise InterruptedError("Fixture revoked before candidate acceptance")
                         accepted.append((item.request.identity,case,candidate.envelope_sha256))
                         evidence.append(candidate.evidence)
+                    if stage=="drift":
+                        # Change only metadata of the generated fixture, not
+                        # existing user content. Restoring mode cannot restore ctime.
+                        file=path/"Originals"/changed_name
+                        file.chmod(0o600)
+                        file.chmod(0o400)
+                        native.require(storage.stamp(file.stat())[:4]==original[changed_name][1][:4]
+                            and file.stat().st_ctime_ns!=original[changed_name][1][-1],
+                            "Synthetic drift control not established")
                     return worker.Response(attempt.identity,tuple(evidence))
                 try:
                     yield run
                 finally:
                     iso.wait_empty(group)
                     iso.snapshot(group)
-            with closing(storage.connect(db_path)) as db:
-                native.require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)],"Ledger integrity failure")
-                out=worker.guarded_execute_fixture(guardian,db,queue,sources,**intent,
-                    **grants(guardian,sources,intent),admit_fixture=admission,cancelled=NO)
+            def execute(tokens):
+                with closing(storage.connect(db_path)) as db:
+                    native.require(db.execute("PRAGMA quick_check").fetchall()==[("ok",)],"Ledger integrity failure")
+                    return worker.guarded_execute_fixture(guardian,db,queue,sources,**intent,
+                        **tokens,admit_fixture=admission,cancelled=NO)
+
+            if challenge and label is FACT:
+                stage="stop"
+                stale=grants(guardian,sources,intent)
+                storage.denied(lambda:execute(stale),InterruptedError)
+                native.require(len(markers)==1 and len(accepted)==1 and guardian.status()["stopped"]
+                    and len(attempts)==1,"Sent source STOP did not prevent result")
+                stopped_attempt=attempts[0]
+                storage.acquire(queue)
+                native.require(db_path.read_bytes()==before,"Revoked attempt changed ledger")
+                guardian.set_stopped(False)
+                stage="positive"
+                accepted.clear()
+                storage.denied(lambda:execute(stale),PermissionError)
+                native.require(len(attempts)==1 and not accepted,"Replayed attempt admitted")
+                challenge_evidence.update(stopped_attempt_sha256=stopped_attempt,
+                    sent_request_sha256=markers[0],accepted_before_stop=1,
+                    busy_lease_denied=True,replay_denied=True,stop_no_result=True)
+                print("PASS: live source send STOP; contention denied; lease free; stale approvals denied",flush=True)
+
+            out=execute(grants(guardian,sources,intent))
+            if challenge and label is FACT:
+                native.require(out.attempt_sha256!=stopped_attempt,"Retry reused revoked attempt")
+                challenge_evidence["fresh_attempt_sha256"]=out.attempt_sha256
+                print("PASS: reopened ledger and fresh approvals produced complete ranking",flush=True)
             native.require(len(accepted)==count+1 and out.ranking.eligible_occurrences==count
                            and len(out.ranking.hits)==count,"Incomplete native classification ranking")
             native.require({h.occurrence for h in out.ranking.hits}==set(planned.occurrences)
@@ -155,6 +205,22 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe):
                     record_sha256=h.occurrence.record_sha256,checkpoint_sha256=h.occurrence.checkpoint_sha256,
                     vector_sha256=h.vector_sha256,score=h.score) for h in out.ranking.hits],
                 responses=[dict(request_sha256=a,case=b,envelope_sha256=c) for a,b,c in accepted])
+            if challenge and label is FICTION:
+                stage="drift"
+                accepted.clear()
+                before_attempts=len(attempts)
+                storage.denied(lambda:execute(grants(guardian,sources,intent)),PermissionError)
+                native.require(len(attempts)==before_attempts+1 and len(accepted)==count+1,
+                               "Drift challenge did not reach final publication check")
+                altered=path/"Originals"/changed_name
+                data,stamp=original[changed_name]
+                current=storage.stamp(altered.stat())
+                native.require(current[:4]==stamp[:4] and current[-1]!=stamp[-1]
+                    and altered.read_bytes()==data,"Unexpected fixture drift")
+                original[changed_name]=(data,current)
+                challenge_evidence.update(drift_attempt_sha256=attempts[-1],drift_no_result=True,
+                                          drift_bytes_preserved=True)
+                print("PASS: exact native responses rejected after synthetic source metadata drift",flush=True)
         native.require(db_path.read_bytes()==before,"Semantic fixture modified durable source checkpoints")
         with worker_lease(queue):
             pass
@@ -162,7 +228,10 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe):
             file=path/"Originals"/name
             native.require(storage.stamp(file.stat())==stamp and file.read_bytes()==data,
                            "Synthetic original changed")
-        for action in (*worker.ACTIONS,*worker.APPROVALS,ledger.CREATE,ledger.CHECKPOINT):
+        actions=(*worker.ACTIONS,*worker.APPROVALS,ledger.CREATE,ledger.CHECKPOINT)
+        if challenge:
+            actions+=("guardian.stop","guardian.resume")
+        for action in actions:
             native.require(guardian.audit(action=action,decision="allow"),"Missing fixture audit")
         with closing(sqlite3.connect(guardian_path.as_uri()+"?mode=ro",uri=True)) as audit:
             native.require(audit.execute("PRAGMA quick_check").fetchall()==[("ok",)],"Guardian integrity failure")
@@ -171,6 +240,7 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe):
                            "Residual fixture transaction file")
             native.require(all(text.encode() not in db_file.read_bytes() for text in native.CASES.values()),
                            "Raw fixture content persisted in metadata")
-        print("PASS: native class-separated provenance, unchanged durable checkpoints and originals",flush=True)
+        print("PASS: exact original bytes; only intentional synthetic drift metadata changed; checkpoints unchanged"
+              if challenge else "PASS: native class-separated provenance, unchanged durable checkpoints and originals",flush=True)
         return dict(rankings=result,production_qualified=False,review_required=True,
-                    physical_ext4=False,synthetic=True)
+                    physical_ext4=False,synthetic=True,**({"challenge":challenge_evidence} if challenge else {}))
