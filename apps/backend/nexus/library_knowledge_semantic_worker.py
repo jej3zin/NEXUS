@@ -158,6 +158,7 @@ def guarded_execute_fixture(guardian, db, directory_fd, sources, *, grants,
         ledger._durable(db)
         identity = ledger._file_identity(db, owned)
         progress = {}
+        observations = {}
         with ledger._transaction(db, write=False):
             for _, job, _, _, _, terminal in jobs:
                 current = ledger._load(db, job, check)
@@ -168,9 +169,10 @@ def guarded_execute_fixture(guardian, db, directory_fd, sources, *, grants,
         def recheck():
             check()
             ledger._recheck(db, owned, identity)
-            for _, job, _, _, _, _ in jobs:
+            for source, job, _, _, _, _ in jobs:
                 if ledger._load(db, job, check) != progress[job.identity]:
                     raise ValueError("Semantic provenance changed")
+                reader._recheck_observation(source.scope, source.claim, observations[job.identity], check)
 
         with guardian.lock:
             check()
@@ -190,8 +192,12 @@ def guarded_execute_fixture(guardian, db, directory_fd, sources, *, grants,
                 by_job.setdefault(request.occurrence.job_sha256, []).append(request)
             for source, job, _, _, _, _ in jobs:
                 check()
+                observation = []
                 _, records = reference._canonical_records(guardian, source.scope, source.claim,
-                    source.candidate, mapped[job.identity], stop, check)
+                    source.candidate, mapped[job.identity], stop, check, observation=observation)
+                if len(observation) != 1:
+                    raise ValueError("Exact source observation required")
+                observations[job.identity] = observation[0]
                 for request in by_job.get(job.identity, ()):
                     check()
                     item = request.occurrence
