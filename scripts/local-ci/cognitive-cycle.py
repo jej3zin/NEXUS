@@ -178,12 +178,18 @@ def verified_changes(proposal, before, receipt, check):
 
 async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_digest,
                   directory, *, confirm, infer=None, admit_changes=None, experience_ids=None,
-                  retry_rejected=False, indexed=False, target_line=None):
+                  retry_rejected=False, indexed=False, target_line=None,
+                  diagnostic_retry_check=None):
     """Import selected blobs; optionally retry one exact-edit rejection, never execution."""
     from nexus import developer_learning as learning, developer_patch as patch, developer_cognition as cognition
     from nexus.learning import LearningStore
     if type(retry_rejected) is not bool or (retry_rejected and not experience_ids):
         raise ValueError("Retry requires explicitly selected approved experiences")
+    if diagnostic_retry_check is not None and (
+            not callable(diagnostic_retry_check) or retry_rejected or experience_ids
+            or indexed or target_line is not None or paths!=[FIXTURE_PATH]
+            or not callable(admit_changes)):
+        raise ValueError("Diagnostic retry requires the isolated exact fixture scope")
     from nexus.developer_access import managed_operation
     from nexus.developer_import import stage_import
     from nexus.developer_sandbox import workspace_lock
@@ -205,14 +211,19 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
             confirm=lambda title,evidence:confirm({"operation":"observation","title":title,"evidence":evidence}),
             infer=infer,experience_ids=experience_ids,indexed=indexed,target_line=target_line)
         retry_link=None
-        if learned["proposal"] is None and retry_rejected:
+        if learned["proposal"] is None and (retry_rejected or diagnostic_retry_check is not None):
             rejected=learned["observation"]
             reason=rejected.get("rejection_reason")
-            if reason in cognition.RETRY_FEEDBACK:
+            if (reason in cognition.RETRY_FEEDBACK and
+                    (diagnostic_retry_check is None or reason=="no_edits")):
+                if ("experience_reuse" in rejected)!=(diagnostic_retry_check is None):
+                    raise PermissionError("Unexpected retry experience scope")
                 first=learned["learning"]
                 retry_goal=cognition.retry_goal(goal,reason)
                 def check_first():
                     check()
+                    if diagnostic_retry_check is not None:
+                        diagnostic_retry_check()
                     item=LearningStore(root/"nexus.db").get(first["id"])
                     if (item["state"]!="pending" or
                         learning.verify_stored_observation(item["id"],item["kind"],
@@ -225,8 +236,9 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                 check_first()
                 retry_link={"observation_id":first["id"],"evidence_sha256":first["evidence_sha256"],
                             "reason":reason,"goal_sha256":patch.digest(retry_goal.encode("utf-8")),
-                            "source_receipt_sha256":receipt,"experience_reuse":rejected["experience_reuse"],
-                            "integration_allowed":False}
+                            "source_receipt_sha256":receipt,"integration_allowed":False}
+                if "experience_reuse" in rejected:
+                    retry_link["experience_reuse"]=rejected["experience_reuse"]
                 if "target_sha256" in rejected:
                     retry_link["target_sha256"]=rejected["target_sha256"]
                 if confirm({"operation":"retry-rejected-exact-edit","evidence":retry_link,
@@ -237,16 +249,19 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
                 def confirm_retry(title,evidence):
                     check_first()
                     if title=="Autorizar contexto de experiência aprovado":
-                        if (evidence.get("reuse")!=retry_link["experience_reuse"]
+                        if (diagnostic_retry_check is not None
+                                or evidence.get("reuse")!=retry_link.get("experience_reuse")
                                 or evidence.get("target_sha256")!=retry_link.get("target_sha256")):
                             raise PermissionError("Approved experience changed before retry")
-                    return confirm({"operation":"observation","title":title,"evidence":evidence})
+                    approved=confirm({"operation":"observation","title":title,"evidence":evidence})
+                    check_first()
+                    return approved
                 learned=await learning.observe(root,guardian,catalog,source=source,receipt=receipt,
                     paths=paths,goal=retry_goal,name=name,digest=model_digest,
                     confirm=confirm_retry,infer=infer,experience_ids=experience_ids,indexed=indexed,target_line=target_line)
                 check_first()
                 second=learned["observation"]
-                if any(second.get(k)!=rejected[k] for k in (
+                if any(second.get(k)!=rejected.get(k) for k in (
                         "model_identity","model_revision","model_profile_sha256",
                         "source_receipt_sha256","experience_reuse")) or second.get("target_sha256")!=rejected.get("target_sha256"):
                     raise PermissionError("Retry scope differs")
@@ -267,6 +282,10 @@ async def prepare(root, guardian, catalog, repo, base, paths, goal, name, model_
         if confirm(evidence) is not True:
             raise PermissionError("Explicit candidate confirmation required")
         check()
+        if diagnostic_retry_check is not None:
+            diagnostic_retry_check()
+            if retry_link is not None:
+                check_first()
         # One-shot approval for exact proposal and base, not for execution.
         action="developer.cognitive.candidate"
         scope=base+":"+proposal["proposal_sha256"]
@@ -433,11 +452,22 @@ def validate_diagnostic_fixture(root,guardian,catalog,repo,directory,reports,tru
                         "goal":goal,"integration_allowed":False}) is not True:
                 raise PermissionError("Explicit diagnostic inference confirmation required")
             check()
-            if cycle.read_report(report_path)!=(report,sha):
-                raise PermissionError("Baseline report changed after confirmation")
+            def recheck_diagnosis():
+                check()
+                if (cycle.protected_manifest(trusted_sha)!=manifest
+                        or cycle.read_report(report_path)!=(report,sha)
+                        or cycle.read_report(directory/"diagnosis.json")[0]!=diagnosis
+                        or read_blob(repo,trusted_sha,FIXTURE_PATH)!=original
+                        or read_blob(repo,seed,FIXTURE_PATH)!=original.replace(FIXTURE_OLD,FIXTURE_BAD)):
+                    raise PermissionError("Baseline diagnostic evidence changed")
+            def admit(before,changes):
+                recheck_diagnosis()
+                admit_fixture_correction(before,changes,original)
+            recheck_diagnosis()
             prepared=asyncio.run(prepare(root,guardian,catalog,repo,seed,[FIXTURE_PATH],
                 goal,name,model_digest,directory,confirm=confirm,infer=infer,
-                admit_changes=lambda before,changes:admit_fixture_correction(before,changes,original)))
+                admit_changes=admit,diagnostic_retry_check=recheck_diagnosis))
+            recheck_diagnosis()
             head=prepared["head_sha"]
             cycle.validate_chain(repo,trusted_sha,[seed,head])
             if (git(repo,"rev-list","--parents","-n","1",head).split()!=[head.encode(),seed.encode()]
