@@ -178,6 +178,8 @@ def replacement_patch(text, files, paths, check):
     if not isinstance(doc, dict) or set(doc) != {"edits"}:
         raise ValueError("Invalid model replacement envelope")
     edits = doc["edits"]
+    if isinstance(edits, list) and not edits:
+        raise ValueError("Model proposed no edits")
     if not isinstance(edits, list) or not 1 <= len(edits) <= MAX_FILES:
         raise ValueError("No admissible model replacement")
     expected, sections = {}, []
@@ -325,6 +327,7 @@ def exact_proposal(text, files, paths, check, *, indexed=False, target_line=None
 
 # Only known, non-security exact-edit failures may trigger supervised retry.
 RETRY_REASONS = {
+    "Model proposed no edits": "no_edits",
     "Invalid exact line replacement": "invalid_line_replacement",
     "Replacement old block missing or ambiguous": "old_block_mismatch_or_ambiguity",
     "Invalid targeted replacement body": "target_body_invalid",
@@ -332,6 +335,7 @@ RETRY_REASONS = {
     "Invalid indexed replacement line": "indexed_line_invalid",
 }
 RETRY_FEEDBACK = {
+    "no_edits": "Previous response contained no edits. Re-examine the stated defect and return one minimal real edit if possible.",
     "target_body_invalid": "Previous replacement body was invalid. Return only the corrected target line body without leading or trailing whitespace or newline.",
     "indexed_line_unchanged": "Previous edit did not change the selected line. Select the defective line and return a different, corrected line.",
     "indexed_line_invalid": "Previous replacement was not one complete line with the original indentation. Return only the corrected line, no line number or newline.",
