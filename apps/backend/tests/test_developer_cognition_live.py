@@ -1,10 +1,13 @@
 """Opt-in real Ollama acceptance on an artificial, disposable source fixture.
 
 The independent oracle interprets only a fixed, tiny arithmetic grammar.
-It never imports, evaluates, or executes model-generated Python.
+The default gate never executes model-generated Python. The separately
+opted-in cycle executes only exact pre-reviewed synthetic bytes through
+the existing guarded offline Developer task sandbox.
 """
 import ast
 import asyncio
+import json
 import os
 import re
 import sys
@@ -15,6 +18,8 @@ import pytest
 
 from nexus import developer_cognition as cognition, developer_patch as patch
 from nexus import developer_workspace as workspace
+from nexus import developer_sandbox as sandbox
+from nexus.developer import DeveloperStore
 from nexus.developer_import import IMPORT_ACTION, stage_import
 from nexus.guardian import Policy
 from nexus.guardian_storage import open_guardian
@@ -32,6 +37,70 @@ CASES = ((2, 3), (-2, 5), (0, -4), (9, 0), (-5, -7))
 GOAL = ("Fix the arithmetic bug in combine(a, b): it must return the sum "
         "of its two arguments. Preserve the function signature and change "
         "only the incorrect operator.")
+
+
+TEST_PATH = "test_fixture.py"
+TEST_BODY = (
+    "import unittest\n"
+    "from apps.backend.nexus.agenda_events import combine\n\n"
+    "class ArithmeticTests(unittest.TestCase):\n"
+    + "".join(
+        f"    def test_case_{i}(self):\n"
+        f"        self.assertEqual(combine({a}, {b}), {a + b})\n"
+        for i, (a, b) in enumerate(CASES)
+    )
+).encode("ascii")
+
+
+def verify_native_receipt(result, row, name, head, *, passed):
+    """Independent strict check of exact-commit results from the fixed suite."""
+    state, code = ("passed", 0) if passed else ("failed", 1)
+    assert result["state"] == row["state"] == state
+    assert result["exit_code"] == row["exit_code"] == code
+    assert result["commit_sha"] == row["commit_sha"] == head
+    assert row["workspace"] == name and result["run_id"] == row["id"]
+    log = result["log"]
+    assert log == row["log"] and patch.digest(log.encode()) == row["log_sha256"]
+    manifest = cognition.canonical({
+        "version": 1, "task": "python-tests",
+        "argv": ["/usr/bin/python", "-m", "unittest", "discover"],
+        "network": "disabled", "workspace": "read-only", "timeout_seconds": 60,
+    })
+    assert cognition.canonical(json.loads(row["manifest"])) == manifest
+    assert re.findall(r"(?m)^Ran ([0-9]+) tests? in [0-9.]+s$", log) == ["5"]
+    lines = log.strip().splitlines()
+    assert lines[-1] == ("OK" if passed else "FAILED (failures=4)")
+    assert "skipped=" not in log
+    if not passed:
+        assert len(re.findall(r"(?m)^FAIL: test_case_[0-9]+ ", log)) == 4
+    return row["log_sha256"]
+
+
+def test_native_cycle_receipt_rejects_inconsistent_evidence():
+    head = "a" * 40
+    log = ".....\nRan 5 tests in 0.001s\n\nOK\n"
+    result = {"run_id": "fixture", "commit_sha": head, "state": "passed",
+              "exit_code": 0, "log": log}
+    row = {**result, "id": "fixture", "workspace": "review",
+           "log_sha256": patch.digest(log.encode()),
+           "manifest": cognition.canonical({
+               "version": 1, "task": "python-tests",
+               "argv": ["/usr/bin/python", "-m", "unittest", "discover"],
+               "network": "disabled", "workspace": "read-only",
+               "timeout_seconds": 60,
+           }).decode()}
+    assert verify_native_receipt(result, row, "review", head, passed=True) == row["log_sha256"]
+    for changed in (
+        {"log_sha256": "b" * 64}, {"commit_sha": "c" * 40},
+        {"workspace": "base"}, {"exit_code": 1}, {"manifest": "{}"},
+    ):
+        with pytest.raises(AssertionError):
+            verify_native_receipt(result, {**row, **changed}, "review", head, passed=True)
+    for bad in (log.replace("5 tests", "0 tests"), log.replace("OK", "OK (skipped=1)")):
+        with pytest.raises(AssertionError):
+            verify_native_receipt({**result, "log": bad},
+                                  {**row, "log": bad, "log_sha256": patch.digest(bad.encode())},
+                                  "review", head, passed=True)
 
 
 def score(source):
@@ -120,6 +189,9 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
     root, _, owner, _ = profile
     catalog = ModelCatalog(root / "nexus.db")
     with_learning = os.environ.get("NEXUS_TEST_LIVE_LEARNING") == "1"
+    with_cycle = os.environ.get("NEXUS_TEST_LIVE_CYCLE") == "1"
+    if with_cycle and with_learning:
+        pytest.fail("Select either functional cycle or learning qualification")
     from nexus import developer_learning as learning
     from nexus.learning import LearningStore
     from contextlib import closing
@@ -130,10 +202,11 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
     cognitive = open_guardian(owner.path.parent, Policy(
         allowed=frozenset(permissions),
         approval_required=frozenset({learning.ACTION}) if with_learning else frozenset()))
+    actions = {IMPORT_ACTION, patch.ACTION, workspace.ACTION, workspace.REVIEW_ACTION}
+    if with_cycle:
+        actions.add(sandbox.ACTION)
     controller = open_guardian(owner.path.parent, Policy(
-        allowed=frozenset({"developer.execute"}),
-        approval_required=frozenset({IMPORT_ACTION, patch.ACTION,
-                                     workspace.ACTION, workspace.REVIEW_ACTION})))
+        allowed=frozenset({"developer.execute"}), approval_required=frozenset(actions)))
     installed = asyncio.run(OllamaCatalog().installed())
     rows = [row for row in installed if identity(row["name"], row["digest"]) == ident]
     assert len(rows) == 1, "Exact local model not installed; no download attempted"
@@ -152,12 +225,31 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         "quality": 3, "latency": 3,
     }, installed, 0, True)
     source = tmp_path / "live-source.tar"
-    source_sha = archive(source, [(PATH, tarfile.REGTYPE, BEFORE)])
+    entries = [(PATH, tarfile.REGTYPE, BEFORE)]
+    if with_cycle:
+        entries.append((TEST_PATH, tarfile.REGTYPE, TEST_BODY))
+    source_sha = archive(source, entries)
     # Only fixed synthetic setup data; no model-created inputs yet.
     stage_import(root, controller, "original", source, source_sha, confirm=confirm)
     receipt = patch.digest((root / "source-imports/original/receipt.json").read_bytes())
     base = workspace.promote_draft(root, controller, "original", "base", receipt, confirm=confirm)
     print("BASE ORACLE:", score(BEFORE), "/", len(CASES), flush=True)
+    baseline = None
+    goal = GOAL
+    if with_cycle:
+        base_work = root / "workspaces/base"
+        assert git(base_work, "show", base["commit_sha"] + ":" + PATH) == BEFORE
+        assert git(base_work, "show", base["commit_sha"] + ":" + TEST_PATH) == TEST_BODY
+        baseline = sandbox.run_task(root, controller, "base", "python-tests",
+                                    base["commit_sha"], confirm=confirm)
+        baseline_sha = verify_native_receipt(
+            baseline, DeveloperStore(root / "nexus.db").run_detail(baseline["run_id"]),
+            "base", base["commit_sha"], passed=False)
+        print("LIVE BASELINE TEST RECEIPT", cognition.canonical({
+            "run_id": baseline["run_id"], "commit_sha": base["commit_sha"],
+            "log_sha256": baseline_sha, "exit_code": 1, "passed": 1, "tests": 5,
+        }).decode(), flush=True)
+        goal += " The isolated baseline test run failed four of five assertions."
     observed = {}
     async def observe_real_inference(*args, **kwargs):
         # This is the production router, not a mock or a replacement answer.
@@ -186,7 +278,7 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
             print(title, cognition.canonical(evidence).decode("ascii"), flush=True)
             return input("Digite YES para confirmar: ") == "YES"
         learned = asyncio.run(learning.observe(root, cognitive, catalog,
-            source="original", receipt=receipt, paths=[PATH], goal=GOAL,
+            source="original", receipt=receipt, paths=[PATH], goal=goal,
             name=name, digest=digest, confirm=learning_confirm, infer=observe_real_inference))
         proposal = learned["proposal"]
         key = learned["learning"]["id"]
@@ -200,7 +292,7 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         assert proposal is not None, "Model output rejected; only pending rejection observation retained"
     else:
         proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
-            source="original", receipt=receipt, paths=[PATH], goal=GOAL,
+            source="original", receipt=receipt, paths=[PATH], goal=goal,
             name=name, digest=digest, confirmed=True, infer=observe_real_inference))
     assert proposal["model_identity"] == ident and proposal["provider"] == "ollama"
     raw = verify_candidate(proposal, receipt)
@@ -259,6 +351,32 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
             "pending_before_review":True,"memory_after_review":True,
             "functional_validation_in_memory":False,
             "disposable_profile":True,"authorization_to_execute":False}).decode(), flush=True)
+    if with_cycle:
+        # Only the exact known-safe candidate and immutable trusted tests enter
+        # the existing fixed, human-authorized sandbox; no arbitrary model code.
+        assert git(work, "show", head + ":" + TEST_PATH) == TEST_BODY
+        assert git(work, "diff", "--name-only", base["commit_sha"], head).splitlines() == [PATH.encode()]
+        checked = sandbox.run_task(root, controller, "review", "python-tests",
+                                   head, confirm=confirm)
+        store = DeveloperStore(root / "nexus.db")
+        checked_sha = verify_native_receipt(
+            checked, store.run_detail(checked["run_id"]), "review", head, passed=True)
+        assert baseline["run_id"] != checked["run_id"]
+        assert len(store.runs()) == 2
+        assert verify_native_receipt(baseline, store.run_detail(baseline["run_id"]),
+                                     "base", base["commit_sha"], passed=False) == baseline_sha
+        assert git(root / "workspaces/base", "rev-parse", "HEAD").decode().strip() == base["commit_sha"]
+        assert git(work, "rev-parse", "HEAD").decode().strip() == head
+        assert git(work, "remote") == b""
+        assert not controller.approvals
+        print("LIVE FUNCTIONAL CYCLE PASS", cognition.canonical({
+            "baseline_run": baseline["run_id"], "baseline_log_sha256": baseline_sha,
+            "candidate_run": checked["run_id"], "candidate_log_sha256": checked_sha,
+            "base_sha": base["commit_sha"], "head_sha": head,
+            "tests_sha256": patch.digest(TEST_BODY), "baseline_passed": 1,
+            "candidate_passed": 5, "cases": 5, "integration_allowed": False,
+            "disposable_profile": True, "review_required": True,
+        }).decode(), flush=True)
     print("CANDIDATE ORACLE:", score(candidate), "/", len(CASES), flush=True)
     print("LIVE COGNITIVE FIXTURE PASS", cognition.canonical({
         "model_identity": ident, "proposal_sha256": proposal["proposal_sha256"],
@@ -268,5 +386,5 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         "output_format": proposal["output_format"],
         "head_sha": head, "baseline_passed": score(BEFORE),
         "candidate_passed": score(candidate), "cases": len(CASES),
-        "generated_code_executed": False, "integration_allowed": False,
+        "generated_code_executed": with_cycle, "integration_allowed": False,
     }).decode(), flush=True)
