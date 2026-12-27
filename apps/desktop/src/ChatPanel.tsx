@@ -8,6 +8,7 @@ const chatUploadCall:ChatUploadCall=(action,args)=>invoke("backend_chat_upload",
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
+import {developerChatRoute,developerChatBlock} from "./developerChatRoute";
 import {spokenText} from "./spokenText";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import {conversationVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
@@ -295,11 +296,20 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  }
  const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
  const activeEmbedding=embeddingSelection?.session===active.id?embeddingSelection:null;
- const sendBlock=embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
+ const developerRoute=developerChatRoute(message);
+ const explicitDeveloper=developerRoute?.kind==="explicit";
+ const draftBlock=developerRoute?developerChatBlock(developerRoute,{
+  busy:embeddingLoading||generating||dictating||capturing,reviewOpen:developerSource!==null,
+  attachments:attachments.length,memory:useMemory,embedding:!!activeEmbedding
+ }):"";
+ const sendBlock=explicitDeveloper?draftBlock:embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
  async function send(voiceText?:string){
   const user=voiceText??message;
   if(requestId.current||!user.trim())return;
   if(sendBlock){setError(sendBlock);return;}
+  if(voiceText===undefined&&developerRoute?.kind==="explicit"){
+   setError("");setDeveloperSource(developerRoute.source);return;
+  }
   if(!voiceText&&musicCommand){onOpenMusic?.();setMessage("");return;}
   if(voiceText)setMessage(user);
   if(!validAttachmentSelection(attachments)){setError(attachmentLimitMessage);return;}
@@ -551,12 +561,15 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    conversationAvailable={visible&&nativeVoice.dictation&&nativeVoice.synthesis&&!!model&&!message.trim()&&!attachments.length&&!useMemory&&!capturing&&!generating&&!reading&&!voiceExchange}
    onConversation={text=>setPendingVoice({text:text.trim().slice(0,4000),session:active.id,model,routing})}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
-   {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
-     title={sendBlock||(!message.trim()?"Escreva uma mensagem":"Enviar mensagem")} disabled={!!sendBlock||!message.trim()}>
+   {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label={explicitDeveloper?"Revisar tarefa Developer":"Enviar mensagem"}
+     title={sendBlock||(!message.trim()?"Escreva uma mensagem":explicitDeveloper?"Revisar tarefa Developer":"Enviar mensagem")} disabled={!!sendBlock||!message.trim()}>
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
- {message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null} onClick={()=>setDeveloperSource(message)}>Preparar rascunho Developer</button>}
+ {message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null||!!draftBlock}
+  onClick={()=>setDeveloperSource(developerRoute?.source??message)}>{developerRoute?"Revisar tarefa com Developer":"Preparar rascunho Developer"}</button>}
+ {developerRoute?.kind==="suggested"&&<p role="status">{draftBlock||"Developer pode preparar esta tarefa. Enviar continua sendo conversa normal."}</p>}
+ {explicitDeveloper&&!draftBlock&&<p role="status">Enter abre a revisão Developer; não envia ao modelo nem executa a tarefa. O texto original fica no campo de mensagem.</p>}
  {developerSource!==null&&<DeveloperHandoff source={developerSource} onClose={()=>setDeveloperSource(null)}/>}
  {attachMenu&&<section className="attachment-menu" aria-label="Tipos de anexos">
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código</button>
