@@ -595,7 +595,12 @@ def main():
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         draft = browser.find_element(*composer)
         assert draft.get_attribute("value") == "Rascunho do smoke"
-        click((By.XPATH, "//button[normalize-space()='Preparar rascunho Developer']"))
+        # The permanent shortcuts were removed from the chat at the owner's request.
+        assert not browser.find_elements(By.XPATH, "//button[normalize-space()='Preparar rascunho Developer' or normalize-space()='Usar embeddings salvos na próxima resposta']")
+        navigate("Configurações")
+        click((By.XPATH, "//button[.='Chat e histórico']"))
+        click((By.XPATH, "//button[normalize-space()='Revisar rascunho com Developer']"))
+        wait.until(conditions.visibility_of_element_located(composer))
         handoff = (By.CSS_SELECTOR, "section[aria-label='Rascunho para Developer']")
         wait.until(conditions.visibility_of_element_located(handoff))
         assert browser.find_element(By.CSS_SELECTOR, "textarea[aria-label='Descrição do rascunho Developer']").get_attribute("value") == "Rascunho do smoke"
@@ -603,6 +608,37 @@ def main():
         wait.until(conditions.invisibility_of_element_located(handoff))
         assert browser.find_element(*composer).get_attribute("value") == "Rascunho do smoke"
         print("Native Chat Developer draft preview and cancel passed (no write)", flush=True)
+
+        # The new route returns directly to the expanded conversation. Inspect real
+        # controls, not a simulated prototype, and preserve the existing draft.
+        sessions = (By.CSS_SELECTOR, ".chat-sessions")
+        presence = (By.CSS_SELECTOR, ".chat-presence")
+        wait.until(conditions.visibility_of_element_located(sessions))
+        wait.until(conditions.visibility_of_element_located(presence))
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".chat-transcript")))
+        wait.until(conditions.invisibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        assert browser.execute_script("""
+            const root=document.querySelector('.chat-dock[data-expanded="true"]');
+            const input=root?.querySelector('.chat-input-wrap');
+            const mic=input?.querySelector('.chat-microphone');
+            const send=input?.querySelector('.send-button');
+            if(!root||!mic||!send)return false;
+            const m=mic.getBoundingClientRect(),s=send.getBoundingClientRect();
+            const a=root.querySelector('.chat-sessions').getBoundingClientRect();
+            const b=root.querySelector('.chat-center').getBoundingClientRect();
+            const c=root.querySelector('.chat-presence').getBoundingClientRect();
+            const h=document.querySelector('.topbar').getBoundingClientRect();
+            return m.width>0&&s.width>0&&m.right<=s.left+2&&Math.abs(m.top-s.top)<4&&
+                (innerWidth<=700||(a.right<=b.left+2&&b.right<=c.left+2&&Math.abs(a.top-h.bottom)<4));
+        """), "Chat panels or microphone/send alignment invalid"
+        current = browser.find_element(By.CSS_SELECTOR, ".chat-session-list button[aria-current='true']").get_attribute("data-session-id")
+        assert current
+        click((By.CSS_SELECTOR, ".chat-sessions .chat-new-session"))
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        assert browser.find_element(By.CSS_SELECTOR, ".chat-session-list button[aria-current='true']").get_attribute("data-session-id") != current
+        click((By.CSS_SELECTOR, f".chat-session-list button[data-session-id='{current}']"))
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "Rascunho do smoke")
+        print("NATIVE V1.4 CHAT LAYOUT AND DRAFT ISOLATION: PASS", flush=True)
         click(composer)
         browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
         wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
