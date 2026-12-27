@@ -782,6 +782,22 @@ def main():
             By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
         )))
         print("Native Tauri agent availability loaded")
+        unified="//section[@aria-label='Catálogo cognitivo unificado']"
+        wait.until(conditions.visibility_of_element_located((By.XPATH,unified)))
+        unified_provider=(By.CSS_SELECTOR,"select[aria-label='Provedor do catálogo unificado']")
+        select_by_keyboard(unified_provider,"llamacpp")
+        click((By.XPATH,unified+"//button[.='Consultar catálogos']"))
+        dot_model=(By.XPATH,unified+"//label[starts-with(normalize-space(.),'Modelo exato')]/select")
+        wait.until(lambda driver: llama_identity in [o.get_attribute("value") for o in Select(driver.find_element(*dot_model)).options])
+        select_by_keyboard(dot_model,llama_identity)
+        wait.until(conditions.element_to_be_clickable((By.XPATH,unified+"//label[starts-with(normalize-space(.),'Nome')]/input"))).send_keys("Dot sintético")
+        click((By.XPATH,unified+"//button[.='Salvar Dot']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH,unified),"Dot sintético"))
+        assert "Modelo sem perfil revisado" in browser.find_element(By.XPATH,unified).text
+        select_by_keyboard(unified_provider,"localai")
+        click((By.XPATH,unified+"//button[.='Consultar catálogos']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH,unified),"Consulte o provedor do Dot"))
+        print("NATIVE UNIFIED CATALOG AND DOT REFERENCE: PASS (synthetic identities, no inference)",flush=True)
 
         local = build_opener(ProxyHandler({}))
         headers = {**authorization, "Content-Type": "application/json"}

@@ -565,7 +565,7 @@ def diagnostic_input():
     report={"state":"blocked","head_sha":outcome["head_sha"],"service_unit":unit,
             "results":[{"name":"frontend","argv":["npm","test"],"exit_code":1}]}
     raw=("  \\x1b[31mFAIL\\x1b[0m  src/chatReactions.test.ts > "+bridge.FIXTURE_TEST+
-         "\\n      Tests  1 failed | 210 passed (211)\n").encode().decode("unicode_escape").encode()
+         "\\n      Tests  1 failed | 212 passed (213)\n").encode().decode("unicode_escape").encode()
     return report,outcome,raw
 
 
@@ -596,7 +596,7 @@ def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
     elif mode=="wrong-exit":
         outcome["exit_code"]=124
     elif mode=="missing-test":
-        raw=b"Tests 1 failed | 210 passed (211)"
+        raw=b"Tests 1 failed | 212 passed (213)"
     elif mode=="other-test":
         raw=raw.replace(b"chatReactions.test.ts",b"agendaCalendar.test.ts")
     elif mode=="extra-failure":
@@ -604,11 +604,11 @@ def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
     elif mode=="wrong-summary":
         raw=raw.replace(b"1 failed",b"2 failed")
     elif mode=="stale-summary":
-        raw=raw.replace(b"210 passed (211)",b"117 passed (118)")
+        raw=raw.replace(b"212 passed (213)",b"117 passed (118)")
     elif mode=="duplicate-summary":
-        raw+=b"Tests 1 failed | 210 passed (211)\n"
+        raw+=b"Tests 1 failed | 212 passed (213)\n"
     elif mode=="skipped-summary":
-        raw=raw.replace(b"210 passed (211)",b"209 passed | 1 skipped (211)")
+        raw=raw.replace(b"212 passed (213)",b"211 passed | 1 skipped (213)")
     elif mode=="oversized":
         raw+=b"x"*262145
     with pytest.raises(ValueError):
