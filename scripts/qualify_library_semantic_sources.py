@@ -8,6 +8,10 @@ from contextlib import closing, contextmanager, ExitStack
 from hashlib import sha256
 import json
 import os
+import pwd
+import re
+import subprocess
+import tempfile
 from pathlib import Path
 import sqlite3
 import stat
@@ -48,6 +52,53 @@ def grants(guardian,sources,intent):
         publication_approval=guardian.approve(worker.PUBLISH_APPROVE,scopes[worker.PUBLISH_APPROVE]))
 
 
+SYSTEM_PREFIX="nexus-r6-ssd-"
+
+
+def system_target(path,expected_uuid):
+    """Explicit system ext4 filesystem evidence, never a library volume grant."""
+    path=Path(path)
+    native.require(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",
+                                expected_uuid or "") is not None,"Exact system ext4 UUID required")
+    native.require(path.is_absolute() and path!=Path("/") and path.resolve(strict=True)==path,
+                   "Canonical private system fixture path required")
+    rows=json.loads(subprocess.check_output(["/usr/bin/findmnt","--json","--target",str(path),
+        "--output","TARGET,UUID,FSTYPE,OPTIONS"],text=True,timeout=5))["filesystems"]
+    native.require(len(rows)==1 and rows[0]["target"]=="/" and rows[0]["uuid"]==expected_uuid
+        and rows[0]["fstype"]=="ext4" and "rw" in rows[0]["options"].split(","),
+        "Expected writable system ext4 filesystem and exact UUID")
+    device=(Path("/dev/disk/by-uuid")/expected_uuid).stat()
+    root=os.stat("/")
+    current=path.stat()
+    native.require(stat.S_ISBLK(device.st_mode) and device.st_rdev==root.st_dev==current.st_dev
+        and stat.S_ISDIR(current.st_mode) and current.st_uid==os.getuid()
+        and not current.st_mode&0o022,"System filesystem or directory identity mismatch")
+    with ExitStack() as stack:
+        base_fd=os.open("/",storage.DIR)
+        stack.callback(os.close,base_fd)
+        fd=os.open(path,storage.DIR)
+        stack.callback(os.close,fd)
+        storage._mount(fd,base_fd)
+        native.require(storage.mount_id_matches(base_fd,Path("/"))
+                       and storage.stamp(os.fstat(fd))==storage.stamp(current),
+                       "System fixture mount or directory changed")
+        fs=os.fstatvfs(fd)
+        native.require(not fs.f_flag&os.ST_RDONLY and fs.f_frsize>0
+            and fs.f_bavail*fs.f_frsize>=1024**3,"Need at least 1GiB available on writable system ext4")
+    return current.st_dev,current.st_ino
+
+
+def system_root(expected_uuid):
+    """Allocate only a new private sibling in the account home; retain evidence."""
+    home=Path(pwd.getpwuid(os.getuid()).pw_dir)
+    native.require(os.getuid()!=0,"Run system fixture as normal user")
+    system_target(home,expected_uuid)
+    root=Path(tempfile.mkdtemp(prefix=SYSTEM_PREFIX,dir=home))
+    system_target(root,expected_uuid)
+    print("SYSTEM EXT4 SYNTHETIC ROOT:",root,flush=True)
+    return root
+
+
 @contextmanager
 def source_volume(root,physical_uuid):
     if physical_uuid is None:
@@ -81,15 +132,25 @@ def durable_digest(directory,filename):
 
 
 def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=False,crash=False,
-              physical_uuid=None):
+              physical_uuid=None,system_uuid=None):
     """Only generated fixed sources, in an isolated temporary or explicit ext4 leaf."""
     import qualify_library_semantic_isolation as iso
     root=Path(root)
     physical=physical_uuid is not None
+    system=system_uuid is not None
+    retained=physical or system
+    native.require(not (physical and system),"Physical and system fixture modes are exclusive")
+    if system:
+        home=Path(pwd.getpwuid(os.getuid()).pw_dir)
+        native.require(root.parent==home and root.name.startswith(SYSTEM_PREFIX)
+                       and root.resolve(strict=True)==root and not any(root.iterdir())
+                       and stat.S_IMODE(root.stat().st_mode)==0o700,
+                       "System fixture must be a fresh private home directory")
+        system_identity=system_target(root,system_uuid)
     native.require(not (challenge and crash),"Select separate challenge and crash fixtures")
-    native.require(not physical or ((challenge or crash) and probe is native.native_probe),
-                   "Physical mode requires fixed native challenge or crash")
-    fixture_name="nexus-r6-semantic-"+uuid4().hex if physical else "semantic-r5a"
+    native.require(not retained or ((challenge or crash) and probe is native.native_probe),
+                   "Retained mode requires fixed native challenge or crash")
+    fixture_name="nexus-r6-semantic-"+uuid4().hex if retained else "semantic-r5a"
     with source_volume(root,physical_uuid) as (uuid,mountpoint,volume), ExitStack() as stack:
         library=storage.open_dir(stack,volume,"Library",volume,fresh=False)
         private=storage.open_dir(stack,library,fixture_name,volume,fresh=True)
@@ -99,8 +160,8 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
         path=root/"Library"/fixture_name
         native.require(storage.stamp(path.stat())==storage.stamp(os.fstat(private)),
                        "Fixture root changed")
-        if physical:
-            print("PHYSICAL SYNTHETIC ROOT:",path,flush=True)
+        if retained:
+            print("PHYSICAL SYNTHETIC ROOT:" if physical else "SYSTEM FIXTURE CORPUS:",path,flush=True)
         db_path=path/"queue"/"progress.sqlite"
         guardian_path=path/"security"/"guardian.sqlite"
         guardian=RuntimeGuardian(guardian_path,POLICY)
@@ -345,13 +406,21 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
         evidence=dict(rankings=result,production_qualified=False,review_required=True,
                     physical_ext4=physical,synthetic=True,**({"challenge":challenge_evidence} if challenge else {}),
                     **({"crash":crash_evidence} if crash else {}))
-        if physical:
-            # Confirm the same visible device and the newly owned directory
-            # before fsync and publication. No physical fallback.
-            native.require(storage.physical_target(root,physical_uuid)==(uuid,mountpoint)
-                           and storage.mount_id_matches(volume,root)
-                           and storage.stamp(path.stat())==storage.stamp(os.fstat(private)),
-                           "Physical mount or root changed before evidence")
+        if retained:
+            # System ext4 is a distinct synthetic storage mode. Physical
+            # volume qualification continues to require the real pin above.
+            def verify_retained_root():
+                if physical:
+                    native.require(storage.physical_target(root,physical_uuid)==(uuid,mountpoint)
+                                   and storage.mount_id_matches(volume,root),
+                                   "Physical mount changed")
+                else:
+                    native.require(system_target(root,system_uuid)==system_identity
+                                   and (os.fstat(volume).st_dev,os.fstat(volume).st_ino)==system_identity,
+                                   "System fixture root changed")
+                native.require(storage.stamp(path.stat())==storage.stamp(os.fstat(private)),
+                               "Retained fixture path changed")
+            verify_retained_root()
             ledger_digest=durable_digest(queue,"progress.sqlite")
             audit_digest=durable_digest(security,"guardian.sqlite")
             native.require(ledger_digest==sha256(before).hexdigest(),"Durable ledger changed")
@@ -368,11 +437,16 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
                 sources=[dict(filename=filename,source_sha256=sha256(data).hexdigest(),
                               stamp=stamp) for filename,(data,stamp) in original.items()],
                 service_completion_required=True)
+            if system:
+                evidence.update(schema="library-semantic-r6-system-fixture-v1",
+                    system_ext4_fixture=True,system_filesystem_uuid=system_uuid,
+                    volume_discovery_substituted=True)
             raw=json.dumps(evidence,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
             storage.write_new(private,"evidence.json",raw)
             native.require(durable_digest(private,"evidence.json")==sha256(raw).hexdigest(),
                            "Retained evidence digest changed")
-            native.require(storage.mount_id_matches(volume,root),"Physical mount changed after evidence")
-            print("PHYSICAL EVIDENCE:",path/"evidence.json",flush=True)
-            print("PHYSICAL EVIDENCE SHA-256:",sha256(raw).hexdigest(),flush=True)
+            verify_retained_root()
+            prefix="PHYSICAL" if physical else "SYSTEM FIXTURE"
+            print(prefix+" EVIDENCE:",path/"evidence.json",flush=True)
+            print(prefix+" EVIDENCE SHA-256:",sha256(raw).hexdigest(),flush=True)
         return evidence
