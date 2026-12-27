@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""R4a: one fixed synthetic embedding in the R3d isolated CPU profile."""
+import argparse
+import base64
+from contextlib import closing, redirect_stdout
+from hashlib import sha256
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+SCRIPT=Path(__file__).resolve()
+PKG=SCRIPT.parents[1]/"apps/backend/nexus"
+VERSION="0.40.25"
+MODEL="nomic-embed-text:latest"
+CONTEXT=2048
+DIMENSIONS=768  # Proposed exact dimension; verify, never silently adapt.
+TEXT="search_query: Como cultivar tomates em uma horta?"
+MAX_ENVELOPE=128*1024
+PORT=11434
+ACTIONS=("library.knowledge.semantic.execute.fixture","models.read","models.embed","resources.read")
+
+
+def require(ok,label):
+    if not ok:
+        raise RuntimeError(label)
+
+
+def fixed_body():
+    return json.dumps(dict(model=MODEL,input=TEXT,truncate=False,keep_alive="0s",
+        options=dict(num_ctx=CONTEXT,num_gpu=0,num_thread=2)),
+        ensure_ascii=True,separators=(",",":"),sort_keys=True,allow_nan=False).encode("ascii")
+
+
+def fixture_item():
+    from nexus import library_knowledge_semantic_artifacts as gate
+    from nexus import library_knowledge_semantic_plan as plan
+    from nexus import library_knowledge_semantic_rank as ranker
+    from nexus import library_knowledge_semantic_worker as worker
+    profile=plan.EmbeddingProfile("ollama",gate.MODEL,gate.DIGEST,CONTEXT,DIMENSIONS)
+    plan_identity=sha256(b"nexus-r4a-fixed-synthetic-wire-probe-v1").hexdigest()
+    request=ranker._request(plan_identity,profile,sha256(TEXT.encode("utf-8")).hexdigest(),None)
+    return worker.Input(request,TEXT)
+
+
+def sandbox_command(decoy,bundle,wire_digest):
+    import qualify_library_semantic_isolation as iso
+    require(wire_digest==sha256(fixed_body()).hexdigest(),"Unexpected fixed fixture wire digest")
+    cmd=iso.sandbox_command(decoy,bundle,hold=False)
+    marker=cmd.index("--remount-ro")
+    # Keep the R3d worker for the exact mounted-artifact checks. Only mount
+    # this additional fixed qualification script and an empty legacy directory.
+    cmd[marker:marker]=["--dir","/models/manifests","--ro-bind",str(SCRIPT),"/qualify/native.py"]
+    tail=cmd.index("--")
+    require(cmd[tail+1:]==["/usr/bin/python3","-I","-S","/qualify/worker.py","--inside"],
+            "Unexpected R3d sandbox command")
+    cmd[tail+1:]=["/usr/bin/python3","-I","-S","/qualify/native.py","--inside",
+                 "--wire-sha256",wire_digest]
+    return cmd
+
+
+def local_http(path,*,body=None,timeout=5,limit=MAX_ENVELOPE,sent=None):
+    require((path in ("/api/version","/api/tags") and body is None and sent is None)
+            or (path=="/api/embed" and body==fixed_body()),"Unexpected fixture endpoint or input")
+    with closing(http.client.HTTPConnection("127.0.0.1",PORT,timeout=timeout)) as conn:
+        conn.request("GET" if body is None else "POST",path,body=body,
+                     headers={"Accept":"application/json","Content-Type":"application/json"})
+        if sent is not None:
+            sent()
+        response=conn.getresponse()
+        raw=response.read(limit+1)
+        require(0<len(raw)<=limit,"Native response exceeds budget or is empty")
+        return response.status,raw
+
+
+def validate_inventory(version,inventory,manifest):
+    require(type(version) is dict and version.get("version")==VERSION,"Ollama version mismatch")
+    rows=inventory.get("models") if type(inventory) is dict else None
+    require(type(rows) is list and len(rows)==1 and type(rows[0]) is dict
+            and rows[0].get("name")==MODEL and rows[0].get("digest")==manifest,
+            "Isolated model inventory mismatch")
+
+
+def inside(wire_digest):
+    sys.path.insert(0,"/qualify")
+    import worker as iso
+    from nexus import library_knowledge_semantic_artifacts as gate
+    from nexus.library_media_translation import _unique
+    require(wire_digest==sha256(fixed_body()).hexdigest() and gate.MODEL==MODEL,
+            "Unexpected fixed embedding request")
+    # Same exact R3d checks, redirected to stderr so stdout is only the
+    # bounded supervisor protocol. No native start until all checks pass.
+    with redirect_stdout(sys.stderr):
+        iso.inside(False)
+    env={"PATH":"/usr/bin","HOME":"/tmp/home","LC_ALL":"C","OLLAMA_MODELS":"/models",
+         "OLLAMA_HOST":f"127.0.0.1:{PORT}","OLLAMA_NO_CLOUD":"1","OLLAMA_NOPRUNE":"true",
+         "OLLAMA_NUM_PARALLEL":"1","OLLAMA_MAX_LOADED_MODELS":"1","OLLAMA_MAX_QUEUE":"1",
+         "OLLAMA_KEEP_ALIVE":"0","GOMAXPROCS":"2","OMP_NUM_THREADS":"2",
+         "CUDA_VISIBLE_DEVICES":"-1","ROCR_VISIBLE_DEVICES":"-1"}
+    Path(env["HOME"]).mkdir(mode=0o700)
+    proc=subprocess.Popen((str(gate.ENGINE),"serve"),cwd="/tmp",env=env,
+        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
+        start_new_session=True,close_fds=True)
+    try:
+        deadline=time.monotonic()+25
+        while True:
+            require(proc.poll() is None and time.monotonic()<deadline,"Isolated Ollama did not become ready")
+            try:
+                status,raw=local_http("/api/version",timeout=2,limit=4096)
+                if status==200:
+                    version=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique)
+                    break
+            except OSError:
+                pass
+            time.sleep(.25)
+        status,raw=local_http("/api/tags",limit=64*1024)
+        require(status==200,"Isolated inventory request failed")
+        validate_inventory(version,json.loads(raw.decode("utf-8"),object_pairs_hook=_unique),gate.DIGEST)
+        print("PASS: isolated Ollama version and exact Nomic manifest",file=sys.stderr,flush=True)
+        status,raw=local_http("/api/embed",body=fixed_body(),timeout=50,
+                             sent=lambda:print("REQUEST_SENT",flush=True))
+        require(status==200,f"Fixed embedding returned HTTP {status}")
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid,signal.SIGTERM)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid,signal.SIGKILL)
+                proc.wait(timeout=5)
+    # Only the fixed synthetic envelope passes through this bounded pipe;
+    # raw vectors are never printed by the outer supervisor.
+    print("RESULT "+wire_digest+" "+str(status)+" "+base64.b64encode(raw).decode("ascii"),flush=True)
+
+
+def native_probe(decoy,bundle,group,stop,prepared):
+    if stop():
+        raise InterruptedError("Synthetic embedding revoked before launch")
+    import qualify_library_semantic_isolation as iso
+    from qualify_library_media_translation_native import receive_batch
+    process=subprocess.Popen(sandbox_command(decoy,bundle,prepared.wire_sha256),
+        cwd="/",env={"PATH":"/usr/bin","LC_ALL":"C"},stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,close_fds=True,
+        pass_fds=(bundle.engine.fd,*(x.fd for x in bundle.artifacts)))
+    try:
+        require(Path(f"/proc/{process.pid}/cgroup").read_text().splitlines()==["0::"+iso.group_path(os.getuid())],
+                "Embedding sandbox outside capped group")
+        def sent():
+            if stop():
+                raise InterruptedError("Synthetic embedding revoked at send marker")
+            iso.snapshot(group)
+        wire,status,raw=receive_batch(process,stop,time.monotonic()+90,sent)
+        require(wire==prepared.wire_sha256 and not stop(),"Revoked or changed wire response")
+    finally:
+        try:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        finally:
+            process.stdout.close()
+            iso.wait_empty(group)
+    iso.snapshot(group)
+    return status,raw
+
+
+def qualification(guardian,decoy,bundle,group):
+    from nexus import library_knowledge_semantic_ollama as wire
+    from nexus.guardian import Decision
+    for action in ACTIONS:
+        guardian.require(action)
+    epoch=guardian.epoch
+    def stop():
+        return guardian.status()["stopped"] or guardian.epoch!=epoch or any(
+            guardian.policy.evaluate(action)!=Decision.ALLOW for action in ACTIONS)
+    item=fixture_item()
+    prepared=wire.prepare(item)
+    require(prepared.body==fixed_body(),"Fixed worker body differs from guarded wire contract")
+    status,raw=native_probe(decoy,bundle,group,stop,prepared)
+    candidate=wire.accept(item,raw,expected_wire_sha256=prepared.wire_sha256,status=status)
+    if stop():
+        raise InterruptedError("Synthetic embedding revoked before evidence")
+    return dict(model=MODEL,manifest_sha256=item.request.profile.digest,
+        engine_sha256=bundle.engine.sha256,dimensions=len(candidate.evidence.values),
+        input_sha256=item.request.input_sha256,request_sha256=item.request.identity,
+        wire_sha256=candidate.wire_sha256,envelope_sha256=candidate.envelope_sha256,
+        vector_sha256=candidate.evidence.vector_sha256,prompt_tokens_claim=candidate.prompt_tokens_claim,
+        review_required=True,production_qualified=False,ranking_qualified=False)
+
+
+def service(models_dir):
+    sys.path.insert(0,str(PKG.parent))
+    import qualify_library_semantic_isolation as iso
+    from qualify_library_acquisition_resources import fields,singleton,delta
+    from nexus import library_knowledge_semantic_artifacts as gate
+    from nexus.guardian import Policy,RuntimeGuardian
+    expected=iso.group_path(os.getuid())
+    require(os.getuid()!=0 and Path("/proc/self/cgroup").read_text().splitlines()==["0::"+expected],
+            "Expected dedicated user cgroup")
+    cmd=["/usr/bin/systemctl","--user","show",iso.UNIT]
+    for key in (*iso.MANAGER,"InvocationID","MainPID","ControlGroup","ActiveState"):
+        cmd.extend(("-p",key))
+    rec=fields(subprocess.check_output(cmd,text=True,timeout=10,env=iso.environment()),"=")
+    iso.manager_check(rec,pid=os.getpid(),invocation=os.environ.get("INVOCATION_ID"),path=expected)
+    group=iso.CGROOT/expected.lstrip("/")
+    singleton(group,os.getpid())
+    before=iso.snapshot(group)
+    started=time.monotonic()
+    print("PASS: exact manager/kernel caps: RAM=2GiB, CPU=100%, swap=0, tasks=64",flush=True)
+    with gate.pinned_bundle(models_dir) as bundle:
+        with tempfile.TemporaryDirectory(prefix="nexus-semantic-host-",dir="/tmp") as tmp:
+            decoy=Path(tmp)/"private.txt"
+            decoy.write_bytes(b"private synthetic decoy")
+            guardian=RuntimeGuardian(Path(tmp)/"guardian.sqlite",Policy(allowed=frozenset(ACTIONS)))
+            evidence=qualification(guardian,decoy,bundle,group)
+            require(decoy.read_bytes()==b"private synthetic decoy"
+                    and all(guardian.audit(action=a,decision="allow") for a in ACTIONS),"Fixture audit or decoy mismatch")
+    singleton(group,os.getpid())
+    metrics=delta(before,iso.snapshot(group))
+    metrics["wall_seconds"]=round(time.monotonic()-started,3)
+    print("SYNTHETIC EMBEDDING EVIDENCE:",json.dumps(evidence,sort_keys=True),flush=True)
+    print("GROUP RESOURCE METRICS:",json.dumps(metrics,sort_keys=True),flush=True)
+    print("PASS: exact artifacts preserved; no OOM/ceiling events or live descendants",flush=True)
+
+
+def launch(models_dir):
+    import qualify_library_semantic_isolation as iso
+    require(os.getuid()!=0 and models_dir and models_dir.is_absolute()
+            and models_dir.resolve(strict=True)==models_dir and models_dir!=Path("/")
+            and not any(models_dir.is_relative_to(Path(x)) for x in ("/usr/bin","/usr/lib")),
+            "Explicit canonical models directory outside runtime mounts required")
+    available=re.search(r"^MemAvailable:\s+(\d+) kB$",Path("/proc/meminfo").read_text(),re.MULTILINE)
+    require(available and int(available[1])*1024>=3*1024**3,"Need at least 3GiB available RAM")
+    env=iso.environment()
+    path=iso.CGROOT/iso.group_path(os.getuid()).lstrip("/")
+    def listed():
+        return bool(subprocess.check_output(["/usr/bin/systemctl","--user","list-units",
+            "--all","--plain","--no-legend",iso.UNIT],env=env,text=True,timeout=5).strip())
+    require(not listed() and not path.exists(),"Existing semantic qualification unit")
+    cmd=["/usr/bin/systemd-run","--user","--wait","--pipe","--collect","--unit="+iso.UNIT,
+         "--slice=app.slice","--service-type=exec",*("-p"+p for p in iso.PROPERTIES),
+         "/usr/bin/python3",str(SCRIPT),"--service","--models-dir",str(models_dir)]
+    try:
+        result=subprocess.run(cmd,check=False,env=env,timeout=iso.RUNTIME+30)
+    finally:
+        deadline=time.monotonic()+10
+        while listed() or path.exists():
+            require(time.monotonic()<deadline,"Semantic qualification collection unconfirmed")
+            time.sleep(.2)
+        print("PASS: semantic qualification unit and cgroup collected",flush=True)
+    require(result.returncode==0,"Synthetic embedding qualification failed")
+    print("=== V1.2.8 R4a NATIVE SYNTHETIC EMBEDDING PASS (REVIEW REQUIRED) ===")
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    mode=p.add_mutually_exclusive_group()
+    mode.add_argument("--inside",action="store_true",help=argparse.SUPPRESS)
+    mode.add_argument("--service",action="store_true",help=argparse.SUPPRESS)
+    p.add_argument("--wire-sha256",help=argparse.SUPPRESS)
+    p.add_argument("--models-dir",type=Path)
+    args=p.parse_args()
+    require((args.inside and args.models_dir is None and args.wire_sha256 is not None)
+            or (not args.inside and args.models_dir is not None and args.wire_sha256 is None),"Invalid fixture mode")
+    if args.inside:
+        inside(args.wire_sha256)
+    elif args.service:
+        service(args.models_dir)
+    else:
+        launch(args.models_dir)
+
+
+if __name__=="__main__":
+    main()
