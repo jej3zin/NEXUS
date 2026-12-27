@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""R4a: one fixed synthetic embedding in the R3d isolated CPU profile."""
+"""Fixed R4a embedding and R4b synthetic ranking/STOP in the R3d CPU profile."""
 import argparse
 import base64
 from contextlib import closing, redirect_stdout
 from hashlib import sha256
 import http.client
 import json
+from math import fsum
 import os
 from pathlib import Path
 import re
@@ -22,6 +23,14 @@ MODEL="nomic-embed-text:latest"
 CONTEXT=2048
 DIMENSIONS=768  # Proposed exact dimension; verify, never silently adapt.
 TEXT="search_query: Como cultivar tomates em uma horta?"
+CASES={
+    "r4a": TEXT,
+    "related": "search_document: Para produzir frutos do tomateiro, use terra fértil, boa luz solar e irrigação regular.",
+    "related2": "search_document: O cultivo de tomateiros exige solo bem drenado, regas regulares e exposição ao sol.",
+    "contrast": "search_document: A troca de um pneu de bicicleta exige uma câmara de ar e ferramentas adequadas.",
+    "cancel": "search_query: Quais os cuidados de uma horta com pouca luz?",
+}
+RANK_CASES=("r4a","related","related2","contrast")
 MAX_ENVELOPE=128*1024
 PORT=11434
 ACTIONS=("library.knowledge.semantic.execute.fixture","models.read","models.embed","resources.read")
@@ -32,26 +41,31 @@ def require(ok,label):
         raise RuntimeError(label)
 
 
-def fixed_body():
-    return json.dumps(dict(model=MODEL,input=TEXT,truncate=False,keep_alive="0s",
+def fixed_body(case="r4a"):
+    require(case in CASES,"Unknown fixed case")
+    return json.dumps(dict(model=MODEL,input=CASES[case],truncate=False,keep_alive="0s",
         options=dict(num_ctx=CONTEXT,num_gpu=0,num_thread=2)),
         ensure_ascii=True,separators=(",",":"),sort_keys=True,allow_nan=False).encode("ascii")
 
 
-def fixture_item():
+def fixture_item(case="r4a"):
     from nexus import library_knowledge_semantic_artifacts as gate
     from nexus import library_knowledge_semantic_plan as plan
     from nexus import library_knowledge_semantic_rank as ranker
     from nexus import library_knowledge_semantic_worker as worker
     profile=plan.EmbeddingProfile("ollama",gate.MODEL,gate.DIGEST,CONTEXT,DIMENSIONS)
     plan_identity=sha256(b"nexus-r4a-fixed-synthetic-wire-probe-v1").hexdigest()
-    request=ranker._request(plan_identity,profile,sha256(TEXT.encode("utf-8")).hexdigest(),None)
-    return worker.Input(request,TEXT)
+    require(case in CASES,"Unknown fixed case")
+    if case!="r4a":
+        plan_identity=sha256(b"nexus-r4b-fixed-query-passage-v1").hexdigest()
+    text=CASES[case]
+    request=ranker._request(plan_identity,profile,sha256(text.encode("utf-8")).hexdigest(),None)
+    return worker.Input(request,text)
 
 
-def sandbox_command(decoy,bundle,wire_digest):
+def sandbox_command(decoy,bundle,wire_digest,*,case="r4a"):
     import qualify_library_semantic_isolation as iso
-    require(wire_digest==sha256(fixed_body()).hexdigest(),"Unexpected fixed fixture wire digest")
+    require(wire_digest==sha256(fixed_body(case)).hexdigest(),"Unexpected fixed fixture wire digest")
     cmd=iso.sandbox_command(decoy,bundle,hold=False)
     marker=cmd.index("--remount-ro")
     # Keep the R3d worker for the exact mounted-artifact checks. Only mount
@@ -62,12 +76,14 @@ def sandbox_command(decoy,bundle,wire_digest):
             "Unexpected R3d sandbox command")
     cmd[tail+1:]=["/usr/bin/python3","-I","-S","/qualify/native.py","--inside",
                  "--wire-sha256",wire_digest]
+    if case!="r4a":
+        cmd.extend(("--case",case))
     return cmd
 
 
-def local_http(path,*,body=None,timeout=5,limit=MAX_ENVELOPE,sent=None):
+def local_http(path,*,body=None,timeout=5,limit=MAX_ENVELOPE,sent=None,case="r4a"):
     require((path in ("/api/version","/api/tags") and body is None and sent is None)
-            or (path=="/api/embed" and body==fixed_body()),"Unexpected fixture endpoint or input")
+            or (path=="/api/embed" and body==fixed_body(case)),"Unexpected fixture endpoint or input")
     with closing(http.client.HTTPConnection("127.0.0.1",PORT,timeout=timeout)) as conn:
         conn.request("GET" if body is None else "POST",path,body=body,
                      headers={"Accept":"application/json","Content-Type":"application/json"})
@@ -87,12 +103,12 @@ def validate_inventory(version,inventory,manifest):
             "Isolated model inventory mismatch")
 
 
-def inside(wire_digest):
+def inside(wire_digest,case="r4a"):
     sys.path.insert(0,"/qualify")
     import worker as iso
     from nexus import library_knowledge_semantic_artifacts as gate
     from nexus.library_media_translation import _unique
-    require(wire_digest==sha256(fixed_body()).hexdigest() and gate.MODEL==MODEL,
+    require(wire_digest==sha256(fixed_body(case)).hexdigest() and gate.MODEL==MODEL,
             "Unexpected fixed embedding request")
     # Same exact R3d checks, redirected to stderr so stdout is only the
     # bounded supervisor protocol. No native start until all checks pass.
@@ -123,8 +139,15 @@ def inside(wire_digest):
         require(status==200,"Isolated inventory request failed")
         validate_inventory(version,json.loads(raw.decode("utf-8"),object_pairs_hook=_unique),gate.DIGEST)
         print("PASS: isolated Ollama version and exact Nomic manifest",file=sys.stderr,flush=True)
-        status,raw=local_http("/api/embed",body=fixed_body(),timeout=50,
-                             sent=lambda:print("REQUEST_SENT",flush=True))
+        def sent():
+            print("REQUEST_SENT",flush=True)
+            if case=="cancel":
+                # Hold the sent request before reading a response. The supervisor
+                # must revoke and collect the entire private sandbox.
+                time.sleep(20)
+                raise RuntimeError("STOP challenge was not interrupted")
+        status,raw=local_http("/api/embed",body=fixed_body(case),timeout=50,
+                             sent=sent,case=case)
         require(status==200,f"Fixed embedding returned HTTP {status}")
     finally:
         if proc.poll() is None:
@@ -139,12 +162,13 @@ def inside(wire_digest):
     print("RESULT "+wire_digest+" "+str(status)+" "+base64.b64encode(raw).decode("ascii"),flush=True)
 
 
-def native_probe(decoy,bundle,group,stop,prepared):
+def native_probe(decoy,bundle,group,stop,prepared,*,case="r4a",on_sent=None):
     if stop():
         raise InterruptedError("Synthetic embedding revoked before launch")
     import qualify_library_semantic_isolation as iso
     from qualify_library_media_translation_native import receive_batch
-    process=subprocess.Popen(sandbox_command(decoy,bundle,prepared.wire_sha256),
+    require((case=="cancel")==callable(on_sent),"Unexpected STOP callback")
+    process=subprocess.Popen(sandbox_command(decoy,bundle,prepared.wire_sha256,case=case),
         cwd="/",env={"PATH":"/usr/bin","LC_ALL":"C"},stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,close_fds=True,
         pass_fds=(bundle.engine.fd,*(x.fd for x in bundle.artifacts)))
@@ -155,6 +179,10 @@ def native_probe(decoy,bundle,group,stop,prepared):
             if stop():
                 raise InterruptedError("Synthetic embedding revoked at send marker")
             iso.snapshot(group)
+            if on_sent is not None:
+                require(process.poll() is None and str(process.pid) in
+                        (group/"cgroup.procs").read_text().splitlines(),"STOP challenge not live")
+                on_sent()
         wire,status,raw=receive_batch(process,stop,time.monotonic()+90,sent)
         require(wire==prepared.wire_sha256 and not stop(),"Revoked or changed wire response")
     finally:
@@ -193,7 +221,74 @@ def qualification(guardian,decoy,bundle,group):
         review_required=True,production_qualified=False,ranking_qualified=False)
 
 
-def service(models_dir):
+def ranking_qualification(guardian,decoy,bundle,group):
+    """Fixed query/passage comparisons only; no library or production ranking."""
+    from nexus import library_knowledge_semantic_ollama as wire
+    from nexus import library_knowledge_semantic_rank as ranker
+    from nexus.guardian import Decision
+    for action in (*ACTIONS,"guardian.stop","guardian.resume"):
+        guardian.require(action)
+    epoch=guardian.epoch
+    def stop():
+        return guardian.status()["stopped"] or guardian.epoch!=epoch or any(
+            guardian.policy.evaluate(action)!=Decision.ALLOW for action in ACTIONS)
+    def prepare(case):
+        item=fixture_item(case)
+        prepared=wire.prepare(item)
+        require(prepared.body==fixed_body(case),"Changed fixed ranking request")
+        return item,prepared
+    vectors={}
+    evidence={}
+    for case in RANK_CASES:
+        item,prepared=prepare(case)
+        status,raw=native_probe(decoy,bundle,group,stop,prepared,case=case)
+        candidate=wire.accept(item,raw,expected_wire_sha256=prepared.wire_sha256,status=status)
+        if stop():
+            raise InterruptedError("Ranking revoked before candidate acceptance")
+        _,unit,digest=ranker._checked_vector(candidate.evidence.values,DIMENSIONS)
+        require(digest==candidate.evidence.vector_sha256,"Vector identity mismatch")
+        vectors[case]=unit
+        evidence[case]=dict(input_sha256=item.request.input_sha256,
+            wire_sha256=candidate.wire_sha256,envelope_sha256=candidate.envelope_sha256,
+            vector_sha256=digest)
+    scores={case:fsum(a*b for a,b in zip(vectors["r4a"],vectors[case]))
+            for case in RANK_CASES[1:]}
+    require(min(scores["related"],scores["related2"])>scores["contrast"],
+            "Fixed Portuguese ranking order failed")
+    _,prepared=prepare("cancel")
+    markers=[]
+    def revoke():
+        markers.append(True)
+        guardian.set_stopped(True)
+    try:
+        native_probe(decoy,bundle,group,stop,prepared,case="cancel",on_sent=revoke)
+    except InterruptedError:
+        require(markers==[True] and guardian.status()["stopped"] and guardian.epoch!=epoch,
+                "STOP not confirmed after real request marker")
+    else:
+        raise RuntimeError("Revoked request unexpectedly returned")
+    # Exercise the actual prelaunch guard with a stale/stopped epoch, no spawn.
+    def denied():
+        try:
+            native_probe(decoy,bundle,group,stop,prepare("r4a")[1])
+        except InterruptedError:
+            return
+        raise RuntimeError("Revoked embedding launch unexpectedly accepted")
+    denied()
+    guardian.set_stopped(False)
+    denied()
+    require(not guardian.status()["stopped"] and guardian.epoch!=epoch,
+            "Stale epoch not revoked after resume")
+    print("PASS: both related passages outrank unrelated passage; sent request revoked and collected",flush=True)
+    print("PASS: stopped and stale-epoch launches denied; no cancelled response accepted",flush=True)
+    return dict(model=MODEL,manifest_sha256=fixture_item().request.profile.digest,
+        engine_sha256=bundle.engine.sha256,dimensions=DIMENSIONS,
+        cases=evidence,cosine_scores=scores,synthetic_ranking_passed=True,
+        sent_request_revoked=True,review_required=True,production_qualified=False,
+        ranking_qualified=False)
+
+
+def service(models_dir,*,ranking_fixture=False):
     sys.path.insert(0,str(PKG.parent))
     import qualify_library_semantic_isolation as iso
     from qualify_library_acquisition_resources import fields,singleton,delta
@@ -216,19 +311,20 @@ def service(models_dir):
         with tempfile.TemporaryDirectory(prefix="nexus-semantic-host-",dir="/tmp") as tmp:
             decoy=Path(tmp)/"private.txt"
             decoy.write_bytes(b"private synthetic decoy")
-            guardian=RuntimeGuardian(Path(tmp)/"guardian.sqlite",Policy(allowed=frozenset(ACTIONS)))
-            evidence=qualification(guardian,decoy,bundle,group)
+            allowed=(*ACTIONS,"guardian.stop","guardian.resume") if ranking_fixture else ACTIONS
+            guardian=RuntimeGuardian(Path(tmp)/"guardian.sqlite",Policy(allowed=frozenset(allowed)))
+            evidence=(ranking_qualification if ranking_fixture else qualification)(guardian,decoy,bundle,group)
             require(decoy.read_bytes()==b"private synthetic decoy"
                     and all(guardian.audit(action=a,decision="allow") for a in ACTIONS),"Fixture audit or decoy mismatch")
     singleton(group,os.getpid())
     metrics=delta(before,iso.snapshot(group))
     metrics["wall_seconds"]=round(time.monotonic()-started,3)
-    print("SYNTHETIC EMBEDDING EVIDENCE:",json.dumps(evidence,sort_keys=True),flush=True)
+    print("SYNTHETIC RANKING EVIDENCE:" if ranking_fixture else "SYNTHETIC EMBEDDING EVIDENCE:",json.dumps(evidence,sort_keys=True),flush=True)
     print("GROUP RESOURCE METRICS:",json.dumps(metrics,sort_keys=True),flush=True)
     print("PASS: exact artifacts preserved; no OOM/ceiling events or live descendants",flush=True)
 
 
-def launch(models_dir):
+def launch(models_dir,*,ranking_fixture=False):
     import qualify_library_semantic_isolation as iso
     require(os.getuid()!=0 and models_dir and models_dir.is_absolute()
             and models_dir.resolve(strict=True)==models_dir and models_dir!=Path("/")
@@ -245,6 +341,8 @@ def launch(models_dir):
     cmd=["/usr/bin/systemd-run","--user","--wait","--pipe","--collect","--unit="+iso.UNIT,
          "--slice=app.slice","--service-type=exec",*("-p"+p for p in iso.PROPERTIES),
          "/usr/bin/python3",str(SCRIPT),"--service","--models-dir",str(models_dir)]
+    if ranking_fixture:
+        cmd.append("--ranking-fixture")
     try:
         result=subprocess.run(cmd,check=False,env=env,timeout=iso.RUNTIME+30)
     finally:
@@ -254,7 +352,8 @@ def launch(models_dir):
             time.sleep(.2)
         print("PASS: semantic qualification unit and cgroup collected",flush=True)
     require(result.returncode==0,"Synthetic embedding qualification failed")
-    print("=== V1.2.8 R4a NATIVE SYNTHETIC EMBEDDING PASS (REVIEW REQUIRED) ===")
+    print("=== V1.2.8 R4b NATIVE SYNTHETIC RANKING AND STOP FIXTURE PASS (REVIEW REQUIRED) ==="
+          if ranking_fixture else "=== V1.2.8 R4a NATIVE SYNTHETIC EMBEDDING PASS (REVIEW REQUIRED) ===")
 
 
 def main():
@@ -264,15 +363,19 @@ def main():
     mode.add_argument("--service",action="store_true",help=argparse.SUPPRESS)
     p.add_argument("--wire-sha256",help=argparse.SUPPRESS)
     p.add_argument("--models-dir",type=Path)
+    p.add_argument("--case",choices=tuple(CASES),default="r4a",help=argparse.SUPPRESS)
+    p.add_argument("--ranking-fixture",action="store_true")
     args=p.parse_args()
     require((args.inside and args.models_dir is None and args.wire_sha256 is not None)
             or (not args.inside and args.models_dir is not None and args.wire_sha256 is None),"Invalid fixture mode")
+    require(not (args.inside and args.ranking_fixture) and (args.inside or args.case=="r4a"),
+            "Invalid ranking fixture mode")
     if args.inside:
-        inside(args.wire_sha256)
+        inside(args.wire_sha256,args.case)
     elif args.service:
-        service(args.models_dir)
+        service(args.models_dir,ranking_fixture=args.ranking_fixture)
     else:
-        launch(args.models_dir)
+        launch(args.models_dir,ranking_fixture=args.ranking_fixture)
 
 
 if __name__=="__main__":
