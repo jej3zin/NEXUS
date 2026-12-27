@@ -22,3 +22,25 @@ it("binds an immutable goal and exact Dot references; rejects changed receipts a
  expect(()=>prepareDotHandoff(dot," ")).toThrow();
  expect(()=>prepareDotHandoff({...dot,agent:"developer"},"abc")).toThrow();
 });
+
+it("requires exact text-only saved scope and refuses changed or malformed permissions",async()=>{
+ const {parseDotPermissions,matchesDotPermission,dotRevokeArgs}=await import("./dotHandoff");
+ const dot={id:"12345678-1234-1234-1234-123456789abc",label:"Teste",agent:"reviewer",provider:"ollama",model:"local@"+"a".repeat(64),skill:null};
+ const intent=prepareDotHandoff(dot,"abc");
+ const receipt={agent:"reviewer",provider:"ollama",model:dot.model,skill:null,goal_sha256:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",review_id:"c".repeat(32),agent_revision:0,model_revision:1,guardian_epoch:0,review_only:true,authorization_to_execute:false,queued:false,inference_executed:false};
+ const review=await verifyDotReview(intent,receipt);
+ const raw={id:"d".repeat(32),agent:"reviewer",provider:"ollama",model:dot.model,skill:null,goal_sha256:review.goal_sha256,agent_revision:0,model_revision:1,guardian_epoch:0};
+ const [permission]=parseDotPermissions([raw]);
+ expect(matchesDotPermission(intent,review,permission)).toBe(true);
+ expect(JSON.parse(dotDispatchArgs(intent,review,"always").task).permission_mode).toBe("always");
+ expect(JSON.parse(dotDispatchArgs(intent,review,"saved",permission).task).permission_id).toBe(raw.id);
+ expect(()=>dotDispatchArgs(intent,review,"saved")).toThrow();
+ expect(()=>dotDispatchArgs(intent,{...review,guardian_epoch:1},"saved",permission)).toThrow();
+ expect(()=>dotDispatchArgs(intent,{...review,goal_sha256:"b".repeat(64)},"saved",permission)).toThrow();
+ expect(()=>dotDispatchArgs(prepareDotHandoff({...dot,skill:"normalize@1"},"abc"),review,"always")).toThrow();
+ expect(()=>parseDotPermissions([raw,raw])).toThrow();
+ expect(()=>parseDotPermissions([{...raw,skill:"normalize@1"}])).toThrow();
+ expect(()=>parseDotPermissions([{...raw,extra:true}])).toThrow();
+ expect(dotRevokeArgs(raw.id).confirmed).toBe(true);
+ expect(()=>dotRevokeArgs("invalid")).toThrow();
+});

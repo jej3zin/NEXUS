@@ -71,6 +71,8 @@ class RuntimeGuardian:
         self.policy = policy
         self.lock = RLock()
         self.approvals = {}
+        # Standing Dot consent is runtime-local; never restored as authority.
+        self.dot_permissions = {}
         self._control_lock = Lock()
         self._stopped = Event()
         self._stop_path = path.with_name(path.name + ".guardian-stop")

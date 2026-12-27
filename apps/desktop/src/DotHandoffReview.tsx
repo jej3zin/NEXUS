@@ -1,16 +1,17 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {DOT_KEY,parseDots,type Dot} from "./unifiedCapabilities";
-import {prepareDotHandoff,dotPreviewArgs,verifyDotReview,dotDispatchArgs,verifyDotResult,type DotReview} from "./dotHandoff";
+import {prepareDotHandoff,dotPreviewArgs,verifyDotReview,dotDispatchArgs,verifyDotResult,parseDotPermissions,matchesDotPermission,dotPermissionsArgs,type DotPermission,type DotReview} from "./dotHandoff";
 
 export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
  const [goal,setGoal]=useState(""),[review,setReview]=useState<DotReview|null>(null);
+ const [permission,setPermission]=useState<DotPermission|null>(null);
  const [answer,setAnswer]=useState<{id:string;result:string}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const active=useRef(true),epoch=useRef(0),lock=useRef(false);
  useEffect(()=>{
   active.current=true;
-  function invalidate(){epoch.current++;setReview(null);setGoal("");setError("");setAnswer(null);}
+  function invalidate(){epoch.current++;setReview(null);setPermission(null);setGoal("");setError("");setAnswer(null);}
   function hide(){if(document.hidden)invalidate();}
   function storage(e:StorageEvent){if(e.key===DOT_KEY||e.key===null)invalidate();}
   document.addEventListener("visibilitychange",hide);
@@ -23,28 +24,33 @@ export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
  }
  async function preview(){
   if(lock.current||document.hidden)return;
-  lock.current=true;setBusy(true);setReview(null);setError("");setAnswer(null);
+  lock.current=true;setBusy(true);setReview(null);setPermission(null);setError("");setAnswer(null);
   const seq=++epoch.current;
   try{
    requireCurrent();
    const intent=prepareDotHandoff(dot,goal);
    const result=await verifyDotReview(intent,await invoke<unknown>("backend_agents",dotPreviewArgs(intent)));
+   let matching:DotPermission|null=null;
+   if(dot.provider==="ollama"&&dot.skill===null){
+    try{matching=parseDotPermissions(await invoke<unknown>("backend_agents",dotPermissionsArgs)).find(p=>matchesDotPermission(intent,result,p))??null;}catch{/* one-task mode remains available */}
+   }
    requireCurrent();
-   if(active.current&&seq===epoch.current&&!document.hidden)setReview(result);
+   if(active.current&&seq===epoch.current&&!document.hidden){setReview(result);setPermission(matching);}
   }catch{
    if(active.current&&seq===epoch.current)setError("Pré-validação negada, indisponível ou referência alterada. Verifique o Guardian e os perfis.");
   }finally{lock.current=false;if(active.current)setBusy(false);}
  }
- async function dispatch(){
+ async function dispatch(mode:"task"|"always"|"saved"="task"){
   if(lock.current||document.hidden||!review||dot.provider!=="ollama")return;
-  if(!window.confirm("Confirmar uma tarefa local com este objetivo, modelo e Skill exatos? O resultado será uma proposta; nenhuma outra ação será autorizada."))return;
+  if(mode==="saved"&&!permission)return;
+  if(mode!=="saved"&&!window.confirm(mode==="always"?"Permitir repetir somente este objetivo textual, com o mesmo especialista e modelo, até revogar, STOP ou reiniciar? Cada envio continuará manual.":"Confirmar uma tarefa local com este objetivo, modelo e Skill exatos? O resultado será uma proposta; nenhuma outra ação será autorizada."))return;
   lock.current=true;setBusy(true);setError("");setAnswer(null);
   const seq=++epoch.current,approved=review;
   setReview(null);
   try{
    requireCurrent();
    const intent=prepareDotHandoff(dot,goal);
-   const value=await invoke<unknown>("backend_agents",dotDispatchArgs(intent,approved));
+   const value=await invoke<unknown>("backend_agents",dotDispatchArgs(intent,approved,mode,mode==="saved"?permission??undefined:undefined));
    const result=verifyDotResult(intent,approved,value);
    requireCurrent();
    if(active.current&&seq===epoch.current&&!document.hidden)setAnswer(result);
@@ -55,7 +61,7 @@ export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
  return <section aria-label="Revisão de encaminhamento do Dot">
   <h3>Encaminhar {dot.label}</h3>
   <p>{dot.agent} · {dot.provider} · <code>{dot.model}</code>{dot.skill?" · "+dot.skill:""}</p>
-  <label>Objetivo <textarea maxLength={4000} value={goal} disabled={busy} onChange={e=>{epoch.current++;setGoal(e.target.value);setReview(null);setError("");setAnswer(null);}}/></label>
+  <label>Objetivo <textarea maxLength={4000} value={goal} disabled={busy} onChange={e=>{epoch.current++;setGoal(e.target.value);setReview(null);setPermission(null);setError("");setAnswer(null);}}/></label>
   <button type="button" disabled={busy||!goal.trim()} onClick={()=>void preview()}>Pré-validar encaminhamento local</button>
   <button type="button" onClick={onClose}>Fechar revisão</button>
   {error&&<p role="alert">{error}</p>}
@@ -63,7 +69,14 @@ export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
    <p>Referências, permissões e estimativa de recursos conferidas no instante da revisão. Nenhuma tarefa criada, inferência ou habilidade executada.</p>
    <p>Revisões: especialista {review.agent_revision} · modelo {review.model_revision} · Guardian {review.guardian_epoch}.</p>
    <p>Objetivo SHA-256: <code>{review.goal_sha256}</code></p>
-   {dot.provider==="ollama"?<button type="button" disabled={busy} onClick={()=>void dispatch()}>Confirmar e encaminhar tarefa</button>:<p>Execução disponível inicialmente apenas para Ollama.</p>}
+   {dot.provider==="ollama"?<>
+    <button type="button" disabled={busy} onClick={()=>void dispatch("task")}>Permitir só nesta tarefa</button>
+    {dot.skill===null&&(permission?
+      <button type="button" disabled={busy} onClick={()=>void dispatch("saved")}>Encaminhar com autorização existente</button>:
+      <button type="button" disabled={busy} onClick={()=>void dispatch("always")}>Permitir sempre neste escopo (sessão)</button>)}
+    <button type="button" disabled={busy} onClick={()=>{setReview(null);setPermission(null);}}>Não permitir</button>
+    <p>Autorizações recorrentes são textuais, sem Skills, revogáveis no Guardian e invalidadas por STOP ou reinício.</p>
+   </>:<p>Execução disponível inicialmente apenas para Ollama.</p>}
   </div>}
   {busy&&<p role="status">Operação local em andamento. Para cancelar uma tarefa iniciada, consulte a fila do especialista ou use o Guardian.</p>}
   {answer&&<article><p>Tarefa {answer.id} concluída · resultado para revisão</p><p>{answer.result}</p></article>}

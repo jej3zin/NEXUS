@@ -127,16 +127,45 @@ async def dot_preview(body: DotPreviewInput, request: Request):
 
 class DotDispatchInput(DotPreviewInput):
     review_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    permission_mode: Literal["task", "always", "saved"] = "task"
+    permission_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+@router.get("/dots/permissions")
+def dot_permissions(request: Request):
+    from nexus.dot_dispatch import list_permissions
+    try:
+        return list_permissions(request.app.state.core.guardian)
+    except PermissionError:
+        raise HTTPException(403, "Permission inspection denied")
+
+
+@router.post("/dots/permissions/{key}/revoke")
+def dot_revoke(key: str, body: TaskControl, request: Request):
+    from nexus.dot_dispatch import TOKEN, revoke_permission
+    if body.confirmed is not True or not TOKEN.fullmatch(key):
+        raise HTTPException(403, "Explicit permission revocation required")
+    try:
+        if not revoke_permission(request.app.state.core.guardian,key):
+            raise HTTPException(409,"Standing permission absent or expired")
+        return {"revoked":True}
+    except PermissionError:
+        raise HTTPException(403,"Permission revocation denied")
+
 
 
 @router.post("/dots/dispatch")
 async def dot_dispatch(body: DotDispatchInput, request: Request):
     if body.confirmed is not True or body.provider != "ollama":
         raise HTTPException(403, "Explicit Ollama Dot dispatch required")
+    if (body.permission_mode == "saved") != (body.permission_id is not None):
+        raise HTTPException(422, "Exact saved permission identity required")
+    if body.permission_mode != "task" and body.skill is not None:
+        raise HTTPException(403, "Standing permission cannot authorize skills")
     authorize(request, "agents.write")
     authorize(request, "agents.run")
     check_resources(request)
-    from nexus.dot_dispatch import reviews, binding_for
+    from nexus.dot_dispatch import reviews, binding_for, issue_permission, require_permission, _audit_permission
     from nexus.dot_preflight import preview
     from nexus.model_router_api import model_catalog, local_provider
     state = request.app.state
@@ -156,7 +185,20 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
         if body.skill is not None:
             actions += ("skills.read","skills.run")
         with guardian.authorized_publication(binding["guardian_epoch"],actions):
-            task = store.submit_dot(body.agent,body.goal,binding)["id"]
+            permission_id = body.permission_id
+            if body.permission_mode == "always":
+                permission_id = issue_permission(guardian,binding)
+            try:
+                if permission_id is not None:
+                    binding = binding_for(guardian,fresh,body.review_id,permission_id)
+                    require_permission(guardian,permission_id,binding)
+                    _audit_permission(guardian,"dot.permission.use","allow")
+                task = store.submit_dot(body.agent,body.goal,binding)["id"]
+            except BaseException:
+                # Failed admission does not leave a newly created permission.
+                if body.permission_mode == "always":
+                    guardian.dot_permissions.pop(permission_id,None)
+                raise
         # The exact queue binding is independently checked by the normal planning engine.
         return await execute(store,state.memory,guardian,task,None,state.skills,
                              catalog=catalog,root=state.db.parent,dot_review=body.review_id)

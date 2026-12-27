@@ -9,7 +9,7 @@ from unittest.mock import AsyncMock, Mock, patch
 import json
 
 from nexus.agents import AgentTasks
-from nexus.dot_dispatch import ReviewBook, binding_for, check_binding
+from nexus.dot_dispatch import ReviewBook, binding_for, check_binding, issue_permission, require_permission, list_permissions, revoke_permission
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.schema import initialize_schema, check_schema
 
@@ -17,7 +17,7 @@ NAME = "local:test"
 MODEL = NAME+"@"+"a"*64
 GOAL = "Revisar exemplo sintético"
 ACTIONS = frozenset({"agents.read","agents.write","agents.run","models.read","resources.read","chat.generate",
-                     "skills.read","skills.run","guardian.stop","guardian.resume"})
+                     "skills.read","skills.run","guardian.read","guardian.stop","guardian.resume"})
 
 
 def receipt(guardian, skill=None):
@@ -88,6 +88,47 @@ class DotQueueTests(TestCase):
         self.assertEqual(reopened.dot_binding(key),binding)
         self.assertFalse(reopened.resume(key))
         self.assertFalse(reopened.transition(key,"queued","running",dot_review=binding["review_id"]))
+
+    def test_standing_permission_exact_scope_revocation_stop_restart_and_audit(self):
+        original=self.bind()
+        key=issue_permission(self.g,original)
+        self.assertEqual(list_permissions(self.g)[0]["id"],key)
+        bound={**original,"permission_id":key}
+        require_permission(self.g,key,bound)
+        for field,value in (("goal_sha256","c"*64),("model_revision",2),("agent_revision",1),
+                            ("model","other@"+ "b"*64),("agent","planner"),("skill","normalize@1")):
+            with self.assertRaises(PermissionError):
+                require_permission(self.g,key,{**bound,field:value})
+        with self.assertRaises(PermissionError):
+            issue_permission(self.g,self.bind("normalize@1"))
+        with self.assertRaises(ValueError):
+            issue_permission(self.g,original)
+        other=RuntimeGuardian(self.path,Policy(allowed=ACTIONS))
+        self.assertEqual(list_permissions(other),[])
+        with self.assertRaises(PermissionError):
+            require_permission(other,key,{**bound,"guardian_instance":other.instance})
+        self.assertTrue(revoke_permission(self.g,key))
+        self.assertFalse(revoke_permission(self.g,key))
+        with self.assertRaises(PermissionError):
+            require_permission(self.g,key,bound)
+        key=issue_permission(self.g,self.bind())
+        self.g.set_stopped(True)
+        self.assertEqual(list_permissions(self.g),[])
+        self.g.set_stopped(False)
+        with self.assertRaises(PermissionError):
+            require_permission(self.g,key,{**bound,"guardian_epoch":self.g.epoch})
+        self.assertTrue(self.g.audit(action="dot.permission.create"))
+        self.assertTrue(self.g.audit(action="dot.permission.revoke"))
+
+    def test_standing_permission_revocation_at_execution_boundary(self):
+        original=self.bind()
+        key=issue_permission(self.g,original)
+        bound={**original,"permission_id":key}
+        task=self.store.submit_dot("reviewer",GOAL,bound)
+        check_binding(self.g,self.store,task["id"],task,bound,None,None,check_model=False)
+        revoke_permission(self.g,key)
+        with self.assertRaises(PermissionError):
+            check_binding(self.g,self.store,task["id"],task,bound,None,None,check_model=False)
 
     def test_v20_migration_retains_ordinary_queue_and_rejects_incompatible_table(self):
         ordinary=self.store.submit("reviewer","Existing task")
@@ -212,11 +253,14 @@ class DotRouteTests(IsolatedAsyncioTestCase):
             provider=SimpleNamespace(installed=installed)
             ram={"available":4*1024**3,"total":8*1024**3}
             called=[]
+            revoke_during=[]
             def handler(request):
                 payload=json.loads(request.content)
                 self.assertEqual(payload["model"],NAME)
                 self.assertEqual(payload["tools"],[])
                 called.append(payload)
+                if revoke_during:
+                    revoke_permission(g,revoke_during.pop())
                 return httpx.Response(200,json={"model":NAME,"done":True,"message":{"content":"Validated candidate"}})
 
             with patch("nexus.model_router_api.model_catalog",return_value=catalog), \
@@ -249,3 +293,42 @@ class DotRouteTests(IsolatedAsyncioTestCase):
                     self.assertEqual(replay.status_code,403)
                     self.assertEqual(len(store.list()),1)
                     self.assertEqual(len(called),1)
+                    review=await client.post("/api/v1/agents/dots/preview",json=body)
+                    always={**body,"review_id":review.json()["review_id"],"permission_mode":"always"}
+                    done=await client.post("/api/v1/agents/dots/dispatch",json=always)
+                    self.assertEqual(done.status_code,200,done.text)
+                    permissions=await client.get("/api/v1/agents/dots/permissions")
+                    self.assertEqual(permissions.status_code,200,permissions.text)
+                    key=permissions.json()[0]["id"]
+                    self.assertEqual(len(permissions.json()),1)
+                    stale=await client.post("/api/v1/agents/dots/dispatch",json=always)
+                    self.assertEqual(stale.status_code,403)
+                    changed={**body,"goal":GOAL+" outro"}
+                    review=await client.post("/api/v1/agents/dots/preview",json=changed)
+                    denied=await client.post("/api/v1/agents/dots/dispatch",json={**changed,"review_id":review.json()["review_id"],"permission_mode":"saved","permission_id":key})
+                    self.assertEqual(denied.status_code,403)
+                    review=await client.post("/api/v1/agents/dots/preview",json=body)
+                    saved={**body,"review_id":review.json()["review_id"],"permission_mode":"saved","permission_id":key}
+                    done=await client.post("/api/v1/agents/dots/dispatch",json=saved)
+                    self.assertEqual(done.status_code,200,done.text)
+                    self.assertEqual(len(called),3)
+                    revoked=await client.post(f"/api/v1/agents/dots/permissions/{key}/revoke",json={"confirmed":False})
+                    self.assertEqual(revoked.status_code,403)
+                    revoked=await client.post(f"/api/v1/agents/dots/permissions/{key}/revoke",json={"confirmed":True})
+                    self.assertEqual(revoked.status_code,200)
+                    review=await client.post("/api/v1/agents/dots/preview",json=body)
+                    denied=await client.post("/api/v1/agents/dots/dispatch",json={**saved,"review_id":review.json()["review_id"]})
+                    self.assertEqual(denied.status_code,403)
+                    self.assertEqual(len(called),3)
+                    self.assertEqual(len(store.list()),3)
+                    review=await client.post("/api/v1/agents/dots/preview",json=body)
+                    done=await client.post("/api/v1/agents/dots/dispatch",json={**always,"review_id":review.json()["review_id"]})
+                    self.assertEqual(done.status_code,200,done.text)
+                    key=(await client.get("/api/v1/agents/dots/permissions")).json()[0]["id"]
+                    revoke_during.append(key)
+                    review=await client.post("/api/v1/agents/dots/preview",json=body)
+                    denied=await client.post("/api/v1/agents/dots/dispatch",json={**saved,"review_id":review.json()["review_id"],"permission_id":key})
+                    self.assertEqual(denied.status_code,403,denied.text)
+                    self.assertEqual(len(called),5)
+                    self.assertEqual(len([row for row in store.list() if row["state"]=="completed"]),4)
+                    self.assertTrue(all(row["result"] is None for row in store.list() if row["state"]!="completed"))
