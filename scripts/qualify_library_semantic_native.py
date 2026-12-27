@@ -303,7 +303,9 @@ def ranking_qualification(guardian,decoy,bundle,group):
         ranking_qualified=False)
 
 
-def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False,source_crash=False):
+def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False,source_crash=False,
+            data_dir=None,expected_uuid=None):
+    validate_physical_args(data_dir,expected_uuid,source_challenge,source_crash)
     sys.path.insert(0,str(PKG.parent))
     import qualify_library_semantic_isolation as iso
     from qualify_library_acquisition_resources import fields,singleton,delta
@@ -328,7 +330,8 @@ def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_chall
             decoy.write_bytes(b"private synthetic decoy")
             if source_fixture or source_challenge or source_crash:
                 from qualify_library_semantic_sources import qualifies
-                evidence=qualifies(Path(tmp),decoy,bundle,group,challenge=source_challenge,crash=source_crash)
+                evidence=qualifies(data_dir if data_dir is not None else Path(tmp),decoy,bundle,group,
+                                   challenge=source_challenge,crash=source_crash,physical_uuid=expected_uuid)
                 evidence.update(engine_sha256=bundle.engine.sha256,manifest_sha256=gate.DIGEST,
                                 model=MODEL,dimensions=DIMENSIONS)
             else:
@@ -346,7 +349,20 @@ def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_chall
     print("PASS: exact artifacts preserved; no OOM/ceiling events or live descendants",flush=True)
 
 
-def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False,source_crash=False):
+def validate_physical_args(data_dir,expected_uuid,source_challenge,source_crash):
+    require((data_dir is None)==(expected_uuid is None),"Explicit mount and UUID must be paired")
+    require(not (source_challenge and source_crash),"Select separate crash and challenge runs")
+    if data_dir is not None:
+        require(source_challenge or source_crash,"Physical mode requires challenge or crash fixture")
+        require(isinstance(data_dir,Path) and data_dir.is_absolute() and data_dir!=Path("/")
+                and data_dir.resolve(strict=True)==data_dir
+                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",expected_uuid),
+                "Canonical physical mount and exact UUID required")
+
+
+def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False,source_crash=False,
+            data_dir=None,expected_uuid=None):
+    validate_physical_args(data_dir,expected_uuid,source_challenge,source_crash)
     import qualify_library_semantic_isolation as iso
     require(os.getuid()!=0 and models_dir and models_dir.is_absolute()
             and models_dir.resolve(strict=True)==models_dir and models_dir!=Path("/")
@@ -371,6 +387,8 @@ def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challe
         cmd.append("--source-challenge")
     if source_crash:
         cmd.append("--source-crash")
+    if data_dir is not None:
+        cmd.extend(("--data-dir",str(data_dir),"--expected-uuid",expected_uuid))
     try:
         result=subprocess.run(cmd,check=False,env=env,timeout=iso.RUNTIME+30)
     finally:
@@ -380,7 +398,9 @@ def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challe
             time.sleep(.2)
         print("PASS: semantic qualification unit and cgroup collected",flush=True)
     require(result.returncode==0,"Synthetic embedding qualification failed")
-    print("=== V1.2.8 R5c NATIVE SOURCE CRASH RECOVERY PASS (NOT PHYSICAL EXT4) ==="
+    print("=== V1.2.8 R6 PHYSICAL EXT4 CRASH PASS ===" if data_dir is not None and source_crash
+          else "=== V1.2.8 R6 PHYSICAL EXT4 STOP AND DRIFT PASS ===" if data_dir is not None
+          else "=== V1.2.8 R5c NATIVE SOURCE CRASH RECOVERY PASS (NOT PHYSICAL EXT4) ==="
           if source_crash else "=== V1.2.8 R5b NATIVE SOURCE STOP AND DRIFT PASS (NOT PHYSICAL EXT4) ==="
           if source_challenge else "=== V1.2.8 R5a NATIVE CLASSIFIED SOURCE FIXTURE PASS (NOT PHYSICAL EXT4) ==="
           if source_fixture else "=== V1.2.8 R4b NATIVE SYNTHETIC RANKING AND STOP FIXTURE PASS (REVIEW REQUIRED) ==="
@@ -394,6 +414,8 @@ def main():
     mode.add_argument("--service",action="store_true",help=argparse.SUPPRESS)
     p.add_argument("--wire-sha256",help=argparse.SUPPRESS)
     p.add_argument("--models-dir",type=Path)
+    p.add_argument("--data-dir",type=Path)
+    p.add_argument("--expected-uuid")
     p.add_argument("--case",choices=tuple(CASES),default="r4a",help=argparse.SUPPRESS)
     fixture=p.add_mutually_exclusive_group()
     fixture.add_argument("--ranking-fixture",action="store_true")
@@ -407,12 +429,15 @@ def main():
     require(not (args.inside and (args.ranking_fixture or args.source_fixture or args.source_challenge or args.source_crash)) and (args.inside or args.case=="r4a"),
             "Invalid ranking fixture mode")
     require(not args.hold_source or (args.inside and args.case in SOURCE_CASES),"Invalid held source mode")
+    validate_physical_args(args.data_dir,args.expected_uuid,args.source_challenge,args.source_crash)
     if args.inside:
         inside(args.wire_sha256,args.case,hold_source=args.hold_source)
     elif args.service:
-        service(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge,source_crash=args.source_crash)
+        service(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge,source_crash=args.source_crash,
+                data_dir=args.data_dir,expected_uuid=args.expected_uuid)
     else:
-        launch(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge,source_crash=args.source_crash)
+        launch(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge,source_crash=args.source_crash,
+                data_dir=args.data_dir,expected_uuid=args.expected_uuid)
 
 
 if __name__=="__main__":
