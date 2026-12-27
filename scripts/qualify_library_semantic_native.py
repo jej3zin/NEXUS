@@ -31,6 +31,10 @@ CASES={
     "cancel": "search_query: Quais os cuidados de uma horta com pouca luz?",
 }
 RANK_CASES=("r4a","related","related2","contrast")
+# R5a embeds canonical JSONL records, not stripped or rewritten text.
+SOURCE_CASES=("source-related","source-related2","source-contrast")
+CASES.update({key:json.dumps({"text":CASES[key.removeprefix("source-")]},
+    ensure_ascii=False,sort_keys=True,separators=(",",":")) for key in SOURCE_CASES})
 MAX_ENVELOPE=128*1024
 PORT=11434
 ACTIONS=("library.knowledge.semantic.execute.fixture","models.read","models.embed","resources.read")
@@ -288,7 +292,7 @@ def ranking_qualification(guardian,decoy,bundle,group):
         ranking_qualified=False)
 
 
-def service(models_dir,*,ranking_fixture=False):
+def service(models_dir,*,ranking_fixture=False,source_fixture=False):
     sys.path.insert(0,str(PKG.parent))
     import qualify_library_semantic_isolation as iso
     from qualify_library_acquisition_resources import fields,singleton,delta
@@ -311,20 +315,27 @@ def service(models_dir,*,ranking_fixture=False):
         with tempfile.TemporaryDirectory(prefix="nexus-semantic-host-",dir="/tmp") as tmp:
             decoy=Path(tmp)/"private.txt"
             decoy.write_bytes(b"private synthetic decoy")
-            allowed=(*ACTIONS,"guardian.stop","guardian.resume") if ranking_fixture else ACTIONS
-            guardian=RuntimeGuardian(Path(tmp)/"guardian.sqlite",Policy(allowed=frozenset(allowed)))
-            evidence=(ranking_qualification if ranking_fixture else qualification)(guardian,decoy,bundle,group)
-            require(decoy.read_bytes()==b"private synthetic decoy"
-                    and all(guardian.audit(action=a,decision="allow") for a in ACTIONS),"Fixture audit or decoy mismatch")
+            if source_fixture:
+                from qualify_library_semantic_sources import qualifies
+                evidence=qualifies(Path(tmp),decoy,bundle,group)
+                evidence.update(engine_sha256=bundle.engine.sha256,manifest_sha256=gate.DIGEST,
+                                model=MODEL,dimensions=DIMENSIONS)
+            else:
+                allowed=(*ACTIONS,"guardian.stop","guardian.resume") if ranking_fixture else ACTIONS
+                guardian=RuntimeGuardian(Path(tmp)/"guardian.sqlite",Policy(allowed=frozenset(allowed)))
+                evidence=(ranking_qualification if ranking_fixture else qualification)(guardian,decoy,bundle,group)
+                require(all(guardian.audit(action=a,decision="allow") for a in ACTIONS),"Fixture audit missing")
+            require(decoy.read_bytes()==b"private synthetic decoy","Fixture decoy changed")
     singleton(group,os.getpid())
     metrics=delta(before,iso.snapshot(group))
     metrics["wall_seconds"]=round(time.monotonic()-started,3)
-    print("SYNTHETIC RANKING EVIDENCE:" if ranking_fixture else "SYNTHETIC EMBEDDING EVIDENCE:",json.dumps(evidence,sort_keys=True),flush=True)
+    print("SYNTHETIC SOURCE EVIDENCE:" if source_fixture else
+          "SYNTHETIC RANKING EVIDENCE:" if ranking_fixture else "SYNTHETIC EMBEDDING EVIDENCE:",json.dumps(evidence,sort_keys=True),flush=True)
     print("GROUP RESOURCE METRICS:",json.dumps(metrics,sort_keys=True),flush=True)
     print("PASS: exact artifacts preserved; no OOM/ceiling events or live descendants",flush=True)
 
 
-def launch(models_dir,*,ranking_fixture=False):
+def launch(models_dir,*,ranking_fixture=False,source_fixture=False):
     import qualify_library_semantic_isolation as iso
     require(os.getuid()!=0 and models_dir and models_dir.is_absolute()
             and models_dir.resolve(strict=True)==models_dir and models_dir!=Path("/")
@@ -343,6 +354,8 @@ def launch(models_dir,*,ranking_fixture=False):
          "/usr/bin/python3",str(SCRIPT),"--service","--models-dir",str(models_dir)]
     if ranking_fixture:
         cmd.append("--ranking-fixture")
+    if source_fixture:
+        cmd.append("--source-fixture")
     try:
         result=subprocess.run(cmd,check=False,env=env,timeout=iso.RUNTIME+30)
     finally:
@@ -352,7 +365,8 @@ def launch(models_dir,*,ranking_fixture=False):
             time.sleep(.2)
         print("PASS: semantic qualification unit and cgroup collected",flush=True)
     require(result.returncode==0,"Synthetic embedding qualification failed")
-    print("=== V1.2.8 R4b NATIVE SYNTHETIC RANKING AND STOP FIXTURE PASS (REVIEW REQUIRED) ==="
+    print("=== V1.2.8 R5a NATIVE CLASSIFIED SOURCE FIXTURE PASS (NOT PHYSICAL EXT4) ==="
+          if source_fixture else "=== V1.2.8 R4b NATIVE SYNTHETIC RANKING AND STOP FIXTURE PASS (REVIEW REQUIRED) ==="
           if ranking_fixture else "=== V1.2.8 R4a NATIVE SYNTHETIC EMBEDDING PASS (REVIEW REQUIRED) ===")
 
 
@@ -364,18 +378,20 @@ def main():
     p.add_argument("--wire-sha256",help=argparse.SUPPRESS)
     p.add_argument("--models-dir",type=Path)
     p.add_argument("--case",choices=tuple(CASES),default="r4a",help=argparse.SUPPRESS)
-    p.add_argument("--ranking-fixture",action="store_true")
+    fixture=p.add_mutually_exclusive_group()
+    fixture.add_argument("--ranking-fixture",action="store_true")
+    fixture.add_argument("--source-fixture",action="store_true")
     args=p.parse_args()
     require((args.inside and args.models_dir is None and args.wire_sha256 is not None)
             or (not args.inside and args.models_dir is not None and args.wire_sha256 is None),"Invalid fixture mode")
-    require(not (args.inside and args.ranking_fixture) and (args.inside or args.case=="r4a"),
+    require(not (args.inside and (args.ranking_fixture or args.source_fixture)) and (args.inside or args.case=="r4a"),
             "Invalid ranking fixture mode")
     if args.inside:
         inside(args.wire_sha256,args.case)
     elif args.service:
-        service(args.models_dir,ranking_fixture=args.ranking_fixture)
+        service(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture)
     else:
-        launch(args.models_dir,ranking_fixture=args.ranking_fixture)
+        launch(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture)
 
 
 if __name__=="__main__":
