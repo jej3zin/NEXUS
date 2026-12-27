@@ -301,7 +301,21 @@ def test_live_cognitive_fullstack(profile):
     assert [row["state"] for row in result["attempts"]]==["check_failed","validated"]
     assert result["learning_proposal"]["memory_written"] is False
     assert result["integration_allowed"] is False
-    assert learning.summarize(root,guardian)["groups"][0]["pending"]==1
+    pending=learning.summarize(root,guardian)["groups"][0]["pending"]
+    if "retry" in prepared:
+        link=prepared["retry"]
+        assert link["reason"]=="no_edits" and link["second_outcome"]=="patch_verified"
+        assert link["second_observation_id"]==prepared["learning_id"]
+        assert pending==2
+        rejected=LearningStore(root/"nexus.db").get(link["observation_id"])
+        assert rejected["state"]=="pending"
+        observation=learning.verify_stored_observation(rejected["id"],rejected["kind"],
+            rejected["content"],rejected["source"],rejected["confidence"])
+        assert observation["rejection_reason"]=="no_edits"
+        assert observation["functional_validation"] is False
+        print("LIVE DIAGNOSTIC RETRY PASS",cognition.canonical(link).decode("ascii"),flush=True)
+    else:
+        assert pending==1
     if os.environ.get("NEXUS_TEST_LIVE_FUNCTIONAL_LEARNING")=="1":
         from contextlib import closing
         import sqlite3
@@ -551,7 +565,7 @@ def diagnostic_input():
     report={"state":"blocked","head_sha":outcome["head_sha"],"service_unit":unit,
             "results":[{"name":"frontend","argv":["npm","test"],"exit_code":1}]}
     raw=("  \\x1b[31mFAIL\\x1b[0m  src/chatReactions.test.ts > "+bridge.FIXTURE_TEST+
-         "\\n      Tests  1 failed | 117 passed (118)\n").encode().decode("unicode_escape").encode()
+         "\\n      Tests  1 failed | 207 passed (208)\n").encode().decode("unicode_escape").encode()
     return report,outcome,raw
 
 
@@ -582,7 +596,7 @@ def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
     elif mode=="wrong-exit":
         outcome["exit_code"]=124
     elif mode=="missing-test":
-        raw=b"Tests 1 failed | 117 passed (118)"
+        raw=b"Tests 1 failed | 207 passed (208)"
     elif mode=="other-test":
         raw=raw.replace(b"chatReactions.test.ts",b"agendaCalendar.test.ts")
     elif mode=="extra-failure":
@@ -590,11 +604,11 @@ def test_diagnostic_rejects_wrong_or_ambiguous_evidence(mode):
     elif mode=="wrong-summary":
         raw=raw.replace(b"1 failed",b"2 failed")
     elif mode=="stale-summary":
-        raw=raw.replace(b"117 passed (118)",b"105 passed (106)")
+        raw=raw.replace(b"207 passed (208)",b"117 passed (118)")
     elif mode=="duplicate-summary":
-        raw+=b"Tests 1 failed | 117 passed (118)\n"
+        raw+=b"Tests 1 failed | 207 passed (208)\n"
     elif mode=="skipped-summary":
-        raw=raw.replace(b"117 passed (118)",b"116 passed | 1 skipped (118)")
+        raw=raw.replace(b"207 passed (208)",b"206 passed | 1 skipped (208)")
     elif mode=="oversized":
         raw+=b"x"*262145
     with pytest.raises(ValueError):
@@ -843,10 +857,86 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
     assert not guardian.approvals
 
 
+@pytest.mark.parametrize("mode",["recover","two-empty","declined","baseline-drift",
+                                 "profile-drift","other-rejection","disabled","post-confirm-drift"])
+def test_initial_diagnostic_retry_is_empty_only_and_fail_closed(profile,repositories,mode):
+    root,_,owner,_=profile
+    original_repo,_,_,directory=repositories
+    guardian=controller_for(owner)
+    catalog=Catalog()
+    original=b"    "+bridge.FIXTURE_OLD+b"\n"
+    (original_repo/PATH).write_bytes(original)
+    bridge.git(original_repo,"add","--",PATH)
+    bridge.git(original_repo,"commit","--quiet","-m","diagnostic retry fixture")
+    trusted=bridge.oid(bridge.git(original_repo,"rev-parse","HEAD"))
+    repo=bridge.initialize_repo(original_repo,directory/"diagnostic.git",trusted)
+    seed=bridge.seed_fixture(repo,trusted,lambda:None)
+    calls=[]
+    approvals=[]
+    stable=True
+    def recheck():
+        if not stable:
+            raise PermissionError("Baseline diagnostic evidence changed")
+    def confirm(doc):
+        nonlocal stable
+        operation=doc["operation"]
+        approvals.append(operation)
+        if operation=="retry-rejected-exact-edit":
+            assert doc["remaining_attempts"]==1
+            assert doc["evidence"]["reason"]=="no_edits"
+            assert "experience_reuse" not in doc["evidence"]
+            if mode=="baseline-drift":
+                stable=False
+            if mode=="profile-drift":
+                catalog.revision+=1
+            return mode!="declined"
+        if operation=="materialize-candidate" and mode=="post-confirm-drift":
+            stable=False
+        return True
+    async def infer(*args,**kwargs):
+        calls.append(args[3])
+        if mode=="other-rejection":
+            return await inference(replacement(old="wrong",new="new",path=PATH))()
+        if len(calls)==1 or mode=="two-empty":
+            return await inference('{"edits":[]}')()
+        return await inference(replacement(old="    "+bridge.FIXTURE_BAD.decode(),
+            new="    "+bridge.FIXTURE_OLD.decode(),path=PATH))()
+    def invoke():
+        return asyncio.run(bridge.prepare(root,guardian,catalog,repo,seed,[PATH],
+            bridge.FIXTURE_GOAL,MODEL,DIGEST,directory,confirm=confirm,infer=infer,
+            admit_changes=lambda before,changes:bridge.admit_fixture_correction(before,changes,original),
+            diagnostic_retry_check=None if mode=="disabled" else recheck))
+    if mode=="recover":
+        result=invoke()
+        assert len(calls)==2 and approvals.count("retry-rejected-exact-edit")==1
+        assert result["retry"]["second_outcome"]=="patch_verified"
+        assert result["retry"]["second_observation_id"]==result["learning_id"]
+        assert bridge.read_blob(repo,result["head_sha"],PATH)==original
+        assert bridge.cycle.read_report(directory/"retry-result.json")[0]==result["retry"]
+        assert learning.summarize(root,guardian)["groups"][0]["pending"]==2
+    else:
+        with pytest.raises((PermissionError,ValueError)):
+            invoke()
+        assert len(calls)==(2 if mode in {"two-empty","post-confirm-drift"} else 1)
+        assert approvals.count("retry-rejected-exact-edit")==(
+            0 if mode in {"disabled","other-rejection"} else 1)
+        assert not (directory/"candidate.json").exists()
+        with pytest.raises(subprocess.CalledProcessError):
+            bridge.git(repo,"rev-parse","--verify","refs/heads/candidate")
+        if mode=="two-empty":
+            link=bridge.cycle.read_report(directory/"retry-result.json")[0]
+            assert link["reason"]=="no_edits"
+            assert link["second_outcome"]=="exact_validation_rejected"
+            assert link["observation_id"]!=link["second_observation_id"]
+            assert learning.summarize(root,guardian)["groups"][0]["pending"]==2
+    assert not guardian.approvals
+
+
 @pytest.mark.skipif(os.environ.get("NEXUS_TEST_LIVE_REUSE_PROBE")!="1",
                     reason="Explicit local model precision probe only")
-def test_live_reuse_prompt_probe(profile):
-    """Model precision preflight, synthetic advisory; no memory or candidate."""
+@pytest.mark.parametrize("case",["initial","reuse"])
+def test_live_reuse_prompt_probe(profile,case):
+    """Model precision preflight for both exact contracts; no memory or candidate."""
     from nexus.developer_access import managed_operation, READ_ACTION
     from nexus.agent_controls import AgentControls
     if os.getuid()==0 or not sys.stdin.isatty():
@@ -862,54 +952,65 @@ def test_live_reuse_prompt_probe(profile):
     installed=asyncio.run(OllamaCatalog().installed())
     rows=[row for row in installed if identity(row["name"],row["digest"])==ident]
     assert len(rows)==1
-    assert bridge.confirm({"operation":"review-model-for-synthetic-advisory-probe",
-                           "model_identity":ident,"trusted_sha":trusted,
+    assert bridge.confirm({"operation":"review-model-for-synthetic-precision-probe",
+                           "case":case,"model_identity":ident,"trusted_sha":trusted,
                            "functional_validation":False,"integration_allowed":False})
     catalog.save(guardian,{"name":name,"digest":digest,"tasks":["coding"],
         "context_tokens":4096,"quantization":rows[0]["quantization_reported"],
         "device":"cpu","ram_mib":max(512,(rows[0]["size_bytes"]+1048575)//1048576+1024),
         "vram_mib":0,"quality":3,"latency":3},installed,0,True)
     reviewed=bridge.read_blob(ROOT,trusted,PATH)
-    variant=b'if (reaction === undefined) delete next["user"];'
+    variant=(bridge.FIXTURE_BAD if case=="initial" else
+             b'if (reaction === undefined) delete next["user"];')
     assert reviewed.count(bridge.FIXTURE_OLD)==1 and variant not in reviewed
     defective=reviewed.replace(bridge.FIXTURE_OLD,variant)
     files={PATH:defective}
-    target_line=controlled_target(defective,variant)
-    target=cognition.reviewed_target(files,[PATH],target_line)
-    # Reproduce only the advisory projection, not a fabricated approved memory.
-    context={"entries":[{"advisory":functional.REACTION_ADVISORY}]}
-    goal=bridge.FIXTURE_GOAL
+    if case=="initial":
+        target_line=None
+        target=None
+        context=None
+        goal=bridge.diagnosis_goal({"test_file":bridge.FIXTURE_TEST_FILE,
+            "test_name":bridge.FIXTURE_TEST,"kind":"frontend-test-failure"})
+        contract="developer-edits-v1"
+    else:
+        target_line=controlled_target(defective,variant)
+        target=cognition.reviewed_target(files,[PATH],target_line)
+        # Reproduce only the advisory projection, not a fabricated approved memory.
+        context={"entries":[{"advisory":functional.REACTION_ADVISORY}]}
+        goal=bridge.FIXTURE_GOAL
+        contract="developer-target-line-v1"
     with managed_operation(root,guardian,action=READ_ACTION) as check:
         controls=AgentControls(root/"nexus.db",initialize=False).profile("developer")["profile"]
         rev=cognition.model_revision(catalog,guardian,ident)
         for attempt in (1,2):
             prompt=cognition.prompt_for({"paths":[PATH],"goal":goal},files,
                        controls["context_tokens"],controls["output_tokens"],experience_context=context,target_line=target_line)
-            assert bridge.confirm({"operation":"synthetic-advisory-precision-probe",
-                "attempt":attempt,"goal":goal,"target":target,"prompt_sha256":cognition.patch.digest(prompt.encode("utf-8")),
-                "advisory":functional.REACTION_ADVISORY,"integration_allowed":False})
+            assert bridge.confirm({"operation":"synthetic-precision-probe",
+                "case":case,"contract":contract,"attempt":attempt,"goal":goal,"target":target,
+                "prompt_sha256":cognition.patch.digest(prompt.encode("utf-8")),
+                "advisory":functional.REACTION_ADVISORY if context else None,"integration_allowed":False})
             check()
             assert cognition.model_revision(catalog,guardian,ident)==rev
             response=asyncio.run(cognition.interruptible(cognition.generate_local(
                 guardian,catalog,root,prompt,"coding",controls["context_tokens"],controls["output_tokens"],
-                "balanced",1,pinned=ident,response_contract="developer-target-line-v1"),
+                "balanced",1,pinned=ident,response_contract=contract),
                 check,controls["timeout_seconds"]))
             check()
             assert response["identity"]==ident and response["provider"]=="ollama"
             assert cognition.model_revision(catalog,guardian,ident)==rev
-            print("LIVE REUSE PROBE RESPONSE",cognition.canonical(
+            print("LIVE "+case.upper()+" PROBE RESPONSE",cognition.canonical(
                 fixture_response_diagnostics(response,defective,target_line=target_line)).decode("ascii"),flush=True)
             try:
                 _,changes,_=cognition.exact_proposal(response["text"],files,[PATH],check,target_line=target_line)
             except ValueError as error:
                 reason=cognition.RETRY_REASONS.get(str(error))
-                if attempt!=1 or reason is None:
+                if attempt!=1 or reason is None or (case=="initial" and reason!="no_edits"):
                     raise
                 goal=cognition.retry_goal(goal,reason)
                 continue
             assert changes=={PATH:reviewed},"Probe correction did not restore reviewed bytes"
-            print("LIVE REUSE PRECISION PROBE PASS",cognition.canonical({
-                "attempts":attempt,"synthetic_advisory":True,
+            print("LIVE "+case.upper()+" PRECISION PROBE PASS",cognition.canonical({
+                "model_identity":ident,"contract":contract,"attempts":attempt,"synthetic_advisory":context is not None,
                 "functional_validation":False,"integration_allowed":False}).decode("ascii"),flush=True)
             return
     pytest.fail("Precision probe exhausted")

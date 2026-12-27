@@ -320,13 +320,28 @@ class HTTPTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which("openssl"), "OpenSSL CLI required for ephemeral TLS fixture")
     def test_https_real_trust_anchor_and_hostname_validation(self):
+        # The native validation sandbox deliberately has a synthetic /etc.
+        # Preserve the real CA and hostname checks without relying on the
+        # host OpenSSL configuration or mounting host trust material.
+        config = self.root / "openssl.cnf"
+        config.write_text(
+            "[req]\n"
+            "distinguished_name = dn\n"
+            "x509_extensions = v3_ca\n"
+            "[dn]\n"
+            "[v3_ca]\n"
+            "subjectKeyIdentifier = hash\n"
+            "authorityKeyIdentifier = keyid:always,issuer\n"
+            "basicConstraints = critical,CA:true\n",
+            encoding="ascii",
+        )
         pem_path = self.root / "cert.pem"
         key_path = self.root / "key.pem"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
+        subprocess.run(["openssl", "req", "-config", str(config), "-x509", "-newkey", "rsa:2048",
             "-nodes", "-days", "2", "-subj", "/CN=127.0.0.1",
             "-addext", "subjectAltName=IP:127.0.0.1",
             "-keyout", str(key_path), "-out", str(pem_path)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            check=True, stdout=subprocess.DEVNULL, timeout=15)
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(pem_path, key_path)
         pem = pem_path.read_text("ascii")
@@ -339,11 +354,11 @@ class HTTPTests(unittest.TestCase):
         # A CA trusted by policy does not override hostname/IP validation.
         wrong = self.root / "wrong.pem"
         wrong_key = self.root / "wrong.key"
-        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048",
+        subprocess.run(["openssl", "req", "-config", str(config), "-x509", "-newkey", "rsa:2048",
             "-nodes", "-days", "2", "-subj", "/CN=wrong.invalid",
             "-addext", "subjectAltName=DNS:wrong.invalid",
             "-keyout", str(wrong_key), "-out", str(wrong)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+            check=True, stdout=subprocess.DEVNULL, timeout=15)
         wrong_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         wrong_tls.load_cert_chain(wrong, wrong_key)
         wrong_pem = wrong.read_text("ascii")
