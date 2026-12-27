@@ -483,3 +483,22 @@ def test_targeted_prompt_identifies_body_without_supplying_solution():
         cognition.reviewed_target({**source,OTHER:b"old\n"},[PATH,OTHER],2)
     with pytest.raises(ValueError,match="trailing whitespace"):
         cognition.reviewed_target({PATH:b"old \n"},[PATH],1)
+
+
+@pytest.mark.parametrize("output,reason", [
+    ('{"edits":[]}', "no_edits"),
+    ('{"edits":null}', None),
+    ('{"edits":{}}', None),
+    ('{"edits":[],"extra":true}', None),
+    ('{"edits":[],"edits":[]}', None),
+])
+def test_only_exact_empty_edit_envelope_is_retryable(prepared, output, reason):
+    with pytest.raises(cognition.ProposalRejected) as exc:
+        invoke(prepared, inference(output), observe_rejection=True)
+    assert exc.value.observation.get("rejection_reason") == reason
+    assert exc.value.observation["model_output_sha256"] == patch.digest(output.encode())
+    assert exc.value.observation["source_receipt_sha256"] == prepared[4]["receipt"]
+    assert not (prepared[0] / "source-imports/candidate").exists()
+    assert not (prepared[0] / "workspaces").exists()
+    if reason:
+        assert "no edits" in cognition.retry_goal(prepared[4]["goal"], reason)

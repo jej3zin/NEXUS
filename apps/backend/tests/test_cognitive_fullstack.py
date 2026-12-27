@@ -162,6 +162,7 @@ def fixture_response_diagnostics(result, before, *, indexed=False, target_line=N
         "Indexed line outside reviewed source":"indexed_line_out_of_range",
         "Invalid model replacement JSON":"invalid_json",
         "Invalid model replacement envelope":"invalid_envelope",
+        "Model proposed no edits":"no_edits",
         "No admissible model replacement":"empty_or_excess_edits",
         "Invalid model replacement fields":"invalid_fields",
         "Replacement escapes reviewed modification scope":"scope_mismatch",
@@ -186,7 +187,8 @@ def test_fixture_diagnostics_expose_reason_without_repair():
     good=replacement(old="export const value = 1;",new="export const value = 2;",path=PATH)
     bad=replacement(old="wrong",new="export const value = 2;",path=PATH)
     for text,reason in ((good,"exact_validation_pass"),(bad,"old_block_mismatch_or_ambiguity"),
-                        ('{"edits":[]}',"empty_or_excess_edits"),("x"*4097,"exact_validation_rejected")):
+                        ('{"edits":[]}',"no_edits"),('{"edits":null}',"empty_or_excess_edits"),
+                        ("x"*4097,"exact_validation_rejected")):
         response={"text":text,"elapsed_ms":2}
         diagnostic=fixture_response_diagnostics(response,before)
         assert diagnostic["reason"]==reason
@@ -731,7 +733,8 @@ def test_reuse_prompt_requires_exact_single_line_when_goal_requests_it():
 
 
 @pytest.mark.parametrize("mode",["recover-noop","recover-mismatch","recover-indexed","recover-targeted","two-rejections","declined",
-                                 "provider-error","scope-error","profile-change","disabled"])
+                                 "provider-error","scope-error","profile-change","disabled",
+                                 "recover-empty","two-empty","empty-declined","empty-profile-change","empty-disabled"])
 def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixture,mode):
     import json
     root,_,owner,_=profile
@@ -751,13 +754,16 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
         approvals.append(doc["operation"])
         if doc["operation"]=="retry-rejected-exact-edit":
             assert doc["remaining_attempts"]==1
-            if mode=="profile-change":
+            if mode in {"profile-change","empty-profile-change"}:
                 catalog.revision+=1
-            return mode!="declined"
+            return mode not in {"declined","empty-declined"}
         return True
     async def infer(*args,**kwargs):
         payload=json.loads(args[3].split("\n")[-1])
         calls.append(payload)
+        if mode=="two-empty" or (len(calls)==1 and mode in {
+                "recover-empty","empty-declined","empty-profile-change","empty-disabled"}):
+            return await inference('{"edits":[]}')()
         if mode=="provider-error":
             raise RuntimeError("provider unavailable")
         if mode=="scope-error":
@@ -777,8 +783,8 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
     def invoke():
         return asyncio.run(bridge.prepare(root,guardian,catalog,repo,base,[path],
             "Correct the reviewed fixture",MODEL,DIGEST,directory,confirm=confirm,infer=infer,
-            experience_ids=[key],retry_rejected=mode!="disabled",indexed=mode=="recover-indexed",target_line=1 if mode=="recover-targeted" else None))
-    if mode in {"recover-noop","recover-mismatch","recover-indexed","recover-targeted"}:
+            experience_ids=[key],retry_rejected=mode not in {"disabled","empty-disabled"},indexed=mode=="recover-indexed",target_line=1 if mode=="recover-targeted" else None))
+    if mode in {"recover-noop","recover-mismatch","recover-indexed","recover-targeted","recover-empty"}:
         result=invoke()
         assert len(calls)==2 and approvals.count("retry-rejected-exact-edit")==1
         if mode=="recover-targeted":
@@ -788,7 +794,8 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
             assert calls[0]["files"]==calls[1]["files"]
         assert calls[0]["approved_experience"]==calls[1]["approved_experience"]
         reason={"recover-noop":"invalid_line_replacement","recover-mismatch":"old_block_mismatch_or_ambiguity",
-                "recover-indexed":"indexed_line_unchanged","recover-targeted":"indexed_line_unchanged"}[mode]
+                "recover-indexed":"indexed_line_unchanged","recover-targeted":"indexed_line_unchanged",
+                "recover-empty":"no_edits"}[mode]
         assert calls[1]["goal"]==cognition.retry_goal(calls[0]["goal"],reason)
         assert result["retry"]["reason"]==reason and result["retry"]["second_outcome"]=="patch_verified"
         assert result["retry"]["second_observation_id"]==result["learning_id"]
@@ -798,19 +805,41 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
         second=store.get(result["learning_id"])
         assert first["state"]==second["state"]=="pending"
         assert first["id"]!=second["id"]
+        if mode=="recover-empty":
+            observed=learning.verify_stored_observation(first["id"],first["kind"],
+                first["content"],first["source"],first["confidence"])
+            assert observed["rejection_reason"]=="no_edits"
+            assert observed["model_output_sha256"]==cognition.patch.digest(b'{"edits":[]}')
+            assert observed["functional_validation"] is False
         assert bridge.read_blob(repo,result["head_sha"],path)==b"new\n"
     else:
         with pytest.raises((PermissionError,ValueError,RuntimeError)):
             invoke()
-        assert len(calls)==(2 if mode=="two-rejections" else 1)
+        assert len(calls)==(2 if mode in {"two-rejections","two-empty"} else 1)
         assert "materialize-candidate" not in approvals
         assert not (directory/"candidate.json").exists()
         with pytest.raises(subprocess.CalledProcessError):
             bridge.git(repo,"rev-parse","--verify","refs/heads/candidate")
-        if mode=="two-rejections":
-            assert bridge.cycle.read_report(directory/"retry-result.json")[0]["second_outcome"]=="exact_validation_rejected"
-        elif mode in {"provider-error","scope-error","disabled"}:
+        if mode in {"two-rejections","two-empty"}:
+            linked=bridge.cycle.read_report(directory/"retry-result.json")[0]
+            assert linked["second_outcome"]=="exact_validation_rejected"
+            if mode=="two-empty":
+                assert linked["reason"]=="no_edits"
+                assert linked["observation_id"]!=linked["second_observation_id"]
+                for key in ("observation_id","second_observation_id"):
+                    item=LearningStore(root/"nexus.db").get(linked[key])
+                    assert item["state"]=="pending"
+                    obs=learning.verify_stored_observation(item["id"],item["kind"],
+                        item["content"],item["source"],item["confidence"])
+                    assert obs["rejection_reason"]=="no_edits"
+                    assert obs["functional_validation"] is False
+        elif mode in {"provider-error","scope-error","disabled","empty-disabled"}:
             assert "retry-rejected-exact-edit" not in approvals
+        if mode in {"empty-disabled","empty-declined","empty-profile-change"}:
+            assert not (directory/"retry-result.json").exists()
+            assert not (directory/"retry-started.json").exists()
+            assert approvals.count("retry-rejected-exact-edit")==(
+                0 if mode=="empty-disabled" else 1)
     assert not guardian.approvals
 
 
