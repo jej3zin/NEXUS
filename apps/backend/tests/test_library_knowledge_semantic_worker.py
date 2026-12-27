@@ -198,3 +198,34 @@ class SemanticWorkerTests(unittest.TestCase):
         with self.assertRaises(ValueError): self.run_fixture()
         self.assertEqual(self.events,["admit","run","cleanup"]*2)
         with worker_lease(self.f.fd): pass
+
+    def test_source_changed_during_inference_denies_result(self):
+        path=self.f.volume/self.sources[0].claim.entry.path.decode()
+        original=path.read_bytes()
+        before=self.f.path.read_bytes()
+        def change(a,i,stop):
+            path.write_bytes(original+b"\n")
+        self.hook=change
+        with self.assertRaises(PermissionError):
+            self.run_fixture()
+        self.assertEqual(self.events,["admit","run","cleanup"])
+        self.assertEqual(self.f.path.read_bytes(),before)
+        with worker_lease(self.f.fd): pass
+
+    def test_source_replaced_during_cleanup_denies_result(self):
+        path=self.f.volume/self.sources[0].claim.entry.path.decode()
+        original=path.read_bytes()
+        @contextmanager
+        def admission(attempt,stop,deadline):
+            yield self.runner
+            path.rename(path.with_suffix(".old"))
+            path.write_bytes(original)
+        with self.assertRaises(PermissionError):
+            self.run_fixture(admission=admission)
+        with worker_lease(self.f.fd): pass
+
+    def test_final_recheck_does_not_consume_new_payload_grant(self):
+        with patch.object(reader,"_read_exact",wraps=reader._read_exact) as read:
+            result=self.run_fixture()
+        self.assertEqual(read.call_count,4)
+        self.assertEqual(result.ranking.eligible_occurrences,6)
