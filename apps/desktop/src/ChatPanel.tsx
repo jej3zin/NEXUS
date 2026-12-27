@@ -6,6 +6,8 @@ import {transferChat,TransferCanceled,type ChatUploadCall} from "./chatTransfer"
 import {snapshotUploadSelection,matchesUploadSelection,availabilityFor,uploadSendAllowed,type UploadSelection,type UploadAvailability} from "./chatUploadSelection";
 const chatUploadCall:ChatUploadCall=(action,args)=>invoke("backend_chat_upload",{action,...args});
 import {LocalDictation} from "./LocalDictation";
+import {ChatPresence} from "./ChatPresence";
+import "./chatLayout.css";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
 import {DeveloperTaskTracker} from "./DeveloperTaskTracker";
@@ -51,7 +53,7 @@ function readMotion(): boolean {
 }
 type MemoryExcerpt = {id: string; text: string};
 type Chunk = {content?: string; done?: boolean; error?: string; reason?: string; effective_context?: number; memory_excerpts?: MemoryExcerpt[]};
-export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChange,onDeleteSession,soundSuppressed=false,attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,command,onOpenMusic,visible=true,showTranscript=true}:{settingsTarget:HTMLElement|null;voiceTarget:HTMLElement|null;initialStore:ConversationStore;onSessionChange:(id:string)=>void;onDeleteSession:(id:string)=>void;soundSuppressed?:boolean;command?:{action:"history"|"new"|"first"|"last"|"search";seq:number};onOpenMusic?:()=>void;onSpeaking?:(speaking:boolean)=>void;visible?:boolean;showTranscript?:boolean;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
+export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChange,onDeleteSession,soundSuppressed=false,attachments,setAttachments,attachmentError,onAttachFiles,model,setModel,routing,clearRouting,onActivityChange,onSpeaking,command,onOpenMusic,onOpenConversation,visible=true,showTranscript=true,activityLabel="Ativo"}:{settingsTarget:HTMLElement|null;voiceTarget:HTMLElement|null;initialStore:ConversationStore;onSessionChange:(id:string)=>void;onDeleteSession:(id:string)=>void;soundSuppressed?:boolean;command?:{action:"history"|"new"|"first"|"last"|"search";seq:number};onOpenMusic?:()=>void;onOpenConversation?:()=>void;onSpeaking?:(speaking:boolean)=>void;visible?:boolean;showTranscript?:boolean;activityLabel?:string;onActivityChange?:(state:{thinking:boolean;listening:boolean;conversation:boolean})=>void;attachments:Attachment[];setAttachments:React.Dispatch<React.SetStateAction<Attachment[]>>;attachmentError:string;onAttachFiles:(files:File[])=>void;model:string;setModel:React.Dispatch<React.SetStateAction<string>>;routing:ChatRoute|null;clearRouting:()=>void}){
  const [style,setStyle]=useState<ChatStyle>(readStyle);
  const [bar,setBar]=useState(readBar);
  const cue=(kind:Parameters<typeof playChatSound>[0])=>playChatSound(kind,bar.sound,soundSuppressed||dictating||reading);
@@ -471,11 +473,18 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  function clearChat(){
   if(dictating||capturing)return;flushReadingPosition();setStore(old=>addConversation(old,newConversation()));setUseMemory(false);setMemoryQuery("");setError("");
  }
- return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" hidden={!visible} data-generating={generating} style={{"--chat-width":bar.width+"%","--chat-opacity":Math.max(.3,1-bar.transparency/100)} as CSSProperties}>
+ return <section className={motion ? "chat-dock chat-motion" : "chat-dock"} aria-label="Chat local" hidden={!visible} data-expanded={showTranscript} data-generating={generating} style={{"--chat-width":bar.width+"%","--chat-opacity":Math.max(.3,1-bar.transparency/100)} as CSSProperties}>
+ {showTranscript&&<aside className="chat-sessions" aria-label="Conversas">
+  <h2>Conversas</h2><button type="button" className="chat-new-session" disabled={dictating||capturing} onClick={clearChat}>Nova conversa</button>
+  <label className="chat-session-search"><span>Buscar chats</span><input aria-label="Buscar chats" placeholder="Buscar chats" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+  <div className="chat-session-list">{[...store.sessions].filter(s=>!s.archived&&s.title.toLocaleLowerCase().includes(query.toLocaleLowerCase())).sort((a,b)=>Number(b.pinned)-Number(a.pinned)||b.updated-a.updated).map(s=><button type="button" title={s.title} key={s.id} data-session-id={s.id} disabled={dictating||capturing} aria-current={s.id===active.id?"true":undefined} onClick={()=>selectSession(s.id)}>{s.title}</button>)}</div>
+  <button type="button" onClick={()=>setHistoryOpen(v=>!v)} aria-expanded={historyOpen}>Histórico</button>
+ </aside>}
+ <div className="chat-center">
  {storageError&&<p role="alert" className="chat-error">{storageError}</p>}
  <div className="chat-context"><Sparkles size={14} aria-hidden="true"/><span>CONVERSAR COM O NEXUS</span></div>
  <div className="conversation-tools" hidden={!showTranscript}>
-  <button type="button" onClick={()=>setHistoryOpen(v=>!v)}>Histórico</button><button type="button" disabled={dictating||capturing} onClick={clearChat}>Nova conversa</button>
+  <span className="chat-current-title" title={active.title}>{active.title}</span>
   <button type="button" onClick={goStart}>Primeira</button><button type="button" onClick={goEnd}>Última</button>
   <input ref={findRef} aria-label="Buscar na conversa" placeholder="Buscar na conversa" value={findText} onChange={e=>setFindText(e.target.value)}/>
  </div>
@@ -492,32 +501,32 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   <button type="button" onClick={exportChat}>Exportar conversa atual</button>
   {attachment&&<p>Anexos mantidos nesta sessão enquanto o aplicativo permanecer aberto.</p>}
  </section>}
- {settingsTarget&&createPortal(<div className="chat-settings-fields"><label>Largura da barra <input type="range" min={40} max={100} value={bar.width} onChange={e=>setBar(p=>({...p,width:Number(e.target.value)}))}/></label><label>Transparência <input type="range" min={0} max={90} value={bar.transparency} onChange={e=>setBar(p=>({...p,transparency:Number(e.target.value)}))}/></label><label><input type="checkbox" checked={bar.preview} onChange={e=>setBar(p=>({...p,preview:e.target.checked}))}/>Prévia dos anexos</label><label><input type="checkbox" checked={bar.sound.enabled} onChange={e=>setBar(p=>({...p,sound:{...p.sound,enabled:e.target.checked}}))}/>Sons da Chatbar</label><label>Volume dos sons <input type="range" min={0} max={100} value={bar.sound.volume} onChange={e=>setBar(p=>({...p,sound:{...p.sound,volume:Number(e.target.value)}}))}/></label><button type="button" onClick={()=>setBar({...barDefaults})}>Restaurar barra</button><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.provider??"ollama"} / {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={dictating || capturing} onClick={clearChat}>Nova conversa</button><p>Contexto da sessão: até oito turnos anteriores, conforme espaço disponível, com até 1.000 caracteres por mensagem. Imagens podem limitar o histórico.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div>,settingsTarget)}
- {(history.length > 0 || (visibleJob&&(generating||answer))) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);lastScroll.current={id:active.id,offset:el.scrollTop,loaded:limit};if(scrollSaveTimer.current!==undefined)clearTimeout(scrollSaveTimer.current);scrollSaveTimer.current=window.setTimeout(flushReadingPosition,150);}}>
+ {settingsTarget&&createPortal(<div className="chat-settings-fields"><label>Largura da barra <input type="range" min={40} max={100} value={bar.width} onChange={e=>setBar(p=>({...p,width:Number(e.target.value)}))}/></label><label>Transparência <input type="range" min={0} max={90} value={bar.transparency} onChange={e=>setBar(p=>({...p,transparency:Number(e.target.value)}))}/></label><label><input type="checkbox" checked={bar.preview} onChange={e=>setBar(p=>({...p,preview:e.target.checked}))}/>Prévia dos anexos</label><label><input type="checkbox" checked={bar.sound.enabled} onChange={e=>setBar(p=>({...p,sound:{...p.sound,enabled:e.target.checked}}))}/>Sons da Chatbar</label><label>Volume dos sons <input type="range" min={0} max={100} value={bar.sound.volume} onChange={e=>setBar(p=>({...p,sound:{...p.sound,volume:Number(e.target.value)}}))}/></label><button type="button" onClick={()=>setBar({...barDefaults})}>Restaurar barra</button><label><input type="checkbox" checked={motion} onChange={e=>changeMotion(e.target.checked)}/> Animações do chat</label><button disabled={loading||generating} onClick={() => void refresh()}>Buscar modelos</button>{routing&&<p>Recomendação: {routing.provider??"ollama"} / {routing.model} · {routing.context_tokens} tokens solicitados (contexto efetivo não confirmado). <button disabled={generating} onClick={clearRouting}>Voltar à seleção manual</button></p>}<label>Estilo de resposta <select aria-label="Estilo de resposta" value={style} disabled={generating} onChange={e=>changeStyle(e.target.value as ChatStyle)}><option value="standard">Padrão (personalização desativada)</option><option value="concise">Resumido</option><option value="step_by_step">Passo a passo</option></select></label><button disabled={dictating || capturing} onClick={clearChat}>Nova conversa</button><button type="button" disabled={generating||embeddingLoading||attachments.length>0} onClick={()=>{onOpenConversation?.();void chooseEmbedding();}}>Selecionar embedding salvo</button>{activeEmbedding&&<button type="button" disabled={generating} onClick={()=>setEmbeddingSelection(null)}>Desativar seleção semântica</button>}<button type="button" disabled={!message.trim()||generating||dictating||capturing||developerSource!==null||!!draftBlock} onClick={()=>{openDeveloper(developerRoute?.source??message);onOpenConversation?.();}}>Revisar rascunho com Developer</button><p>Contexto da sessão: até oito turnos anteriores, conforme espaço disponível, com até 1.000 caracteres por mensagem. Imagens podem limitar o histórico.</p><label><input type="checkbox" checked={useMemory} disabled={generating} onChange={e=>setUseMemory(e.target.checked)}/>Buscar memória local para a próxima resposta</label>{useMemory&&<label>Buscar trechos de memória <input value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>}</div>,settingsTarget)}
+ {(showTranscript || history.length > 0 || (visibleJob&&(generating||answer))) && <div ref={scrollRef} className="chat-transcript" hidden={!showTranscript} aria-label="Conversa" onScroll={e=>{const el=e.currentTarget;position.current=el.scrollTop;follow.current=el.scrollHeight-el.scrollTop-el.clientHeight<32;if(follow.current)setNewBelow(false);lastScroll.current={id:active.id,offset:el.scrollTop,loaded:limit};if(scrollSaveTimer.current!==undefined)clearTimeout(scrollSaveTimer.current);scrollSaveTimer.current=window.setTimeout(flushReadingPosition,150);}}>
+ {showTranscript&&!history.length&&!(visibleJob&&(generating||answer))&&<p className="chat-empty">Como posso ajudar?</p>}
  {history.length>limit&&!findText&&<button type="button" onClick={()=>{const el=scrollRef.current;const height=el?.scrollHeight??0,top=el?.scrollTop??0;setLimit(x=>x+50);requestAnimationFrame(()=>{if(el)el.scrollTop=top+el.scrollHeight-height;});}}>Carregar mensagens anteriores</button>}
  {(findText?history.filter(t=>(t.user+" "+t.assistant).toLocaleLowerCase().includes(findText.toLocaleLowerCase())):history.slice(-limit)).map((turn,index)=><article key={turn.id} className="chat-turn">
  {messageSides.map(side=>{
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
    <span>{author}</span>{side==="assistant"?<ChatMarkdown text={turn[side]}/>:<p>{turn[side]}</p>}
-   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>openDeveloper(turn.user)}>Preparar rascunho Developer</button></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
-   <label> Sua reação
-    <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
+   <div className="chat-message-controls">
+    <select className="chat-reaction-select" aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
      setHistory(previous=>setReaction(previous,turn.id,side,selected?.emoji));
     }}>
      <option value="">Sem reação</option>
      {reactions.map(item=><option key={item.emoji} value={item.emoji}>{item.emoji} {item.label}</option>)}
     </select>
-   </label>
-   {turn.reactions?.[side]&&<span key={turn.reactions[side]} className="chat-reaction" aria-hidden="true"> {turn.reactions[side]}</span>}
+   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><details className="chat-message-extra"><summary>Mais ações</summary><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>openDeveloper(turn.user)}>Revisar com Developer</button></details></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
+   </div>
   </div>;
  })}
  </article>)}
  {visibleJob&&generating&&pendingUser&&<div className="chat-message user"><span>Você</span><p>{pendingUser}</p></div>}
  {visibleJob&&(generating || answer) && <div className="chat-message assistant"><span>NEXUS</span><ChatMarkdown text={answer || "NEXUS está respondendo…"}/></div>}
  </div>}
- {showTranscript&&newBelow&&<button type="button" onClick={goEnd}>Novas mensagens ↓</button>}
+ {showTranscript&&newBelow&&<button type="button" className="chat-new-messages" onClick={goEnd}>Novas mensagens ↓</button>}
  {visibleJob&&excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
  {generating && <span role="status">{visibleJob?"Gerando resposta local…":"Uma resposta está sendo gerada em outra conversa."}</span>}
  {cancelStatus&&<p role="status">{cancelStatus}</p>}
@@ -536,7 +545,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
     <label>Buscar memória nesta resposta <input aria-label="Consulta de memória da mensagem" value={memoryQuery} maxLength={500} disabled={generating} onChange={e=>setMemoryQuery(e.target.value)}/></label>
     <button type="button" disabled={generating} onClick={()=>{setUseMemory(false);setMemoryQuery("");setError("");}}>Desativar busca</button>
   </div>}
-  <div className="chat-memory-request"><button type="button" disabled={generating||embeddingLoading||attachments.length>0} onClick={()=>void chooseEmbedding()}>Usar embeddings salvos na próxima resposta</button>{activeEmbedding&&<p role="status" style={{overflowWrap:"anywhere"}}>Solicitação semântica local: {activeEmbedding.label}. A recuperação depende da elegibilidade e permissões do backend. <button type="button" disabled={generating} onClick={()=>setEmbeddingSelection(null)}>Desativar</button></p>}</div>
+ {activeEmbedding&&<p role="status" className="chat-memory-request">Seleção semântica local: {activeEmbedding.label}. <button type="button" disabled={generating} onClick={()=>setEmbeddingSelection(null)}>Desativar</button></p>}
   {sendBlock&&!generating&&<p className="chat-send-block" role="status">{sendBlock}</p>}
   {voiceExchange&&reading&&<p role="status">NEXUS respondendo por voz <button type="button" onClick={stopVoiceReply}>Parar áudio</button></p>}
   <form className="chat-input-wrap" onSubmit={event => { event.preventDefault(); void send(); }}>
@@ -568,8 +577,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
- {message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null||!!draftBlock}
-  onClick={()=>openDeveloper(developerRoute?.source??message)}>{developerRoute?"Revisar tarefa com Developer":"Preparar rascunho Developer"}</button>}
+ {developerRoute?.kind==="suggested"&&message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null||!!draftBlock} onClick={()=>openDeveloper(developerRoute.source)}>Revisar tarefa com Developer</button>}
  {developerRoute?.kind==="suggested"&&<p role="status">{draftBlock||"Developer pode preparar esta tarefa. Enviar continua sendo conversa normal."}</p>}
  {explicitDeveloper&&!draftBlock&&<p role="status">Enter abre a revisão Developer; não envia ao modelo nem executa a tarefa. O texto original fica no campo de mensagem.</p>}
  {developerSource!==null&&<div hidden={developerSource.session!==active.id}><DeveloperHandoff source={developerSource.source} onClose={()=>setDeveloperSource(null)} onCreated={id=>setStore(old=>linkDeveloperRecord(old,developerSource.session,id))}/></div>}
@@ -584,5 +592,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   {unsupported&&<p role="status">{unsupported}</p>}<small>Áudio: amostra inicial de 15 s. Vídeo: primeiro quadro e amostra de áudio. Dependem de ferramentas locais.</small>
  </section>}
  <p id="chat-send-shortcut" className="chat-shortcut">Enter envia · Shift+Enter quebra linha · Arraste arquivos para anexar</p>
+ </div>
+ {showTranscript&&<ChatPresence activityLabel={activityLabel}/>}
  </section>;
 }

@@ -595,7 +595,12 @@ def main():
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
         draft = browser.find_element(*composer)
         assert draft.get_attribute("value") == "Rascunho do smoke"
-        click((By.XPATH, "//button[normalize-space()='Preparar rascunho Developer']"))
+        # The permanent shortcuts were removed from the chat at the owner's request.
+        assert not browser.find_elements(By.XPATH, "//button[normalize-space()='Preparar rascunho Developer' or normalize-space()='Usar embeddings salvos na próxima resposta']")
+        navigate("Configurações")
+        click((By.XPATH, "//button[.='Chat e histórico']"))
+        click((By.XPATH, "//button[normalize-space()='Revisar rascunho com Developer']"))
+        wait.until(conditions.visibility_of_element_located(composer))
         handoff = (By.CSS_SELECTOR, "section[aria-label='Rascunho para Developer']")
         wait.until(conditions.visibility_of_element_located(handoff))
         assert browser.find_element(By.CSS_SELECTOR, "textarea[aria-label='Descrição do rascunho Developer']").get_attribute("value") == "Rascunho do smoke"
@@ -603,6 +608,37 @@ def main():
         wait.until(conditions.invisibility_of_element_located(handoff))
         assert browser.find_element(*composer).get_attribute("value") == "Rascunho do smoke"
         print("Native Chat Developer draft preview and cancel passed (no write)", flush=True)
+
+        # The new route returns directly to the expanded conversation. Inspect real
+        # controls, not a simulated prototype, and preserve the existing draft.
+        sessions = (By.CSS_SELECTOR, ".chat-sessions")
+        presence = (By.CSS_SELECTOR, ".chat-presence")
+        wait.until(conditions.visibility_of_element_located(sessions))
+        wait.until(conditions.visibility_of_element_located(presence))
+        wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".chat-transcript")))
+        wait.until(conditions.invisibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        assert browser.execute_script("""
+            const root=document.querySelector('.chat-dock[data-expanded="true"]');
+            const input=root?.querySelector('.chat-input-wrap');
+            const mic=input?.querySelector('.chat-microphone');
+            const send=input?.querySelector('.send-button');
+            if(!root||!mic||!send)return false;
+            const m=mic.getBoundingClientRect(),s=send.getBoundingClientRect();
+            const a=root.querySelector('.chat-sessions').getBoundingClientRect();
+            const b=root.querySelector('.chat-center').getBoundingClientRect();
+            const c=root.querySelector('.chat-presence').getBoundingClientRect();
+            const h=document.querySelector('.topbar').getBoundingClientRect();
+            return m.width>0&&s.width>0&&m.right<=s.left+2&&Math.abs(m.top-s.top)<4&&
+                (innerWidth<=700||(a.right<=b.left+2&&b.right<=c.left+2&&Math.abs(a.top-h.bottom)<4));
+        """), "Chat panels or microphone/send alignment invalid"
+        current = browser.find_element(By.CSS_SELECTOR, ".chat-session-list button[aria-current='true']").get_attribute("data-session-id")
+        assert current
+        click((By.CSS_SELECTOR, ".chat-sessions .chat-new-session"))
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        assert browser.find_element(By.CSS_SELECTOR, ".chat-session-list button[aria-current='true']").get_attribute("data-session-id") != current
+        click((By.CSS_SELECTOR, f".chat-session-list button[data-session-id='{current}']"))
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "Rascunho do smoke")
+        print("NATIVE V1.4 CHAT LAYOUT AND DRAFT ISOLATION: PASS", flush=True)
         click(composer)
         browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
         wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
@@ -1185,6 +1221,54 @@ with sqlite3.connect(sys.argv[1]) as db:
             By.XPATH, security + "//p[contains(., 'guardian.read: allow')]",
         )))
         print("Native Tauri Guardian audit passed")
+
+        # The visuals use the real packaged desktop; seed only this disposable
+        # browser profile, with inert chat text and no model inference.
+        sample_id = str(uuid4())
+        browser.execute_script("""
+            localStorage.setItem('nexus.chat.conversations.v1', JSON.stringify({
+                active: arguments[0], sessions: [{id: arguments[0], title: 'Reações sintéticas',
+                    turns: [{id: 1, user: 'Pergunta de teste', assistant: 'Resposta de teste'}],
+                    draft: '', scroll: 0, pinned: false, archived: false, updated: Date.now()}]
+            }));
+        """, sample_id)
+        browser.refresh()
+        navigate("Retomar conversa")
+        user_reaction = (By.CSS_SELECTOR, ".chat-message.user .chat-reaction-select")
+        assistant_reaction = (By.CSS_SELECTOR, ".chat-message.assistant .chat-reaction-select")
+        wait.until(conditions.visibility_of_element_located(user_reaction))
+        wait.until(conditions.visibility_of_element_located(assistant_reaction))
+        assert browser.execute_script("""
+            const root = document.querySelector('.chat-dock[data-expanded="true"]');
+            const selectors = root.querySelectorAll('.chat-message-controls .chat-reaction-select');
+            const model = root.querySelector('.chat-model');
+            const button = root.querySelector('.conversation-tools button');
+            const probe = document.createElement('span');
+            probe.style.backgroundColor = 'var(--nx-raised)';
+            root.append(probe);
+            const expected = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return selectors.length === 2 &&
+                [...selectors].every(el => {
+                    const h = el.getBoundingClientRect().height;
+                    return h >= 24 && h <= 36 && getComputedStyle(el).backgroundColor === expected &&
+                        el.parentElement.querySelector('.message-actions') !== null;
+                }) && getComputedStyle(model).backgroundColor === expected &&
+                getComputedStyle(button).backgroundColor === expected;
+        """), "Reaction sizing or purple chat material invalid"
+        select_by_keyboard(user_reaction, "👍")
+        assert browser.find_element(*assistant_reaction).get_attribute("value") == ""
+        wait.until(lambda _: browser.execute_script("""
+            const s = JSON.parse(localStorage.getItem('nexus.chat.conversations.v1'));
+            return s.sessions.find(x => x.id === arguments[0])?.turns[0]?.reactions?.user === '👍';
+        """, sample_id))
+        select_by_keyboard(user_reaction, "")
+        wait.until(lambda _: browser.execute_script("""
+            const s = JSON.parse(localStorage.getItem('nexus.chat.conversations.v1'));
+            return !s.sessions.find(x => x.id === arguments[0])?.turns[0]?.reactions?.user;
+        """, sample_id))
+        print("NATIVE V1.4 COMPACT REACTIONS AND PURPLE CONTROLS: PASS", flush=True)
+
 
 
 

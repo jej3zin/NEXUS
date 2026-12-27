@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {DOT_KEY,parseDots,type Dot} from "./unifiedCapabilities";
+import {beginDotOperation,finishDotOperation} from "./dotActivity";
 import {prepareDotHandoff,dotPreviewArgs,verifyDotReview,dotDispatchArgs,verifyDotResult,parseDotPermissions,matchesDotPermission,dotPermissionsArgs,dotPermissionCapabilitiesArgs,canPersistDotPermission,type DotPermission,type DotReview} from "./dotHandoff";
 
 export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
@@ -9,6 +10,7 @@ export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
  const [answer,setAnswer]=useState<{id:string;result:string}|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const active=useRef(true),epoch=useRef(0),lock=useRef(false);
+ useEffect(()=>{if(!review)return;const ticket=beginDotOperation(dot,"awaiting");return()=>finishDotOperation(ticket,"unknown");},[dot,review]);
  useEffect(()=>{
   active.current=true;
   function invalidate(){epoch.current++;setReview(null);setPermission(null);setPersistent(false);setGoal("");setError("");setAnswer(null);}
@@ -51,14 +53,19 @@ export function DotHandoffReview({dot,onClose}:{dot:Dot;onClose:()=>void}){
   lock.current=true;setBusy(true);setError("");setAnswer(null);
   const seq=++epoch.current,approved=review;
   setReview(null);
+  let ticket:ReturnType<typeof beginDotOperation>|undefined;
   try{
    requireCurrent();
    const intent=prepareDotHandoff(dot,goal);
-   const value=await invoke<unknown>("backend_agents",dotDispatchArgs(intent,approved,mode,mode==="saved"?permission??undefined:undefined));
+   const args=dotDispatchArgs(intent,approved,mode,mode==="saved"?permission??undefined:undefined);
+   ticket=beginDotOperation(dot,"working");
+   const value=await invoke<unknown>("backend_agents",args);
    const result=verifyDotResult(intent,approved,value);
    requireCurrent();
+   finishDotOperation(ticket,"completed");
    if(active.current&&seq===epoch.current&&!document.hidden)setAnswer(result);
   }catch{
+   if(ticket)finishDotOperation(ticket,"unconfirmed");
    if(active.current&&seq===epoch.current)setError("Encaminhamento negado, revogado ou interrompido. Consulte as tarefas do especialista antes de tentar novamente.");
   }finally{lock.current=false;if(active.current)setBusy(false);}
  }
