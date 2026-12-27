@@ -83,6 +83,11 @@ SCHEMA_OBJECTS = {
     "agents": (
         """CREATE TABLE IF NOT EXISTS agent_tasks (id TEXT PRIMARY KEY, agent TEXT NOT NULL, goal TEXT NOT NULL, state TEXT NOT NULL, result TEXT, created_at TEXT NOT NULL)""",
     ),
+    "agent_dot_bindings": (
+        """CREATE TABLE IF NOT EXISTS agent_dot_bindings (
+        task_id TEXT PRIMARY KEY REFERENCES agent_tasks(id),
+        review_id TEXT NOT NULL UNIQUE, intent TEXT NOT NULL)""",
+    ),
     "agent_execution_audit": (
         """CREATE TABLE IF NOT EXISTS agent_execution_events (
         id INTEGER PRIMARY KEY, task_id TEXT NOT NULL, agent TEXT NOT NULL,

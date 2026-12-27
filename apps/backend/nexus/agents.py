@@ -1,6 +1,8 @@
 from contextlib import closing
 from datetime import datetime, timezone
 import sqlite3
+import json
+from hashlib import sha256
 from uuid import uuid4
 from nexus.schema_objects import initialize_domain
 
@@ -11,9 +13,13 @@ class AgentTasks:
         self.path = path
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agents")
+            initialize_domain(db, "agent_dot_bindings")
             initialize_domain(db, "agent_execution_audit")
             initialize_domain(db, "specialist_evaluations")
             db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping','pausing')")
+            # A queued/paused Dot has no restart-portable confirmation.
+            db.execute("""UPDATE agent_tasks SET state='interrupted',result=NULL
+                WHERE state IN ('queued','paused') AND id IN (SELECT task_id FROM agent_dot_bindings)""")
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)
@@ -21,6 +27,16 @@ class AgentTasks:
         return db
 
     def submit(self, agent, goal):
+        return self._submit(agent, goal)
+
+    def submit_dot(self, agent, goal, binding):
+        from nexus.dot_dispatch import validate_binding
+        validate_binding(binding)
+        if binding["agent"] != agent or binding["goal_sha256"] != sha256(goal.encode("utf-8")).hexdigest():
+            raise ValueError("Dot intent mismatch")
+        return self._submit(agent, goal, binding)
+
+    def _submit(self, agent, goal, binding=None):
         if agent not in {"planner","archivist","reviewer"} or not goal.strip() or len(goal)>4000:
             raise ValueError("Invalid task")
         self.controls.require(agent)
@@ -31,17 +47,40 @@ class AgentTasks:
                 raise PermissionError("Agent or area disabled")
             if db.execute("SELECT count(*) FROM agent_tasks WHERE state IN ('queued','running','stopping','pausing','paused')").fetchone()[0]>=100:
                 raise ValueError("Queue full")
+            if binding is not None and self.controls.ticket(agent, db) != binding["agent_revision"]:
+                raise PermissionError("Specialist changed")
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
+            if binding is not None:
+                db.execute("INSERT INTO agent_dot_bindings VALUES (?,?,?)",
+                           (task,binding["review_id"],json.dumps(binding,sort_keys=True,separators=(",",":"))))
         return self.get(task)
+
+    @staticmethod
+    def _present(row):
+        item = dict(row)
+        raw = item.pop("dot_intent", None)
+        if raw is not None:
+            binding = json.loads(raw)
+            item["dot"] = {key: binding[key] for key in ("provider","model","skill","goal_sha256")}
+        return item
+
+    @staticmethod
+    def _query():
+        return "SELECT agent_tasks.*, (SELECT intent FROM agent_dot_bindings WHERE task_id=agent_tasks.id) AS dot_intent FROM agent_tasks"
+
+    def dot_binding(self, task):
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT intent FROM agent_dot_bindings WHERE task_id=?", (task,)).fetchone()
+            return json.loads(row["intent"]) if row is not None else None
 
     def get(self, task):
         with closing(self.connect()) as db:
-            row = db.execute("SELECT * FROM agent_tasks WHERE id=?",(task,)).fetchone()
-            return dict(row) if row else None
+            row = db.execute(self._query()+" WHERE id=?",(task,)).fetchone()
+            return self._present(row) if row else None
 
     def list(self):
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute("SELECT * FROM agent_tasks ORDER BY created_at DESC,id LIMIT 100")]
+            return [self._present(row) for row in db.execute(self._query()+" ORDER BY created_at DESC,id LIMIT 100")]
 
     def activity(self):
         with closing(self.connect()) as db:
@@ -53,8 +92,8 @@ class AgentTasks:
         if not any(agent in entries for entries in CATALOG.values()):
             raise ValueError("Unknown specialist")
         with closing(self.connect()) as db:
-            return [dict(row) for row in db.execute(
-                "SELECT id,agent,state,created_at,goal,result FROM agent_tasks WHERE agent=? ORDER BY created_at DESC,id LIMIT 30", (agent,))]
+            return [self._present(row) for row in db.execute(
+                self._query()+" WHERE agent=? ORDER BY created_at DESC,id LIMIT 30", (agent,))]
 
     def execution_evidence(self, agent):
         from nexus.agent_controls import CATALOG
@@ -72,12 +111,12 @@ class AgentTasks:
     def pause(self, task):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            return db.execute("UPDATE agent_tasks SET state=CASE WHEN state='queued' THEN 'paused' ELSE 'pausing' END WHERE id=? AND state IN ('queued','running')", (task,)).rowcount == 1
+            return db.execute("UPDATE agent_tasks SET state=CASE WHEN state='queued' THEN 'paused' ELSE 'pausing' END WHERE id=? AND state IN ('queued','running') AND id NOT IN (SELECT task_id FROM agent_dot_bindings)", (task,)).rowcount == 1
 
     def resume(self, task):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row=db.execute("SELECT agent FROM agent_tasks WHERE id=? AND state='paused'", (task,)).fetchone()
+            row=db.execute("SELECT agent FROM agent_tasks WHERE id=? AND state='paused' AND id NOT IN (SELECT task_id FROM agent_dot_bindings)", (task,)).fetchone()
             if row is None or not self.controls.enabled(row["agent"], db):
                 return False
             return db.execute("UPDATE agent_tasks SET state='queued',result=NULL WHERE id=? AND state='paused'", (task,)).rowcount == 1
@@ -88,10 +127,13 @@ class AgentTasks:
             raise ValueError("Unknown task")
         self.controls.require(item["agent"])
 
-    def transition(self, task, before, after, result=None, *, expected_ticket=None):
+    def transition(self, task, before, after, result=None, *, expected_ticket=None, dot_review=None):
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if after in {"running", "completed"}:
+                bound = db.execute("SELECT review_id FROM agent_dot_bindings WHERE task_id=?", (task,)).fetchone()
+                if (bound is None and dot_review is not None) or (bound is not None and bound["review_id"] != dot_review):
+                    raise PermissionError("Exact Dot dispatch required")
                 row = db.execute("SELECT agent FROM agent_tasks WHERE id=?", (task,)).fetchone()
                 if row is None or not self.controls.enabled(row["agent"], db):
                     raise PermissionError("Agent or area disabled")
@@ -119,6 +161,8 @@ class AgentTasks:
         item=self.get(task)
         if item is None:
             raise ValueError("Unknown task")
+        if self.dot_binding(task) is not None:
+            raise PermissionError("Dot cannot use generic execution")
         observed=self.controls.profile(item["agent"])
         ticket=self.controls.ticket(item["agent"])
         if ticket!=observed["revision"]:

@@ -108,19 +108,68 @@ async def dot_preview(body: DotPreviewInput, request: Request):
         raise HTTPException(403, "Explicit preview required")
     authorize(request, "agents.read")
     from nexus.dot_preflight import preview
+    from nexus.dot_dispatch import reviews
     from nexus.model_router_api import model_catalog, local_provider
     state = request.app.state
     try:
-        return await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
+        receipt = await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
                              local_provider(request, body.provider), state.skills, state.db.parent,
                              agent=body.agent, provider_name=body.provider, model=body.model,
                              skill=body.skill, goal=body.goal)
+        return reviews.issue(state.core.guardian, receipt)
     except PermissionError:
         raise HTTPException(403, "Dot preview denied or revoked")
     except (ValueError, KeyError, TypeError, AttributeError):
         raise HTTPException(409, "Dot references unavailable or incompatible")
     except (httpx.HTTPError, TimeoutError, RuntimeError, OSError):
         raise HTTPException(503, "Local Dot preview unavailable")
+
+
+class DotDispatchInput(DotPreviewInput):
+    review_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+@router.post("/dots/dispatch")
+async def dot_dispatch(body: DotDispatchInput, request: Request):
+    if body.confirmed is not True or body.provider != "ollama":
+        raise HTTPException(403, "Explicit Ollama Dot dispatch required")
+    authorize(request, "agents.write")
+    authorize(request, "agents.run")
+    check_resources(request)
+    from nexus.dot_dispatch import reviews, binding_for
+    from nexus.dot_preflight import preview
+    from nexus.model_router_api import model_catalog, local_provider
+    state = request.app.state
+    guardian, store = state.core.guardian, state.agents
+    task = None
+    try:
+        reviewed = reviews.consume(guardian,body.review_id,agent=body.agent,provider=body.provider,
+                                   model=body.model,skill=body.skill,goal=body.goal)
+        catalog = model_catalog(request,body.provider)
+        fresh = await preview(guardian,store.controls,catalog,local_provider(request,body.provider),
+                              state.skills,state.db.parent,agent=body.agent,provider_name=body.provider,
+                              model=body.model,skill=body.skill,goal=body.goal)
+        if reviewed != fresh:
+            raise PermissionError("Review changed")
+        binding = binding_for(guardian,fresh,body.review_id)
+        actions = ("agents.write","agents.read","agents.run","models.read","resources.read","chat.generate")
+        if body.skill is not None:
+            actions += ("skills.read","skills.run")
+        with guardian.authorized_publication(binding["guardian_epoch"],actions):
+            task = store.submit_dot(body.agent,body.goal,binding)["id"]
+        # The exact queue binding is independently checked by the normal planning engine.
+        return await execute(store,state.memory,guardian,task,None,state.skills,
+                             catalog=catalog,root=state.db.parent,dot_review=body.review_id)
+    except PermissionError:
+        raise HTTPException(403,"Dot dispatch denied or revoked")
+    except (ValueError,KeyError,TypeError,AttributeError):
+        raise HTTPException(409,"Dot intent unavailable, changed or already consumed")
+    except (httpx.HTTPError,TimeoutError,RuntimeError,OSError):
+        raise HTTPException(503,"Local Dot dispatch failed")
+    finally:
+        if task is not None:
+            # Admission failures must not leave a reusable queued Dot.
+            store.transition(task,"queued","interrupted")
 
 
 class ConsultationTurn(BaseModel):

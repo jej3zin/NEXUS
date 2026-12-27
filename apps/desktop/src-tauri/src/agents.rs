@@ -13,13 +13,21 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
   "evidence" if !agent.is_empty() && agent.len()<=64 && agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-') => client.get(format!("http://127.0.0.1:8765/api/v1/agents/evidence/{agent}")),
   "history" if !agent.is_empty() && agent.len()<=64 && agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-') => client.get(format!("http://127.0.0.1:8765/api/v1/agents/history/{agent}")),
   "pause" | "resume" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') && goal=="confirmed" => client.post(format!("{base}/{task}/{action}")).json(&serde_json::json!({"confirmed":true})),
-  "dot-preview" if confirmed==Some(true) && matches!(agent.as_str(),"planner"|"archivist"|"reviewer") && !goal.trim().is_empty() && goal.chars().count()<=4000 && task.len()<=512 => {
+  "dot-preview" | "dot-dispatch" if confirmed==Some(true) && matches!(agent.as_str(),"planner"|"archivist"|"reviewer") && !goal.trim().is_empty() && goal.chars().count()<=4000 && task.len()<=512 => {
    let refs: serde_json::Value = serde_json::from_str(&task).map_err(|_| "Invalid Dot references")?;
-   let object = refs.as_object().filter(|o| o.len()==2 && o.contains_key("model") && o.contains_key("skill")).ok_or("Invalid Dot references")?;
+   let dispatch = action=="dot-dispatch";
+   if dispatch && provider!="ollama" { return Err("Dot runtime unavailable".into()); }
+   let object = refs.as_object().filter(|o| o.len()==(if dispatch {3} else {2}) && o.contains_key("model") && o.contains_key("skill")).ok_or("Invalid Dot references")?;
    let model = object.get("model").and_then(|v|v.as_str()).filter(|s|s.len()<=265).ok_or("Invalid model identity")?;
    let skill = object.get("skill").filter(|v|v.is_null()||v.as_str().is_some_and(|s|s.len()<=44)).ok_or("Invalid skill identity")?;
-   client.post("http://127.0.0.1:8765/api/v1/agents/dots/preview").timeout(std::time::Duration::from_secs(15))
-    .json(&serde_json::json!({"agent":agent,"provider":provider,"model":model,"skill":skill,"goal":goal,"confirmed":true}))
+   let mut payload=serde_json::json!({"agent":agent,"provider":provider,"model":model,"skill":skill,"goal":goal,"confirmed":true});
+   if dispatch {
+    let review=object.get("review_id").and_then(|v|v.as_str()).filter(|s|s.len()==32 && s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))).ok_or("Invalid Dot review")?;
+    payload["review_id"]=serde_json::json!(review);
+    client.post("http://127.0.0.1:8765/api/v1/agents/dots/dispatch").timeout(std::time::Duration::from_secs(150)).json(&payload)
+   } else {
+    client.post("http://127.0.0.1:8765/api/v1/agents/dots/preview").timeout(std::time::Duration::from_secs(15)).json(&payload)
+   }
   },
   "submit" => client.post(base).json(&serde_json::json!({"agent":agent,"goal":goal})),
   "plan" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') && ((!goal.is_empty() && provider=="ollama") || (goal.is_empty() && confirmed==Some(true))) => client.post(format!("{base}/{task}/plan")).timeout(std::time::Duration::from_secs(125)).json(&serde_json::json!({"model":if goal.is_empty() { None } else { Some(goal) }, "provider":provider,"confirmed":confirmed.unwrap_or(false)})),
