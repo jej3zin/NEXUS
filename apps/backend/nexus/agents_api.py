@@ -92,6 +92,37 @@ def cancel(task: UUID, request: Request):
 from nexus.agent_planning import execute
 import httpx
 
+class DotPreviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    agent: Literal["planner", "archivist", "reviewer"]
+    provider: Literal["ollama", "llamacpp", "localai"]
+    model: str = Field(min_length=66, max_length=265)
+    skill: str | None = Field(max_length=44)
+    goal: str = Field(min_length=1, max_length=4000)
+    confirmed: StrictBool
+
+
+@router.post("/dots/preview")
+async def dot_preview(body: DotPreviewInput, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403, "Explicit preview required")
+    authorize(request, "agents.read")
+    from nexus.dot_preflight import preview
+    from nexus.model_router_api import model_catalog, local_provider
+    state = request.app.state
+    try:
+        return await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
+                             local_provider(request, body.provider), state.skills, state.db.parent,
+                             agent=body.agent, provider_name=body.provider, model=body.model,
+                             skill=body.skill, goal=body.goal)
+    except PermissionError:
+        raise HTTPException(403, "Dot preview denied or revoked")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(409, "Dot references unavailable or incompatible")
+    except (httpx.HTTPError, TimeoutError, RuntimeError, OSError):
+        raise HTTPException(503, "Local Dot preview unavailable")
+
+
 class ConsultationTurn(BaseModel):
     model_config=ConfigDict(extra="forbid")
     user: str=Field(min_length=1,max_length=1000)

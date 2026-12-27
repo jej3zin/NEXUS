@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {DotHandoffReview} from "./DotHandoffReview";
 import {DOT_KEY,DOT_LIMIT,dotStatus,parseCapabilityCatalog,parseDot,parseDots,type AgentName,type CapabilityCatalog,type Dot,type Provider} from "./unifiedCapabilities";
 
 const labels:Record<AgentName,string>={planner:"Planejador",archivist:"Arquivista",reviewer:"Revisor",developer:"Developer"};
@@ -12,17 +13,18 @@ export function UnifiedCapabilitiesPanel({onModels,onSkills,onAgent}:{onModels:(
  const [provider,setProvider]=useState<Provider>("ollama");
  const [catalog,setCatalog]=useState<CapabilityCatalog|null>(null);
  const [label,setLabel]=useState(""),[agent,setAgent]=useState<AgentName>("planner"),[model,setModel]=useState(""),[skill,setSkill]=useState("");
+ const [handoff,setHandoff]=useState<Dot|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState("");
  const active=useRef(true),lock=useRef(false),epoch=useRef(0);
  useEffect(()=>{
   active.current=true;
-  const hide=()=>{if(document.hidden){epoch.current++;setCatalog(null);}};
+  const hide=()=>{if(document.hidden){epoch.current++;setCatalog(null);setHandoff(null);}};
   document.addEventListener("visibilitychange",hide);
   return()=>{active.current=false;epoch.current++;document.removeEventListener("visibilitychange",hide);};
  },[]);
  async function refresh(){
   if(lock.current||document.hidden)return;
-  lock.current=true;setBusy(true);setCatalog(null);setError("");
+  lock.current=true;setBusy(true);setCatalog(null);setHandoff(null);setError("");
   const seq=++epoch.current;
   try{
    const results=await Promise.all([
@@ -41,7 +43,7 @@ export function UnifiedCapabilitiesPanel({onModels,onSkills,onAgent}:{onModels:(
   try{
    const current=parseDots(JSON.parse(localStorage.getItem(DOT_KEY)??"[]"));
    if(JSON.stringify(current)!==JSON.stringify(dots))throw Error("Changed dots");
-   localStorage.setItem(DOT_KEY,JSON.stringify(parseDots(next)));setDots(next);setError("");
+   localStorage.setItem(DOT_KEY,JSON.stringify(parseDots(next)));setDots(next);setHandoff(null);setError("");
   }catch{setError("Preferências não gravadas: armazenamento indisponível ou alterado. Reabra o painel.");}
  }
  const selectedModel=catalog?.models.find(row=>row.id===model);
@@ -55,7 +57,7 @@ export function UnifiedCapabilitiesPanel({onModels,onSkills,onAgent}:{onModels:(
  return <section aria-label="Catálogo cognitivo unificado">
   <h2>Capacidades e Dots</h2>
   <p>Especialistas, modelos locais e habilidades existentes. Dot é uma referência local, não um agente em execução nem uma autorização.</p>
-  <label>Provedor do catálogo <select aria-label="Provedor do catálogo unificado" disabled={busy} value={provider} onChange={e=>{epoch.current++;setProvider(e.target.value as Provider);setCatalog(null);setModel("");setSkill("");setError("");}}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>
+  <label>Provedor do catálogo <select aria-label="Provedor do catálogo unificado" disabled={busy} value={provider} onChange={e=>{epoch.current++;setProvider(e.target.value as Provider);setCatalog(null);setHandoff(null);setModel("");setSkill("");setError("");}}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>
   <button type="button" disabled={busy} onClick={()=>void refresh()}>Consultar catálogos</button>
   <button type="button" onClick={onModels}>Configurar modelos</button><button type="button" onClick={onSkills}>Gerenciar habilidades</button>
   {error&&<p role="alert">{error}</p>}
@@ -76,7 +78,9 @@ export function UnifiedCapabilitiesPanel({onModels,onSkills,onAgent}:{onModels:(
    const reasons=catalog?dotStatus(dot,catalog):null;
    return <li key={dot.id}><strong>{dot.label}</strong><p>{labels[dot.agent]} · {dot.provider} · <code>{dot.model}</code>{dot.skill?" · "+dot.skill:""}</p>
     <p>{reasons===null?"Não consultado":reasons.length?reasons.join("; "):"Referências correspondem ao catálogo consultado"}</p>
+    {reasons?.length===0&&!busy&&<button type="button" onClick={()=>setHandoff(dot)}>Preparar encaminhamento</button>}
     <button type="button" onClick={()=>{if(window.confirm("Remover apenas esta referência local? Modelos, agentes e habilidades permanecem."))persist(dots.filter(row=>row.id!==dot.id));}}>Remover Dot</button></li>;
   })}</ul></>}
+  {handoff&&<DotHandoffReview key={handoff.id} dot={handoff} onClose={()=>setHandoff(null)}/>}
  </section>;
 }
