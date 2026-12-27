@@ -162,6 +162,7 @@ def fixture_response_diagnostics(result, before, *, indexed=False, target_line=N
         "Indexed line outside reviewed source":"indexed_line_out_of_range",
         "Invalid model replacement JSON":"invalid_json",
         "Invalid model replacement envelope":"invalid_envelope",
+        "Model proposed no edits":"no_edits",
         "No admissible model replacement":"empty_or_excess_edits",
         "Invalid model replacement fields":"invalid_fields",
         "Replacement escapes reviewed modification scope":"scope_mismatch",
@@ -186,7 +187,8 @@ def test_fixture_diagnostics_expose_reason_without_repair():
     good=replacement(old="export const value = 1;",new="export const value = 2;",path=PATH)
     bad=replacement(old="wrong",new="export const value = 2;",path=PATH)
     for text,reason in ((good,"exact_validation_pass"),(bad,"old_block_mismatch_or_ambiguity"),
-                        ('{"edits":[]}',"empty_or_excess_edits"),("x"*4097,"exact_validation_rejected")):
+                        ('{"edits":[]}',"no_edits"),('{"edits":null}',"empty_or_excess_edits"),
+                        ("x"*4097,"exact_validation_rejected")):
         response={"text":text,"elapsed_ms":2}
         diagnostic=fixture_response_diagnostics(response,before)
         assert diagnostic["reason"]==reason
