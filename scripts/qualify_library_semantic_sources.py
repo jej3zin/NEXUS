@@ -10,7 +10,9 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+import stat
 from time import monotonic
+from uuid import uuid4
 
 import qualify_library_knowledge as storage
 import qualify_library_semantic_native as native
@@ -46,22 +48,63 @@ def grants(guardian,sources,intent):
         publication_approval=guardian.approve(worker.PUBLISH_APPROVE,scopes[worker.PUBLISH_APPROVE]))
 
 
-def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=False,crash=False):
-    """The only corpus is generated under a fresh temporary fixture root."""
+@contextmanager
+def source_volume(root,physical_uuid):
+    if physical_uuid is None:
+        (root/"Library").mkdir(mode=0o700)
+        with storage.fixture_volume(root) as pinned:
+            yield pinned
+    else:
+        uuid,mountpoint=storage.physical_target(root,physical_uuid)
+        with storage.pin_volume(uuid,mountpoint) as fd:
+            native.require(storage.mount_id_matches(fd,root),"Physical mount identity changed")
+            yield uuid,mountpoint,fd
+
+
+def durable_digest(directory,filename):
+    """Read/fsync only a newly created private single-link known fixture file."""
+    fd=os.open(filename,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC,dir_fd=directory)
+    try:
+        info=os.fstat(fd)
+        native.require(stat.S_ISREG(info.st_mode) and info.st_nlink==1
+                       and info.st_uid==os.getuid() and info.st_size<=4*1024*1024
+                       and info.st_dev==os.fstat(directory).st_dev,
+                       "Unsafe retained fixture file")
+        data=os.pread(fd,info.st_size+1,0)
+        os.fsync(fd)
+        native.require(len(data)==info.st_size and storage.stamp(os.fstat(fd))==storage.stamp(info)
+                       and storage.stamp(os.stat(filename,dir_fd=directory,follow_symlinks=False))==storage.stamp(info),
+                       "Retained fixture file changed")
+        return sha256(data).hexdigest()
+    finally:
+        os.close(fd)
+
+
+def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=False,crash=False,
+              physical_uuid=None):
+    """Only generated fixed sources, in an isolated temporary or explicit ext4 leaf."""
     import qualify_library_semantic_isolation as iso
     root=Path(root)
-    (root/"Library").mkdir(mode=0o700)
-    with storage.fixture_volume(root) as (uuid,mountpoint,volume), ExitStack() as stack:
+    physical=physical_uuid is not None
+    native.require(not (challenge and crash),"Select separate challenge and crash fixtures")
+    native.require(not physical or ((challenge or crash) and probe is native.native_probe),
+                   "Physical mode requires fixed native challenge or crash")
+    fixture_name="nexus-r6-semantic-"+uuid4().hex if physical else "semantic-r5a"
+    with source_volume(root,physical_uuid) as (uuid,mountpoint,volume), ExitStack() as stack:
         library=storage.open_dir(stack,volume,"Library",volume,fresh=False)
-        private=storage.open_dir(stack,library,"semantic-r5a",volume,fresh=True)
+        private=storage.open_dir(stack,library,fixture_name,volume,fresh=True)
         originals=storage.open_dir(stack,private,"Originals",volume,fresh=True)
         queue=storage.open_dir(stack,private,"queue",volume,fresh=True)
         security=storage.open_dir(stack,private,"security",volume,fresh=True)
-        path=root/"Library"/"semantic-r5a"
+        path=root/"Library"/fixture_name
+        native.require(storage.stamp(path.stat())==storage.stamp(os.fstat(private)),
+                       "Fixture root changed")
+        if physical:
+            print("PHYSICAL SYNTHETIC ROOT:",path,flush=True)
         db_path=path/"queue"/"progress.sqlite"
         guardian_path=path/"security"/"guardian.sqlite"
         guardian=RuntimeGuardian(guardian_path,POLICY)
-        scope=reader.Scope(uuid,mountpoint,b"Library/semantic-r5a/Originals")
+        scope=reader.Scope(uuid,mountpoint,f"Library/{fixture_name}/Originals".encode())
         sources=[]
         original={}
         with closing(storage.connect(db_path)) as db:
@@ -276,7 +319,7 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
                     and altered.read_bytes()==data,"Unexpected fixture drift")
                 original[changed_name]=(data,current)
                 challenge_evidence.update(drift_attempt_sha256=attempts[-1],drift_no_result=True,
-                                          drift_bytes_preserved=True)
+                                          drift_bytes_preserved=True,drift_original_stamp=stamp,drift_final_stamp=current)
                 print("PASS: exact native responses rejected after synthetic source metadata drift",flush=True)
         native.require(db_path.read_bytes()==before,"Semantic fixture modified durable source checkpoints")
         with worker_lease(queue):
@@ -299,6 +342,37 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
                            "Raw fixture content persisted in metadata")
         print("PASS: exact original bytes; only intentional synthetic drift metadata changed; checkpoints unchanged"
               if challenge else "PASS: native class-separated provenance, unchanged durable checkpoints and originals",flush=True)
-        return dict(rankings=result,production_qualified=False,review_required=True,
-                    physical_ext4=False,synthetic=True,**({"challenge":challenge_evidence} if challenge else {}),
+        evidence=dict(rankings=result,production_qualified=False,review_required=True,
+                    physical_ext4=physical,synthetic=True,**({"challenge":challenge_evidence} if challenge else {}),
                     **({"crash":crash_evidence} if crash else {}))
+        if physical:
+            # Confirm the same visible device and the newly owned directory
+            # before fsync and publication. No physical fallback.
+            native.require(storage.physical_target(root,physical_uuid)==(uuid,mountpoint)
+                           and storage.mount_id_matches(volume,root)
+                           and storage.stamp(path.stat())==storage.stamp(os.fstat(private)),
+                           "Physical mount or root changed before evidence")
+            ledger_digest=durable_digest(queue,"progress.sqlite")
+            audit_digest=durable_digest(security,"guardian.sqlite")
+            native.require(ledger_digest==sha256(before).hexdigest(),"Durable ledger changed")
+            for filename,(data,_) in original.items():
+                native.require(durable_digest(originals,filename)==sha256(data).hexdigest(),
+                               "Retained original digest changed")
+            for directory in (originals,queue,security,private,library):
+                os.fsync(directory)
+            evidence.update(schema="library-semantic-r6-v1",volume_uuid=uuid,
+                fixture_name=fixture_name,mode="crash" if crash else "challenge",
+                model=native.MODEL,manifest_sha256=profile.digest,
+                engine_sha256=bundle.engine.sha256,dimensions=native.DIMENSIONS,
+                ledger_sha256=ledger_digest,guardian_sha256=audit_digest,
+                sources=[dict(filename=filename,source_sha256=sha256(data).hexdigest(),
+                              stamp=stamp) for filename,(data,stamp) in original.items()],
+                service_completion_required=True)
+            raw=json.dumps(evidence,sort_keys=True,separators=(",",":"),allow_nan=False).encode()
+            storage.write_new(private,"evidence.json",raw)
+            native.require(durable_digest(private,"evidence.json")==sha256(raw).hexdigest(),
+                           "Retained evidence digest changed")
+            native.require(storage.mount_id_matches(volume,root),"Physical mount changed after evidence")
+            print("PHYSICAL EVIDENCE:",path/"evidence.json",flush=True)
+            print("PHYSICAL EVIDENCE SHA-256:",sha256(raw).hexdigest(),flush=True)
+        return evidence
