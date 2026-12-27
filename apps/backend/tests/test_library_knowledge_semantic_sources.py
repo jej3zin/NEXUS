@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -109,9 +111,27 @@ class ClassifiedSourceFixtureTests(unittest.TestCase):
             sources.qualifies(Path(tmp),None,None,None,probe=probe,challenge=True)
 
     def test_crash_controller_real_process_and_durable_approval_recovery(self):
-        import os
+        if not hasattr(os,"pidfd_open"):
+            self.skipTest("Linux pidfd required")
+        # The suite may own unrelated children. Prove that an already live
+        # child is neither reaped nor signalled by the dedicated supervisor.
+        with subprocess.Popen([sys.executable,"-c","import sys;sys.stdin.buffer.read()"],
+                              stdin=subprocess.PIPE) as unrelated:
+            try:
+                result=subprocess.run(
+                    [sys.executable,str(Path(__file__).resolve()),
+                     "ClassifiedSourceFixtureTests._crash_controller_case"],
+                    env={**os.environ,"PYTHONPATH":str(Path(__file__).resolve().parents[1])},
+                    capture_output=True,text=True,timeout=90)
+                self.assertIsNone(unrelated.poll())
+                self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+            finally:
+                unrelated.stdin.close()
+                unrelated.wait(timeout=5)
+            self.assertEqual(unrelated.returncode,0)
+
+    def _crash_controller_case(self):
         import select
-        import subprocess
         import qualify_library_semantic_crash as crash
         if not hasattr(os,"pidfd_open"):
             self.skipTest("Linux pidfd required")
@@ -328,3 +348,7 @@ class ClassifiedSourceFixtureTests(unittest.TestCase):
             self.assertEqual(content["system_filesystem_uuid"],uuid)
             self.assertEqual(sha256((private/"queue"/"progress.sqlite").read_bytes()).hexdigest(),
                              content["ledger_sha256"])
+
+
+if __name__ == "__main__":
+    unittest.main()
