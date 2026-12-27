@@ -1222,6 +1222,54 @@ with sqlite3.connect(sys.argv[1]) as db:
         )))
         print("Native Tauri Guardian audit passed")
 
+        # The visuals use the real packaged desktop; seed only this disposable
+        # browser profile, with inert chat text and no model inference.
+        sample_id = str(uuid4())
+        browser.execute_script("""
+            localStorage.setItem('nexus.chat.conversations.v1', JSON.stringify({
+                active: arguments[0], sessions: [{id: arguments[0], title: 'Reações sintéticas',
+                    turns: [{id: 1, user: 'Pergunta de teste', assistant: 'Resposta de teste'}],
+                    draft: '', scroll: 0, pinned: false, archived: false, updated: Date.now()}]
+            }));
+        """, sample_id)
+        browser.refresh()
+        navigate("Retomar conversa")
+        user_reaction = (By.CSS_SELECTOR, ".chat-message.user .chat-reaction-select")
+        assistant_reaction = (By.CSS_SELECTOR, ".chat-message.assistant .chat-reaction-select")
+        wait.until(conditions.visibility_of_element_located(user_reaction))
+        wait.until(conditions.visibility_of_element_located(assistant_reaction))
+        assert browser.execute_script("""
+            const root = document.querySelector('.chat-dock[data-expanded="true"]');
+            const selectors = root.querySelectorAll('.chat-message-controls .chat-reaction-select');
+            const model = root.querySelector('.chat-model');
+            const button = root.querySelector('.conversation-tools button');
+            const probe = document.createElement('span');
+            probe.style.backgroundColor = 'var(--nx-raised)';
+            root.append(probe);
+            const expected = getComputedStyle(probe).backgroundColor;
+            probe.remove();
+            return selectors.length === 2 &&
+                [...selectors].every(el => {
+                    const h = el.getBoundingClientRect().height;
+                    return h >= 24 && h <= 36 && getComputedStyle(el).backgroundColor === expected &&
+                        el.parentElement.querySelector('.message-actions') !== null;
+                }) && getComputedStyle(model).backgroundColor === expected &&
+                getComputedStyle(button).backgroundColor === expected;
+        """), "Reaction sizing or purple chat material invalid"
+        select_by_keyboard(user_reaction, "👍")
+        assert browser.find_element(*assistant_reaction).get_attribute("value") == ""
+        wait.until(lambda _: browser.execute_script("""
+            const s = JSON.parse(localStorage.getItem('nexus.chat.conversations.v1'));
+            return s.sessions.find(x => x.id === arguments[0])?.turns[0]?.reactions?.user === '👍';
+        """, sample_id))
+        select_by_keyboard(user_reaction, "")
+        wait.until(lambda _: browser.execute_script("""
+            const s = JSON.parse(localStorage.getItem('nexus.chat.conversations.v1'));
+            return !s.sessions.find(x => x.id === arguments[0])?.turns[0]?.reactions?.user;
+        """, sample_id))
+        print("NATIVE V1.4 COMPACT REACTIONS AND PURPLE CONTROLS: PASS", flush=True)
+
+
 
 
 if __name__ == "__main__":

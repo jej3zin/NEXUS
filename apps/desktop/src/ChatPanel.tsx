@@ -510,24 +510,23 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
    <span>{author}</span>{side==="assistant"?<ChatMarkdown text={turn[side]}/>:<p>{turn[side]}</p>}
-   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><details className="chat-message-extra"><summary>Mais ações</summary><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>openDeveloper(turn.user)}>Revisar com Developer</button></details></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
-   <label> Sua reação
-    <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
+   <div className="chat-message-controls">
+    <select className="chat-reaction-select" aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
      setHistory(previous=>setReaction(previous,turn.id,side,selected?.emoji));
     }}>
      <option value="">Sem reação</option>
      {reactions.map(item=><option key={item.emoji} value={item.emoji}>{item.emoji} {item.label}</option>)}
     </select>
-   </label>
-   {turn.reactions?.[side]&&<span key={turn.reactions[side]} className="chat-reaction" aria-hidden="true"> {turn.reactions[side]}</span>}
+   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><details className="chat-message-extra"><summary>Mais ações</summary><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>openDeveloper(turn.user)}>Revisar com Developer</button></details></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
+   </div>
   </div>;
  })}
  </article>)}
  {visibleJob&&generating&&pendingUser&&<div className="chat-message user"><span>Você</span><p>{pendingUser}</p></div>}
  {visibleJob&&(generating || answer) && <div className="chat-message assistant"><span>NEXUS</span><ChatMarkdown text={answer || "NEXUS está respondendo…"}/></div>}
  </div>}
- {showTranscript&&newBelow&&<button type="button" onClick={goEnd}>Novas mensagens ↓</button>}
+ {showTranscript&&newBelow&&<button type="button" className="chat-new-messages" onClick={goEnd}>Novas mensagens ↓</button>}
  {visibleJob&&excerpts.length > 0 && <details><summary>Trechos usados na última resposta ({excerpts.length})</summary><ul>{excerpts.map(item=><li key={item.id}>{item.text}</li>)}</ul></details>}
  {generating && <span role="status">{visibleJob?"Gerando resposta local…":"Uma resposta está sendo gerada em outra conversa."}</span>}
  {cancelStatus&&<p role="status">{cancelStatus}</p>}
