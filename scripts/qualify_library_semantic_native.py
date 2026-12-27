@@ -304,8 +304,9 @@ def ranking_qualification(guardian,decoy,bundle,group):
 
 
 def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False,source_crash=False,
-            data_dir=None,expected_uuid=None):
+            data_dir=None,expected_uuid=None,system_ext4_uuid=None):
     validate_physical_args(data_dir,expected_uuid,source_challenge,source_crash)
+    validate_system_args(system_ext4_uuid,data_dir,source_challenge,source_crash)
     sys.path.insert(0,str(PKG.parent))
     import qualify_library_semantic_isolation as iso
     from qualify_library_acquisition_resources import fields,singleton,delta
@@ -329,9 +330,12 @@ def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_chall
             decoy=Path(tmp)/"private.txt"
             decoy.write_bytes(b"private synthetic decoy")
             if source_fixture or source_challenge or source_crash:
-                from qualify_library_semantic_sources import qualifies
-                evidence=qualifies(data_dir if data_dir is not None else Path(tmp),decoy,bundle,group,
-                                   challenge=source_challenge,crash=source_crash,physical_uuid=expected_uuid)
+                from qualify_library_semantic_sources import qualifies,system_root
+                root=system_root(system_ext4_uuid) if system_ext4_uuid is not None else (
+                    data_dir if data_dir is not None else Path(tmp))
+                evidence=qualifies(root,decoy,bundle,group,
+                                   challenge=source_challenge,crash=source_crash,physical_uuid=expected_uuid,
+                                   system_uuid=system_ext4_uuid)
                 evidence.update(engine_sha256=bundle.engine.sha256,manifest_sha256=gate.DIGEST,
                                 model=MODEL,dimensions=DIMENSIONS)
             else:
@@ -360,9 +364,17 @@ def validate_physical_args(data_dir,expected_uuid,source_challenge,source_crash)
                 "Canonical physical mount and exact UUID required")
 
 
+def validate_system_args(system_uuid,data_dir,source_challenge,source_crash):
+    if system_uuid is not None:
+        require(data_dir is None and (source_challenge != source_crash)
+                and re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}",system_uuid),
+                "System ext4 fixture requires explicit UUID and separate source challenge or crash")
+
+
 def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False,source_crash=False,
-            data_dir=None,expected_uuid=None):
+            data_dir=None,expected_uuid=None,system_ext4_uuid=None):
     validate_physical_args(data_dir,expected_uuid,source_challenge,source_crash)
+    validate_system_args(system_ext4_uuid,data_dir,source_challenge,source_crash)
     import qualify_library_semantic_isolation as iso
     require(os.getuid()!=0 and models_dir and models_dir.is_absolute()
             and models_dir.resolve(strict=True)==models_dir and models_dir!=Path("/")
@@ -389,6 +401,8 @@ def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challe
         cmd.append("--source-crash")
     if data_dir is not None:
         cmd.extend(("--data-dir",str(data_dir),"--expected-uuid",expected_uuid))
+    if system_ext4_uuid is not None:
+        cmd.extend(("--system-ext4-uuid",system_ext4_uuid))
     try:
         result=subprocess.run(cmd,check=False,env=env,timeout=iso.RUNTIME+30)
     finally:
@@ -398,7 +412,11 @@ def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challe
             time.sleep(.2)
         print("PASS: semantic qualification unit and cgroup collected",flush=True)
     require(result.returncode==0,"Synthetic embedding qualification failed")
-    print("=== V1.2.8 R6 PHYSICAL EXT4 CRASH PASS ===" if data_dir is not None and source_crash
+    print("=== V1.2.8 R6 SYSTEM EXT4 CRASH FIXTURE PASS (NOT LIBRARY VOLUME) ==="
+          if system_ext4_uuid is not None and source_crash
+          else "=== V1.2.8 R6 SYSTEM EXT4 STOP AND DRIFT FIXTURE PASS (NOT LIBRARY VOLUME) ==="
+          if system_ext4_uuid is not None
+          else "=== V1.2.8 R6 PHYSICAL EXT4 CRASH PASS ===" if data_dir is not None and source_crash
           else "=== V1.2.8 R6 PHYSICAL EXT4 STOP AND DRIFT PASS ===" if data_dir is not None
           else "=== V1.2.8 R5c NATIVE SOURCE CRASH RECOVERY PASS (NOT PHYSICAL EXT4) ==="
           if source_crash else "=== V1.2.8 R5b NATIVE SOURCE STOP AND DRIFT PASS (NOT PHYSICAL EXT4) ==="
@@ -416,6 +434,7 @@ def main():
     p.add_argument("--models-dir",type=Path)
     p.add_argument("--data-dir",type=Path)
     p.add_argument("--expected-uuid")
+    p.add_argument("--system-ext4-uuid")
     p.add_argument("--case",choices=tuple(CASES),default="r4a",help=argparse.SUPPRESS)
     fixture=p.add_mutually_exclusive_group()
     fixture.add_argument("--ranking-fixture",action="store_true")
@@ -430,14 +449,15 @@ def main():
             "Invalid ranking fixture mode")
     require(not args.hold_source or (args.inside and args.case in SOURCE_CASES),"Invalid held source mode")
     validate_physical_args(args.data_dir,args.expected_uuid,args.source_challenge,args.source_crash)
+    validate_system_args(args.system_ext4_uuid,args.data_dir,args.source_challenge,args.source_crash)
     if args.inside:
         inside(args.wire_sha256,args.case,hold_source=args.hold_source)
     elif args.service:
         service(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge,source_crash=args.source_crash,
-                data_dir=args.data_dir,expected_uuid=args.expected_uuid)
+                data_dir=args.data_dir,expected_uuid=args.expected_uuid,system_ext4_uuid=args.system_ext4_uuid)
     else:
         launch(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge,source_crash=args.source_crash,
-                data_dir=args.data_dir,expected_uuid=args.expected_uuid)
+                data_dir=args.data_dir,expected_uuid=args.expected_uuid,system_ext4_uuid=args.system_ext4_uuid)
 
 
 if __name__=="__main__":
