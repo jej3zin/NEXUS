@@ -222,6 +222,38 @@ def probe(decoy,bundle,group,stop,*,hold,on_ready):
             wait_empty(group)
 
 
+def probe_sequence(guardian,decoy,bundle,group):
+    """Exercise the real Guardian's epoch and STOP API over fixed probes."""
+    epoch=guardian.epoch
+    def stop():
+        return guardian.status()["stopped"] or guardian.epoch!=epoch
+
+    probe(decoy,bundle,group,stop,hold=False,on_ready=lambda:None)
+    print("PASS: exact read-only FD mounts, loopback-only namespace, no host paths/GPU/inherited descriptors",flush=True)
+    try:
+        probe(decoy,bundle,group,stop,hold=True,on_ready=lambda:guardian.set_stopped(True))
+    except InterruptedError:
+        require(stop() and guardian.status()["stopped"],"Missing Guardian STOP")
+    else:
+        raise RuntimeError("Synthetic STOP challenge did not interrupt")
+
+    def must_deny(label):
+        try:
+            probe(decoy,bundle,group,stop,hold=False,on_ready=lambda:None)
+        except InterruptedError:
+            return
+        raise RuntimeError(label)
+
+    must_deny("Stopped Guardian admitted new probe")
+    guardian.set_stopped(False)
+    require(not guardian.status()["stopped"] and stop()
+            and guardian.audit(action="guardian.stop")
+            and guardian.audit(action="guardian.resume"),"Old epoch revived or missing control audit")
+    must_deny("Revoked epoch admitted probe after resume")
+    require(decoy.read_bytes()==b"private synthetic decoy","Host decoy changed")
+    print("PASS: Guardian STOP terminated held synthetic probe; new launch denied, stale epoch revoked",flush=True)
+
+
 def service(models_dir):
     sys.path.insert(0,str(PKG.parent))
     from qualify_library_acquisition_resources import fields, singleton, delta
@@ -246,27 +278,7 @@ def service(models_dir):
             decoy.write_bytes(b"private synthetic decoy")
             guardian=RuntimeGuardian(Path(tmp)/"guardian.sqlite",
                      Policy(allowed=frozenset({"guardian.stop","guardian.resume"})))
-            epoch=guardian.epoch()
-            def stop():
-                return guardian.status()["stopped"] or guardian.epoch()!=epoch
-            probe(decoy,bundle,group,stop,hold=False,on_ready=lambda:None)
-            print("PASS: exact read-only FD mounts, loopback-only namespace, no host paths/GPU/inherited descriptors",flush=True)
-            try:
-                probe(decoy,bundle,group,stop,hold=True,on_ready=lambda:guardian.set_stopped(True))
-            except InterruptedError:
-                require(stop() and guardian.status()["stopped"],"Missing Guardian STOP")
-            else:
-                raise RuntimeError("Synthetic STOP challenge did not interrupt")
-            try:
-                probe(decoy,bundle,group,stop,hold=False,on_ready=lambda:None)
-            except InterruptedError:
-                pass
-            else:
-                raise RuntimeError("Stopped Guardian admitted new probe")
-            guardian.set_stopped(False)
-            require(stop() and guardian.audit(action="guardian.stop"),"Old epoch revived or missing STOP audit")
-            require(decoy.read_bytes()==b"private synthetic decoy","Host decoy changed")
-            print("PASS: Guardian STOP terminated held synthetic probe; new launch denied, stale epoch revoked",flush=True)
+            probe_sequence(guardian,decoy,bundle,group)
     singleton(group,os.getpid())
     metrics=delta(before,snapshot(group))
     metrics["wall_seconds"]=round(time.monotonic()-started,3)
