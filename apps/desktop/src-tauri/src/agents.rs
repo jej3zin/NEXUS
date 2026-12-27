@@ -13,6 +13,7 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
   "evidence" if !agent.is_empty() && agent.len()<=64 && agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-') => client.get(format!("http://127.0.0.1:8765/api/v1/agents/evidence/{agent}")),
   "history" if !agent.is_empty() && agent.len()<=64 && agent.bytes().all(|b|b.is_ascii_lowercase()||b==b'-') => client.get(format!("http://127.0.0.1:8765/api/v1/agents/history/{agent}")),
   "pause" | "resume" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') && goal=="confirmed" => client.post(format!("{base}/{task}/{action}")).json(&serde_json::json!({"confirmed":true})),
+  "dot-permission-capabilities" => client.get("http://127.0.0.1:8765/api/v1/agents/dots/permission-capabilities"),
   "dot-permissions" => client.get("http://127.0.0.1:8765/api/v1/agents/dots/permissions"),
   "dot-permission-revoke" if confirmed==Some(true) && task.len()==32 && task.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) =>
    client.post(format!("http://127.0.0.1:8765/api/v1/agents/dots/permissions/{task}/revoke")).json(&serde_json::json!({"confirmed":true})),
@@ -29,7 +30,7 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
     payload["review_id"]=serde_json::json!(review);
     let mode=match object.get("permission_mode"){
      None => "task",
-     Some(v) => v.as_str().filter(|s|matches!(*s,"task"|"always"|"saved")).ok_or("Invalid permission mode")?,
+     Some(v) => v.as_str().filter(|s|matches!(*s,"task"|"always"|"persistent"|"saved")).ok_or("Invalid permission mode")?,
     };
     let expected=3+(if object.contains_key("permission_mode"){1}else{0})+(if mode=="saved"{1}else{0});
     if object.len()!=expected || (mode!="saved" && object.contains_key("permission_id")) || (mode!="task" && !skill.is_null()) { return Err("Invalid permission scope".into()); }
@@ -48,7 +49,7 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
   "run" | "cancel" if task.len()==36 && task.bytes().all(|b| b.is_ascii_hexdigit() || b==b'-') => client.post(format!("{base}/{task}/{action}")),
   _ => return Err("Invalid agent action".into())
  };
- let req=if matches!(action.as_str(),"dot-permissions"|"dot-permission-revoke"){req.timeout(std::time::Duration::from_secs(5))}else{req};
+ let req=if matches!(action.as_str(),"dot-permission-capabilities"|"dot-permissions"|"dot-permission-revoke"){req.timeout(std::time::Duration::from_secs(5))}else{req};
  let response = req.bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err("Agent operation failed".into()); }
  response.json().await.map_err(|_| "Invalid response".into())

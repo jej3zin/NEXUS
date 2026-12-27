@@ -127,15 +127,22 @@ async def dot_preview(body: DotPreviewInput, request: Request):
 
 class DotDispatchInput(DotPreviewInput):
     review_id: str = Field(pattern=r"^[0-9a-f]{32}$")
-    permission_mode: Literal["task", "always", "saved"] = "task"
+    permission_mode: Literal["task", "always", "persistent", "saved"] = "task"
     permission_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+@router.get("/dots/permission-capabilities")
+def dot_permission_capabilities(request: Request):
+    from nexus.dot_permissions_persistent import available
+    authorize(request,"guardian.read")
+    return {"persistent":available(request.app.state.core.guardian,request.app.state.agents)}
 
 
 @router.get("/dots/permissions")
 def dot_permissions(request: Request):
     from nexus.dot_dispatch import list_permissions
     try:
-        return list_permissions(request.app.state.core.guardian)
+        return list_permissions(request.app.state.core.guardian,store=request.app.state.agents)
     except PermissionError:
         raise HTTPException(403, "Permission inspection denied")
 
@@ -146,7 +153,7 @@ def dot_revoke(key: str, body: TaskControl, request: Request):
     if body.confirmed is not True or not TOKEN.fullmatch(key):
         raise HTTPException(403, "Explicit permission revocation required")
     try:
-        if not revoke_permission(request.app.state.core.guardian,key):
+        if not revoke_permission(request.app.state.core.guardian,key,store=request.app.state.agents):
             raise HTTPException(409,"Standing permission absent or expired")
         return {"revoked":True}
     except PermissionError:
@@ -167,6 +174,7 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
     check_resources(request)
     from nexus.dot_dispatch import reviews, binding_for, issue_permission, require_permission, _audit_permission
     from nexus.dot_preflight import preview
+    from nexus.dot_permissions_persistent import issue as issue_persistent, revoke_under_lease
     from nexus.model_router_api import model_catalog, local_provider
     state = request.app.state
     guardian, store = state.core.guardian, state.agents
@@ -188,16 +196,20 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
             permission_id = body.permission_id
             if body.permission_mode == "always":
                 permission_id = issue_permission(guardian,binding)
+            elif body.permission_mode == "persistent":
+                permission_id = issue_persistent(guardian,store,binding)
             try:
                 if permission_id is not None:
                     binding = binding_for(guardian,fresh,body.review_id,permission_id)
-                    require_permission(guardian,permission_id,binding)
+                    require_permission(guardian,permission_id,binding,store=store)
                     _audit_permission(guardian,"dot.permission.use","allow")
                 task = store.submit_dot(body.agent,body.goal,binding)["id"]
             except BaseException:
                 # Failed admission does not leave a newly created permission.
                 if body.permission_mode == "always":
                     guardian.dot_permissions.pop(permission_id,None)
+                elif body.permission_mode == "persistent":
+                    revoke_under_lease(guardian,store,permission_id)
                 raise
         # The exact queue binding is independently checked by the normal planning engine.
         return await execute(store,state.memory,guardian,task,None,state.skills,

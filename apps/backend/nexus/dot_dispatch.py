@@ -96,7 +96,7 @@ def check_binding(guardian, store, task, item, binding, catalog, skills, *, chec
             or store.controls.ticket(item["agent"]) != binding["agent_revision"]):
         raise PermissionError("Dot binding changed or revoked")
     if "permission_id" in binding:
-        require_permission(guardian, binding["permission_id"], binding)
+        require_permission(guardian, binding["permission_id"], binding, store=store)
     if not check_model:
         return
     rows = [row for row in catalog.list(guardian) if row["identity"] == binding["model"]]
@@ -152,28 +152,36 @@ def issue_permission(guardian, binding):
         return key
 
 
-def require_permission(guardian, key, binding):
+def require_permission(guardian, key, binding, *, store=None):
     with guardian.lock:
         _prune(guardian)
-        if (guardian.status()["stopped"] or binding["guardian_instance"] != guardian.instance
-                or guardian.dot_permissions.get(key) != _scope(binding)):
-            raise PermissionError("Standing permission missing, changed or revoked")
+        if guardian.status()["stopped"] or binding["guardian_instance"] != guardian.instance:
+            raise PermissionError("Standing permission revoked")
+        if key in guardian.dot_permissions:
+            if guardian.dot_permissions[key] != _scope(binding):
+                raise PermissionError("Standing permission changed")
+            return
+        from nexus.dot_permissions_persistent import require
+        require(guardian,store,key,binding)
 
 
-def list_permissions(guardian):
-    with guardian.lock:
-        guardian.require("guardian.read")
-        _prune(guardian)
-        return [{"id":key,**value} for key,value in guardian.dot_permissions.items()]
-
-
-def revoke_permission(guardian, key):
+def list_permissions(guardian, *, store=None):
     with guardian.lock:
         guardian.require("guardian.read")
         _prune(guardian)
-        if key not in guardian.dot_permissions:
-            return False
-        # Revocation is fail closed even if the audit write fails.
-        del guardian.dot_permissions[key]
-        _audit_permission(guardian,"dot.permission.revoke","allow")
-        return True
+        from nexus.dot_permissions_persistent import list_rules
+        return ([{"id":key,**value} for key,value in guardian.dot_permissions.items()]
+                + list_rules(guardian,store))
+
+
+def revoke_permission(guardian, key, *, store=None):
+    with guardian.lock:
+        guardian.require("guardian.read")
+        _prune(guardian)
+        if key in guardian.dot_permissions:
+            # Revocation is fail closed even if the audit write fails.
+            del guardian.dot_permissions[key]
+            _audit_permission(guardian,"dot.permission.revoke","allow")
+            return True
+        from nexus.dot_permissions_persistent import revoke
+        return revoke(guardian,store,key)

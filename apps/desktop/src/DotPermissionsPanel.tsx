@@ -19,12 +19,12 @@ export function DotPermissionsPanel(){
   finally{lock.current=false;setBusy(false);}
  }
  return <details><summary>Autorizações recorrentes de Dots</summary>
-  <p>Somente nesta sessão. Objetivo identificado pelo SHA-256, especialista e modelo exatos. Sem Skills. STOP invalida todas.</p>
+  <p>Objetivo identificado pelo SHA-256, especialista e modelo exatos. Sem Skills. STOP invalida todas; apenas autorizações persistentes no modo gerenciado sobrevivem ao reinício normal.</p>
   <button type="button" disabled={busy} onClick={()=>void refresh()}>Consultar autorizações</button>
   {error&&<p role="alert">{error}</p>}
   {rows?.length===0&&<p>Nenhuma autorização ativa na consulta.</p>}
   {rows?.map(row=><article key={row.id}>
-   <p>{row.agent} · <code>{row.model}</code></p>
+   <p>{row.persistent?"Persistente":"Sessão"} · {row.agent} · <code>{row.model}</code></p>
    <p>Objetivo SHA-256: <code>{row.goal_sha256}</code></p>
    <button type="button" disabled={busy} onClick={()=>void refresh(row.id)}>Revogar autorização</button>
   </article>)}

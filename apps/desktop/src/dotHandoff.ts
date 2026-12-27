@@ -23,7 +23,7 @@ export async function verifyDotReview(intent:DotHandoff,value:unknown):Promise<D
  return Object.freeze({agent_revision:row.agent_revision,model_revision:row.model_revision,guardian_epoch:row.guardian_epoch,goal_sha256:digest,review_id:row.review_id});
 }
 
-export function dotDispatchArgs(intent:DotHandoff,review:DotReview,mode:"task"|"always"|"saved"="task",permission?:DotPermission){
+export function dotDispatchArgs(intent:DotHandoff,review:DotReview,mode:"task"|"always"|"persistent"|"saved"="task",permission?:DotPermission){
  if(intent.dot.provider!=="ollama"||!(/^[0-9a-f]{32}$/).test(review.review_id))throw Error("Dot runtime unavailable");
  if(mode!=="task"&&intent.dot.skill!==null)throw Error("Standing permission is text-only");
  if(mode==="saved"&&(!permission||!matchesDotPermission(intent,review,permission)))throw Error("Permission scope changed");
@@ -41,14 +41,15 @@ export function verifyDotResult(intent:DotHandoff,review:DotReview,value:unknown
 }
 
 
-export type DotPermission=Readonly<{id:string;agent:"planner"|"archivist"|"reviewer";provider:"ollama";model:string;skill:null;goal_sha256:string;agent_revision:number;model_revision:number;guardian_epoch:number}>;
+export type DotPermission=Readonly<{id:string;agent:"planner"|"archivist"|"reviewer";provider:"ollama";model:string;skill:null;goal_sha256:string;agent_revision:number;model_revision:number;guardian_epoch:number;persistent?:true}>;
 export function parseDotPermissions(value:unknown):DotPermission[]{
- if(!Array.isArray(value)||value.length>64)throw Error("Invalid permissions");
+ if(!Array.isArray(value)||value.length>128)throw Error("Invalid permissions");
  const rows=value.map(v=>{
   if(!v||typeof v!=="object"||Array.isArray(v))throw Error("Invalid permission");
   const row=v as Record<string,unknown>;
   const integer=(v:unknown,min:number)=>typeof v==="number"&&Number.isSafeInteger(v)&&v>=min;
-  if(Object.keys(row).length!==9||typeof row.id!=="string"||!/^[0-9a-f]{32}$/.test(row.id)||
+  if((Object.keys(row).length!==9||"persistent" in row)&&(Object.keys(row).length!==10||row.persistent!==true))throw Error("Invalid permission kind");
+  if(typeof row.id!=="string"||!/^[0-9a-f]{32}$/.test(row.id)||
      typeof row.agent!=="string"||!["planner","archivist","reviewer"].includes(row.agent)||row.provider!=="ollama"||row.skill!==null||
      typeof row.model!=="string"||!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}@[0-9a-f]{64}$/.test(row.model)||
      typeof row.goal_sha256!=="string"||!/^[0-9a-f]{64}$/.test(row.goal_sha256)||
@@ -66,4 +67,11 @@ export const dotPermissionsArgs={action:"dot-permissions",agent:"",goal:"",task:
 export function dotRevokeArgs(id:string){
  if(!/^[0-9a-f]{32}$/.test(id))throw Error("Invalid permission");
  return {...dotPermissionsArgs,action:"dot-permission-revoke",task:id,confirmed:true};
+}
+
+export const dotPermissionCapabilitiesArgs={...dotPermissionsArgs,action:"dot-permission-capabilities"};
+export function canPersistDotPermission(value:unknown):boolean{
+ if(!value||typeof value!=="object"||Array.isArray(value))return false;
+ const row=value as Record<string,unknown>;
+ return Object.keys(row).length===1&&row.persistent===true;
 }

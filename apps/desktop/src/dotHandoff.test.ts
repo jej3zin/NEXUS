@@ -44,3 +44,23 @@ it("requires exact text-only saved scope and refuses changed or malformed permis
  expect(dotRevokeArgs(raw.id).confirmed).toBe(true);
  expect(()=>dotRevokeArgs("invalid")).toThrow();
 });
+
+it("recognizes only explicit managed persistence capability and validated persistent consent",async()=>{
+ const {canPersistDotPermission,parseDotPermissions,dotPermissionCapabilitiesArgs}=await import("./dotHandoff");
+ expect(canPersistDotPermission({persistent:true})).toBe(true);
+ for(const v of [null, true,{persistent:false},{persistent:"true"},{persistent:true,unexpected:true}])
+  expect(canPersistDotPermission(v)).toBe(false);
+ expect(dotPermissionCapabilitiesArgs.action).toBe("dot-permission-capabilities");
+ const dot={id:"12345678-1234-1234-1234-123456789abc",label:"Teste",agent:"reviewer",provider:"ollama",model:"local@"+"a".repeat(64),skill:null};
+ const intent=prepareDotHandoff(dot,"abc");
+ const receipt={agent:"reviewer",provider:"ollama",model:dot.model,skill:null,goal_sha256:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",review_id:"c".repeat(32),agent_revision:0,model_revision:1,guardian_epoch:0,review_only:true,authorization_to_execute:false,queued:false,inference_executed:false};
+ const review=await verifyDotReview(intent,receipt);
+ const raw={id:"d".repeat(32),agent:"reviewer",provider:"ollama",model:dot.model,skill:null,goal_sha256:review.goal_sha256,agent_revision:0,model_revision:1,guardian_epoch:0,persistent:true};
+ const [permission]=parseDotPermissions([raw]);
+ expect(permission.persistent).toBe(true);
+ expect(JSON.parse(dotDispatchArgs(intent,review,"persistent").task).permission_mode).toBe("persistent");
+ expect(JSON.parse(dotDispatchArgs(intent,review,"saved",permission).task).permission_id).toBe(raw.id);
+ expect(()=>parseDotPermissions([{...raw,persistent:false}])).toThrow();
+ expect(()=>parseDotPermissions([{...raw,extra:true}])).toThrow();
+ expect(()=>dotDispatchArgs(prepareDotHandoff({...dot,skill:"normalize@1"},"abc"),review,"persistent")).toThrow();
+});
