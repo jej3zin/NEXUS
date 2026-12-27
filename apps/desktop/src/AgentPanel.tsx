@@ -1,15 +1,15 @@
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {SpectralFigure} from "./SpectralViews";
-type Task={id:string;agent:string;goal:string;state:string;result:string|null;created_at?:string};
+type Task={id:string;agent:string;goal:string;state:string;result:string|null;created_at?:string;dot?:{provider:string;model:string;skill:string|null;goal_sha256:string}};
 const taskStates: Record<string, string> = {
  queued:"Na fila", running:"Executando", stopping:"Interrompendo", pausing:"Pausando",
- paused:"Pausada", completed:"Concluída", failed:"Falha", cancelled:"Cancelada",
+ interrupted:"Interrompida", paused:"Pausada", completed:"Concluída", failed:"Falha", cancelled:"Cancelada",
 };
 const filters = [
  {label:"Todas", states:[]}, {label:"Executando", states:["running","stopping","pausing"]},
  {label:"Pendentes", states:["queued","paused"]}, {label:"Concluídas", states:["completed"]},
- {label:"Falhas e canceladas", states:["failed","cancelled"]},
+ {label:"Falhas e canceladas", states:["failed","cancelled","interrupted"]},
 ];
 export function AgentPanel({model,selection,visible=true}:{model:string;selection?:{name:string;seq:number};visible?:boolean}){
  const [agent,setAgent]=useState("planner");
@@ -99,12 +99,13 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
    <h3>{selected.goal}</h3>
    <p>{taskStates[selected.state]??selected.state}</p>
    {selected.created_at&&<time dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString("pt-BR")}</time>}
+   {selected.dot&&<p>Dot · {selected.dot.provider} · <code>{selected.dot.model}</code>{selected.dot.skill?" · "+selected.dot.skill:""} · revisão necessária para nova execução.</p>}
    {selected.result&&<p>{selected.result}</p>}
    <div>
-    <button disabled={busy||controlBusy||selected.state!=="queued"} onClick={()=>void run("run",selected.id)}>Plano básico</button>
-    <button disabled={busy||controlBusy||(!autoModel&&!model)||selected.state!=="queued"} onClick={()=>void run("plan",selected.id)}>Planejar com IA</button>
-    <button disabled={controlBusy||!["queued","running"].includes(selected.state)} onClick={()=>void change("pause",selected.id)}>Pausar</button>
-    <button disabled={controlBusy||busy||selected.state!=="paused"} onClick={()=>void change("resume",selected.id)}>Recolocar na fila</button>
+    <button disabled={!!selected.dot||busy||controlBusy||selected.state!=="queued"} onClick={()=>void run("run",selected.id)}>Plano básico</button>
+    <button disabled={!!selected.dot||busy||controlBusy||(!autoModel&&!model)||selected.state!=="queued"} onClick={()=>void run("plan",selected.id)}>Planejar com IA</button>
+    <button disabled={!!selected.dot||controlBusy||!["queued","running"].includes(selected.state)} onClick={()=>void change("pause",selected.id)}>Pausar</button>
+    <button disabled={!!selected.dot||controlBusy||busy||selected.state!=="paused"} onClick={()=>void change("resume",selected.id)}>Recolocar na fila</button>
     <button disabled={controlBusy||!["queued","running","paused","pausing","stopping"].includes(selected.state)}
       onClick={()=>void change("cancel",selected.id)}>Cancelar</button>
    </div>

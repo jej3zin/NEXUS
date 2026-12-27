@@ -86,11 +86,14 @@ def records(request: Request, limit: int = Query(30, ge=1, le=100),
 def history(key: UUID, request: Request, limit: int = Query(30, ge=1, le=100),
             offset: int = Query(0, ge=0, le=10000)):
     with read_database(request) as db:
-        if db.execute("SELECT 1 FROM developer_records WHERE id=?", (str(key),)).fetchone() is None:
+        row = db.execute("SELECT id,kind,title,state FROM developer_records WHERE id=?", (str(key),)).fetchone()
+        if row is None:
             raise HTTPException(404, "Unknown Developer record")
         result = page(db, """SELECT id,record_id,event,created_at FROM developer_events
                              WHERE record_id=? ORDER BY created_at DESC,id DESC""",
                       (str(key),), limit, offset)
+        # Same guarded read snapshot as the history, not execution status.
+        result["record"] = dict(row)
     return response(result)
 
 

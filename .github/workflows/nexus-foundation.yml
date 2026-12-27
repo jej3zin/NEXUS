@@ -80,6 +80,9 @@ jobs:
             python -m pip install -e ../backend 'selenium>=4.30,<5'
           fi
       - run: cargo install tauri-driver --locked
+      - name: Exercise managed Dot consent UI
+        timeout-minutes: 3
+        run: xvfb-run -a python smoke_native.py src-tauri/target/release/nexus-desktop --dot-sha "$(git rev-parse HEAD)"
       - name: Exercise native health and plugin listing
         timeout-minutes: 3
         run: xvfb-run -a python smoke_native.py src-tauri/target/release/nexus-desktop

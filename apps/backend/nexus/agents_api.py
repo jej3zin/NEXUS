@@ -92,6 +92,140 @@ def cancel(task: UUID, request: Request):
 from nexus.agent_planning import execute
 import httpx
 
+class DotPreviewInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    agent: Literal["planner", "archivist", "reviewer"]
+    provider: Literal["ollama", "llamacpp", "localai"]
+    model: str = Field(min_length=66, max_length=265)
+    skill: str | None = Field(max_length=44)
+    goal: str = Field(min_length=1, max_length=4000)
+    confirmed: StrictBool
+
+
+@router.post("/dots/preview")
+async def dot_preview(body: DotPreviewInput, request: Request):
+    if body.confirmed is not True:
+        raise HTTPException(403, "Explicit preview required")
+    authorize(request, "agents.read")
+    from nexus.dot_preflight import preview
+    from nexus.dot_dispatch import reviews
+    from nexus.model_router_api import model_catalog, local_provider
+    state = request.app.state
+    try:
+        receipt = await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
+                             local_provider(request, body.provider), state.skills, state.db.parent,
+                             agent=body.agent, provider_name=body.provider, model=body.model,
+                             skill=body.skill, goal=body.goal)
+        return reviews.issue(state.core.guardian, receipt)
+    except PermissionError:
+        raise HTTPException(403, "Dot preview denied or revoked")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise HTTPException(409, "Dot references unavailable or incompatible")
+    except (httpx.HTTPError, TimeoutError, RuntimeError, OSError):
+        raise HTTPException(503, "Local Dot preview unavailable")
+
+
+class DotDispatchInput(DotPreviewInput):
+    review_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    permission_mode: Literal["task", "always", "persistent", "saved"] = "task"
+    permission_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+
+
+@router.get("/dots/permission-capabilities")
+def dot_permission_capabilities(request: Request):
+    from nexus.dot_permissions_persistent import available
+    authorize(request,"guardian.read")
+    return {"persistent":available(request.app.state.core.guardian,request.app.state.agents)}
+
+
+@router.get("/dots/permissions")
+def dot_permissions(request: Request):
+    from nexus.dot_dispatch import list_permissions
+    try:
+        return list_permissions(request.app.state.core.guardian,store=request.app.state.agents)
+    except PermissionError:
+        raise HTTPException(403, "Permission inspection denied")
+
+
+@router.post("/dots/permissions/{key}/revoke")
+def dot_revoke(key: str, body: TaskControl, request: Request):
+    from nexus.dot_dispatch import TOKEN, revoke_permission
+    if body.confirmed is not True or not TOKEN.fullmatch(key):
+        raise HTTPException(403, "Explicit permission revocation required")
+    try:
+        if not revoke_permission(request.app.state.core.guardian,key,store=request.app.state.agents):
+            raise HTTPException(409,"Standing permission absent or expired")
+        return {"revoked":True}
+    except PermissionError:
+        raise HTTPException(403,"Permission revocation denied")
+
+
+
+@router.post("/dots/dispatch")
+async def dot_dispatch(body: DotDispatchInput, request: Request):
+    if body.confirmed is not True or body.provider != "ollama":
+        raise HTTPException(403, "Explicit Ollama Dot dispatch required")
+    if (body.permission_mode == "saved") != (body.permission_id is not None):
+        raise HTTPException(422, "Exact saved permission identity required")
+    if body.permission_mode != "task" and body.skill is not None:
+        raise HTTPException(403, "Standing permission cannot authorize skills")
+    authorize(request, "agents.write")
+    authorize(request, "agents.run")
+    check_resources(request)
+    from nexus.dot_dispatch import reviews, binding_for, issue_permission, require_permission, _audit_permission
+    from nexus.dot_preflight import preview
+    from nexus.dot_permissions_persistent import issue as issue_persistent, revoke_under_lease
+    from nexus.model_router_api import model_catalog, local_provider
+    state = request.app.state
+    guardian, store = state.core.guardian, state.agents
+    task = None
+    try:
+        reviewed = reviews.consume(guardian,body.review_id,agent=body.agent,provider=body.provider,
+                                   model=body.model,skill=body.skill,goal=body.goal)
+        catalog = model_catalog(request,body.provider)
+        fresh = await preview(guardian,store.controls,catalog,local_provider(request,body.provider),
+                              state.skills,state.db.parent,agent=body.agent,provider_name=body.provider,
+                              model=body.model,skill=body.skill,goal=body.goal)
+        if reviewed != fresh:
+            raise PermissionError("Review changed")
+        binding = binding_for(guardian,fresh,body.review_id)
+        actions = ("agents.write","agents.read","agents.run","models.read","resources.read","chat.generate")
+        if body.skill is not None:
+            actions += ("skills.read","skills.run")
+        with guardian.authorized_publication(binding["guardian_epoch"],actions):
+            permission_id = body.permission_id
+            if body.permission_mode == "always":
+                permission_id = issue_permission(guardian,binding)
+            elif body.permission_mode == "persistent":
+                permission_id = issue_persistent(guardian,store,binding)
+            try:
+                if permission_id is not None:
+                    binding = binding_for(guardian,fresh,body.review_id,permission_id)
+                    require_permission(guardian,permission_id,binding,store=store)
+                    _audit_permission(guardian,"dot.permission.use","allow")
+                task = store.submit_dot(body.agent,body.goal,binding)["id"]
+            except BaseException:
+                # Failed admission does not leave a newly created permission.
+                if body.permission_mode == "always":
+                    guardian.dot_permissions.pop(permission_id,None)
+                elif body.permission_mode == "persistent":
+                    revoke_under_lease(guardian,store,permission_id)
+                raise
+        # The exact queue binding is independently checked by the normal planning engine.
+        return await execute(store,state.memory,guardian,task,None,state.skills,
+                             catalog=catalog,root=state.db.parent,dot_review=body.review_id)
+    except PermissionError:
+        raise HTTPException(403,"Dot dispatch denied or revoked")
+    except (ValueError,KeyError,TypeError,AttributeError):
+        raise HTTPException(409,"Dot intent unavailable, changed or already consumed")
+    except (httpx.HTTPError,TimeoutError,RuntimeError,OSError):
+        raise HTTPException(503,"Local Dot dispatch failed")
+    finally:
+        if task is not None:
+            # Admission failures must not leave a reusable queued Dot.
+            store.transition(task,"queued","interrupted")
+
+
 class ConsultationTurn(BaseModel):
     model_config=ConfigDict(extra="forbid")
     user: str=Field(min_length=1,max_length=1000)

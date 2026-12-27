@@ -1,5 +1,5 @@
 import {describe,it,expect} from "vitest";
-import {allowedChanges,developerDraft,parseDraftReceipt,envelope,parseDetail,parseHistory,parsePage,parseRecord,parseRun} from "./developerMetadata";
+import {allowedChanges,developerDraft,parseDraftReceipt,envelope,parseDetail,parseHistory,parsePage,parseRecord,parseRun,parseTaskHistory} from "./developerMetadata";
 const id="12345678-1234-1234-1234-123456789abc";
 const record={id,kind:"review",state:"open",title:"Revisão",body:"",created_at:"2026-12-06",workspace:null,base_sha:null,head_sha:null,issue:null};
 const run={id,workspace:"fixture",commit_sha:"a".repeat(40),manifest:"{}",state:"passed",started_at:"2026-12-06",duration_ms:0,exit_code:0,log_sha256:null};
@@ -10,6 +10,13 @@ describe("Developer metadata boundary",()=>{
  it("rejects malformed record identities and states",()=>{for(const value of [{...record,id:"../guardian"},{...record,kind:"execute"},{...record,state:"unknown"},{...record,body:4},{...record,workspace:undefined}])expect(()=>parseRecord(value)).toThrow();});
  it("exposes only restricted transitions",()=>{expect(allowedChanges({kind:"review",state:"open"})).toEqual(["comment","request_changes"]);expect(allowedChanges({kind:"issue",state:"open"})).toEqual(["comment"]);expect(allowedChanges({kind:"issue",state:"closed"})).toEqual(["comment","reopen"]);expect(allowedChanges({kind:"release",state:"draft"})).toEqual(["comment","open"]);expect(allowedChanges({kind:"review",state:"changes_requested"})).toEqual(["comment","reopen"]);expect(allowedChanges({kind:"review",state:"approved"})).toEqual(["comment"]);});
  it("validates issue priority and historical links",()=>{const issue={priority:"high",revision:"a".repeat(64),commit_links:[{workspace:"fixture",commit_sha:"b".repeat(40)}]};expect(parseRecord({...record,kind:"issue",issue}).issue).toEqual(issue);for(const invalid of [{...issue,priority:"urgent"},{...issue,revision:"bad"},{...issue,commit_links:[{workspace:"../bad",commit_sha:"b".repeat(40)}]}])expect(()=>parseRecord({...record,kind:"issue",issue:invalid})).toThrow();expect(()=>parseRecord({...record,issue})).toThrow();expect(developerDraft("  Corrigir áudio  ","Texto selecionado")).toEqual({kind:"issue",title:"Corrigir áudio",body:"Texto selecionado"});for(const [title,body] of [[" ","x"],["x"," "],["x".repeat(201),"y"],["x","y".repeat(16001)]])expect(()=>developerDraft(title,body)).toThrow();});
+ it("binds task snapshots to the exact issue and event identities",()=>{
+  const event={id,record_id:id,event:"created",created_at:"2026-12-06"};
+  const snapshot={...page,items:[event],record:{id,kind:"issue",title:"Tarefa",state:"draft"}};
+  expect(parseTaskHistory(snapshot,id).record.state).toBe("draft");
+  for(const invalid of [{...snapshot,authorization_to_execute:true},{...snapshot,record:{...snapshot.record,id:"bad"}},{...snapshot,record:{...snapshot.record,kind:"review"}},{...snapshot,record:{...snapshot.record,state:"running"}},{...snapshot,items:[{...event,record_id:"a".repeat(36)}]},{...snapshot,offset:20}])
+   expect(()=>parseTaskHistory(invalid,id)).toThrow();
+ });
  it("checks history and run shapes",()=>{expect(parseHistory({id,record_id:id,event:"{}",created_at:"2026-12-06"}).record_id).toBe(id);expect(()=>parseHistory({id,record_id:"bad",event:"{}",created_at:""})).toThrow();expect(parseRun(run).exit_code).toBe(0);expect(()=>parseRun({...run,exit_code:"0"})).toThrow();});
  it("rejects inconsistent or mismatched log evidence",()=>{const detail={...run,log:null,log_integrity_verified:false,authorization_to_execute:false};expect(parseDetail(detail,id).log).toBeNull();expect(()=>parseDetail(detail,"other")).toThrow();expect(()=>parseDetail({...detail,log:"test"},id)).toThrow();expect(()=>parseDetail({...detail,log_integrity_verified:true},id)).toThrow();expect(parseDetail({...detail,log:"test",log_sha256:"a".repeat(64),log_integrity_verified:true},id).log).toBe("test");});
 });

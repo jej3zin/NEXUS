@@ -8,6 +8,8 @@ const chatUploadCall:ChatUploadCall=(action,args)=>invoke("backend_chat_upload",
 import {LocalDictation} from "./LocalDictation";
 import {ChatMarkdown} from "./ChatMarkdown";
 import {DeveloperHandoff} from "./DeveloperHandoff";
+import {DeveloperTaskTracker} from "./DeveloperTaskTracker";
+import {developerChatRoute,developerChatBlock} from "./developerChatRoute";
 import {spokenText} from "./spokenText";
 import {authorizeInput,verifyInput,watchInput,type InputObservation} from "./localInputGuard";
 import {conversationVoice,activeProfile,readAvatar,isNativeVoice} from "./avatarPreferences";
@@ -19,7 +21,7 @@ import {invoke, Channel} from "@tauri-apps/api/core";
 import {reactions, setReaction, type ChatTurn, type MessageSide} from "./chatReactions";
 import {notify} from "./notifications";
 import {defaultChatSound,parseChatSound,playChatSound,type ChatSoundPreferences} from "./chatSounds";
-import {addConversation,branchConversation,newConversation,patchConversation,storageKey,switchConversation,type ConversationStore} from "./conversations";
+import {addConversation,branchConversation,newConversation,patchConversation,storageKey,switchConversation,developerRecordIds,linkDeveloperRecord,type ConversationStore} from "./conversations";
 import type {ChatRoute} from "./ModelRouterPanel";
 import {voiceTurnAllowed,type VoiceTurn} from "./voiceTurn";
 const STYLE_KEY = "nexus.chat.style.v1";
@@ -62,7 +64,8 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  React.useLayoutEffect(()=>onSessionChange(store.active),[store.active,onSessionChange]);
  const active=store.sessions.find(s=>s.id===store.active)!;
  const history=active.turns,message=active.draft;
- const [developerSource,setDeveloperSource]=useState<string|null>(null);
+ const [developerSource,setDeveloperSource]=useState<{source:string;session:string}|null>(null);
+ const openDeveloper=(source:string)=>setDeveloperSource({source,session:active.id});
  const attachment=attachments[0]??null;
  const requestId=useRef<string|null>(null);
  const cancelIntent=useRef(false);
@@ -295,11 +298,20 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
  }
  const musicCommand=!!(!attachments.length&&!useMemory&&onOpenMusic&&/^(tocar (uma )?música|reproduzir música local)[.!]?$/i.test(message.trim()));
  const activeEmbedding=embeddingSelection?.session===active.id?embeddingSelection:null;
- const sendBlock=embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
+ const developerRoute=developerChatRoute(message);
+ const explicitDeveloper=developerRoute?.kind==="explicit";
+ const draftBlock=developerRoute?developerChatBlock(developerRoute,{
+  busy:embeddingLoading||generating||dictating||capturing,reviewOpen:developerSource!==null,
+  attachments:attachments.length,memory:useMemory,embedding:!!activeEmbedding
+ }):"";
+ const sendBlock=explicitDeveloper?draftBlock:embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
  async function send(voiceText?:string){
   const user=voiceText??message;
   if(requestId.current||!user.trim())return;
   if(sendBlock){setError(sendBlock);return;}
+  if(voiceText===undefined&&developerRoute?.kind==="explicit"){
+   setError("");openDeveloper(developerRoute.source);return;
+  }
   if(!voiceText&&musicCommand){onOpenMusic?.();setMessage("");return;}
   if(voiceText)setMessage(user);
   if(!validAttachmentSelection(attachments)){setError(attachmentLimitMessage);return;}
@@ -488,7 +500,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   const author=side==="user"?"Você":"NEXUS";
   return <div key={side} className={`chat-message ${side}`}>
    <span>{author}</span>{side==="assistant"?<ChatMarkdown text={turn[side]}/>:<p>{turn[side]}</p>}
-   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>setDeveloperSource(turn.user)}>Preparar rascunho Developer</button></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
+   <div className="message-actions"><button type="button" onClick={()=>void navigator.clipboard.writeText(turn[side]).catch(()=>setError("Não foi possível copiar."))}>Copiar</button><button type="button" disabled={reading||dictating||!nativeVoice.synthesis} onClick={()=>void readMessage(turn[side])}>Ouvir trecho</button><button type="button" onClick={()=>void saveMessage(turn[side])}>Salvar na memória</button>{side==="user"&&<><button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,true)}>Editar em ramificação</button><button type="button" disabled={generating||dictating||capturing||developerSource!==null||!turn.user.trim()} onClick={()=>openDeveloper(turn.user)}>Preparar rascunho Developer</button></>}{side==="assistant"&&<button type="button" disabled={dictating||capturing} onClick={()=>fork(turn,false)}>Refazer em ramificação</button>}</div>
    <label> Sua reação
     <select aria-label={`Sua reação à mensagem de ${author}, turno ${index+1}`} value={turn.reactions?.[side]??""} onChange={event=>{
      const selected=reactions.find(item=>item.emoji===event.target.value);
@@ -551,13 +563,18 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    conversationAvailable={visible&&nativeVoice.dictation&&nativeVoice.synthesis&&!!model&&!message.trim()&&!attachments.length&&!useMemory&&!capturing&&!generating&&!reading&&!voiceExchange}
    onConversation={text=>setPendingVoice({text:text.trim().slice(0,4000),session:active.id,model,routing})}
    onTranscript={text=>setMessage(previous=>[previous,text].filter(Boolean).join("\n").slice(0,16000))}/>
-   {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label="Enviar mensagem"
-     title={sendBlock||(!message.trim()?"Escreva uma mensagem":"Enviar mensagem")} disabled={!!sendBlock||!message.trim()}>
+   {generating?<button type="button" className="send-button" aria-label="Interromper geração" disabled={cancelRequested} onClick={()=>void cancelGeneration()}><Square size={17} aria-hidden="true"/></button>:<button type="submit" className="send-button" aria-label={explicitDeveloper?"Revisar tarefa Developer":"Enviar mensagem"}
+     title={sendBlock||(!message.trim()?"Escreva uma mensagem":explicitDeveloper?"Revisar tarefa Developer":"Enviar mensagem")} disabled={!!sendBlock||!message.trim()}>
      <ArrowUp size={17} aria-hidden="true"/>
    </button>}
  </form>
- {message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null} onClick={()=>setDeveloperSource(message)}>Preparar rascunho Developer</button>}
- {developerSource!==null&&<DeveloperHandoff source={developerSource} onClose={()=>setDeveloperSource(null)}/>}
+ {message.trim()&&<button type="button" disabled={generating||dictating||capturing||developerSource!==null||!!draftBlock}
+  onClick={()=>openDeveloper(developerRoute?.source??message)}>{developerRoute?"Revisar tarefa com Developer":"Preparar rascunho Developer"}</button>}
+ {developerRoute?.kind==="suggested"&&<p role="status">{draftBlock||"Developer pode preparar esta tarefa. Enviar continua sendo conversa normal."}</p>}
+ {explicitDeveloper&&!draftBlock&&<p role="status">Enter abre a revisão Developer; não envia ao modelo nem executa a tarefa. O texto original fica no campo de mensagem.</p>}
+ {developerSource!==null&&<div hidden={developerSource.session!==active.id}><DeveloperHandoff source={developerSource.source} onClose={()=>setDeveloperSource(null)} onCreated={id=>setStore(old=>linkDeveloperRecord(old,developerSource.session,id))}/></div>}
+ {developerSource!==null&&developerSource.session!==active.id&&<p role="status">Revisão Developer aberta em outra conversa. Volte à conversa de origem para concluí-la.</p>}
+ {visible&&<DeveloperTaskTracker key={active.id} ids={developerRecordIds(active.developerRecordIds)}/>}
  {attachMenu&&<section className="attachment-menu" aria-label="Tipos de anexos">
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Documentos, imagens e código</button>
   <button type="button" onClick={()=>{setAttachMenu(false);fileInput.current?.click();}}>Áudio ou vídeo</button>

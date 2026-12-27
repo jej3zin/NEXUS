@@ -28,6 +28,7 @@ import { useAgendaReminders } from "./AgendaSessionReminders";
 import {useKnowledgeSchedule} from "./knowledgeSchedule";
 const DatabaseCheckPanel = lazy(() => import("./DatabaseCheckPanel").then(module => ({ default: module.DatabaseCheckPanel })));
 const AgendaPanel = lazy(() => import("./AgendaPanel").then(module => ({ default: module.AgendaPanel })));
+const UnifiedCapabilitiesPanel = lazy(() => import("./UnifiedCapabilitiesPanel").then(module => ({ default: module.UnifiedCapabilitiesPanel })));
 const AgentControlsPanel = lazy(() => import("./AgentControlsPanel").then(module => ({ default: module.AgentControlsPanel })));
 const AvatarPanel = lazy(() => import("./AvatarPanel").then(module => ({ default: module.AvatarPanel })));
 const AutonomyPreviewPanel = lazy(() => import("./AutonomyPreviewPanel").then(module => ({ default: module.AutonomyPreviewPanel })));
@@ -314,7 +315,7 @@ function App() {
   const agentSelectionSeq=useRef(0);
   const views = {
     media: <><CameraPanel visible={page === "media"}/><FileAttachmentPanel onAttach={attachSelected}/></>,
-    tasks: <><AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/>{page === "tasks" && <DeveloperPanel startup={startup}/>}<AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
+    tasks: <>{page==="tasks"&&<UnifiedCapabilitiesPanel onModels={()=>navigate("cognition")} onSkills={()=>navigate("research")} onAgent={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})}/>}<AgentControlsPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} visible={page==="tasks"} onSelect={name=>setSelectedAgent({name,seq:++agentSelectionSeq.current})} onGuardian={()=>navigate("guardian")} onKnowledge={()=>navigate("knowledge")} onResources={()=>navigate("monitor")}/><AgentPanel model={routing?.provider&&routing.provider!=="ollama"?"":model} selection={selectedAgent} visible={page==="tasks"}/>{page === "tasks" && <DeveloperPanel startup={startup}/>}<AutonomyPreviewPanel/><AgendaPanel visible={page === "tasks"} remindersControl={agendaReminders}/></>,
     workspace: <WorkspacePanel visible={page === "workspace"}/>,
     knowledge: <><MemoryPanel visible={page==="knowledge"}/><LearningPanel schedule={knowledgeSchedule.status} onSchedule={knowledgeSchedule.accept}/></>,
     research: <><ResearchPanel onActivity={setResearching}/><SkillsPanel/></>,

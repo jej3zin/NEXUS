@@ -194,6 +194,30 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
 
     navigate("Início")
+    composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
+    task = "Synthetic Chat task " + uuid4().hex[:8]
+    wait.until(conditions.element_to_be_clickable(composer)).send_keys("/developer " + task)
+    click((By.CSS_SELECTOR, "button[aria-label='Revisar tarefa Developer']"))
+    handoff = "//section[@aria-label='Rascunho para Developer']"
+    click((By.XPATH, handoff+"//button[normalize-space()='Confirmar criação de rascunho']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH,handoff),"Rascunho criado."))
+    match = next(r for r in api("developer/records?limit=30")["items"] if r["title"] == task)
+    assert match["state"] == "draft"
+    click((By.XPATH, handoff+"//button[normalize-space()='Fechar revisão']"))
+    tracker = "//section[@aria-label='Tarefas Developer desta conversa']"
+    click((By.XPATH, tracker+f"//button[contains(., '{match['id']}')]"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH,tracker),"Estado do registro: Rascunho"))
+    assert api("guardian/stop", {}) == {"stopped": True}
+    try:
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH,tracker+"//*[@role='alert']"),"acesso revogado"))
+        assert task not in browser.find_element(By.XPATH,tracker).text
+    finally:
+        assert api("guardian/resume", {}) == {"stopped": False}
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH,tracker),"Estado do registro: Rascunho"))
+    click((By.XPATH, tracker+f"//button[contains(., '{match['id']}')]"))
+    print("NATIVE CHAT DEVELOPER RECEIPT TRACKING AND REVOCATION: PASS",flush=True)
+
+    navigate("Início")
     wait.until(conditions.invisibility_of_element_located((By.XPATH, panel)))
     navigate("Órbita Operacional")
     text_in("", title)
@@ -303,10 +327,11 @@ def main():
     parser.add_argument("--expect-resource-denial", action="store_true",
                         help="Verify fail-closed admission in the isolated CI sandbox")
     parser.add_argument("--developer-sha", help="Run focused native Developer E2E in a disposable managed profile")
+    parser.add_argument("--dot-sha", help="Run focused native Dot consent UI in a disposable managed profile")
     parser.add_argument("--project-recovery", action="store_true", help="Run focused native project recovery E2E")
     parser.add_argument("--local-ci-status", action="store_true")
     args = parser.parse_args()
-    if sum(map(bool, (args.project_recovery, args.developer_sha,
+    if sum(map(bool, (args.project_recovery, args.developer_sha, args.dot_sha,
                       args.local_ci_status))) > 1:
         parser.error("Choose one focused mode")
     application = args.application.resolve(strict=True)
@@ -357,14 +382,20 @@ def main():
                 target.write_text(json.dumps(row))
                 target.chmod(0o600)
 
-        if args.developer_sha:
+        if args.developer_sha or args.dot_sha:
             # Fail rather than use an existing backend on the fixed IPC port.
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 8765))
-            state, security, db = developer_profile(data, backend, args.developer_sha, application)
-            environment.update(XDG_DATA_HOME=str(state), NEXUS_MANAGED_RELEASE=args.developer_sha,
+            release_sha = args.developer_sha or args.dot_sha
+            state, security, db = developer_profile(data, backend, release_sha, application)
+            environment.update(XDG_DATA_HOME=str(state), NEXUS_MANAGED_RELEASE=release_sha,
                                NEXUS_GUARDIAN_ROOT=str(security), NEXUS_SESSION_MODE="offline",
                                XDG_CONFIG_HOME=str(Path(data)/"config"), XDG_CACHE_HOME=str(Path(data)/"cache"))
+            if args.dot_sha:
+                from smoke_dot_permissions import dot_catalog, seed_consent
+                posts = stack.enter_context(dot_catalog())
+                key = seed_consent(db, security)
+                environment.update(HOME=data, XDG_STATE_HOME=str(Path(data)/"state"))
         else:
             if args.project_recovery:
                 with socket.socket() as probe:
@@ -482,6 +513,13 @@ def main():
                 raise
             return
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        if args.dot_sha:
+            from smoke_dot_permissions import smoke
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
+                assert json.load(response)["release_sha"] == args.dot_sha
+            smoke(browser, wait, click, navigate, select_by_keyboard, authorization, posts, key, db)
+            return
         if args.developer_sha:
             opener = build_opener(ProxyHandler({}))
             with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
@@ -565,6 +603,17 @@ def main():
         wait.until(conditions.invisibility_of_element_located(handoff))
         assert browser.find_element(*composer).get_attribute("value") == "Rascunho do smoke"
         print("Native Chat Developer draft preview and cancel passed (no write)", flush=True)
+        click(composer)
+        browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        browser.find_element(*composer).send_keys("/developer Validar tarefa sintetica")
+        click((By.CSS_SELECTOR, "button[aria-label='Revisar tarefa Developer']"))
+        wait.until(conditions.visibility_of_element_located(handoff))
+        assert browser.find_element(By.CSS_SELECTOR, "textarea[aria-label='Descrição do rascunho Developer']").get_attribute("value") == "Validar tarefa sintetica"
+        click((By.XPATH, "//section[@aria-label='Rascunho para Developer']//button[normalize-space()='Cancelar rascunho']"))
+        wait.until(conditions.invisibility_of_element_located(handoff))
+        assert browser.find_element(*composer).get_attribute("value") == "/developer Validar tarefa sintetica"
+        print("NATIVE CHAT EXPLICIT DEVELOPER ROUTING: PASS (no write)", flush=True)
         # WebKit clear() can fail after navigation even when the draft is visible.
         # Focus through the native click helper, then use actual keyboard input.
         click(composer)
@@ -747,6 +796,22 @@ def main():
             By.XPATH, agent_settings + "//article[h3='Planejamento']//input[@type='checkbox']",
         )))
         print("Native Tauri agent availability loaded")
+        unified="//section[@aria-label='Catálogo cognitivo unificado']"
+        wait.until(conditions.visibility_of_element_located((By.XPATH,unified)))
+        unified_provider=(By.CSS_SELECTOR,"select[aria-label='Provedor do catálogo unificado']")
+        select_by_keyboard(unified_provider,"llamacpp")
+        click((By.XPATH,unified+"//button[.='Consultar catálogos']"))
+        dot_model=(By.XPATH,unified+"//label[starts-with(normalize-space(.),'Modelo exato')]/select")
+        wait.until(lambda driver: llama_identity in [o.get_attribute("value") for o in Select(driver.find_element(*dot_model)).options])
+        select_by_keyboard(dot_model,llama_identity)
+        wait.until(conditions.element_to_be_clickable((By.XPATH,unified+"//label[starts-with(normalize-space(.),'Nome')]/input"))).send_keys("Dot sintético")
+        click((By.XPATH,unified+"//button[.='Salvar Dot']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH,unified),"Dot sintético"))
+        assert "Modelo sem perfil revisado" in browser.find_element(By.XPATH,unified).text
+        select_by_keyboard(unified_provider,"localai")
+        click((By.XPATH,unified+"//button[.='Consultar catálogos']"))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH,unified),"Consulte o provedor do Dot"))
+        print("NATIVE UNIFIED CATALOG AND DOT REFERENCE: PASS (synthetic identities, no inference)",flush=True)
 
         local = build_opener(ProxyHandler({}))
         headers = {**authorization, "Content-Type": "application/json"}

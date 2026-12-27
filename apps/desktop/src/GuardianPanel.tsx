@@ -2,6 +2,7 @@ import { SpectralFigure } from "./SpectralViews";
 import { notify } from "./notifications";
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { DotPermissionsPanel } from "./DotPermissionsPanel";
 
 type AuditEvent = { id: number; timestamp: string; action: string; decision: string };
 type Filters = { decision: string; auditAction: string };
@@ -136,6 +137,7 @@ export function GuardianPanel() {
         </table>
       </>}
     </details>
+    <DotPermissionsPanel key={String(stopped)}/>
     <h3>Auditoria recente</h3>
     <label>Decisão <select value={filters.decision}
       onChange={event => setFilters({ ...filters, decision: event.target.value })}>
