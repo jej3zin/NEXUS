@@ -301,7 +301,21 @@ def test_live_cognitive_fullstack(profile):
     assert [row["state"] for row in result["attempts"]]==["check_failed","validated"]
     assert result["learning_proposal"]["memory_written"] is False
     assert result["integration_allowed"] is False
-    assert learning.summarize(root,guardian)["groups"][0]["pending"]==1
+    pending=learning.summarize(root,guardian)["groups"][0]["pending"]
+    if "retry" in prepared:
+        link=prepared["retry"]
+        assert link["reason"]=="no_edits" and link["second_outcome"]=="patch_verified"
+        assert link["second_observation_id"]==prepared["learning_id"]
+        assert pending==2
+        rejected=LearningStore(root/"nexus.db").get(link["observation_id"])
+        assert rejected["state"]=="pending"
+        observation=learning.verify_stored_observation(rejected["id"],rejected["kind"],
+            rejected["content"],rejected["source"],rejected["confidence"])
+        assert observation["rejection_reason"]=="no_edits"
+        assert observation["functional_validation"] is False
+        print("LIVE DIAGNOSTIC RETRY PASS",cognition.canonical(link).decode("ascii"),flush=True)
+    else:
+        assert pending==1
     if os.environ.get("NEXUS_TEST_LIVE_FUNCTIONAL_LEARNING")=="1":
         from contextlib import closing
         import sqlite3
@@ -840,6 +854,81 @@ def test_supervised_retry_is_bounded_and_audited(profile,repositories,reuse_fixt
             assert not (directory/"retry-started.json").exists()
             assert approvals.count("retry-rejected-exact-edit")==(
                 0 if mode=="empty-disabled" else 1)
+    assert not guardian.approvals
+
+
+@pytest.mark.parametrize("mode",["recover","two-empty","declined","baseline-drift",
+                                 "profile-drift","other-rejection","disabled","post-confirm-drift"])
+def test_initial_diagnostic_retry_is_empty_only_and_fail_closed(profile,repositories,mode):
+    root,_,owner,_=profile
+    original_repo,_,_,directory=repositories
+    guardian=controller_for(owner)
+    catalog=Catalog()
+    original=b"    "+bridge.FIXTURE_OLD+b"\n"
+    (original_repo/PATH).write_bytes(original)
+    bridge.git(original_repo,"add","--",PATH)
+    bridge.git(original_repo,"commit","--quiet","-m","diagnostic retry fixture")
+    trusted=bridge.oid(bridge.git(original_repo,"rev-parse","HEAD"))
+    repo=bridge.initialize_repo(original_repo,directory/"diagnostic.git",trusted)
+    seed=bridge.seed_fixture(repo,trusted,lambda:None)
+    calls=[]
+    approvals=[]
+    stable=True
+    def recheck():
+        if not stable:
+            raise PermissionError("Baseline diagnostic evidence changed")
+    def confirm(doc):
+        nonlocal stable
+        operation=doc["operation"]
+        approvals.append(operation)
+        if operation=="retry-rejected-exact-edit":
+            assert doc["remaining_attempts"]==1
+            assert doc["evidence"]["reason"]=="no_edits"
+            assert "experience_reuse" not in doc["evidence"]
+            if mode=="baseline-drift":
+                stable=False
+            if mode=="profile-drift":
+                catalog.revision+=1
+            return mode!="declined"
+        if operation=="materialize-candidate" and mode=="post-confirm-drift":
+            stable=False
+        return True
+    async def infer(*args,**kwargs):
+        calls.append(args[3])
+        if mode=="other-rejection":
+            return await inference(replacement(old="wrong",new="new",path=PATH))()
+        if len(calls)==1 or mode=="two-empty":
+            return await inference('{"edits":[]}')()
+        return await inference(replacement(old="    "+bridge.FIXTURE_BAD.decode(),
+            new="    "+bridge.FIXTURE_OLD.decode(),path=PATH))()
+    def invoke():
+        return asyncio.run(bridge.prepare(root,guardian,catalog,repo,seed,[PATH],
+            bridge.FIXTURE_GOAL,MODEL,DIGEST,directory,confirm=confirm,infer=infer,
+            admit_changes=lambda before,changes:bridge.admit_fixture_correction(before,changes,original),
+            diagnostic_retry_check=None if mode=="disabled" else recheck))
+    if mode=="recover":
+        result=invoke()
+        assert len(calls)==2 and approvals.count("retry-rejected-exact-edit")==1
+        assert result["retry"]["second_outcome"]=="patch_verified"
+        assert result["retry"]["second_observation_id"]==result["learning_id"]
+        assert bridge.read_blob(repo,result["head_sha"],PATH)==original
+        assert bridge.cycle.read_report(directory/"retry-result.json")[0]==result["retry"]
+        assert learning.summarize(root,guardian)["groups"][0]["pending"]==2
+    else:
+        with pytest.raises((PermissionError,ValueError)):
+            invoke()
+        assert len(calls)==(2 if mode in {"two-empty","post-confirm-drift"} else 1)
+        assert approvals.count("retry-rejected-exact-edit")==(
+            0 if mode in {"disabled","other-rejection"} else 1)
+        assert not (directory/"candidate.json").exists()
+        with pytest.raises(subprocess.CalledProcessError):
+            bridge.git(repo,"rev-parse","--verify","refs/heads/candidate")
+        if mode=="two-empty":
+            link=bridge.cycle.read_report(directory/"retry-result.json")[0]
+            assert link["reason"]=="no_edits"
+            assert link["second_outcome"]=="exact_validation_rejected"
+            assert link["observation_id"]!=link["second_observation_id"]
+            assert learning.summarize(root,guardian)["groups"][0]["pending"]==2
     assert not guardian.approvals
 
 
