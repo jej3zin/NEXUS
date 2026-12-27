@@ -168,3 +168,94 @@ class ClassifiedSourceFixtureTests(unittest.TestCase):
                         crash.read_marker(r,1)
                 finally:
                     os.close(r)
+
+    def test_physical_args_fail_closed(self):
+        uuid="808244f3-573c-4993-8c38-910e7080de2f"
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            native.validate_physical_args(path,uuid,True,False)
+            native.validate_physical_args(path,uuid,False,True)
+            for args in ((path,None,True,False),(None,uuid,True,False),
+                         (path,uuid,False,False),(path,uuid,True,True),
+                         (Path("/"),uuid,False,True),(path,"bad",True,False)):
+                with self.subTest(args=args),self.assertRaises(RuntimeError):
+                    native.validate_physical_args(*args)
+
+    def test_physical_mount_rejection_never_falls_back(self):
+        from types import SimpleNamespace
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            with patch.object(sources.storage,"physical_target",side_effect=RuntimeError("wrong fs")), \
+                    patch.object(sources.storage,"fixture_volume",side_effect=AssertionError("fallback")), \
+                    self.assertRaisesRegex(RuntimeError,"wrong fs"):
+                sources.qualifies(path,None,SimpleNamespace(),None,challenge=True,physical_uuid="bad")
+            self.assertEqual(list(path.iterdir()),[])
+
+    def test_retained_physical_layout_with_explicit_mount_substitution(self):
+        from contextlib import contextmanager
+        from hashlib import sha256
+        from types import SimpleNamespace
+        import sqlite3
+        from contextlib import closing
+        # Simulate physical mount checks only. Real filesystem, DBs and
+        # guardian handling; fake native transport. No physical acceptance.
+        def probe(decoy,bundle,group,stop,prepared,*,case,on_sent=None):
+            if on_sent:
+                on_sent()
+                raise InterruptedError("fixture stop")
+            return self.envelope(case)
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            (root/"Library").mkdir(mode=0o700)
+            sentinel=root/"Library"/"existing"
+            sentinel.write_bytes(b"untouched")
+            @contextmanager
+            def pin(uuid,mountpoint):
+                with sources.storage.fixture_volume(root) as (u,m,fd):
+                    self.assertEqual((uuid,mountpoint),(u,m))
+                    yield fd
+            with patch.object(sources.storage,"physical_target",return_value=("fixture-volume",tmp)), \
+                    patch.object(sources.storage,"mount_id_matches",return_value=True), \
+                    patch.object(sources.storage,"pin_volume",side_effect=pin), \
+                    patch.object(native,"native_probe",probe),patch.object(iso,"wait_empty"), \
+                    patch.object(iso,"snapshot"):
+                # Use only the fixed fixture adapter; patches are local to this test.
+                result=sources.qualifies(root,None,SimpleNamespace(engine=SimpleNamespace(sha256="a"*64)),
+                    None,probe=probe,challenge=True,physical_uuid="fixture-volume")
+            private=root/"Library"/result["fixture_name"]
+            saved=json.loads((private/"evidence.json").read_bytes())
+            self.assertEqual(saved,json.loads(json.dumps(result)))
+            self.assertTrue(saved["service_completion_required"])
+            self.assertFalse(saved["production_qualified"])
+            self.assertTrue(saved["challenge"]["drift_no_result"])
+            self.assertTrue(saved["challenge"]["stop_no_result"])
+            self.assertTrue(saved["fixture_name"].startswith("nexus-r6-semantic-"))
+            self.assertEqual(sentinel.read_bytes(),b"untouched")
+            for rel,digest in (("queue/progress.sqlite",saved["ledger_sha256"]),
+                               ("security/guardian.sqlite",saved["guardian_sha256"])):
+                path=private/rel
+                self.assertEqual(sha256(path.read_bytes()).hexdigest(),digest)
+                with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as db:
+                    self.assertEqual(db.execute("PRAGMA quick_check").fetchall(),[("ok",)])
+            for item in saved["sources"]:
+                path=private/"Originals"/item["filename"]
+                self.assertEqual(sha256(path.read_bytes()).hexdigest(),item["source_sha256"])
+                self.assertEqual(list(sources.storage.stamp(path.stat())),item["stamp"])
+
+    def test_durable_digest_denies_symlink_and_hardlink(self):
+        import os
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            (path/"file").write_bytes(b"fixture")
+            (path/"sym").symlink_to(path/"file")
+            fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+            try:
+                self.assertEqual(sources.durable_digest(fd,"file"),sha256(b"fixture").hexdigest())
+                with self.assertRaises(OSError):
+                    sources.durable_digest(fd,"sym")
+                os.link(path/"file",path/"hard")
+                with self.assertRaises(RuntimeError):
+                    sources.durable_digest(fd,"file")
+            finally:
+                os.close(fd)
