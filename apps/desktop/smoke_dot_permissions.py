@@ -103,9 +103,38 @@ def smoke(browser, wait, click, navigate, select_by_keyboard, authorization, pos
     assert before == (0, 0)
     assert read("agents/dots/permission-capabilities") == {"persistent":True}
     assert [p["id"] for p in read("agents/dots/permissions")] == [key]
-    navigate("Órbita Operacional")
     panel = "//section[@aria-label='Catálogo cognitivo unificado']"
-    click((By.XPATH, panel+"//button[.='Consultar catálogos']"))
+    catalog_button = (By.XPATH, panel+"//button[.='Consultar catálogos']")
+    catalog_status = (By.XPATH, panel+"//p[@role='status' and starts-with(normalize-space(.),'Consulta pontual:')]")
+    catalog_blocked = (By.XPATH, panel+"//p[@role='alert' and contains(.,'Encaminhamento bloqueado até nova consulta válida.')]")
+    prepare = (By.XPATH, panel+"//button[.='Preparar encaminhamento']")
+    review = (By.XPATH, "//section[@aria-label='Revisão de encaminhamento do Dot']")
+
+    def refresh_catalog():
+        # The Guardian may deny reads during SQLite contention. The UI must
+        # never reuse the previous catalog; only a new explicit, complete read
+        # may re-enable a Dot. No retries of consent or dispatch.
+        def settled(driver):
+            if not driver.find_element(*catalog_button).is_enabled():
+                return False
+            ready = any(e.is_displayed() for e in driver.find_elements(*catalog_status))
+            blocked = any(e.is_displayed() for e in driver.find_elements(*catalog_blocked))
+            assert not (ready and blocked), "Catalog reports conflicting states"
+            return "ready" if ready else "blocked" if blocked else False
+
+        for attempt in range(1, 4):
+            click(catalog_button)
+            outcome = wait.until(settled, message="Catalog did not reach a settled state")
+            if outcome == "ready":
+                return
+            assert not browser.find_elements(*prepare), "Blocked catalog exposed forwarding"
+            assert not browser.find_elements(*review), "Blocked catalog exposed a stale review"
+            assert count() == before and posts == []
+            print(f"NATIVE DOT: catalog denied, forwarding blocked (attempt {attempt}/3)", flush=True)
+        raise AssertionError("Catalog remained blocked after three explicit UI consultations")
+
+    navigate("Órbita Operacional")
+    refresh_catalog()
     model = (By.XPATH, panel+"//label[starts-with(normalize-space(.),'Modelo exato')]/select")
     wait.until(lambda driver: IDENTITY in
                [option.get_attribute("value") for option in driver.find_elements(By.XPATH, model[1]+"/option")])
@@ -153,10 +182,15 @@ def smoke(browser, wait, click, navigate, select_by_keyboard, authorization, pos
                                                         "Nenhuma autorização ativa na consulta."))
     assert read("agents/dots/permissions") == []
     navigate("Órbita Operacional")
-    click((By.XPATH, panel+"//button[.='Consultar catálogos']"))
+    wait.until(conditions.visibility_of_element_located((By.XPATH, row)))
+    refresh_catalog()
     enter(GOAL)
-    wait.until(conditions.visibility_of_element_located(button("Permitir sempre neste escopo")))
+    for label in ("Permitir só nesta tarefa","Permitir sempre neste escopo (sessão)",
+                  "Permitir sempre neste escopo","Não permitir"):
+        assert wait.until(conditions.visibility_of_element_located(button(label))).is_enabled()
     assert not browser.find_elements(*button("Encaminhar com autorização persistente"))
+    assert not browser.find_elements(*button("Encaminhar com autorização da sessão"))
+    assert read("agents/dots/permissions") == []
     click(button("Não permitir"))
     wait.until(conditions.invisibility_of_element_located(button("Permitir só nesta tarefa")))
     assert count() == before and posts == []
