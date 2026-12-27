@@ -27,14 +27,16 @@ export function UnifiedCapabilitiesPanel({onModels,onSkills,onAgent}:{onModels:(
   lock.current=true;setBusy(true);setCatalog(null);setHandoff(null);setError("");
   const seq=++epoch.current;
   try{
-   const results=await Promise.all([
-    invoke<unknown>("backend_agent_controls",{kind:"",name:"",enabled:null}),
-    invoke<unknown>("backend_model_router",{action:"catalog",payload:{provider}}),
-    invoke<unknown>("backend_skills",{action:"list",slug:"",version:0,payload:{}})
-   ]);
-   const current=parseCapabilityCatalog(results[0],results[1],results[2],provider);
+   // Read sequentially: each endpoint independently checks Guardian. Do not
+   // fan out competing SQLite access or release the UI lock before reads end.
+   const availability=await invoke<unknown>("backend_agent_controls",{kind:"",name:"",enabled:null});
+   if(!active.current||seq!==epoch.current||document.hidden)return;
+   const models=await invoke<unknown>("backend_model_router",{action:"catalog",payload:{provider}});
+   if(!active.current||seq!==epoch.current||document.hidden)return;
+   const skills=await invoke<unknown>("backend_skills",{action:"list",slug:"",version:0,payload:{}});
+   const current=parseCapabilityCatalog(availability,models,skills,provider);
    if(active.current&&seq===epoch.current&&!document.hidden)setCatalog(current);
-  }catch{if(active.current&&seq===epoch.current)setError("Catálogo incompleto, inválido ou acesso negado. Consulte as permissões e atualize.")}
+  }catch{if(active.current&&seq===epoch.current)setError("Catálogo incompleto, inválido ou acesso negado. Encaminhamento bloqueado até nova consulta válida.")}
   finally{lock.current=false;if(active.current)setBusy(false);}
  }
  function persist(next:Dot[]){
