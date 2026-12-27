@@ -327,10 +327,11 @@ def main():
     parser.add_argument("--expect-resource-denial", action="store_true",
                         help="Verify fail-closed admission in the isolated CI sandbox")
     parser.add_argument("--developer-sha", help="Run focused native Developer E2E in a disposable managed profile")
+    parser.add_argument("--dot-sha", help="Run focused native Dot consent UI in a disposable managed profile")
     parser.add_argument("--project-recovery", action="store_true", help="Run focused native project recovery E2E")
     parser.add_argument("--local-ci-status", action="store_true")
     args = parser.parse_args()
-    if sum(map(bool, (args.project_recovery, args.developer_sha,
+    if sum(map(bool, (args.project_recovery, args.developer_sha, args.dot_sha,
                       args.local_ci_status))) > 1:
         parser.error("Choose one focused mode")
     application = args.application.resolve(strict=True)
@@ -381,14 +382,20 @@ def main():
                 target.write_text(json.dumps(row))
                 target.chmod(0o600)
 
-        if args.developer_sha:
+        if args.developer_sha or args.dot_sha:
             # Fail rather than use an existing backend on the fixed IPC port.
             with socket.socket() as probe:
                 probe.bind(("127.0.0.1", 8765))
-            state, security, db = developer_profile(data, backend, args.developer_sha, application)
-            environment.update(XDG_DATA_HOME=str(state), NEXUS_MANAGED_RELEASE=args.developer_sha,
+            release_sha = args.developer_sha or args.dot_sha
+            state, security, db = developer_profile(data, backend, release_sha, application)
+            environment.update(XDG_DATA_HOME=str(state), NEXUS_MANAGED_RELEASE=release_sha,
                                NEXUS_GUARDIAN_ROOT=str(security), NEXUS_SESSION_MODE="offline",
                                XDG_CONFIG_HOME=str(Path(data)/"config"), XDG_CACHE_HOME=str(Path(data)/"cache"))
+            if args.dot_sha:
+                from smoke_dot_permissions import dot_catalog, seed_consent
+                posts = stack.enter_context(dot_catalog())
+                key = seed_consent(db, security)
+                environment.update(HOME=data, XDG_STATE_HOME=str(Path(data)/"state"))
         else:
             if args.project_recovery:
                 with socket.socket() as probe:
@@ -506,6 +513,13 @@ def main():
                 raise
             return
         wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
+        if args.dot_sha:
+            from smoke_dot_permissions import smoke
+            opener = build_opener(ProxyHandler({}))
+            with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
+                assert json.load(response)["release_sha"] == args.dot_sha
+            smoke(browser, wait, click, navigate, select_by_keyboard, authorization, posts, key, db)
+            return
         if args.developer_sha:
             opener = build_opener(ProxyHandler({}))
             with opener.open(Request("http://127.0.0.1:8765/health", headers=authorization), timeout=5) as response:
