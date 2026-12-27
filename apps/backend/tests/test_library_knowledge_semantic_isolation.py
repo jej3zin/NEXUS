@@ -104,3 +104,109 @@ class IsolationContractTests(unittest.TestCase):
                     (root/name).write_text(files[name])
             finally:
                 sys.path.remove(str(SCRIPTS))
+
+    def test_real_guardian_probe_sequence_and_stale_epoch(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from nexus.guardian import Policy, RuntimeGuardian
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            decoy=root/"private.txt"
+            decoy.write_bytes(b"private synthetic decoy")
+            guardian=RuntimeGuardian(root/"guardian.sqlite",
+                Policy(allowed=frozenset({"guardian.stop","guardian.resume"})))
+            original_probe=iso.probe
+            initial_epoch=guardian.epoch
+            events=[]
+            def simulated_probe(decoy,bundle,group,stop,*,hold,on_ready):
+                events.append((hold,guardian.status()["stopped"],stop()))
+                if stop():
+                    # Exercise the actual pre-spawn fail-closed guard.
+                    return original_probe(decoy,bundle,group,stop,hold=hold,on_ready=on_ready)
+                on_ready()
+                if stop():
+                    raise InterruptedError("Held fixture revoked")
+            with patch.object(iso,"probe",side_effect=simulated_probe), \
+                 patch.object(iso.subprocess,"Popen",side_effect=AssertionError("Unexpected native spawn")), \
+                 redirect_stdout(StringIO()):
+                iso.probe_sequence(guardian,decoy,None,None)
+            self.assertEqual(events,[(False,False,False),(True,False,False),
+                                     (False,True,True),(False,False,True)])
+            self.assertFalse(guardian.status()["stopped"])
+            self.assertNotEqual(guardian.epoch,initial_epoch)
+            self.assertTrue(guardian.audit(action="guardian.stop"))
+            self.assertTrue(guardian.audit(action="guardian.resume"))
+            self.assertEqual(decoy.read_bytes(),b"private synthetic decoy")
+
+    def test_probe_sequence_rejects_uninterrupted_hold(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from nexus.guardian import Policy, RuntimeGuardian
+        with TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            guardian=RuntimeGuardian(root/"guardian.sqlite",
+                Policy(allowed=frozenset({"guardian.stop","guardian.resume"})))
+            with patch.object(iso,"probe",return_value=None), redirect_stdout(StringIO()):
+                with self.assertRaisesRegex(RuntimeError,"did not interrupt"):
+                    iso.probe_sequence(guardian,root/"decoy",None,None)
+
+    def test_real_guardian_and_local_probe_process_cleanup(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from nexus.guardian import Policy, RuntimeGuardian
+        import subprocess
+
+        # Real subprocess and Guardian, substituted sandbox/cgroup controls;
+        # this is not evidence of native systemd or namespace isolation.
+        with TemporaryDirectory() as tmp, open(os.devnull,"rb") as source:
+            root=Path(tmp)
+            decoy=root/"private.txt"
+            decoy.write_bytes(b"private synthetic decoy")
+            guardian=RuntimeGuardian(root/"guardian.sqlite",
+                Policy(allowed=frozenset({"guardian.stop","guardian.resume"})))
+            bundle=SimpleNamespace(engine=SimpleNamespace(fd=source.fileno()),artifacts=())
+            group=root/"group"
+            group.mkdir()
+            cgroup=Path("/proc/self/cgroup").read_text().strip()
+            if not cgroup.startswith("0::") or "\n" in cgroup:
+                self.skipTest("Unified cgroup v2 required for local subprocess fixture")
+            release=root/"release"
+            children=[]
+            popen=subprocess.Popen
+            def command(decoy,bundle,*,hold):
+                body="import time; print('ARTIFACT_PROBE_READY',flush=True)"
+                if hold:
+                    body+="; time.sleep(30)"
+                else:
+                    # Keep the child observable until the supervisor sees READY.
+                    body+=f"\nfrom pathlib import Path\nwhile not Path({str(release)!r}).exists(): time.sleep(0.01)"
+                return [sys.executable,"-I","-S","-c",body]
+            def spawn(*args,**kwargs):
+                process=popen(*args,**kwargs)
+                children.append(process)
+                (group/"cgroup.procs").write_text(str(process.pid))
+                return process
+            def no_live_children(_):
+                self.assertTrue(all(p.poll() is not None for p in children))
+            def sample(_):
+                if len(children)==1:
+                    release.touch()
+            try:
+                with patch.object(iso,"sandbox_command",side_effect=command), \
+                     patch.object(iso,"group_path",return_value=cgroup[3:]), \
+                     patch.object(iso,"snapshot",side_effect=sample), \
+                     patch.object(iso,"wait_empty",side_effect=no_live_children), \
+                     patch.object(iso.subprocess,"Popen",side_effect=spawn), \
+                     redirect_stdout(StringIO()):
+                    iso.probe_sequence(guardian,decoy,bundle,group)
+                self.assertEqual(len(children),2)
+                self.assertEqual(children[0].returncode,0)
+                self.assertEqual(children[1].returncode,-9)
+                self.assertTrue(all(p.stdout.closed for p in children))
+            finally:
+                for child in children:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait(timeout=5)
+                    if child.stdout:
+                        child.stdout.close()
