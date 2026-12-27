@@ -66,3 +66,13 @@ export function parseDraftReceipt(value:unknown):string{
  if(typeof row.id!=="string"||!validId(row.id)||row.state!=="draft")throw Error("Unconfirmed Developer draft");
  return row.id;
 }
+
+/** A guarded record snapshot, not an execution receipt. */
+export type TaskHistory = {record:{id:string;kind:"issue";title:string;state:State};page:Page<HistoryRow>};
+export function parseTaskHistory(value:unknown,id:string):TaskHistory {
+ const root=envelope(value),record=object(root.record),page=parsePage(root,0,parseHistory);
+ if(!validId(id)||record.id!==id||record.kind!=="issue"||!validText(record.title)||
+    record.title.length>200||typeof record.state!=="string"||!states.includes(record.state)||
+    page.items.some(item=>item.record_id!==id))throw Error("Invalid Developer task snapshot");
+ return {record:record as TaskHistory["record"],page};
+}

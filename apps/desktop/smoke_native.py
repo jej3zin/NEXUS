@@ -194,6 +194,30 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
 
     navigate("Início")
+    composer = (By.CSS_SELECTOR, "textarea[aria-label='Mensagem para o NEXUS']")
+    task = "Synthetic Chat task " + uuid4().hex[:8]
+    wait.until(conditions.element_to_be_clickable(composer)).send_keys("/developer " + task)
+    click((By.CSS_SELECTOR, "button[aria-label='Revisar tarefa Developer']"))
+    handoff = "//section[@aria-label='Rascunho para Developer']"
+    click((By.XPATH, handoff+"//button[normalize-space()='Confirmar criação de rascunho']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH,handoff),"Rascunho criado."))
+    match = next(r for r in api("developer/records?limit=30")["items"] if r["title"] == task)
+    assert match["state"] == "draft"
+    click((By.XPATH, handoff+"//button[normalize-space()='Fechar revisão']"))
+    tracker = "//section[@aria-label='Tarefas Developer desta conversa']"
+    click((By.XPATH, tracker+f"//button[contains(., '{match['id']}')]"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH,tracker),"Estado do registro: Rascunho"))
+    assert api("guardian/stop", {}) == {"stopped": True}
+    try:
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH,tracker+"//*[@role='alert']"),"acesso revogado"))
+        assert task not in browser.find_element(By.XPATH,tracker).text
+    finally:
+        assert api("guardian/resume", {}) == {"stopped": False}
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH,tracker),"Estado do registro: Rascunho"))
+    click((By.XPATH, tracker+f"//button[contains(., '{match['id']}')]"))
+    print("NATIVE CHAT DEVELOPER RECEIPT TRACKING AND REVOCATION: PASS",flush=True)
+
+    navigate("Início")
     wait.until(conditions.invisibility_of_element_located((By.XPATH, panel)))
     navigate("Órbita Operacional")
     text_in("", title)
@@ -565,6 +589,17 @@ def main():
         wait.until(conditions.invisibility_of_element_located(handoff))
         assert browser.find_element(*composer).get_attribute("value") == "Rascunho do smoke"
         print("Native Chat Developer draft preview and cancel passed (no write)", flush=True)
+        click(composer)
+        browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+        wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+        browser.find_element(*composer).send_keys("/developer Validar tarefa sintetica")
+        click((By.CSS_SELECTOR, "button[aria-label='Revisar tarefa Developer']"))
+        wait.until(conditions.visibility_of_element_located(handoff))
+        assert browser.find_element(By.CSS_SELECTOR, "textarea[aria-label='Descrição do rascunho Developer']").get_attribute("value") == "Validar tarefa sintetica"
+        click((By.XPATH, "//section[@aria-label='Rascunho para Developer']//button[normalize-space()='Cancelar rascunho']"))
+        wait.until(conditions.invisibility_of_element_located(handoff))
+        assert browser.find_element(*composer).get_attribute("value") == "/developer Validar tarefa sintetica"
+        print("NATIVE CHAT EXPLICIT DEVELOPER ROUTING: PASS (no write)", flush=True)
         # WebKit clear() can fail after navigation even when the draft is visible.
         # Focus through the native click helper, then use actual keyboard input.
         click(composer)
