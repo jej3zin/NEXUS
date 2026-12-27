@@ -78,7 +78,7 @@ def guarded_preview(guardian, scope, claim, *, approval, cancelled):
     return result
 
 
-def _observe(guardian, scope, claim, *, approval, cancelled):
+def _observe(guardian, scope, claim, *, approval, cancelled, observation=None):
     """Internal trusted observation after one-use approval.
 
     Caller must establish eligibility independently; approval binds an exact
@@ -138,4 +138,27 @@ def _observe(guardian, scope, claim, *, approval, cancelled):
                                 or not _source_matches(os.fstat(fd), root, claim.entry)):
                             raise PermissionError("Knowledge source path changed")
                     check()
+                    if observation is not None:
+                        observation.append((identity, ancestors))
                     return result, data
+
+
+def _recheck_observation(scope, claim, observed, check):
+    """Rewalk an already authorized observation without reading source bytes.
+
+    Trusted caller checks its existing lease, policy and Guardian epoch. This
+    checks visible volume, ancestor identities and exact file stat, not a
+    filesystem transaction or protection against privileged external writers.
+    """
+    check()
+    scope.approval_scope(claim)
+    identity, ancestors = observed
+    with pin_volume(scope.uuid, scope.mountpoint) as root:
+        if (_volume_identity(root) != identity
+                or not mount_id_matches(root, Path(scope.mountpoint))
+                or inspect_volume(scope.uuid, scope.mountpoint)["status"] != "available"):
+            raise PermissionError("Knowledge source volume changed after observation")
+        with _source(root, _parts(claim.entry.path), claim.entry) as (_, current):
+            if current != ancestors:
+                raise PermissionError("Knowledge source ancestors changed after observation")
+            check()

@@ -64,10 +64,10 @@ def approval_scope(scope, claim, candidate, decisions, *, purpose, ordinal):
                   candidate, purpose, ordinal)
 
 
-def _canonical_records(guardian, scope, claim, candidate, source_approval, stop, check):
+def _canonical_records(guardian, scope, claim, candidate, source_approval, stop, check, *, observation=None):
     """Shared trusted observation, checked against every ordered occurrence."""
     actual, data = reader._observe(guardian, scope, claim, approval=source_approval,
-                                   cancelled=stop)
+                                   cancelled=stop,**({} if observation is None else {"observation":observation}))
     if actual != candidate:
         raise PermissionError("Reference source changed")
     meta, records = knowledge_stage.manifest(claim.kind, data)
