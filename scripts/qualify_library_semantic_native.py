@@ -67,9 +67,10 @@ def fixture_item(case="r4a"):
     return worker.Input(request,text)
 
 
-def sandbox_command(decoy,bundle,wire_digest,*,case="r4a"):
+def sandbox_command(decoy,bundle,wire_digest,*,case="r4a",hold_source=False):
     import qualify_library_semantic_isolation as iso
     require(wire_digest==sha256(fixed_body(case)).hexdigest(),"Unexpected fixed fixture wire digest")
+    require(not hold_source or case in SOURCE_CASES,"Only fixed source cases can be held")
     cmd=iso.sandbox_command(decoy,bundle,hold=False)
     marker=cmd.index("--remount-ro")
     # Keep the R3d worker for the exact mounted-artifact checks. Only mount
@@ -82,6 +83,8 @@ def sandbox_command(decoy,bundle,wire_digest,*,case="r4a"):
                  "--wire-sha256",wire_digest]
     if case!="r4a":
         cmd.extend(("--case",case))
+    if hold_source:
+        cmd.append("--hold-source")
     return cmd
 
 
@@ -107,13 +110,14 @@ def validate_inventory(version,inventory,manifest):
             "Isolated model inventory mismatch")
 
 
-def inside(wire_digest,case="r4a"):
+def inside(wire_digest,case="r4a",*,hold_source=False):
     sys.path.insert(0,"/qualify")
     import worker as iso
     from nexus import library_knowledge_semantic_artifacts as gate
     from nexus.library_media_translation import _unique
     require(wire_digest==sha256(fixed_body(case)).hexdigest() and gate.MODEL==MODEL,
             "Unexpected fixed embedding request")
+    require(not hold_source or case in SOURCE_CASES,"Invalid held source case")
     # Same exact R3d checks, redirected to stderr so stdout is only the
     # bounded supervisor protocol. No native start until all checks pass.
     with redirect_stdout(sys.stderr):
@@ -145,7 +149,7 @@ def inside(wire_digest,case="r4a"):
         print("PASS: isolated Ollama version and exact Nomic manifest",file=sys.stderr,flush=True)
         def sent():
             print("REQUEST_SENT",flush=True)
-            if case=="cancel":
+            if case=="cancel" or hold_source:
                 # Hold the sent request before reading a response. The supervisor
                 # must revoke and collect the entire private sandbox.
                 time.sleep(20)
@@ -171,8 +175,9 @@ def native_probe(decoy,bundle,group,stop,prepared,*,case="r4a",on_sent=None):
         raise InterruptedError("Synthetic embedding revoked before launch")
     import qualify_library_semantic_isolation as iso
     from qualify_library_media_translation_native import receive_batch
-    require((case=="cancel")==callable(on_sent),"Unexpected STOP callback")
-    process=subprocess.Popen(sandbox_command(decoy,bundle,prepared.wire_sha256,case=case),
+    hold_source=case in SOURCE_CASES and callable(on_sent)
+    require((case=="cancel" or hold_source)==callable(on_sent),"Unexpected STOP callback")
+    process=subprocess.Popen(sandbox_command(decoy,bundle,prepared.wire_sha256,case=case,hold_source=hold_source),
         cwd="/",env={"PATH":"/usr/bin","LC_ALL":"C"},stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,close_fds=True,
         pass_fds=(bundle.engine.fd,*(x.fd for x in bundle.artifacts)))
@@ -292,7 +297,7 @@ def ranking_qualification(guardian,decoy,bundle,group):
         ranking_qualified=False)
 
 
-def service(models_dir,*,ranking_fixture=False,source_fixture=False):
+def service(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False):
     sys.path.insert(0,str(PKG.parent))
     import qualify_library_semantic_isolation as iso
     from qualify_library_acquisition_resources import fields,singleton,delta
@@ -315,9 +320,9 @@ def service(models_dir,*,ranking_fixture=False,source_fixture=False):
         with tempfile.TemporaryDirectory(prefix="nexus-semantic-host-",dir="/tmp") as tmp:
             decoy=Path(tmp)/"private.txt"
             decoy.write_bytes(b"private synthetic decoy")
-            if source_fixture:
+            if source_fixture or source_challenge:
                 from qualify_library_semantic_sources import qualifies
-                evidence=qualifies(Path(tmp),decoy,bundle,group)
+                evidence=qualifies(Path(tmp),decoy,bundle,group,challenge=source_challenge)
                 evidence.update(engine_sha256=bundle.engine.sha256,manifest_sha256=gate.DIGEST,
                                 model=MODEL,dimensions=DIMENSIONS)
             else:
@@ -329,13 +334,13 @@ def service(models_dir,*,ranking_fixture=False,source_fixture=False):
     singleton(group,os.getpid())
     metrics=delta(before,iso.snapshot(group))
     metrics["wall_seconds"]=round(time.monotonic()-started,3)
-    print("SYNTHETIC SOURCE EVIDENCE:" if source_fixture else
+    print("SYNTHETIC SOURCE EVIDENCE:" if source_fixture or source_challenge else
           "SYNTHETIC RANKING EVIDENCE:" if ranking_fixture else "SYNTHETIC EMBEDDING EVIDENCE:",json.dumps(evidence,sort_keys=True),flush=True)
     print("GROUP RESOURCE METRICS:",json.dumps(metrics,sort_keys=True),flush=True)
     print("PASS: exact artifacts preserved; no OOM/ceiling events or live descendants",flush=True)
 
 
-def launch(models_dir,*,ranking_fixture=False,source_fixture=False):
+def launch(models_dir,*,ranking_fixture=False,source_fixture=False,source_challenge=False):
     import qualify_library_semantic_isolation as iso
     require(os.getuid()!=0 and models_dir and models_dir.is_absolute()
             and models_dir.resolve(strict=True)==models_dir and models_dir!=Path("/")
@@ -356,6 +361,8 @@ def launch(models_dir,*,ranking_fixture=False,source_fixture=False):
         cmd.append("--ranking-fixture")
     if source_fixture:
         cmd.append("--source-fixture")
+    if source_challenge:
+        cmd.append("--source-challenge")
     try:
         result=subprocess.run(cmd,check=False,env=env,timeout=iso.RUNTIME+30)
     finally:
@@ -365,7 +372,8 @@ def launch(models_dir,*,ranking_fixture=False,source_fixture=False):
             time.sleep(.2)
         print("PASS: semantic qualification unit and cgroup collected",flush=True)
     require(result.returncode==0,"Synthetic embedding qualification failed")
-    print("=== V1.2.8 R5a NATIVE CLASSIFIED SOURCE FIXTURE PASS (NOT PHYSICAL EXT4) ==="
+    print("=== V1.2.8 R5b NATIVE SOURCE STOP AND DRIFT PASS (NOT PHYSICAL EXT4) ==="
+          if source_challenge else "=== V1.2.8 R5a NATIVE CLASSIFIED SOURCE FIXTURE PASS (NOT PHYSICAL EXT4) ==="
           if source_fixture else "=== V1.2.8 R4b NATIVE SYNTHETIC RANKING AND STOP FIXTURE PASS (REVIEW REQUIRED) ==="
           if ranking_fixture else "=== V1.2.8 R4a NATIVE SYNTHETIC EMBEDDING PASS (REVIEW REQUIRED) ===")
 
@@ -381,17 +389,20 @@ def main():
     fixture=p.add_mutually_exclusive_group()
     fixture.add_argument("--ranking-fixture",action="store_true")
     fixture.add_argument("--source-fixture",action="store_true")
+    fixture.add_argument("--source-challenge",action="store_true")
+    p.add_argument("--hold-source",action="store_true",help=argparse.SUPPRESS)
     args=p.parse_args()
     require((args.inside and args.models_dir is None and args.wire_sha256 is not None)
             or (not args.inside and args.models_dir is not None and args.wire_sha256 is None),"Invalid fixture mode")
-    require(not (args.inside and (args.ranking_fixture or args.source_fixture)) and (args.inside or args.case=="r4a"),
+    require(not (args.inside and (args.ranking_fixture or args.source_fixture or args.source_challenge)) and (args.inside or args.case=="r4a"),
             "Invalid ranking fixture mode")
+    require(not args.hold_source or (args.inside and args.case in SOURCE_CASES),"Invalid held source mode")
     if args.inside:
-        inside(args.wire_sha256,args.case)
+        inside(args.wire_sha256,args.case,hold_source=args.hold_source)
     elif args.service:
-        service(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture)
+        service(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge)
     else:
-        launch(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture)
+        launch(args.models_dir,ranking_fixture=args.ranking_fixture,source_fixture=args.source_fixture,source_challenge=args.source_challenge)
 
 
 if __name__=="__main__":
