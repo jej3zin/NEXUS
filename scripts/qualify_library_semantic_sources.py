@@ -22,6 +22,7 @@ from nexus import library_knowledge_progress as ledger
 from nexus import library_knowledge_reader as reader
 from nexus import library_knowledge_search_batch as batch
 from nexus import library_knowledge_semantic_plan as plan
+from nexus import library_knowledge_semantic_rank as ranker
 from nexus import library_knowledge_semantic_worker as worker
 from nexus import library_knowledge_semantic_ollama as wire
 from nexus.library_quarantine_worker import worker_lease, WorkerBusy
@@ -45,7 +46,7 @@ def grants(guardian,sources,intent):
         publication_approval=guardian.approve(worker.PUBLISH_APPROVE,scopes[worker.PUBLISH_APPROVE]))
 
 
-def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=False):
+def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=False,crash=False):
     """The only corpus is generated under a fresh temporary fixture root."""
     import qualify_library_semantic_isolation as iso
     root=Path(root)
@@ -96,6 +97,7 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
         profile=native.fixture_item().request.profile
         result={}
         challenge_evidence={}
+        crash_evidence={}
         for purpose,label,count in ((classes.ReferencePurpose.FACT_CLAIMS,FACT,3),
                                    (classes.ReferencePurpose.FICTION,FICTION,2)):
             intent=dict(purpose=purpose,query=QUERY,limit=4,profile=profile)
@@ -184,7 +186,62 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
                     busy_lease_denied=True,replay_denied=True,stop_no_result=True)
                 print("PASS: live source send STOP; contention denied; lease free; stale approvals denied",flush=True)
 
+            if crash and label is FACT:
+                from qualify_library_semantic_crash import crash_controller,hold
+                stale=grants(guardian,sources,intent)
+                crash_actions=(worker.SELECT_APPROVE,worker.INFER_APPROVE,worker.PUBLISH_APPROVE,reader.ELIGIBILITY)
+                prior_audit={action:len(guardian.audit(action=action,decision="allow")) for action in crash_actions}
+                requests=ranker.requests(sources,**intent)
+                selected=requests[1]
+                native.require(selected.occurrence is not None,"Missing source crash request")
+                def controller(marker):
+                    # No inherited SQLite connection or grant transfer. Each
+                    # Guardian owns process-local approvals; only audit persists.
+                    child_guardian=RuntimeGuardian(guardian_path,POLICY)
+                    @contextmanager
+                    def admission_crash(attempt,stop,deadline):
+                        def run(actual,inputs,stop,deadline):
+                            native.require(actual==attempt and not stop()
+                                and tuple(x.request for x in inputs)==requests,
+                                "Crash attempt request coverage changed")
+                            item=inputs[1]
+                            case=next((key for key in native.SOURCE_CASES
+                                       if native.CASES[key]==item.content),None)
+                            native.require(case is not None and item.request==selected,
+                                           "Unexpected exact crash source")
+                            prepared=wire.prepare(item)
+                            native.require(prepared.body==native.fixed_body(case),
+                                           "Crash source wire changed")
+                            # No query or source vector has been accepted.
+                            # Hold the exact source request after transmission.
+                            probe(decoy,bundle,group,stop,prepared,case=case,
+                                on_sent_pid=lambda pid:hold(marker,pid,attempt.identity,item.request.identity))
+                            raise RuntimeError("Crash challenge returned unexpectedly")
+                        yield run
+                    with closing(storage.connect(db_path)) as db:
+                        worker.guarded_execute_fixture(child_guardian,db,queue,sources,**intent,
+                            **grants(child_guardian,sources,intent),admit_fixture=admission_crash,cancelled=NO)
+                    raise RuntimeError("Crash attempt published unexpectedly")
+                crash_evidence=crash_controller(controller,group,selected.identity)
+                native.require(db_path.read_bytes()==before,"Crashed controller changed source ledger")
+                storage.acquire(queue)
+                guardian=RuntimeGuardian(guardian_path,POLICY)
+                native.require(not guardian.status()["stopped"],"Unexpected persistent Guardian stop")
+                native.require(all(len(guardian.audit(action=a,decision="allow"))==prior_audit[a]
+                    +(len(sources) if a==reader.ELIGIBILITY else 1) for a in crash_actions),
+                    "Crashed controller independent approval audit missing")
+                storage.denied(lambda:execute(stale),PermissionError)
+                native.require(not attempts and not accepted,"Crash replay reached admission")
+                crash_evidence.update(ledger_unchanged=True,lease_released=True,
+                     prior_instance_grants_denied=True,child_approval_audit=True,accepted_before_crash=0)
+                print("PASS: controller SIGKILL; native pidfd exited; ledger intact; prior-instance grants denied",flush=True)
+
             out=execute(grants(guardian,sources,intent))
+            if crash and label is FACT:
+                native.require(out.attempt_sha256!=crash_evidence["crashed_attempt_sha256"],
+                               "Retry reused crashed attempt")
+                crash_evidence["fresh_attempt_sha256"]=out.attempt_sha256
+                print("PASS: reopened metadata, fresh grants and full ranking after crash",flush=True)
             if challenge and label is FACT:
                 native.require(out.attempt_sha256!=stopped_attempt,"Retry reused revoked attempt")
                 challenge_evidence["fresh_attempt_sha256"]=out.attempt_sha256
@@ -243,4 +300,5 @@ def qualifies(root,decoy,bundle,group,*,probe=native.native_probe,challenge=Fals
         print("PASS: exact original bytes; only intentional synthetic drift metadata changed; checkpoints unchanged"
               if challenge else "PASS: native class-separated provenance, unchanged durable checkpoints and originals",flush=True)
         return dict(rankings=result,production_qualified=False,review_required=True,
-                    physical_ext4=False,synthetic=True,**({"challenge":challenge_evidence} if challenge else {}))
+                    physical_ext4=False,synthetic=True,**({"challenge":challenge_evidence} if challenge else {}),
+                    **({"crash":crash_evidence} if crash else {}))
