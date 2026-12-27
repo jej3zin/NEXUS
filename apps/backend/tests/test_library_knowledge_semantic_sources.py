@@ -10,6 +10,7 @@ sys.path.insert(0,str(SCRIPTS))
 import qualify_library_semantic_sources as sources
 import qualify_library_semantic_isolation as iso
 import qualify_library_semantic_native as native
+import qualify_library_semantic_crash
 sys.path.remove(str(SCRIPTS))
 
 
@@ -106,3 +107,64 @@ class ClassifiedSourceFixtureTests(unittest.TestCase):
         with TemporaryDirectory() as tmp,patch.object(iso,"wait_empty"),patch.object(iso,"snapshot"), \
                 self.assertRaises(RuntimeError):
             sources.qualifies(Path(tmp),None,None,None,probe=probe,challenge=True)
+
+    def test_crash_controller_real_process_and_durable_approval_recovery(self):
+        import os
+        import select
+        import subprocess
+        import qualify_library_semantic_crash as crash
+        if not hasattr(os,"pidfd_open"):
+            self.skipTest("Linux pidfd required")
+        # Native wire/inference/cgroup substituted; real controller and its
+        # uniquely owned child are killed/reaped through the real pidfd path.
+        child_script = (
+            "import ctypes,os,signal,sys;"
+            "assert ctypes.CDLL(None).prctl(1,signal.SIGKILL,0,0,0)==0;"
+            "assert os.getppid()==int(sys.argv[1]);"
+            "print('READY',flush=True);signal.pause()"
+        )
+        def probe(decoy,bundle,group,stop,prepared,*,case,on_sent_pid=None):
+            self.assertFalse(stop())
+            self.assertEqual(prepared.body,native.fixed_body(case))
+            if on_sent_pid:
+                proc=subprocess.Popen([sys.executable,"-c",child_script,str(os.getpid())],
+                    stdout=subprocess.PIPE)
+                try:
+                    self.assertTrue(select.select([proc.stdout],[],[],5)[0])
+                    self.assertEqual(proc.stdout.readline(),b"READY\n")
+                    on_sent_pid(proc.pid)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                    proc.stdout.close()
+                raise AssertionError("Crash marker unexpectedly returned")
+            return self.envelope(case)
+        with TemporaryDirectory() as tmp,patch.object(iso,"wait_empty"),patch.object(iso,"snapshot"), \
+                patch.object(crash,"check_group"):
+            out=sources.qualifies(Path(tmp),None,None,None,probe=probe,crash=True)
+        evidence=out["crash"]
+        self.assertTrue(evidence["controller_sigkill"])
+        self.assertTrue(evidence["native_pidfd_exited"])
+        self.assertTrue(evidence["descendants_collected"])
+        self.assertTrue(evidence["prior_instance_grants_denied"])
+        self.assertTrue(evidence["child_approval_audit"])
+        self.assertTrue(evidence["ledger_unchanged"])
+        self.assertTrue(evidence["lease_released"])
+        self.assertEqual(evidence["accepted_before_crash"],0)
+        self.assertNotEqual(evidence["fresh_attempt_sha256"],evidence["crashed_attempt_sha256"])
+        self.assertEqual(len(out["rankings"]["fact_claims"]["hits"]),3)
+
+    def test_crash_marker_rejects_truncated_or_invalid_identity(self):
+        import os
+        import qualify_library_semantic_crash as crash
+        for raw in (b"bad",crash.FRAME.pack(123,b"x"*64,b"a"*64)):
+            with self.subTest(raw=raw):
+                r,w=os.pipe()
+                try:
+                    os.write(w,raw)
+                    os.close(w)
+                    with self.assertRaises(RuntimeError):
+                        crash.read_marker(r,1)
+                finally:
+                    os.close(r)
