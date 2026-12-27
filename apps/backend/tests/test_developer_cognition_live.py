@@ -103,6 +103,62 @@ def test_native_cycle_receipt_rejects_inconsistent_evidence():
                                   "review", head, passed=True)
 
 
+async def propose_cycle_once(propose, goal, confirm, report):
+    """At most one fresh, supervised retry for exact empty edits only."""
+    try:
+        return await propose(goal)
+    except cognition.ProposalRejected as rejected:
+        evidence = rejected.observation
+        if evidence.get("rejection_reason") != "no_edits":
+            raise
+        report(evidence)
+        retry = cognition.retry_goal(goal, "no_edits")
+        scope = patch.digest(cognition.canonical({
+            "rejected_observation": evidence, "goal": retry,
+        }))
+        if confirm("one-local-no-edits-retry:" + scope) is not True:
+            raise PermissionError("Operator declined bounded retry") from rejected
+        candidate = await propose(retry)
+        for key in ("model_identity", "model_revision", "model_profile_sha256",
+                    "source_receipt_sha256"):
+            if candidate[key] != evidence[key]:
+                raise PermissionError("Retry identity changed")
+        return candidate
+
+
+@pytest.mark.parametrize("mode,calls", [
+    ("recover", 2), ("decline", 1), ("repeat_empty", 2),
+    ("nonempty_rejection", 1), ("changed_identity", 2), ("revoked", 2),
+])
+def test_cycle_retry_never_loops_or_retries_other_errors(mode, calls):
+    identity = {"model_identity": "fixture", "model_revision": 1,
+                "model_profile_sha256": "a"*64, "source_receipt_sha256": "b"*64}
+    invocations, approvals, observed = [], [], []
+    evidence = {**identity, "rejection_reason": (
+        "invalid_line_replacement" if mode == "nonempty_rejection" else "no_edits")}
+    async def propose(goal):
+        invocations.append(goal)
+        if len(invocations) == 1 or mode == "repeat_empty":
+            raise cognition.ProposalRejected(evidence)
+        if mode == "revoked":
+            raise PermissionError("Guardian fixture revoked")
+        return {**identity, **({"model_revision": 2} if mode == "changed_identity" else {})}
+    def confirm(scope):
+        approvals.append(scope)
+        return mode != "decline"
+    run = lambda: asyncio.run(propose_cycle_once(propose, GOAL, confirm, observed.append))
+    if mode == "recover":
+        assert run() == identity
+    else:
+        error = PermissionError if mode in {"decline", "changed_identity", "revoked"} else cognition.ProposalRejected
+        with pytest.raises(error):
+            run()
+    assert len(invocations) == calls
+    assert len(approvals) == len(observed) == (0 if mode == "nonempty_rejection" else 1)
+    if calls == 2:
+        assert invocations[1] == cognition.retry_goal(GOAL, "no_edits")
+
+
 def score(source):
     """Trusted independent evaluator of this exact fixture grammar."""
     if source not in (BEFORE, AFTER):
@@ -291,9 +347,17 @@ def test_live_ollama_cognitive_candidate(profile, tmp_path):
         print("LIVE LEARNING PENDING", cognition.canonical(learned["learning"]).decode(), flush=True)
         assert proposal is not None, "Model output rejected; only pending rejection observation retained"
     else:
-        proposal = asyncio.run(cognition.propose(root, cognitive, catalog,
-            source="original", receipt=receipt, paths=[PATH], goal=goal,
-            name=name, digest=digest, confirmed=True, infer=observe_real_inference))
+        async def propose_goal(attempt_goal):
+            return await cognition.propose(root, cognitive, catalog,
+                source="original", receipt=receipt, paths=[PATH], goal=attempt_goal,
+                name=name, digest=digest, confirmed=True, infer=observe_real_inference,
+                observe_rejection=with_cycle)
+        if with_cycle:
+            proposal = asyncio.run(propose_cycle_once(propose_goal, goal, confirm,
+                lambda evidence: print("LIVE REJECTED PROPOSAL",
+                    cognition.canonical(evidence).decode(), flush=True)))
+        else:
+            proposal = asyncio.run(propose_goal(goal))
     assert proposal["model_identity"] == ident and proposal["provider"] == "ollama"
     raw = verify_candidate(proposal, receipt)
     assert observed["sha256"] == proposal["model_output_sha256"]
