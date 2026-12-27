@@ -77,3 +77,32 @@ class ClassifiedSourceFixtureTests(unittest.TestCase):
                              {"text":native.CASES[case.removeprefix("source-")]})
             self.assertNotEqual(native.fixed_body(case),
                                 native.fixed_body(case.removeprefix("source-")))
+
+    def test_challenge_stop_reopens_fresh_then_drift_denied(self):
+        seen=[]
+        def probe(decoy,bundle,group,stop,prepared,*,case,on_sent=None):
+            self.assertFalse(stop())
+            self.assertEqual(prepared.body,native.fixed_body(case))
+            seen.append((case,on_sent is not None))
+            if on_sent:
+                on_sent()
+                self.assertTrue(stop())
+                raise InterruptedError("Simulated sent request STOP")
+            return self.envelope(case)
+        with TemporaryDirectory() as tmp,patch.object(iso,"wait_empty"),patch.object(iso,"snapshot"):
+            result=sources.qualifies(Path(tmp),None,None,None,probe=probe,challenge=True)
+        evidence=result["challenge"]
+        self.assertTrue(evidence["stop_no_result"])
+        self.assertTrue(evidence["busy_lease_denied"])
+        self.assertTrue(evidence["replay_denied"])
+        self.assertTrue(evidence["drift_no_result"])
+        self.assertNotEqual(evidence["fresh_attempt_sha256"],evidence["stopped_attempt_sha256"])
+        self.assertEqual(len(seen),12)
+        self.assertEqual(sum(held for _,held in seen),1)
+
+    def test_challenge_rejects_response_without_stop(self):
+        def probe(*args,case,on_sent=None):
+            return self.envelope(case)
+        with TemporaryDirectory() as tmp,patch.object(iso,"wait_empty"),patch.object(iso,"snapshot"), \
+                self.assertRaises(RuntimeError):
+            sources.qualifies(Path(tmp),None,None,None,probe=probe,challenge=True)
