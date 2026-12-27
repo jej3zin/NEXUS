@@ -11,7 +11,7 @@ import {parseStartup,startupNotice,type StartupReport} from "./developerStartup"
 import {LocalMusic} from "./LocalMusic";
 import {publishSpectrum,publishVoiceLevel} from "./audioSpectrum";
 import {listen} from "@tauri-apps/api/event";
-import {resolveActivity,resolveUpdatePhase,type UpdatePhase} from "./spectralState";
+import {resolveActivity,resolveUpdatePhase,labels as activityLabels,type UpdatePhase} from "./spectralState";
 import {createRoot} from "react-dom/client";
 import {invoke} from "@tauri-apps/api/core";
 import {isHealthy} from "./health";
@@ -382,7 +382,7 @@ function App() {
     ]}/>,
   };
 
-  return <main className="app-shell" data-home={page === "home"} data-motion={desktopMotion ? "system" : "off"} data-file-drag={fileDrag}
+  return <main className="app-shell" data-home={page === "home"} data-chat-open={page==="home"&&conversationOpen} data-motion={desktopMotion ? "system" : "off"} data-file-drag={fileDrag}
     onDragOver={event => {
       if (!Array.from(event.dataTransfer.types).includes("Files")) return;
       event.preventDefault();
@@ -398,7 +398,7 @@ function App() {
       event.preventDefault();
       const files = event.dataTransfer.files;
       if(page === "home" && files.length)void attachFiles(Array.from(files));
-    }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh` }}><div className="main-column">
+    }} style={scale === 100 ? undefined : { zoom: scale / 100, minHeight: `${10000 / scale}vh`, height:page==="home"&&conversationOpen?`${10000 / scale}vh`:undefined }}><div className="main-column">
     <Header settingsTarget={headerSettings} onCustomize={()=>openSettings("appearance")} items={[
       ...pages.map(item=>({...item,selected:page===item.id&&(item.id!=="home"||!conversationOpen),action:()=>{if(item.id==="home")setConversationOpen(false);navigate(item.id);}})),
       {id:"conversation",label:"Retomar conversa",icon:MessageCircle,selected:page==="home"&&conversationOpen,action:()=>{navigate("home");setConversationOpen(true);}},
@@ -421,7 +421,7 @@ function App() {
     </Header>
     {windowError && <p className="window-error" role="alert">{windowError}</p>}
     <div className="content-area">
-      <div className="spectral-home-wrap" hidden={page!=="home"}><Home mediaBusy={musicOpen||musicPlaying||speaking||chatActivity.listening} active={page==="home"} settingsTarget={spectralSettings} api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>
+      <div className="spectral-home-wrap" hidden={page!=="home"||conversationOpen}><Home mediaBusy={musicOpen||musicPlaying||speaking||chatActivity.listening} active={page==="home"&&!conversationOpen} settingsTarget={spectralSettings} api={health} activity={resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})} resourceScale={resourceScale} updatePhase={updatePhase} updateAvailable={updateAvailable} conversation={conversationOpen&&chatActivity.conversation}/></div>
       {(Object.keys(views) as (keyof typeof views)[]).filter(id => id==="settings"||visited.has(id)).map(id => <div key={id} hidden={page !== id}
         className="workspace-view">
         <div className="page-title-row"><h1>{id === "settings" ? "Atlas de Controle" : pages.find(item => item.id === id)?.label}</h1></div>
@@ -434,7 +434,7 @@ function App() {
     </div>
     <LocalMusic open={musicOpen} onClose={()=>setMusicOpen(false)} onActivity={onMusic}/>
     <NotificationCenter open={noticesOpen} onClose={()=>setNoticesOpen(false)} onUnread={setUnread} music={musicPlaying} communication={speaking||chatActivity.listening} updateEvents={updateEvents} updateAvailable={updateAvailable} onGuardian={()=>{setNoticesOpen(false);navigate("guardian");}}/>
-    <ChatPanel settingsTarget={chatSettings} voiceTarget={voiceSettings} soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} visible={page==="home"} showTranscript={page==="home"&&conversationOpen} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
+    <ChatPanel settingsTarget={chatSettings} voiceTarget={voiceSettings} soundSuppressed={musicPlaying||speaking||chatActivity.listening} initialStore={initialConversations} onSessionChange={setActiveSession} onDeleteSession={removeSessionFiles} command={chatCommand} onOpenMusic={()=>setMusicOpen(true)} onSpeaking={setSpeaking} onActivityChange={onChatActivity} visible={page==="home"} showTranscript={page==="home"&&conversationOpen} activityLabel={health===false?"API offline":health===null?"Verificando API":activityLabels[resolveActivity({...chatActivity,speaking,researching,music:musicPlaying})]} attachments={attachments} setAttachments={setAttachments} attachmentError={attachmentError} onAttachFiles={attachFiles} model={model} setModel={setModel} routing={routing} clearRouting={() => {if(routing?.provider&&routing.provider!=="ollama")setModel("");setRouting(null);}}/>
   </div></main>;
 }
 
