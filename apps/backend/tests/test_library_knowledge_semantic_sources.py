@@ -259,3 +259,72 @@ class ClassifiedSourceFixtureTests(unittest.TestCase):
                     sources.durable_digest(fd,"file")
             finally:
                 os.close(fd)
+
+    def test_system_args_are_distinct_and_require_exact_uuid(self):
+        uuid="971b4df7-d353-4bbe-a6c5-d1b5c43e92b3"
+        native.validate_system_args(uuid,None,True,False)
+        native.validate_system_args(uuid,None,False,True)
+        for args in ((uuid,Path("/mnt/external"),True,False),
+                     (uuid,None,False,False),(uuid,None,True,True),
+                     ("bad",None,False,True)):
+            with self.subTest(args=args),self.assertRaises(RuntimeError):
+                native.validate_system_args(*args)
+
+    def test_system_preflight_rejects_non_ext4_or_wrong_uuid_before_creation(self):
+        from types import SimpleNamespace
+        uuid="971b4df7-d353-4bbe-a6c5-d1b5c43e92b3"
+        with TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            for row in ({"target":"/","uuid":uuid,"fstype":"tmpfs","options":"rw"},
+                        {"target":"/","uuid":"wrong","fstype":"ext4","options":"rw"},
+                        {"target":"/home","uuid":uuid,"fstype":"ext4","options":"rw"},
+                        {"target":"/","uuid":uuid,"fstype":"ext4","options":"ro"}):
+                with self.subTest(row=row),patch.object(sources.os,"getuid",return_value=1000), \
+                     patch.object(sources.pwd,"getpwuid",return_value=SimpleNamespace(pw_dir=tmp)), \
+                     patch.object(sources.subprocess,"check_output",return_value=json.dumps({"filesystems":[row]})), \
+                     patch.object(sources.tempfile,"mkdtemp",side_effect=AssertionError("must not create")), \
+                     self.assertRaises(RuntimeError):
+                    sources.system_root(uuid)
+            self.assertEqual(list(path.iterdir()),[])
+
+    def test_system_fixture_retains_separate_unqualified_evidence(self):
+        from types import SimpleNamespace
+        from hashlib import sha256
+        import os
+        uuid="971b4df7-d353-4bbe-a6c5-d1b5c43e92b3"
+        def probe(decoy,bundle,group,stop,prepared,*,case,on_sent=None):
+            if on_sent:
+                on_sent()
+                raise InterruptedError("fixture stop")
+            return self.envelope(case)
+        def identity(path,expected):
+            self.assertEqual(expected,uuid)
+            info=path.stat()
+            return info.st_dev,info.st_ino
+        with TemporaryDirectory() as tmp:
+            home=Path(tmp)
+            existing=home/"existing"
+            existing.write_bytes(b"untouched")
+            with patch.object(sources.pwd,"getpwuid",return_value=SimpleNamespace(pw_dir=tmp)), \
+                 patch.object(sources,"system_target",side_effect=identity), \
+                 patch.object(sources.storage,"physical_target",side_effect=AssertionError("physical path")), \
+                 patch.object(native,"native_probe",probe),patch.object(iso,"wait_empty"),patch.object(iso,"snapshot"):
+                root=home/(sources.SYSTEM_PREFIX+"test")
+                root.mkdir(mode=0o700)
+                result=sources.qualifies(root,None,SimpleNamespace(engine=SimpleNamespace(sha256="a"*64)),None,
+                    probe=probe,challenge=True,system_uuid=uuid)
+                with self.assertRaisesRegex(RuntimeError,"fresh private home"):
+                    sources.qualifies(root,None,None,None,probe=probe,challenge=True,system_uuid=uuid)
+            self.assertEqual(existing.read_bytes(),b"untouched")
+            private=root/"Library"/result["fixture_name"]
+            content=json.loads((private/"evidence.json").read_bytes())
+            self.assertEqual(content["schema"],"library-semantic-r6-system-fixture-v1")
+            self.assertFalse(content["physical_ext4"])
+            self.assertFalse(content["production_qualified"])
+            self.assertTrue(content["volume_discovery_substituted"])
+            self.assertTrue(content["system_ext4_fixture"])
+            self.assertTrue(content["service_completion_required"])
+            self.assertEqual(content["volume_uuid"],"fixture-volume")
+            self.assertEqual(content["system_filesystem_uuid"],uuid)
+            self.assertEqual(sha256((private/"queue"/"progress.sqlite").read_bytes()).hexdigest(),
+                             content["ledger_sha256"])
