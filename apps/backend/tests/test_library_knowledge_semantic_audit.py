@@ -100,6 +100,16 @@ class IndependentAuditTests(unittest.TestCase):
     def test_independent_crash_audit(self):
         if not hasattr(os,"pidfd_open"):
             self.skipTest("Linux pidfd required")
+        # A fresh interpreter owns only this fixture's descendants; the
+        # enclosing test runner is not a dedicated crash supervisor.
+        result=subprocess.run(
+            [sys.executable,str(Path(__file__).resolve()),
+             "IndependentAuditTests._independent_crash_case"],
+            env={**os.environ,"PYTHONPATH":str(Path(__file__).resolve().parents[1])},
+            capture_output=True,text=True,timeout=90)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def _independent_crash_case(self):
         with TemporaryDirectory() as tmp:
             root,name=self.run_fixture(tmp,"crash")
             path=root/"Library"/name/"evidence.json"
@@ -107,3 +117,7 @@ class IndependentAuditTests(unittest.TestCase):
             self.assertEqual(self.audit(root,name,"crash",expected),expected)
             with self.assertRaisesRegex(RuntimeError,"identity mismatch"):
                 self.audit(root,name,"challenge",expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
