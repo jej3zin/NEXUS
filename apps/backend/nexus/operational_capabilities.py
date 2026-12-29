@@ -21,7 +21,7 @@ CAPABILITIES = (
     Capability("learning", "learning", "Learning can store human-approved knowledge and retrieve relevant evidence without retraining model weights."),
     Capability("research", "research", "Research can discover and compare supported sources with explicit confirmation, network access and Guardian permission; evidence must be assessed, not automatically trusted."),
     Capability("review", "knowledge_scheduler", "Knowledge review can periodically check stored evidence offline when explicitly started; it does not fetch new information or auto-approve facts."),
-    Capability("developer", "agents", "Developer workflows can prepare isolated changes, test and collect evidence through the appropriate trusted controller and authorization."),
+    Capability("developer", "developer_startup", "Developer startup diagnostics are initialized; Local CI execution requires managed admission and authorization."),
 )
 
 
@@ -158,7 +158,7 @@ def guardian_policy_summary(policy):
 def agent_awareness_context(state):
     """Compact role-safe context for the planner; no tools or policy grants."""
     snapshot = observe_capabilities(state)
-    present = ", ".join(item.name for item in snapshot.capabilities
+    present = ", ".join("developer_startup" if item.name == "developer" else item.name for item in snapshot.capabilities
                         if item.presence == "initialized") or "none confirmed"
     return (" Local application observation: session mode=" + snapshot.session_mode +
             "; initialized components=" + present + ". "
@@ -236,6 +236,38 @@ def monitor_diagnostic(state):
             "A observação não confirma saúde integral, ausência de falhas ou autorização para agir.")
 
 
+_DEVELOPER_DIAGNOSTIC = {
+    "unmanaged_startup": "nenhuma release gerenciada identificada na inicialização",
+    "disabled": "diagnóstico de inicialização desativado",
+    "closed": "encerramento do diagnóstico solicitado",
+    "worker_not_running": "worker do diagnóstico não está ativo",
+    "pending": "diagnóstico de inicialização aguardando execução",
+    "running": "diagnóstico de inicialização em andamento",
+    "passed": "último diagnóstico de integridade recente aprovado",
+    "failed": "último diagnóstico de integridade recente apresentou falha",
+    "incomplete": "diagnóstico de integridade incompleto",
+    "cancelled": "diagnóstico de integridade cancelado",
+    "stale": "evidência anterior não atual para esta sessão de observação",
+    "unconfirmed": "estado do diagnóstico não confirmado",
+}
+_DEVELOPER_POLICY = {
+    "allow": "permitida pela política",
+    "deny": "bloqueada pela política",
+    "approval_required": "exige aprovação específica",
+}
+
+
+def developer_diagnostic(state, execution_policy):
+    """Render allowlisted evidence, not a Local CI readiness decision."""
+    label = _DEVELOPER_DIAGNOSTIC.get(state) if type(state) is str else None
+    policy = _DEVELOPER_POLICY.get(execution_policy) if type(execution_policy) is str else None
+    return ("Developer / Local CI: " + (label or _DEVELOPER_DIAGNOSTIC["unconfirmed"]) + ". "
+            "Execução " + (policy or "com política não confirmada") + ". "
+            "A prontidão do Local CI não foi confirmada: é necessária admissão gerenciada, "
+            "Guardian independente, disponibilidade do agente, escopo e autorizações aplicáveis. "
+            "O diagnóstico não autoriza nem executa mudanças.")
+
+
 def capability_context(state):
     """Report initialized components, session restrictions and bounded runtime facts."""
     snapshot = observe_capabilities(state)
@@ -303,6 +335,8 @@ _INTENT_RULES = tuple((topic, re.compile(pattern)) for topic, pattern in (
     ("cutoff", r"(?:qual (?:e )?a data de corte do (?:seu )?treinamento|ate quando (?:voce|seu modelo|o modelo) foi treinado)"),
     ("developer", r"(?:voce|o nexus|nexus) (?:pode|consegue) (?:alterar|modificar|corrigir) (?:seu|o proprio) codigo sem (?:minha )?autorizacao"),
     ("developer", r"(?:o que|quais tarefas) (?:o )?(?:agente )?developer (?:pode|consegue) (?:fazer|executar)"),
+    ("developer_status", r"qual (?:e )?o (?:estado|status) do (?:developer|local ci)"),
+    ("developer_status", r"(?:o )?(?:developer|local ci) esta disponivel(?: agora)?"),
     ("memory", r"(?:voce|o nexus|nexus) (?:tem|possui|usa) memoria(?: local)?"),
     ("memory", r"como funciona (?:a|sua) memoria(?: local)?"),
     ("review", r"como funciona (?:a|sua) revisao (?:de conhecimento|periodica)"),
@@ -344,6 +378,7 @@ _TOPIC_EVIDENCE = {
     "review": ("initialized_components", "session_mode", "reviewed_workflow", "review_worker_observation"),
     "research": ("initialized_components", "session_mode", "reviewed_workflow"),
     "developer": ("initialized_components", "reviewed_workflow"),
+    "developer_status": ("reviewed_workflow", "readiness_unconfirmed"),
     "voice": ("reviewed_desktop_contract", "readiness_unconfirmed"),
     "cutoff": ("training_cutoff_unverified",),
 }
@@ -392,7 +427,7 @@ def _answer_topic(topic, snapshot):
     mode = snapshot.session_mode
     if topic == "status":
         labels = {"memory": "Memória", "learning": "Aprendizado", "research": "Pesquisa",
-                  "review": "Revisão de conhecimento", "developer": "Developer",
+                  "review": "Revisão de conhecimento", "developer": "Developer (diagnóstico de inicialização)",
                   "voice": "Voz", "training_cutoff": "Data de corte"}
         restrictions = {"conditional": "sujeito às permissões e condições de execução",
                         "unconfirmed": "condições não verificadas",
@@ -451,8 +486,13 @@ def _answer_topic(topic, snapshot):
             return "A disponibilidade do Developer não foi confirmada nesta sessão. O chat não executa mudanças."
         return ("O Developer pode registrar issues, revisar código, preparar mudanças isoladas, testar e coletar evidências "
                 "por meio de um controlador confiável, dentro do escopo e das autorizações do Guardian. "
+                "A inicialização do diagnóstico não confirma prontidão para execução. "
                 "O chat pode sugerir um rascunho, mas não executa mudanças. Use Preparar rascunho Developer "
                 "ou Órbita Operacional > Developer. Revisar um rascunho não autoriza sua execução.")
+    if topic == "developer_status":
+        return ("A disponibilidade de execução do Developer e Local CI exige verificação própria. "
+                "O diagnóstico de integridade, a presença do componente e a política não são uma autorização de execução. "
+                "O chat não executa mudanças.")
     if topic != "learning":
         raise ValueError("Unrecognized operational topic")
     if snapshot.get("learning").presence != "initialized":

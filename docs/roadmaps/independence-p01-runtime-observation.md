@@ -152,3 +152,39 @@ Ambiente Python 3.12.16, árvore parcial isolada com blobs exatos conferidos, se
 P01: R1/R2.1 CI verde, R3 implementado/testado parcialmente, aguardar CI R3; homologação integral em aberto. P02–P08 inalterados em relação à matriz persistente acima, estimativa histórica 64% não recalculada; nenhum pilar certificado por contagem de testes.
 
 Próximo incremento após CI R3 verde: autoconhecimento do Developer/Local CI (R4) e estado de prontidão distinguindo diagnóstico, disponibilidade gerenciada, execução e autorização. Não sondar dados privados, executar Local CI sem autorização, duplicar componentes nem abrir frente nova. Caso CI falhe, corrigir apenas o achado antes de avançar. Preservar master, Guardian, HDs e instalação ativa; rollback sem promover candidata, sem merge/deploy.
+
+---
+
+## P01 R4 — autoconhecimento Developer e Local CI (29/12/2026, BRT)
+
+**R3 validada no CI do SHA exato** `051933932fddb98efe7fa37897fdaa8846fcbb02`: Foundation (52442186379; backend e desktop SUCCESS) e validation (52442186360; backend e frontend SUCCESS). Base master observada `f22ff27e81def5618ca5b9a7497e82228ead199c`, PR #157 draft, sem homologação no Launcher.
+
+### Lacuna, critérios e implementação
+
+O registro de capacidades associava Developer à existência de `app.state.agents`, que não prova sequer a inicialização do diagnóstico Developer. No candidato, a presença refere-se ao componente `developer_startup`; o contexto de agente e o status o identificam como diagnóstico, não prontidão. O FAQ de fluxo continua explicando as operações e limites, com ausência explícita de confirmação. Gramática estrita adiciona consultas diretas ao estado do Developer/Local CI, sem capturar instruções, conteúdo citado ou pedidos mistos. A informação dinâmica fica restrita ao status determinístico explícito após preflight/rechecagens existentes, não injetada em prompts neurais ou especialistas.
+
+- `StartupValidation.awareness_state(epoch)` lê exclusivamente categorias internas fixas, configuração, identificação de release ausente na inicialização (sem divulgar SHA), shutdown, liveness quando pendente/em andamento, época e relógio monotônico. Lock em try-acquire, desconhecido se ocupado. Nenhuma leitura de row/report, histórico, checks, banco, workspace, identidade de arquivo, approval, service ou execução.
+- Resultado concluído só ganha marca efêmera de epoch/frescor após a saída bem-sucedida da admissão existente; reset/revogação limpa marca, resultado vencido ou de outra época não é atual. Limite conservador: RECHECK_INTERVAL existente de 6h (inclusive); relógio regressivo invalida frescor. Estado running requer mesmo epoch; não comprova conclusão. Diagnóstico histórico permanece com schema original e `authorization_to_execute=False`; resultados recentes nunca comprovam disponibilidade atual, ações realizadas ou autorização de execução.
+- Consulta explícita usa admissão auditada `guardian.read` e `developer.read` (interseção conservadora das leituras existentes), lease Guardian com ambas e `chat.generate`, rechecagem de interrupção e revogação antes de publicar. Modo privado não consulta. Política de `developer.execute` recebe apenas categoria allowlisted, não é consumida como aprovação nem usada para tentar execução. Em negação, indisponibilidade da auditoria ou estado não reconhecido, abster-se/retornar desconhecido.
+- Nenhuma chamada a `managed_operation` pelo chat, nenhum novo probe, start, processo, banco de execução, coleta de histórico, acesso a HDs, ampliação de escopo ou alteração de Guardian/Local CI. O fluxo de startup existente continua passando pelo mesmo controlador. Não reportar status do executor, verificação de projeto, teste ou execução quando não observados.
+
+### Validação e revisão
+
+Ambiente Python 3.12.16; árvore parcial por blobs exatos verificados. Sem pytest instalado, sem acesso ao Launcher. Comandos executados, todos exit 0 na candidata:
+- `PYTHONPATH=. python3 -B local_developer_fixture.py`: 10/10 PASS; arquivo real de testes unitários, classe StartupValidation e renderizadores reais, Thread/Event reais sem execução do loop e managed_operation/probe/persist/imports externos simulados. Abrange presença correta, categorias, fechamento, epoch (em andamento e concluído), frescor, invalidação na saída da admissão, contenda, estado malformado, privacidade e gramática.
+- `PYTHONPATH=. python3 -B local_developer_route_fixture.py`: 11/11 PASS; router FastAPI real, estado e Guardian simulados, HTTP MockTransport/provedor alternativo simulado; baseline R3 exit 1 (10 casos falham, 11 asserções incluindo subtests; um caso de ausência no prompt já passava). Exercita status geral/dedicado, escopo de leitura, revogação/cancelamento, modo privado, falha de auditoria, categoria desconhecida, ausência de leitor, política de execução separada e ausência de consulta em FAQ comum/prompt neural. A fixture parcial não equivale a integração do Guardian ou execução nativa.
+- Regressões R1 13/13, R2 renderizador 6/6 e rota 10/10, R2.1 quatro corpos reais de testes de sessão por AST/fixture parcial 4/4, R3 monitor 10/10 e rota 8/8. Total dirigido **72/72 PASS** (21 R4 + 51 anteriores), sem confundir subtest com teste da suíte integral; aviso de depreciação TestClient no ambiente auxiliar.
+- AST dos arquivos Python PASS; revisão local de revogação, fluxo de publicação, lock ordering, orçamento de prompt (sem inserir relatório dinâmico) e não divulgação. Novo teste de epoch após stop/resume do Guardian independente em fixture gerenciada real e integração do chat com app real incluídos para a CI; não executados localmente. Sem benchmark Launcher, revisão independente, teste físico ou homologação.
+- Blobs candidatos:
+  - `apps/backend/nexus/developer_startup.py` — `7b89514007b5c032f920a9fe3cdcccfbf3096628`
+  - `apps/backend/nexus/operational_capabilities.py` — `1700cd6f3dba00c5513b2eddb1798eef211dfdfc`
+  - `apps/backend/nexus/intelligence.py` — `9642c33d55c1d0651ccfff976abdcd359136b705`
+  - `apps/backend/tests/test_developer_awareness.py` — `6ed7627b1d36c130801e0347dc36e3e3b7aa01ae`
+  - `apps/backend/tests/test_developer_startup.py` — `2a142bcf5f14724b842977ef0e2d5fe72fab31ef`
+  - `apps/backend/tests/test_operational_capabilities.py` — `b2e4a5daba3be51c9db15c0be7185f6bccb966a7`.
+
+### Continuidade
+
+P01: R1/R2.1/R3 CI verde; R4 implementado e testes dirigidos PASS, CI R4 pendente. P01 ainda não homologado. P02–P08 como matriz anterior; estimativa histórica 64% não recalculada nem certificada.
+
+Após CI R4 verde, próximo R5: auditar lacunas remanescentes do P01 (memória/aprendizado e evidência do uso real na sessão, sem ler dados privados ou acrescentar sondagens); verificar também se o contrato de autoconhecimento já contempla os subsistemas necessários. Não duplicar armazenamento/infraestrutura nem promover um componente apenas por existir. Em caso de falha da CI, corrigir e revalidar antes de avançar. Preservar PR draft, master, Guardian, instalação e HDs; não executar Local CI real, instalar, mesclar ou publicar release sem autorização específica. Rollback: não promover candidata.

@@ -258,6 +258,112 @@ def test_status_monitor_is_scoped_and_never_enters_model_prompt(tmp_path, monkey
         assert "PRIVATE-MONITOR-DATA" not in prompts[-1]
 
 
+def test_developer_status_is_scoped_and_never_confirms_execution(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import sqlite3
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+    calls, observations, prompts = [], [], []
+
+    def provider(request):
+        calls.append(request.url.path)
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "fixture"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        assert request.url.path == "/api/chat"
+        prompts.append(json.loads(request.content)["messages"][0]["content"])
+        return httpx.Response(200, content=b'{"message":{"content":"ok"},"done":true}\n')
+
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(provider)))
+    with TestClient(app, base_url="http://127.0.0.1") as api:
+        api.headers["Authorization"] = "Bearer " + app.state.token
+        worker = app.state.developer_startup
+        guardian = app.state.core.guardian
+        original = guardian.policy
+        state = ["passed"]
+
+        def observe(epoch):
+            assert epoch == guardian.epoch
+            observations.append(True)
+            return state[0]
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("Chat cannot invoke startup/Developer operations")
+
+        monkeypatch.setattr(worker, "awareness_state", observe)
+        monkeypatch.setattr(worker, "report", forbidden)
+        monkeypatch.setattr(worker, "run", forbidden)
+        payload = {"model": "fixture", "message": "O Local CI está disponível?"}
+
+        def ask(message=None):
+            calls.clear()
+            req = dict(payload, message=message) if message is not None else payload
+            response = api.post("/api/v1/chat", json=req)
+            assert response.status_code == 200, response.text
+            assert calls == ["/api/tags", "/api/show", "/api/show"]
+            return json.loads(response.text)["content"]
+
+        answer = ask()
+        assert "último diagnóstico de integridade recente aprovado" in answer
+        assert "prontidão do Local CI não foi confirmada" in answer
+        assert "não autoriza nem executa mudanças" in answer
+        assert "Monitor operacional:" not in answer
+        assert observations == [True]
+        state[0] = "stale"
+        assert "evidência anterior não atual" in ask("Quais são suas capacidades?")
+        assert len(observations) == 2
+        for action in ("guardian.read", "developer.read"):
+            guardian.policy = replace(original, allowed=original.allowed - {action})
+            assert "Developer / Local CI não consultado" in ask()
+            assert len(observations) == 2
+        guardian.policy = replace(original, approval_required=original.approval_required | {"developer.read"})
+        assert "Developer / Local CI não consultado" in ask()
+        assert len(observations) == 2
+        guardian.policy = original
+        app.state.session_mode = "private"
+        assert "Developer / Local CI não consultado no modo privado" in ask()
+        assert len(observations) == 2
+        app.state.session_mode = "offline"
+        state[0] = "PRIVATE-STARTUP"
+        answer = ask()
+        assert "estado do diagnóstico não confirmado" in answer and "PRIVATE-STARTUP" not in answer
+        assert len(observations) == 3
+
+        def revoke(epoch):
+            guardian.policy = replace(original, allowed=original.allowed - {"developer.read"})
+            return "passed"
+
+        monkeypatch.setattr(worker, "awareness_state", revoke)
+        answer = ask()
+        assert "Developer / Local CI não consultado" in answer
+        assert "diagnóstico de integridade recente aprovado" not in answer
+        guardian.policy = original
+        original_require = guardian.require
+
+        def audit_unavailable(action, *args, **kwargs):
+            if action == "developer.read":
+                raise sqlite3.OperationalError("fixture audit unavailable")
+            return original_require(action, *args, **kwargs)
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(guardian, "require", audit_unavailable)
+            scoped.setattr(worker, "awareness_state", forbidden)
+            assert "Developer / Local CI não consultado" in ask()
+        with monkeypatch.context() as scoped:
+            scoped.setattr(worker, "awareness_state", None)
+            assert "estado do diagnóstico não confirmado" in ask()
+        monkeypatch.setattr(worker, "awareness_state", forbidden)
+        assert "não executa mudanças" in ask("O que o agente Developer pode fazer?")
+        response = api.post("/api/v1/chat", json=dict(payload, message="Explique um conceito genérico."))
+        assert response.status_code == 200, response.text
+        assert prompts and "Developer / Local CI:" not in prompts[-1]
+        assert "PRIVATE-STARTUP" not in prompts[-1]
+
+
 @pytest.mark.parametrize(("case", "expected_status"), [
     ("missing", 400), ("remote", 415), ("changed", 200),
 ])
