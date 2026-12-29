@@ -122,3 +122,98 @@ Se não houver achado concreto, consolidar critérios de P03 e
 protocolo físico reaproveitando o bridge existente; não inventar
 melhoria. Rollback da proposta isolada: não promover. P03 ainda não
 concluído. P04–P08 pendentes.
+
+## R2 local — leitura coerente de experiências aprovadas
+
+29/12/2026, America/Sao_Paulo. NEXUS, PQD-001 v1.0.0, P03.
+Workspace isolado `/tmp/codex-oficial-uCWEITUB/p03`, branch
+`audit/p03-approved-read-local`, árvore inicial limpa. Escopo autorizado
+de auditoria, correção e testes locais. Base master da PR
+`f22ff27e81def5618ca5b9a7497e82228ead199c`, ponto de partida
+`4935c06b15e6c138fc2e077b39de5a07b67486f4`. GitHub confirmou
+rascunhos abertos com Foundation e validation concluídos com sucesso
+nos respectivos HEADs, sem comentários de coordenação nas três PRs.
+
+| PR | HEAD | Foundation | validation |
+| --- | --- | --- | --- |
+| #157 | 220ac43353d394e53eedadb765318e9f9e54bbc4 | 52473032285 | 52473032273 |
+| #158 | 4305c64aaaf87a13262804721fd5295e4a08c276 | 52524881486 | 52524881494 |
+| #159 | 4935c06b15e6c138fc2e077b39de5a07b67486f4 | 52527100330 | 52527100382 |
+
+### Critérios e reprodução
+
+A proposta, o vínculo textual e a memória ativa devem vir do mesmo
+snapshot. Cada nova leitura deve verificar novamente identidade,
+conteúdo canônico, fonte, confiança e escopo. A parada e retomada
+do Guardian durante a verificação deve impedir a entrega. O reuso
+explícito exige ainda perfil de modelo exato, confirmação e rechecagem
+antes e depois da inferência. O recibo vincula IDs e digest do contexto.
+A orientação permanece sem autoridade de execução.
+
+Achado de consistência, impacto em disponibilidade da consulta.
+Em `approved_context` o SELECT inicial terminava antes de ler o
+vínculo e a memória. Com SQLite WAL descartável, uma segunda conexão
+gravou conteúdo inválido na observação textual entre consultas. A
+leitura viu a proposta original e o vínculo posterior, lançando
+ValueError. A alteração é sintética, fora da API pública, sem incidente
+observado em produção. `select_reuse` já usava BEGIN e passou.
+A leitura iniciada antes da gravação pode devolver a visão anterior
+consistente. A próxima deve rejeitar o vínculo inválido. A revogação
+do Guardian é verificada fora desse snapshot, antes da devolução.
+
+Correção local `1479ce91bf9557d473b0e469a1c69f343fadd4d1`,
+árvore `0dbb6375e4ba2d2dcf269203cc6ebb424063cb99`.
+Em `apps/backend/nexus/developer_functional_learning.py`, BEGIN
+na conexão somente leitura antes da primeira consulta, fechamento
+antes do check final. Em `apps/backend/tests/test_developer_functional_learning.py`,
+quatro regressões parametrizadas sobre os dois leitores. Blobs Git
+respectivos `b9e66720787449154a7e908f0c2ebc6550fdb3a7` e
+`6af83ee28b95f883f6fbb35c2f8427ffe56bcc01`. Sem mudança de schema,
+política, permissões, retenção ou controle de execução.
+
+### Validação local
+
+Python 3.12.16, pytest 9.2.0, Git 2.98.0, dependências disponíveis
+em cache selecionadas pelo uv.lock. Bubblewrap com namespaces isolados,
+sem rede, ambiente limpo, HOME e dados de teste em /tmp, checkout
+e dependências somente leitura. Guardian e SQLite reais em perfil
+sintético, inferência simulada. Comandos no backend com
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 e prefixo
+`python -B -m pytest -q -p no:cacheprovider`.
+
+- R1, cinco módulos abaixo sem cognitive_fullstack, exit 0, 191 passed
+  em 21,04 s. R1 com novos testes, argumentos
+  `tests/test_developer_functional_learning.py -k approved_read --tb=short`,
+  exit 1, 1 falha em snapshot de context, 3 passed, 54 desmarcados.
+- R2, argumentos
+  `tests/test_developer_functional_learning.py tests/test_developer_learning.py tests/test_developer_cognition.py tests/test_developer_access.py tests/test_learning.py tests/test_cognitive_fullstack.py --tb=short -rs`.
+  Primeira execução exit 1, 214 passed, 3 skipped, 38 erros no fetch
+  local de fixtures do bridge. O sandbox omitira /bin. Após mapear
+  /bin para /usr/bin, o caso test_full_tree_candidate_preserves_unselected_blobs
+  passou isoladamente. Repetição completa exit 0, 252 passed,
+  3 skipped em 33,90 s. Um aviso de depreciação Starlette/httpx.
+  Skips explícitos de aceite nativo e duas sondas de precisão do modelo.
+- `git diff HEAD^ HEAD --check` exit 0. Conferidos os blobs após
+  o commit. Revisão própria do diff. O custo da transação de leitura
+  sob contenção no modo DELETE ainda precisa de medição.
+
+### Continuidade
+
+O HEAD remoto da #159 continuava em R1 na segunda consulta.
+R2 está local, sem push, merge, instalação, alteração de serviços
+ou execução física. A #121 continua aberta e altera learning.py e
+advanced_memory.py. Compatibilidade integrada pendente. Antes de
+publicar, coordenar com a outra automação, conferir novamente HEAD,
+base e sobreposições. Se houver divergência, revalidar em nova cópia.
+Rollback por abandono da candidata isolada.
+
+Próximo gate P03: revisão independente e CI do SHA coordenado.
+Em ambiente físico descartável autorizado, reutilizar o bridge de
+test_cognitive_fullstack.py com modelo local identificado, dados
+sintéticos e autorização específica. Comparar pendente, rejeitada,
+aprovada, perfil divergente, vínculo inválido e revogação durante
+a leitura e a inferência. Conferir recibos, ausência de dados brutos
+no prompt, bloqueio de efeitos, latência e contenção contra R1.
+Registrar versões, digests, tempos e aceite humano. P01–P03 aguardam
+homologação. P04 começa pelo inventário de backup, restauração e
+recuperação em branch própria da base. P05–P08 pendentes.
