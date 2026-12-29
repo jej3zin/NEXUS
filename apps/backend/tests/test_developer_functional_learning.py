@@ -74,6 +74,38 @@ def test_refused_functional_record_writes_nothing(evidence_fixture):
     assert context(evidence_fixture)["review_counts"]=={"pending":0,"approved":0,"rejected":0}
 
 
+@pytest.mark.parametrize("mode",["artifact","nested","caller"])
+def test_functional_consent_rejects_mutated_evidence(evidence_fixture,mode):
+    root,_,guardian,evidence=evidence_fixture
+    def confirm(_,review):
+        if mode=="artifact":
+            review["artifact_sha256"]="0"*64
+        elif mode=="nested":
+            review["paths"].append("apps/desktop/src/profileSounds.ts")
+        else:
+            evidence["artifact_sha256"]="0"*64
+        return True
+    with pytest.raises(PermissionError,match="Evidence changed"):
+        functional.publish_verified(root,guardian,evidence,confirm=confirm,recheck=lambda:None)
+    assert evidence["paths"]==[PATH]
+    assert context(evidence_fixture)["review_counts"]=={"pending":0,"approved":0,"rejected":0}
+    assert memory_count(root)==0
+
+
+@pytest.mark.parametrize("phase",[1,2])
+def test_functional_consent_rejects_mutation_during_evidence_recheck(evidence_fixture,phase):
+    root,_,guardian,evidence=evidence_fixture
+    calls=[]
+    def recheck():
+        calls.append(True)
+        if len(calls)==phase:
+            evidence["artifact_sha256"]="0"*64
+    with pytest.raises(PermissionError,match="Evidence changed"):
+        functional.publish_verified(root,guardian,evidence,confirm=lambda *_:True,recheck=recheck)
+    assert context(evidence_fixture)["review_counts"]["pending"]==0
+    assert memory_count(root)==0
+
+
 def test_recheck_failure_after_confirmation_blocks(evidence_fixture):
     calls=[]
     def recheck():

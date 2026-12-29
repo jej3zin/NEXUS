@@ -117,10 +117,12 @@ def publish_verified(root,guardian,evidence,*,confirm,recheck):
         check()
         recheck()
         check()
-        if confirm("Registrar resultado funcional pendente; sem gravar memória",evidence) is not True:
+        if not textual.confirm_exact_evidence("Registrar resultado funcional pendente; sem gravar memória",
+                                              evidence,content,confirm):
             raise PermissionError("Explicit functional observation confirmation required")
         recheck()
         check()
+        textual.require_evidence_unchanged(evidence,content)
         epoch=guardian.epoch
         scope="developer-functional:"+sha
         token=guardian.approve(ACTION,scope)
@@ -130,7 +132,9 @@ def publish_verified(root,guardian,evidence,*,confirm,recheck):
             with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=rw",uri=True,timeout=0.75)) as db,db:
                 db.execute("BEGIN IMMEDIATE")
                 check()
-                linked_observation(db,evidence)
+                textual.require_evidence_unchanged(evidence,content)
+                # Link precisely the evidence whose digest authorized publication.
+                linked_observation(db,json.loads(content))
                 row=db.execute("SELECT kind,content,source,confidence,state FROM learning_proposals WHERE id=?",
                                (key,)).fetchone()
                 if row is None:
