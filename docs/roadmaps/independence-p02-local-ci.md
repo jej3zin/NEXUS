@@ -147,3 +147,128 @@ continuam pendentes. Sem merge/deploy. Próximo gate: após CI, confrontar
 requisitos P02 e contratos de auditoria/recuperação do bridge cognitivo,
 preparar protocolo físico reproduzível e resolver somente lacunas
 demonstradas. Não declarar P02 concluído pela CI.
+
+---
+
+## R3 — encerramento técnico e protocolo de homologação (29/12/2026 BRT)
+
+Runtime congelado: `4d6cd5c9d73664fb940e8aae021ad67fc15b4c40`.
+PR #158 aberta, draft; base `f22ff27e81def5618ca5b9a7497e82228ead199c`.
+CI do SHA exato: Foundation 52521109861 e validation 52521109863
+completed/success. Jobs backend/desktop (Foundation), backend/frontend
+(validation) PASS; smoke nativo de UI/IPC em runner GitHub PASS, não
+homologação nativa do Local CI no Launcher. Log job 162490485803:
+4218 passed, 37 skipped, 2 warnings, 1299 subtests passed, 374.18s.
+Confirmados no log os 10 métodos R2 e 4 R1 aprovados. Reviews e threads
+vazios na consulta; a auditoria a seguir é do autor, não independente.
+
+| Capacidade P02 | Evidência disponível | Gate restante |
+|---|---|---|
+| Inventário/diagnóstico/proposta de patch restritos | Auditoria v107 R1–R5 e testes Developer existentes | Revisão independente do candidato integrado |
+| Materialização local de árvore exata, sem rede, escopo e revisão | cognitive-cycle, test_cognitive_fullstack e evidência histórica R2a/R2b #153 | Revalidar no SHA congelado |
+| Execução isolada com aprovação e limite de tentativas | development-cycle, validate-candidate, supervisor e políticas atuais | Ensaio real de Local CI e revogação |
+| Classificação coerente de sucesso, falha e bloqueio | R1: reprodução de 18 falhas, regressões PASS local e CI | Suíte Local CI integral e execução real |
+| Recibos íntegros antes de reparo, nova tentativa e finalização | R2: reprodução de 17 falhas, 10/10 métodos PASS local e CI | Conferência independente e fluxo real |
+| Nova validação após correção, artefato separado, revisão humana | Bridge cognitivo, verificação de digest/tipo, CI e evidências históricas | Repetir ciclo controlado em perfil descartável |
+| Aprendizado como proposta, não permissão ou causalidade | Lição pendente, functional bridge e revisão separada | Aprendizado contínuo pertence ao P03 |
+| Promoção, rollback, continuidade e desempenho | Nenhuma promoção pela candidata; contratos existentes | PQD P5–P8 e pilares P04/P05/P08 |
+
+### Compatibilidade revisada
+
+- #153 está fechada e merged; a comparação de seu head
+  `53e592e4e3fd0e16bcab109e33dae513f344f444` com master fixado
+  confirma ancestralidade (ahead 34, behind 0). Seus sete caminhos
+  não sobrepõem os três de R2. Testes do bridge no próprio candidato
+  participam do backend CI. Não repetir a integração histórica.
+- #142 permanece aberta; head
+  `7eb5b61b8a02c95409f47911b66d3cdbfe917233`. Seus quatro caminhos
+  são supervisor, teste do supervisor, teste de orçamento e
+  validate-candidate. Produtor conserva formas de preflight, checks,
+  artifact e export_error; adiciona telemetria de tarefas antes/depois
+  do smoke. R1 não proíbe metadados extras no relatório/preflight e R2
+  não muda o produtor; compatibilidade por leitura de contrato, não
+  teste integrado. Não mesclar #142 incidentalmente.
+- O bridge funcional relê result/candidate/manifest, cada resultado e
+  relatório executor, reclassifica, revalida artefato e árvore exata,
+  e revalida antes da publicação funcional. A política de aprendizado
+  continua independente. audit-cognitive-cycle.py exige código
+  protegido idêntico ao do ciclo histórico; o development-cycle
+  alterado por R1/R2 não deve ser usado para simular uma auditoria de
+  V100. Preservar o checkout histórico para tais evidências;
+  não relaxar o comparador de manifestos.
+- Sem achado de incompatibilidade concreta por essa leitura. A CI não
+  executa disco/Guardian/systemd do proprietário nem todo Local CI
+  de scripts/local-ci; não anunciar resistência ou independência
+  total com base nos testes de aplicação.
+
+### Aceite físico reproduzível (preparado, não executado)
+
+1. Revisor distinto do autor confirma SHA/base, diff e critérios PQD,
+   resultado dos testes, proteção de contexto, Guardian, privilégios,
+   cancelamento, limite de tentativas e retenção dos recibos.
+2. Operador autorizado prepara checkout descartável do runtime acima,
+   sem instalação ativa, Vault pessoal, HDs, credenciais ou serviços
+   de produção. Confirma HEAD e worktree limpo. Perfil de teste
+   descartável, usuário normal, sandbox real, caches e toolchain
+   previamente instalados/revisados; egress bloqueado, modelo local
+   já instalado e digest integral conferido. Confirmar folga de
+   SSD/RAM e limites de serviços antes de iniciar; ausência de
+   pré-requisito significa bloqueio, nunca baixar/instalar ou alterar
+   limites automaticamente. Não iniciar se houver outro ensaio ativo.
+3. Em checkout isolado já provisionado, sem flags live herdadas,
+   executar de apps/backend:
+   ```sh
+   .venv/bin/python -m pytest -q tests/test_development_report_contract.py tests/test_development_receipt_integrity.py tests/test_cognitive_fullstack.py tests/test_developer_access.py tests/test_developer_cognition.py ../../scripts/local-ci/test_development_cycle.py
+   .venv/bin/python -m pytest -q ../../scripts/local-ci
+   .venv/bin/python -m pytest -q
+   ```
+   Registrar exit codes e contagem de skips. Testes live opt-in devem
+   permanecer desabilitados nesse lote. Nunca executar na instalação ativa.
+4. Para o ensaio diagnóstico físico, somente após aceite da revisão
+   e autorização específica, reutilizar o teste existente
+   test_live_cognitive_fullstack (fixture profile cria estado e
+   Guardian descartáveis). Preparar caminho privado canônico 0700
+   NEXUS_FULLSTACK_STATE com offline-bundle revisado pelo mecanismo
+   já existente; nenhum download automático. NEXUS_TRUSTED_SHA deve
+   ser exatamente o runtime congelado, NEXUS_LIVE_MODEL e
+   NEXUS_LIVE_DIGEST devem identificar o modelo local confirmado.
+   Em terminal interativo normal, a partir de apps/backend:
+   ```sh
+   env -u NEXUS_TEST_LIVE_FUNCTIONAL_LEARNING -u NEXUS_TEST_LIVE_EXPERIENCE_REUSE -u NEXUS_TEST_LIVE_EVALUATION \
+     NEXUS_TRUSTED_SHA=4d6cd5c9d73664fb940e8aae021ad67fc15b4c40 \
+     NEXUS_TEST_LIVE_FULLSTACK=1 NEXUS_TEST_LIVE_DIAGNOSTIC=1 \
+     .venv/bin/python -m pytest -s -q tests/test_cognitive_fullstack.py::test_live_cognitive_fullstack
+   ```
+   As três variáveis de ambiente relativas a estado/modelo/digest
+   acima devem estar definidas antes, sem credenciais. O operador
+   revisa cada confirmação YES individualmente; ausência de
+   autorização encerra. Não responder automaticamente.
+5. Critério positivo: defeito sintético controlado, primeiro check
+   falho de frontend, diagnóstico vinculado ao relatório, patch
+   exato, segunda tentativa autorizada, todos os checks completos,
+   artefato confirmado, cadeia de recibos consistente, lição pendente
+   sem escrita de memória/integração. Preservar SHA de runtime, seed,
+   candidato, relatório, controlador, artefato e logs sanitizados.
+   Uma recusa, falta de recursos, resposta inválida ou erro do
+   executor deve ser registrada como bloqueio ou falha; não como PASS.
+6. Critério negativo: na suíte descartável conferir adulteração,
+   remoção e symlink de recibo, revogação/cancelamento, ausência de
+   segundo efeito e resultado final incoerente. Exercitar revogação
+   real durante validação apenas com controles oficiais da instância
+   descartável, em ensaio separado autorizado; não manipular estado
+   ativo nem desabilitar proteção. Se não for possível, marcar não testado.
+   Registrar CPU/RAM/SSD, duração e eventuais pressões reais, não
+   assumir desempenho histórico. Preservar evidências e não remover
+   arquivos automaticamente. Repetição em outro SHA exige rever gates.
+7. Revisão independente e aceite humano ao final; rollback da
+   candidata não promovida é abandono isolado. Não mesclar ou instalar.
+
+**Estado:** P02 R1/R2 implementados, CI verde no runtime congelado,
+protocolo preparado; sem testes locais novos ou execução física nesta
+rodada. P02 ainda não homologado e não constitui autonomia irrestrita.
+P01 também aguarda sua homologação independente. P03 pode avançar em
+candidata isolada sem integrar P01/P02. P04–P08 seguem pendentes.
+Estimativa global histórica (64%) não recalculada. Próxima tarefa:
+inventariar aprendizado funcional e propostas/evidência/revisão já
+existentes; localizar lacuna reproduzível sem duplicar memória ou
+ampliar autoridade. P03 não pode promover lições pendentes.
