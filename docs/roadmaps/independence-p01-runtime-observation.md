@@ -2,7 +2,7 @@
 
 ## Escopo e base verificável
 
-Prioridade exclusiva: independência operacional em oito pilares. Automação recorrente já ativa (cadência de quatro horas), sem iniciar outros trabalhos. Este checkpoint é um incremento do Pilar 01, não uma release, homologação nem aprovação de promoção.
+Prioridade exclusiva: independência operacional em oito pilares. Automação recorrente já ativa (cadência horária confirmada na configuração atual), sem iniciar outros trabalhos. Este checkpoint é um incremento do Pilar 01, não uma release, homologação nem aprovação de promoção.
 
 - Base master observada: `f22ff27e81def5618ca5b9a7497e82228ead199c` (merge #156). PR #155 e #156 constam mescladas; evidência histórica anterior à integração não substitui revalidação da base.
 - Branch isolada: `feature/independence-p01-runtime-observation`.
