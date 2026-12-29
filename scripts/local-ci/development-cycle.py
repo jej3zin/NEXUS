@@ -211,12 +211,22 @@ def classify(report,*,base,head,unit,executor_sha,checks,exit_code,verify_artifa
         if row["exit_code"]!=0 and index!=len(rows)-1:
             raise ValueError("Execution continued after failed check")
     preflight=report.get("preflight")
-    ready=isinstance(preflight,dict) and preflight.get("ready") is True
+    if not isinstance(preflight,dict) or type(preflight.get("ready")) is not bool:
+        raise ValueError("Invalid validation preflight")
+    graphics=preflight.get("graphics")
+    # Early reports and historical fixtures may omit graphics, but an
+    # explicit graphics probe must be coherent with any subsequent checks.
+    if "graphics" in preflight and (not isinstance(graphics,dict)
+            or type(graphics.get("ready")) is not bool):
+        raise ValueError("Invalid graphics preflight")
+    ready=preflight["ready"] and (graphics is None or graphics["ready"])
+    artifact=report.get("artifact")
+    export_error=report.get("export_error")
     if exit_code==0:
-        artifact=report.get("artifact")
-        if (report.get("state")!="checks_completed" or report.get("export_error") is not None
+        if (report.get("state")!="checks_completed" or export_error is not None
                 or not ready or len(rows)!=len(checks)
                 or any(r["exit_code"]!=0 for r in rows) or not isinstance(artifact,dict)
+                or set(artifact)!={"format","name","sha256","packaged_health"}
                 or artifact.get("format")!="nexus-local-release-v1"
                 or artifact.get("packaged_health") is not True
                 or not isinstance(artifact.get("name"),str)
@@ -226,13 +236,24 @@ def classify(report,*,base,head,unit,executor_sha,checks,exit_code,verify_artifa
             raise ValueError("Incomplete or inconsistent successful validation")
         verify_artifact(artifact)
         return {"state":"validated","failed_check":None,"artifact":artifact}
-    if report.get("state")!="blocked":
+    if report.get("state")!="blocked" or artifact is not None:
         raise ValueError("Inconsistent blocked validation")
-    if ready and rows and rows[-1]["exit_code"]!=0:
+    if not ready:
+        # The executor cannot reach any check or export after preflight denial.
+        if rows or export_error is not None:
+            raise ValueError("Evidence contradicts blocked preflight")
+    elif rows and rows[-1]["exit_code"]!=0:
+        if export_error is not None:
+            raise ValueError("Export evidence contradicts failed check")
         # Setup/cache, compiler and smoke infrastructure errors are not
         # automatically diagnosed as code bugs. Human reviews the evidence.
         return {"state":"check_failed","failed_check":rows[-1]["name"],
                 "exit_code":rows[-1]["exit_code"],"artifact":None}
+    elif (not rows or len(rows)!=len(checks) or not isinstance(export_error,str)
+            or not export_error.strip()):
+        # A ready executor that stops before the end must report a failed
+        # check. After all checks pass, only a reported export error blocks.
+        raise ValueError("Incomplete or inconsistent blocked validation")
     return {"state":"environment_or_export_blocked","failed_check":None,"artifact":None}
 
 
