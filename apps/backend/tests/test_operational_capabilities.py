@@ -161,6 +161,103 @@ def test_status_policy_diagnostic_requires_guardian_read(tmp_path, monkeypatch):
         assert "Rede externa: bloqueada pela política" not in answer
 
 
+def test_status_monitor_is_scoped_and_never_enters_model_prompt(tmp_path, monkeypatch):
+    from dataclasses import replace
+    import sqlite3
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+    calls, observations, prompts = [], [], []
+
+    def provider(request):
+        calls.append(request.url.path)
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "fixture"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        assert request.url.path == "/api/chat"
+        prompts.append(json.loads(request.content)["messages"][0]["content"])
+        return httpx.Response(200, content=b'{"message":{"content":"ok"},"done":true}\n')
+
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(provider)))
+    with TestClient(app, base_url="http://127.0.0.1") as api:
+        api.headers["Authorization"] = "Bearer " + app.state.token
+        monitor = app.state.operational_monitor
+        guardian = app.state.core.guardian
+        original = guardian.policy
+        state = ["fresh"]
+
+        def observation():
+            observations.append(True)
+            return state[0]
+
+        def forbidden(*args):
+            raise AssertionError("No monitor report or collection in chat")
+
+        monkeypatch.setattr(monitor, "awareness_state", observation)
+        monkeypatch.setattr(monitor, "report", forbidden)
+        payload = {"model": "fixture", "message": "Quais são suas capacidades?"}
+
+        def ask():
+            calls.clear()
+            result = api.post("/api/v1/chat", json=payload)
+            assert result.status_code == 200, result.text
+            assert calls == ["/api/tags", "/api/show", "/api/show"]
+            return json.loads(result.text)["content"]
+
+        assert "há amostra recente" in ask()
+        state[0] = "stale"
+        assert "última amostra está desatualizada" in ask()
+        assert len(observations) == 2
+        for action in ("resources.read", "linux.diagnostics.read"):
+            guardian.policy = replace(original, allowed=original.allowed - {action})
+            assert "Monitor operacional não consultado" in ask()
+            assert len(observations) == 2
+        guardian.policy = replace(original,
+                                  approval_required=original.approval_required | {"resources.read"})
+        assert "Monitor operacional não consultado" in ask()
+        assert len(observations) == 2
+        guardian.policy = original
+        app.state.session_mode = "private"
+        assert "Monitor operacional não consultado no modo privado" in ask()
+        assert len(observations) == 2
+        app.state.session_mode = "offline"
+        state[0] = "PRIVATE-MONITOR-DATA"
+        answer = ask()
+        assert "estado não confirmado" in answer and "PRIVATE-MONITOR-DATA" not in answer
+        assert len(observations) == 3
+
+        def revoked():
+            guardian.policy = replace(original, allowed=original.allowed - {"linux.diagnostics.read"})
+            return "fresh"
+
+        monkeypatch.setattr(monitor, "awareness_state", revoked)
+        answer = ask()
+        assert "Monitor operacional não consultado" in answer and "há amostra recente" not in answer
+        guardian.policy = original
+        original_require = guardian.require
+
+        def audit_unavailable(action, *args, **kwargs):
+            if action == "linux.diagnostics.read":
+                raise sqlite3.OperationalError("fixture audit unavailable")
+            return original_require(action, *args, **kwargs)
+
+        with monkeypatch.context() as scoped:
+            scoped.setattr(guardian, "require", audit_unavailable)
+            scoped.setattr(monitor, "awareness_state", forbidden)
+            assert "Monitor operacional não consultado" in ask()
+        with monkeypatch.context() as scoped:
+            scoped.setattr(monitor, "awareness_state", None)
+            assert "estado não confirmado" in ask()
+        monkeypatch.setattr(monitor, "awareness_state", forbidden)
+        result = api.post("/api/v1/chat", json=dict(payload, message="Explique um conceito genérico."))
+        assert result.status_code == 200, result.text
+        assert prompts and "Monitor operacional" not in prompts[-1]
+        assert "PRIVATE-MONITOR-DATA" not in prompts[-1]
+
+
 @pytest.mark.parametrize(("case", "expected_status"), [
     ("missing", 400), ("remote", 415), ("changed", 200),
 ])

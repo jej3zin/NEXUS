@@ -116,3 +116,39 @@ Ajuste: incluir a expectativa literal independente do renderizador, preservando 
 ### Próximo passo e contenção de risco
 
 Manter P01 R3 (observação limitada de estado/frescor do monitor, sem coletar amostras ou expor métricas/relatórios) como próximo incremento após a revalidação do R2.1. Evitar ampliar o contexto durante a correção ou confundir uma fixture PASS com evidência integral. A matriz dos oito pilares e a estimativa histórica permanecem sem alteração. Preserve master, instalação ativa, HDs, Guardian e autorizações.
+
+---
+
+## P01 R3 — estado/frescor do monitor operacional (29/12/2026, BRT)
+
+**R2.1 CI revalidada no commit exato** `0c9014dbc191a5f13e09042d603abf2727cf41ee`: Foundation (52438072278; backend e desktop SUCCESS) e validation (52438072283; backend e frontend SUCCESS). PR #157 continua draft, base master observada `f22ff27e81def5618ca5b9a7497e82228ead199c`. A revisão R2.1 está validada em CI, não homologada no Launcher.
+
+### Lacuna e critérios
+
+O estado do monitor existente inclui métricas e evidências restritas. Uma amostra anterior não prova a saúde do sistema nem a disponibilidade atual. O R3 deve oferecer só uma categoria fixa, atual, no diagnóstico determinístico explícito de status, sem incluir telemetria nos prompts ordinários ou chamar o relatório completo. Respeitar as mesmas permissões de leitura da API do monitor, revogação, modo privado e disponibilidade; nenhuma nova amostra, acesso a históricos, investigação, modelo, ação automática ou alteração de política. No caso de leitura negada, revogada, indisponível ou desconhecida, nunca alegar frescor.
+
+### Implementação e contenção
+
+- `Trends.freshness()` reutiliza o mesmo limite de atualidade do relatório existente (MAX_GAP, 150 s inclusive; relógio regressivo é stale); o formato e os sinais da API de recursos permanecem intactos. `OperationalMonitor.awareness_state()` observa configuração, shutdown, liveness, epoch, indisponibilidade e frescor; não serializa Sample, não chama report/history/collector e não lê conteúdo de amostra além do timestamp. Lock do monitor em try-acquire, caso ocupado retorna desconhecido. Não esperar worker, coletar, persistir telemetria ou iniciar serviços.
+- Apenas na publicação determinística do status (inclusive provedor alternativo após os checks R2) entram as categorias fixas. Admissão auditada por `resources.read` e `linux.diagnostics.read` como na API existente e lease de publicação Guardian com `chat.generate` e ambas as leituras; rechecagem de interrupção e política. Auditoria segue comportamento existente do Guardian; indisponibilidade de audit/control retorna diagnóstico não consultado. O modo privado não consulta o monitor. Texto desconhecido não é ecoado. Não acrescenta prompt, chamada ao provedor, autorização, relatório bruto ou métrica, nem infere saúde ou ausência de alertas.
+- Auditei o próximo ponto: Developer/Local CI não é sinônimo de `app.state.agents` inicializado. `developer_startup` registra integridade diagnóstica e declara `authorization_to_execute=False`; `managed_operation` exige identidade gerenciada, Guardian independente, schema/diretório, disponibilidade do agente, política e rechecagens de geração/epoch. Não confundir sucesso do StartupValidation com prontidão de execução. A leitura de startup/Local CI pela conversa deverá respeitar as permissões e o contexto correspondente, sem invocar managed_operation ou consultar DB de execução por rotina. Implementação e homologação desse ponto pendentes (R4 ou revisão seguinte).
+
+### Evidências, limites e arquivos
+
+Ambiente Python 3.12.16, árvore parcial isolada com blobs exatos conferidos, sem pytest instalado e sem acesso ao Launcher. Testes direcionados efetivamente executados:
+- `PYTHONPATH=. python3 -B local_monitor_fixture.py`: 10/10 PASS, exit 0; classe OperationalMonitor, Trends, Sample e renderizador reais, Policy e imports de coleta, investigação e história simulados, Thread/Event reais sem loop de produção. Testa estado, limites, época, negação, disputa de lock, shutdown, categoria fixa e contrato do report.
+- `PYTHONPATH=. python3 -B local_monitor_route_fixture.py`: 8/8 PASS, exit 0; roteador FastAPI real, HTTP MockTransport, Guardian e monitor de estado simulados; baseline R2.1 exit 1, sete casos com falhas (oito asserções incluindo subtest; diagnóstico ainda não existia), um caso de ausência no prompt já aprovado. Testa escopo das duas leituras, modo privado, revogação durante observação, falha da auditoria, prompt normal e provedor alternativo. Aviso de depreciação de TestClient no ambiente auxiliar.
+- R1 worker: 13/13 PASS; R2 renderizador: 6/6 PASS; R2 fixture de rota: 10/10 PASS; todos exit 0. Testes de integração com app/Guardian reais incluídos no repositório, ainda não executados localmente; CI R3 pendente.
+- AST de Python alterado PASS; revisão local de lock ordering, revogação, minimização de dados e ausência de nova coleta. Sem benchmark de contenção no Launcher, revisão independente, teste físico ou homologação. Leases/auditoria do Guardian preexistentes permanecem; não afirmar latência zero.
+- Blobs candidatos:
+  - `apps/backend/nexus/operational_monitor.py` — `07e94fca21644f83cc41c5ba5b7c10be191b7b17`
+  - `apps/backend/nexus/operational_capabilities.py` — `55c7c46cb1c0064b7c1f66842693bcaae1e6142c`
+  - `apps/backend/nexus/intelligence.py` — `672053229916b97befb6d3b934319dde7800574b`
+  - `apps/backend/tests/test_operational_capabilities.py` — `73caa699bd9168a394a32a598091dda2683d5c5e`
+  - `apps/backend/tests/test_monitor_awareness.py` — `f311ec551c2d5af111972f11c8396ed1047d78d1`.
+
+### Continuidade
+
+P01: R1/R2.1 CI verde, R3 implementado/testado parcialmente, aguardar CI R3; homologação integral em aberto. P02–P08 inalterados em relação à matriz persistente acima, estimativa histórica 64% não recalculada; nenhum pilar certificado por contagem de testes.
+
+Próximo incremento após CI R3 verde: autoconhecimento do Developer/Local CI (R4) e estado de prontidão distinguindo diagnóstico, disponibilidade gerenciada, execução e autorização. Não sondar dados privados, executar Local CI sem autorização, duplicar componentes nem abrir frente nova. Caso CI falhe, corrigir apenas o achado antes de avançar. Preservar master, Guardian, HDs e instalação ativa; rollback sem promover candidata, sem merge/deploy.

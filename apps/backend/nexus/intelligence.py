@@ -16,7 +16,7 @@ from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.operational_capabilities import (
     capability_context, operational_answer, operational_intents, operational_grounding,
-    guardian_policy_summary, chat_provider_context, chat_provider_diagnostic,
+    guardian_policy_summary, chat_provider_context, chat_provider_diagnostic, monitor_diagnostic,
 )
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import decode_attachment, validate_jpeg, validate_png
@@ -659,6 +659,31 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                     answer += "\n\n" + summary
             except PermissionError:
                 answer += "\n\nPolítica do Guardian não consultada: leitura não autorizada ou indisponível."
+            # Do not inject monitor data into ordinary chat/agent prompts.
+            # Only an explicit deterministic status request can obtain a
+            # coarse observation, under the same read policy as the monitor API.
+            if request.app.state.session_mode == "private":
+                answer += "\n\nMonitor operacional não consultado no modo privado."
+            else:
+                try:
+                    # Use the same audited admission actions as the API,
+                    # outside the short publication lease.
+                    monitor_actions = ("resources.read", "linux.diagnostics.read")
+                    for action in monitor_actions:
+                        guardian.require(action)
+                    with guardian.authorized_publication(epoch, (
+                            "chat.generate", *monitor_actions)):
+                        monitor = getattr(request.app.state, "operational_monitor", None)
+                        reader = getattr(monitor, "awareness_state", None)
+                        state = reader() if callable(reader) else "unconfirmed"
+                        if interrupted():
+                            raise MediaCanceled()
+                        if any(guardian.policy.evaluate(action) != Decision.ALLOW
+                               for action in monitor_actions):
+                            raise PermissionError("Monitor observation revoked")
+                        answer += "\n\n" + monitor_diagnostic(state)
+                except (OSError, sqlite3.Error):
+                    answer += "\n\nMonitor operacional não consultado: leitura não autorizada ou indisponível."
         if body.routing is not None:
             answer = "Resposta operacional do NEXUS, sem inferência do modelo selecionado.\n\n" + answer
         if interrupted():

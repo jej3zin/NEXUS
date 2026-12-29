@@ -217,6 +217,25 @@ def chat_provider_diagnostic(provider, *, routed):
             "não confirma disponibilidade futura.")
 
 
+_MONITOR_DIAGNOSTIC = {
+    "disabled": "monitor desativado por configuração",
+    "closed": "encerramento do monitor solicitado",
+    "worker_not_running": "worker do monitor não está ativo",
+    "warming_up": "ainda sem amostra da sessão de observação atual",
+    "unavailable": "coleta do monitor indisponível na última tentativa",
+    "fresh": "há amostra recente da sessão de observação atual",
+    "stale": "a última amostra está desatualizada",
+    "unconfirmed": "estado não confirmado",
+}
+
+
+def monitor_diagnostic(state):
+    """Render only a fixed category from an authorized monitor observation."""
+    label = _MONITOR_DIAGNOSTIC.get(state) if type(state) is str else None
+    return ("Monitor operacional: " + (label or _MONITOR_DIAGNOSTIC["unconfirmed"]) + ". "
+            "A observação não confirma saúde integral, ausência de falhas ou autorização para agir.")
+
+
 def capability_context(state):
     """Report initialized components, session restrictions and bounded runtime facts."""
     snapshot = observe_capabilities(state)
