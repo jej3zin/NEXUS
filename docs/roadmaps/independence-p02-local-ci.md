@@ -90,3 +90,60 @@ contratos existentes antes de implementar; não introduzir retomada
 automática de operação interrompida nem duplicar diário. P02 não está
 concluído. O rollback da proposta ainda não integrada é abandonar
 o candidato isolado; não modificar master ou release ativa.
+
+## R2 — integridade dos recibos duráveis (29/12/2026 BRT)
+
+R1 confirmado no head `130dcffbcb37486ccc7390662e24b1a9e79c6de4`,
+PR #158 draft, master `f22ff27e81def5618ca5b9a7497e82228ead199c`:
+Foundation 52518367447 PASS; validation 52518367492 PASS.
+
+**Achado reproduzido:** antes de R2, apenas o fluxo de aprendizado
+após múltiplas tentativas relia os resultados persistidos. Um recibo
+alterado, excluído ou substituído podia ser usado para reparar/executar
+um candidato ou concluir uma tentativa única (até um cancelamento
+posterior podia produzir resultado com evidências inconsistentes).
+Não há evidência de ocorrência em produção.
+
+**Correção e critérios:** fixar SHA-256 dos bytes canônicos dos recibos
+já publicados (ciclo, início, resultado de tentativa, reparo e proposta
+de aprendizado). Reusar a leitura privada estrita existente e checar
+conteúdo/digest antes e depois dos callbacks de confirmação, execução
+e reparo, antes de publicar lição ou resultado. Conferir autorização
+existente em cada fronteira; em divergência interromper o fluxo, sem
+novo reparo/tentativa ou conclusão. Não mudar linhas de autoridade,
+esquema, limites de tentativas, autorização por candidato, rollback,
+Guardian, executor ou política de memória. Preservar recibos existentes
+e arquivos de interrupção onde o contrato já os emite. Não introduzir
+reexecução automática, nem alegar autenticação criptográfica de origem,
+transação multi-arquivo ou defesa contra um processo host privilegiado:
+é uma verificação de integridade durante o ciclo, não garantia
+contra alteração posterior ao último gate ou após encerramento.
+
+**Validação reproduzível (workspace isolado parcial; Python 3.12.16):**
+- `python -B p02-r2/baseline/apps/backend/tests/test_development_receipt_integrity.py -v`:
+  10 métodos, 17 falhas de métodos/subtestes, exit 1.
+  SHA-256 do log: 12364b0e7645e4184849654817584f834a131563f291582f9b7d757c6eaa1e4f.
+- Mesmo comando em `p02-r2/candidate`: 10/10 métodos PASS, exit 0.
+  SHA-256: 6d8963ca4d1d6db398d6a19ebd22f8d35ba92d203ff0ad3adefea4f93a42b7a8.
+  Inclui bytes alterados, remoção, link simbólico, cancelamento,
+  início/ciclo/resultado/reparo inconsistentes, alteração durante
+  execução e após callback de reparo, casos válidos e autorização
+  das duas tentativas; apenas adapters sintéticos.
+- `python -B p02-r2/candidate/apps/backend/tests/test_development_report_contract.py -v`:
+  regressão R1 4/4 PASS, exit 0.
+  SHA-256: df7efae780f9999329143f67f37e24c8460e8189608b26b88d990ac287a4e321.
+- AST dos quatro Python locais: PASS. Blobs novos verificados:
+  controlador `bbbd6dd3acf95bdd50baf1681889dd962ad05a0a`, testes
+  `8c6da6bf3b1e05e1cb49e5fd1b491b13153ff0c1`.
+
+**Auditoria do autor:** consumidores em cognitive-cycle reutilizam
+run_cycle e o mesmo schema de evidência; as condições de autorização
+continuam explícitas. Leitura adicional é limitada pelo número máximo
+existente de tentativas e pelo tamanho de relatório. Não medido
+benchmark de recursos. A suíte pytest integral não foi executada aqui
+(ambiente parcial, pytest ausente); CI do novo SHA, revisão independente,
+compatibilidade integrada #142/#153 e homologação real no Launcher
+continuam pendentes. Sem merge/deploy. Próximo gate: após CI, confrontar
+requisitos P02 e contratos de auditoria/recuperação do bridge cognitivo,
+preparar protocolo físico reproduzível e resolver somente lacunas
+demonstradas. Não declarar P02 concluído pela CI.

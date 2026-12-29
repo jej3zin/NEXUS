@@ -338,23 +338,43 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
            "network_allowed":False,"integration_allowed":False}
     if repair is not None:
         cycle["repair_after_failure"]=True
-    publish(directory,"cycle.json",cycle)
+    # Pin the exact bytes of the bounded receipt chain in memory. Reuse the
+    # private, strict reader; no new journal, recovery authority or schema.
+    receipts=[]
+    def save_receipt(name,record):
+        expected_sha=digest(canonical(record))
+        if publish(directory,name,record)!=expected_sha:
+            raise PermissionError("Attempt evidence changed during publication")
+        receipts.append((name,expected_sha,record))
+        return expected_sha
+
+    def verify_receipts():
+        check()
+        for name,expected_sha,record in receipts:
+            stored,actual_sha=read_report(directory/name)
+            if actual_sha!=expected_sha or stored!=record:
+                raise PermissionError("Attempt evidence changed: "+name)
+        check()
+
+    save_receipt("cycle.json",cycle)
     outcomes=[]
     attempt_digests=[]
     state="attempt_budget_exhausted"
     for index,head in enumerate(heads,1):
-        check()
+        verify_receipts()
         request={"attempt":index,"base_sha":base,"head_sha":head,
                  "previous_attempt":outcomes[-1]["head_sha"] if outcomes else None,
                  "controller_sha256":manifest_sha,"integration_allowed":False}
-        if confirm(dict(request)) is not True:
+        confirmed=confirm(dict(request))
+        verify_receipts()
+        if confirmed is not True:
             state="operator_cancelled"
             break
-        check()
-        publish(directory,f"attempt-{index}-started.json",{**request,"started_at":now()})
+        save_receipt(f"attempt-{index}-started.json",{**request,"started_at":now()})
         try:
+            verify_receipts()
             outcome=execute(head)
-            check()
+            verify_receipts()
             validate_attempt(outcome,head,outcomes)
             # Detach mutable nested adapter objects before storing evidence.
             outcome=strict_evidence_json(canonical(outcome))
@@ -365,8 +385,9 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
             publish(directory,f"attempt-{index}-interrupted.json",
                     {**request,"state":"interrupted","error_type":type(exc).__name__,"finished_at":now()})
             raise
-        attempt_digests.append(publish(directory,f"attempt-{index}-result.json",outcome))
+        attempt_digests.append(save_receipt(f"attempt-{index}-result.json",outcome))
         outcomes.append(outcome)
+        verify_receipts()
         if outcome["state"]=="validated":
             state="candidate_validated"
             break
@@ -376,23 +397,17 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
         if repair is not None and index==1:
             # Only one later candidate may be generated, after the first
             # failure is verified and durably recorded. Never retry a block.
-            check()
+            verify_receipts()
             next_head=repair(dict(outcome))
-            check()
+            verify_receipts()
             if not isinstance(next_head,str) or not SHA.fullmatch(next_head) or next_head in {base,head}:
                 raise ValueError("Invalid diagnostic repair commit")
-            publish(directory,"repair-result.json",{"base_sha":head,"head_sha":next_head,
+            save_receipt("repair-result.json",{"base_sha":head,"head_sha":next_head,
                     "failed_report_sha256":outcome["report_sha256"],"integration_allowed":False})
             heads.append(next_head)
-    check()
+    verify_receipts()
     lesson=None
     if state=="candidate_validated" and len(outcomes)>1:
-        for index,(outcome,expected_sha) in enumerate(zip(outcomes,attempt_digests),1):
-            check()
-            stored,actual_sha=read_report(directory/f"attempt-{index}-result.json")
-            if actual_sha!=expected_sha or stored!=outcome:
-                raise PermissionError("Attempt evidence changed before learning proposal")
-        check()
         lesson={"state":"pending-human-review","kind":"correction",
                 "failed_attempts":[{"head_sha":o["head_sha"],"failed_check":o["failed_check"],
                                     "report_sha256":o["report_sha256"]} for o in outcomes[:-1]],
@@ -401,7 +416,8 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
                 "claim":"A later candidate passed the selected gate; causal correction requires review.",
                 "attempt_result_sha256":list(attempt_digests),
                 "causality_proven":False,"memory_written":False,"integration_allowed":False}
-        publish(directory,"learning-proposal.json",lesson)
+        save_receipt("learning-proposal.json",lesson)
+        verify_receipts()
     result={**cycle,"candidates":list(heads),"state":state,"attempts":outcomes,"learning_proposal":lesson,
             "finished_at":now(),"integration_allowed":False}
     publish(directory,"result.json",result)
