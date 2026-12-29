@@ -225,3 +225,38 @@ Python 3.12.16, árvore parcial com blobs exatos, sem pytest instalado e sem Lau
 ### Continuidade
 
 P01 R1/R2.1/R3/R4 CI verde; R5 implementada e teste parcial PASS, CI R5 pendente. P01 sem homologação integral. P02–P08 conforme matriz histórica; não recalcular a estimativa inicial de 64% sem critérios comprovados. Após CI R5 verde, realizar auditoria de encerramento técnico P01 (R6): confrontar requisitos de autoconhecimento com evidências reais e elaborar protocolo reproduzível de aceitação da candidata congelada, reaproveitando os mecanismos de homologação existentes. Corrigir lacuna comprovada se houver; evitar prolongar P01 por refinamentos não essenciais. Se a homologação no Launcher exigir presença, preservar o bloqueio e seguir com trabalho seguro de P02 Developer/Local CI em candidata isolada, sem alegar P01 homologado. Se CI falhar, corrigir e revalidar antes de promoção. Preserve master, instalação ativa, HDs e Guardian; não fazer merge, deploy, execução nativa ou instalação sem autorização específica.
+
+---
+
+## P01 R6 — matriz de encerramento e protocolo de aceite (29/12/2026 BRT)
+
+Candidato de runtime congelado: `65e90722d236be95b576dda6d3c36708805f3b8e`; base `f22ff27e81def5618ca5b9a7497e82228ead199c`. PR #157 aberta, draft, sem comentários na consulta. Foundation 52446486067 e validation 52446486062: completed/success no SHA exato. Revisão documental do AGENTS, handoff, Constituição, PQD-001, Mission, registro de capacidades, script validate-foundation.sh, inventário dos 17 arquivos da PR e nomes dos testes de capacidades/monitor/Developer. Não constitui revisão independente integral do diff.
+
+| Requisito P01 | Evidência candidata | Gate restante |
+|---|---|---|
+| Identidade da aplicação distinta do modelo, limites e modo | operational_capabilities.py; test_operational_capabilities.py | Conferência independente e interface real |
+| Presença distinta de execução, revisão periódica | R1; test_operational_runtime_observation.py | Estado real do worker |
+| Provedor observado sem alegar inferência | R2/R2.1; test_chat_provider_awareness.py, test_chat_session.py | Provedor local real |
+| Monitor: frescor, revogação, privacidade | R3; test_monitor_awareness.py e integração de status | Observação real no alvo |
+| Developer: diagnóstico distinto de prontidão e autorização | R4; test_developer_awareness.py, test_developer_startup.py | Diagnóstico gerenciado real; execução pertence ao P02 |
+| Memória e aprendizado: evidência por requisição, sem alegar treino | R5; test_chat_reference_awareness.py, test_approved_knowledge_chat.py, test_knowledge_chat_context.py | Sessão real com dados sintéticos |
+| Não ampliar autoridade ou divulgar dados | testes negativos dos incrementos, CI verde | Revisão independente de diff e isolamento |
+
+### Protocolo reproduzível (não executado nesta rodada)
+
+1. Revisor distinto do autor confirma SHA/base, diff completo, testes negativos, ordem de admissão/revogação, minimização de dados e ausência de regressões conforme PQD Q01–Q10. Se houver achado, corrigir e recongelar; não autoaprovar.
+2. Operador autorizado prepara checkout descartável do SHA acima em sandbox real, sem montagem da instalação ativa, Vault pessoal, HDs ou credenciais; rede bloqueada, dependências previamente disponíveis e verificadas, perfil e bancos sintéticos. Não iniciar caso isolamento ou dependências não estejam disponíveis. Confirmar `git rev-parse HEAD` e `git status --porcelain` (limpo).
+3. Com ambiente de testes já provisionado no checkout isolado, executar a suíte existente:
+   ```sh
+   cd apps/backend
+   .venv/bin/python -m pytest -q tests/test_operational_capabilities.py tests/test_operational_runtime_observation.py tests/test_chat_provider_awareness.py tests/test_chat_session.py tests/test_monitor_awareness.py tests/test_developer_awareness.py tests/test_developer_startup.py tests/test_chat_reference_awareness.py tests/test_approved_knowledge_chat.py tests/test_knowledge_chat_context.py tests/test_intelligence.py
+   .venv/bin/python -m pytest -q
+   ```
+   Registrar exit codes e contagens. O script existente scripts/validate-foundation.sh inclui uv sync/npm ci e, com --native, instalação de dependência e build/smoke; não executá-lo indiscriminadamente offline ou no sistema ativo. Reutilizá-lo apenas em sandbox autorizado com dependências e caches preparados e egress bloqueado; falha de dependência é bloqueio, não PASS.
+4. Em instância descartável autorizada no Launcher, usando a interface existente, perguntar “Quais são suas capacidades?”, “Qual é o status do Local CI?”, “Você tem memória local?”, “Como funciona sua revisão de conhecimento?” e “Qual é a data de corte do seu treinamento?”. Comparar com estado observado independentemente. Repetir nos modos offline e privado; testar provedor indisponível, revisão inativa, monitor sem amostra recente e diagnóstico Developer não confirmado quando esses estados puderem ser produzidos pelos controles existentes sem tocar produção. Nenhuma alegação positiva sem evidência; ausência de estado reproduzível fica não testada.
+5. Usar somente registros sintéticos autorizados para distinguir memória não solicitada, vazia e com trechos; conhecimento automático privado/não admitido/vazio/com referências. Confirmar por testes instrumentados existentes que não há consultas extras. Verificar revogação e negação por controles Guardian da instância descartável, nunca enfraquecer política. Status determinístico não é prova de inferência, saúde ou autorização.
+6. Registrar ambiente, SHA, resultados por caso, falhas, tempos observados, limitações e evidência sanitizada; revisão independente e aceite humano obrigatórios. Comparação de desempenho/isolamento real permanece pendente quando não medida. Rollback: descartar somente sandbox autorizado; não promover, instalar, mesclar ou alterar produção. Se base/runtime mudar, revalidar evidências afetadas.
+
+### Estado e continuidade
+
+Nesta rodada: consultas GitHub e auditoria documental; zero testes locais novos, nenhuma execução Launcher, nenhum código de runtime alterado. CI R5 confirmada, protocolo preparado, P01 aguardando revisão independente e homologação física; não declarado concluído. O commit documental posterior não substitui o SHA de runtime congelado nem herda automaticamente checks próprios. P02 pode avançar em candidata isolada após conferir sobreposições, sem promover P01. P03 aprendizado, P04 recuperação, P05 eficiência, P06 integração, P07 independência tecnológica, P08 resistência: pendentes de comprovação integral, conforme matriz anterior. Estimativa histórica 64% mantida. Próximo: inventariar Developer/Local CI e evidências existentes, selecionar lacuna concreta P02 sem duplicação. Nenhum merge/deploy.
