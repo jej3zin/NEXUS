@@ -188,3 +188,40 @@ Ambiente Python 3.12.16; árvore parcial por blobs exatos verificados. Sem pytes
 P01: R1/R2.1/R3 CI verde; R4 implementado e testes dirigidos PASS, CI R4 pendente. P01 ainda não homologado. P02–P08 como matriz anterior; estimativa histórica 64% não recalculada nem certificada.
 
 Após CI R4 verde, próximo R5: auditar lacunas remanescentes do P01 (memória/aprendizado e evidência do uso real na sessão, sem ler dados privados ou acrescentar sondagens); verificar também se o contrato de autoconhecimento já contempla os subsistemas necessários. Não duplicar armazenamento/infraestrutura nem promover um componente apenas por existir. Em caso de falha da CI, corrigir e revalidar antes de avançar. Preservar PR draft, master, Guardian, instalação e HDs; não executar Local CI real, instalar, mesclar ou publicar release sem autorização específica. Rollback: não promover candidata.
+
+---
+
+## P01 R5 — evidência de memória e conhecimento na requisição (29/12/2026, BRT)
+
+**R4 validada no CI do SHA exato** `f659bb9027adbd2aacee37c616d829bc7f18eca5`: Foundation (52445017140; backend e desktop SUCCESS), validation (52445017144; backend e frontend SUCCESS). A candidata R5 foi preparada e testada em área local separada enquanto a CI R4 concluía o build/smoke desktop; nenhum novo workflow foi iniciado nessa fase. Base master observada `f22ff27e81def5618ca5b9a7497e82228ead199c`. PR #157 continua draft, sem homologação física.
+
+### Lacuna e critérios
+
+A presença dos armazenamentos e o contexto geral não provam que a resposta recebeu trechos. O chat já possui consulta explícita à memória, recuperação lexical opcional de conhecimento aprovado e recuperação semântica opcional; não repetir esses fluxos. Um retorno vazio (inclusive query sem termos úteis) não comprova ausência de registros, e falha lexical não deve ser confundida com inexistência de evidência semântica. O diagnóstico determinístico de status/memória/aprendizado não consulta as bases: deve declarar isso.
+
+### Implementação
+
+- `request_reference_context()` renderiza somente categorias fixas da requisição após os fluxos existentes: memória explícita não solicitada, sem trechos ou com trechos fornecidos; conhecimento automático desativado em modo privado, não admitido, sem trechos, com trechos ou leitura lexical indisponível (mesmo com eventual recuperação semântica). Valores inconsistentes ou não reconhecidos ficam não confirmados; nenhum texto, ID, caminho, consulta ou dado de usuário é inserido nesse novo fato.
+- A evidência entra nas instruções confiáveis **antes** do cálculo do orçamento de contexto; o envelope JSON de trechos, histórico, anexos e streaming existentes permanecem intactos. Não diz que o modelo utilizou os trechos, que houve busca abrangente, que a base está vazia ou que houve treinamento. Nota de falha opcional agora explicita que a falha é lexical; não contradiz eventuais referências fornecidas pela via semântica.
+- Rechecagens de interrupção imediatamente antes/depois da busca explícita de memória evitam persistir no fluxo de preparação após revogação. Permissões/limites originais preservados; modo privado bloqueia recuperação automática, mas memória explicitamente pedida e autorizada continua com o comportamento existente. Status determinístico informa ausência de consulta/trechos sem sondar os armazenamentos. Nenhum acesso extra à memória, ao conhecimento, ao histórico, ao HD, ao provedor ou ao índice semântico; não alterar Guardian ou bases.
+
+### Validação e revisão
+
+Python 3.12.16, árvore parcial com blobs exatos, sem pytest instalado e sem Launcher. Comandos/ensaios efetivamente executados:
+- `PYTHONPATH=. python3 -B -m unittest discover -s tests -p test_chat_reference_awareness.py`: 6/6 PASS exit 0 (renderizador puro, estados fixos e abstenção).
+- `PYTHONPATH=. python3 -B local_reference_route_fixture.py`: 11/11 PASS exit 0 (router FastAPI, wrapper real de recuperação, review_hint real, Guardian/armazenamentos/provedores simulados, recuperação semântica simulada). Baseline R4 exit 1, 9/11 falham pela ausência do fato de referência e do diagnóstico; as 2 negativas de autorização/revogação já passavam. Confere contagem de consultas, memória vazia/com trechos, conhecimento fornecido, falha lexical, privado, negação, revogação, status sem consulta, eventual recuperação semântica e provedor alternativo.
+- 72/72 regressões anteriores (R1 13, R2 6+10, R2.1 sessão 4 corpos reais por AST/fixture parcial, R3 10+8, R4 10+11) exit 0. Fixture de mensagem exata atualizada com frase literal independente do renderizador, preservando igualdade e ordenação.
+- 9/9 cenários dos testes reais de `test_knowledge_chat_context.py` executados por AST sem pytest, incluindo cinco exceções, referências, negação e envelope; exit 0. Total dirigido 98/98 PASS; verificação adicional de orçamento economy com componentes inicializados simulados PASS: num_ctx 2048, num_predict 512, num_thread 2, 3430 caracteres de instruções do sistema; não equivale a benchmark/tokenizador real.
+- AST dos Python alterados PASS; revisão local de estados, rechecagens, orçamento e não divulgação de detalhes. Testes de integração com app/Guardian e armazenamento descartável reais incluídos para CI, incluindo semântica mockada após falha lexical; não executados localmente. Aviso de depreciação TestClient do ambiente auxiliar, sem homologação física ou auditoria independente.
+- Blobs candidatos:
+  - `apps/backend/nexus/intelligence.py` — `f314d8fc59b53affd792deabb3cfe90cc3c14bf1`
+  - `apps/backend/nexus/operational_capabilities.py` — `6e89b72e72436c82d20d8542337e8aa0056b9322`
+  - `apps/backend/nexus/knowledge_chat_context.py` — `9f2fb6fac7fee0cab800b012c147f3a3cd307119`
+  - `apps/backend/tests/test_chat_reference_awareness.py` — `76dddd9741391068c9b33f820123f72685b44590`
+  - `apps/backend/tests/test_chat_session.py` — `94c13d045c404bae53ff377398c89884cf15e088`
+  - `apps/backend/tests/test_approved_knowledge_chat.py` — `611101cef7738cbae7296945ad03d7ff264c242a`
+  - `apps/backend/tests/test_knowledge_chat_context.py` — `b45924df3ad2cbc54626fe8e5f0555a99b214d31`.
+
+### Continuidade
+
+P01 R1/R2.1/R3/R4 CI verde; R5 implementada e teste parcial PASS, CI R5 pendente. P01 sem homologação integral. P02–P08 conforme matriz histórica; não recalcular a estimativa inicial de 64% sem critérios comprovados. Após CI R5 verde, realizar auditoria de encerramento técnico P01 (R6): confrontar requisitos de autoconhecimento com evidências reais e elaborar protocolo reproduzível de aceitação da candidata congelada, reaproveitando os mecanismos de homologação existentes. Corrigir lacuna comprovada se houver; evitar prolongar P01 por refinamentos não essenciais. Se a homologação no Launcher exigir presença, preservar o bloqueio e seguir com trabalho seguro de P02 Developer/Local CI em candidata isolada, sem alegar P01 homologado. Se CI falhar, corrigir e revalidar antes de promoção. Preserve master, instalação ativa, HDs e Guardian; não fazer merge, deploy, execução nativa ou instalação sem autorização específica.

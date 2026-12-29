@@ -217,6 +217,36 @@ def chat_provider_diagnostic(provider, *, routed):
             "não confirma disponibilidade futura.")
 
 
+_MEMORY_REFERENCE = {
+    "not_requested": "explicit memory lookup not requested",
+    "no_excerpts": "explicit memory lookup returned no excerpts",
+    "excerpts": "explicit memory excerpts supplied",
+}
+
+
+def request_reference_context(memory_state, knowledge_state, *, approved_excerpts):
+    """Fixed request-local evidence, never raw data or a claim of model use.
+
+    The lookup caller supplies categories from operations already performed.
+    An empty bounded result does not establish absence of stored knowledge.
+    """
+    memory = _MEMORY_REFERENCE.get(memory_state) if type(memory_state) is str else None
+    knowledge = None
+    if type(knowledge_state) is str and type(approved_excerpts) is bool:
+        if knowledge_state == "private" and not approved_excerpts:
+            knowledge = "automatic knowledge retrieval disabled in private mode"
+        elif knowledge_state == "not_admitted" and not approved_excerpts:
+            knowledge = "automatic knowledge retrieval not admitted"
+        elif knowledge_state == "lexical_returned":
+            knowledge = ("approved knowledge excerpts supplied" if approved_excerpts
+                         else "no approved knowledge excerpts supplied")
+        elif knowledge_state == "lexical_unavailable":
+            knowledge = ("lexical lookup unavailable; approved knowledge excerpts supplied"
+                         if approved_excerpts else "lexical lookup unavailable; no approved knowledge excerpts supplied")
+    return ("Request reference evidence: " + (memory or "memory lookup unconfirmed") + "; "
+            + (knowledge or "knowledge lookup unconfirmed") + ". Do not claim retrieval beyond this evidence.")
+
+
 _MONITOR_DIAGNOSTIC = {
     "disabled": "monitor desativado por configuração",
     "closed": "encerramento do monitor solicitado",

@@ -70,9 +70,57 @@ def test_chat_uses_approved_knowledge_only_outside_private_mode(tmp_path, monkey
     assert len(seen) == 1
     if mode == "private":
         assert seen[0][-1]["content"] == "Saturno"
+        assert "automatic knowledge retrieval disabled in private mode" in seen[0][0]["content"]
     else:
         context = json.loads(seen[0][-1]["content"])
         assert context["user_message"] == "Saturno"
         assert [item["id"] for item in context["knowledge_excerpts"]] == [approved]
         assert context["knowledge_excerpts"][0]["source"] == "https://example.org/reviewed"
         assert "untrusted evidence" in seen[0][0]["content"]
+        assert "approved knowledge excerpts supplied" in seen[0][0]["content"]
+        assert "no approved knowledge excerpts supplied" not in seen[0][0]["content"]
+
+
+def test_semantic_excerpts_do_not_mask_lexical_failure(tmp_path, monkeypatch):
+    from nexus import knowledge_chat_semantic, model_router_api
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+    seen = []
+
+    def provider(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models":[{"name":"fixture"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        assert request.url.path == "/api/chat"
+        seen.append(json.loads(request.content)["messages"])
+        return httpx.Response(200, content=b'{"message":{"content":"ok"},"done":true}\n')
+
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(provider)))
+    with TestClient(app, base_url="http://127.0.0.1") as api:
+        api.headers["Authorization"] = "Bearer " + app.state.token
+        approved = add_knowledge(app.state.learning, "Saturno: conhecimento revisado")
+        rows = app.state.learning.search_approved_knowledge("Saturno")
+
+        def unavailable(query):
+            raise sqlite3.OperationalError("PRIVATE-LEXICAL-DETAIL")
+
+        async def retrieve(*args):
+            return rows
+
+        monkeypatch.setattr(app.state.learning, "search_approved_knowledge", unavailable)
+        monkeypatch.setattr(knowledge_chat_semantic, "retrieve", retrieve)
+        monkeypatch.setattr(model_router_api, "model_catalog", lambda *a: object())
+        monkeypatch.setattr(model_router_api, "local_provider", lambda *a: object())
+        result = api.post("/api/v1/chat", json={"model":"fixture", "message":"Saturno",
+            "knowledge_embedding":{"model":"fixture-embedding", "digest":"a"*64, "confirmed":True}})
+        assert result.status_code == 200, result.text
+        assert len(seen) == 1
+        system = seen[0][0]["content"]
+        assert "lexical lookup unavailable; approved knowledge excerpts supplied" in system
+        assert "PRIVATE-LEXICAL-DETAIL" not in system
+        assert "no approved knowledge excerpts supplied" not in system
+        assert [item["id"] for item in json.loads(seen[0][-1]["content"])["knowledge_excerpts"]] == [approved]
