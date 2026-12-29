@@ -88,3 +88,31 @@ Validação em área de trabalho parcial isolada, com blobs da candidata R1 conf
 R1: ambos os workflows PASS; R2: candidata implementada/testada parcialmente, PR #157 draft. Não confundir CI verde com homologação física ou pilar concluído. O status dos oito pilares permanece igual à matriz anterior, sem elevar percentuais com base em contagem de testes.
 
 Próximo incremento do P01: conferir checks do R2 exato; integrar evidência limitada do monitor operacional existente (frescor/estado, sem iniciar coleta nova ou expor relatório privado) e revisar capacidade real do Developer/Local CI por observações já autorizadas. Preservar as proteções, instalação ativa, HDs, master e os demais pilares. Rollback: não promover candidata; restauração de qualquer base requer procedimento autorizado.
+
+---
+
+## P01 R2.1 — correção de regressão do contrato de sessão (29/12/2026, BRT)
+
+O CI integral do R2 no HEAD `f3ba850db02dfaaf908b42e3c6685bea9c2bed9a` falhou nos workflows Foundation (52434251032) e validation (52434251044). Em ambos, os logs do backend registraram **4 failed, 4224 passed, 37 skipped, 1277 subtests passed**. Desktop/frontend dos runs concluíram SUCCESS. R2 não homologado.
+
+### Causa verificada
+
+Os quatro testes abaixo comparam a lista inteira de mensagens do chat. O helper `standard_system()` em `apps/backend/tests/test_chat_session.py` omitia a nova linha fixa de evidência do provedor R2, embora a resposta de geração e as demais mensagens coincidissem nos diffs do CI:
+
+- `test_chat_history_without_memory_lookup`;
+- `test_chat_style_is_allowlisted_and_preserves_memory_instruction`;
+- `test_image_attaches_only_to_current_user_turn`;
+- `test_text_document_uses_local_text_model_and_is_not_resent`.
+
+Ajuste: incluir a expectativa literal independente do renderizador, preservando ordem e igualdade integral das mensagens, histórico, dados não confiáveis e anexos. Nenhuma asserção removida ou relaxada. Não alterar o runtime ou a política. Não atribuir a hipótese de regressão exclusivamente à fixture sem nova CI completa.
+
+### Evidência e candidato
+
+- Arquivo modificado: `apps/backend/tests/test_chat_session.py`, baseline `0f4029a56ae5357784a897be41bde3915e7eb6f8`, candidato `ceb0f83f9515ed85bf7177ce74be881a0f983df8`.
+- Python 3.12.16, checkout parcial: executar os quatro corpos reais dos testes e os helpers `session`, `standard_system`, `png_fixture` extraídos por AST no roteador real FastAPI, usando HTTP MockTransport e estado/memória/Guardian simulados, código real de anexos e preflight. Baseline 4/4 falham, exit 1; R2.1 4/4 PASS, exit 0. AST PASS. Nenhum pytest integral local ou teste real do Guardian/Launcher; aviso de depreciação TestClient do ambiente auxiliar.
+- Os blobs de `intelligence.py` e `operational_capabilities.py` permanecem exatamente os validados parcialmente no R2. Outros testes e arquivos de runtime inalterados.
+- Repetir CI nos dois workflows no novo SHA. R2.1 ainda não homologado. Não promover nem fazer merge.
+
+### Próximo passo e contenção de risco
+
+Manter P01 R3 (observação limitada de estado/frescor do monitor, sem coletar amostras ou expor métricas/relatórios) como próximo incremento após a revalidação do R2.1. Evitar ampliar o contexto durante a correção ou confundir uma fixture PASS com evidência integral. A matriz dos oito pilares e a estimativa histórica permanecem sem alteração. Preserve master, instalação ativa, HDs, Guardian e autorizações.

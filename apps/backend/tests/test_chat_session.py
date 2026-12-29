@@ -20,6 +20,8 @@ def standard_system():
     return {"role": "system", "content": " ".join((
         intelligence.NEXUS_IDENTITY,
         capability_context(app.state),
+        # Keep the expected preflight independent of the production renderer.
+        "Request preflight: Ollama catalog/metadata accepted; not evidence of completed inference.",
         USER_LANGUAGE_GUIDANCE,
         FIXTURE_CLOCK,
     ))}
