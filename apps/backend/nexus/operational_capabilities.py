@@ -4,6 +4,7 @@ Presence is not authorization or a successful operation. This module never
 performs I/O, runs tools, changes Guardian policy or queries external sources.
 """
 from dataclasses import dataclass
+from threading import Event, Thread
 import re
 import unicodedata
 
@@ -31,6 +32,9 @@ class CapabilityObservation:
     presence: str
     session_constraint: str
     description: str
+    # A runtime observation describes a narrow fact, never successful work,
+    # health of dependencies, permission or readiness to accept new work.
+    runtime_observation: str = "not_observed"
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,50 @@ class AwarenessSnapshot:
         raise KeyError(name)
 
 
+def _review_worker_observation(scheduler) -> str:
+    """Observe only the scheduler's local configuration and thread liveness.
+
+    Never call scheduler.status(): it can reset session state and consult the
+    Guardian. Do not inspect the session identifier, epoch, report or store.
+    A live worker may be idle, blocked or revoked.
+    """
+    enabled = getattr(scheduler, "enabled", None)
+    closed = getattr(scheduler, "closed", None)
+    thread = getattr(scheduler, "thread", None)
+    if type(closed) is Event and closed.is_set():
+        return "closed"
+    if enabled is False:
+        return "disabled"
+    if enabled is not True or type(closed) is not Event or type(thread) is not Thread:
+        return "unconfirmed"
+    alive = thread.is_alive()
+    # A shutdown may have started between the first check and is_alive().
+    if closed.is_set():
+        return "closed"
+    return "worker_alive" if alive else "worker_not_running"
+
+
+_REVIEW_RUNTIME_EN = {
+    "unconfirmed": "review worker state is unconfirmed",
+    "disabled": "review worker is disabled by configuration",
+    "closed": "review worker shutdown was requested",
+    "worker_not_running": "review worker is not running",
+    "worker_alive": "review worker is alive",
+}
+_REVIEW_RUNTIME_PT = {
+    "unconfirmed": "estado do worker de revisão não confirmado",
+    "disabled": "worker de revisão desativado por configuração",
+    "closed": "encerramento do worker de revisão solicitado",
+    "worker_not_running": "worker de revisão não está ativo",
+    "worker_alive": "worker de revisão está ativo",
+}
+
+
+def _review_context(snapshot):
+    return ("Observed runtime: " + _REVIEW_RUNTIME_EN[snapshot.get("review").runtime_observation]
+            + ". Worker liveness does not prove an active review, health or authorization.")
+
+
 def observe_capabilities(state) -> AwarenessSnapshot:
     """Read initialized components, never probe or invoke their operations.
 
@@ -57,8 +105,8 @@ def observe_capabilities(state) -> AwarenessSnapshot:
         mode = "unknown"
     observations = []
     for capability in CAPABILITIES:
-        presence = ("initialized" if getattr(state, capability.subsystem, None) is not None
-                    else "unconfirmed")
+        component = getattr(state, capability.subsystem, None)
+        presence = "initialized" if component is not None else "unconfirmed"
         constraint = "conditional"
         if mode == "unknown":
             constraint = "unconfirmed"
@@ -68,8 +116,10 @@ def observe_capabilities(state) -> AwarenessSnapshot:
             constraint = "scheduled_review_disabled"
         elif capability.name == "learning" and mode == "private":
             constraint = "automatic_retrieval_disabled"
+        runtime = (_review_worker_observation(component)
+                   if capability.name == "review" else "not_observed")
         observations.append(CapabilityObservation(
-            capability.name, presence, constraint, capability.description))
+            capability.name, presence, constraint, capability.description, runtime))
     observations.append(CapabilityObservation(
         "voice", "unconfirmed", "conditional",
         "Desktop voice requires an installed compatible voice and authorization."))
@@ -113,6 +163,7 @@ def agent_awareness_context(state):
     return (" Local application observation: session mode=" + snapshot.session_mode +
             "; initialized components=" + present + ". "
             "Initialization is not health, permission or completed work. "
+            + _review_context(snapshot) + " "
             "Only tools offered by this specialist profile may be requested. "
             "Research plans are offline proposals, never external network access. "
             "Do not infer voice readiness or a model training cutoff. "
@@ -124,7 +175,7 @@ def agent_awareness_context(state):
 
 
 def capability_context(state):
-    """Report only initialized components and the known session restriction."""
+    """Report initialized components, session restrictions and bounded runtime facts."""
     snapshot = observe_capabilities(state)
     mode = snapshot.session_mode
     network = (
@@ -145,6 +196,7 @@ def capability_context(state):
             parts.append(capability.description)
         else:
             parts.append(f"{capability.name} subsystem availability is not established in this session.")
+    parts.append(_review_context(snapshot))
     if mode == "private":
         parts.append("Automatic approved-knowledge retrieval and scheduled review are disabled in private mode.")
     parts.extend((
@@ -224,10 +276,10 @@ def operational_intents(question):
 # Evidence categories describe how facts are known, not an authorization.
 # They never come from the user, retrieved documents or a model response.
 _TOPIC_EVIDENCE = {
-    "status": ("session_mode", "initialized_components"),
+    "status": ("session_mode", "initialized_components", "review_worker_observation"),
     "memory": ("initialized_components", "reviewed_workflow"),
-    "learning": ("initialized_components", "session_mode", "reviewed_workflow"),
-    "review": ("initialized_components", "session_mode", "reviewed_workflow"),
+    "learning": ("initialized_components", "session_mode", "reviewed_workflow", "review_worker_observation"),
+    "review": ("initialized_components", "session_mode", "reviewed_workflow", "review_worker_observation"),
     "research": ("initialized_components", "session_mode", "reviewed_workflow"),
     "developer": ("initialized_components", "reviewed_workflow"),
     "voice": ("reviewed_desktop_contract", "readiness_unconfirmed"),
@@ -288,8 +340,12 @@ def _answer_topic(topic, snapshot):
         lines = ["Modo de operação: " + (mode if mode != "unknown" else "não confirmado") + "."]
         for item in snapshot.capabilities:
             presence = "componente inicializado" if item.presence == "initialized" else "disponibilidade não confirmada"
-            lines.append("- " + labels[item.name] + ": " + presence + "; " + restrictions[item.session_constraint] + ".")
-        lines.append("Inicialização não comprova funcionamento, saúde ou autorização.")
+            runtime = (_REVIEW_RUNTIME_PT[item.runtime_observation]
+                       if item.name == "review" else "funcionamento não verificado")
+            lines.append("- " + labels[item.name] + ": " + presence + "; "
+                         + restrictions[item.session_constraint] + "; " + runtime + ".")
+        lines.append("Inicialização não comprova funcionamento, saúde ou autorização. "
+                     "A observação do worker não comprova revisão em andamento.")
         return "\n".join(lines)
     if topic == "memory":
         if snapshot.get("memory").presence != "initialized":
@@ -301,7 +357,10 @@ def _answer_topic(topic, snapshot):
             return "A disponibilidade da revisão de conhecimento não foi confirmada nesta sessão."
         if mode == "private":
             return "A revisão agendada de conhecimento está desativada no modo privado."
-        return ("A revisão periódica offline pode verificar evidências armazenadas quando iniciada explicitamente. "
+        runtime = _REVIEW_RUNTIME_PT[snapshot.get("review").runtime_observation]
+        return (runtime.capitalize() + ". Essa observação não comprova revisão em andamento, "
+                "saúde ou autorização. A revisão periódica offline pode verificar evidências "
+                "armazenadas quando iniciada explicitamente e quando estiver disponível. "
                 "Ela não busca fontes externas nem aprova fatos automaticamente.")
     if topic == "cutoff":
         return ("Não tenho uma data de corte de treinamento verificada para o modelo selecionado. "
@@ -349,7 +408,9 @@ def _answer_topic(topic, snapshot):
     if mode == "private":
         parts.append("No modo privado, a recuperação automática de conhecimento e a revisão agendada estão desativadas.")
     elif snapshot.get("review").presence == "initialized":
-        parts.append("A revisão periódica offline, quando iniciada explicitamente, verifica evidências armazenadas; "
-                     "não coleta novas fontes nem aprova fatos automaticamente.")
+        runtime = _REVIEW_RUNTIME_PT[snapshot.get("review").runtime_observation]
+        parts.append(runtime.capitalize() + ". Isso não confirma revisão em andamento nem autorização. "
+                     "A revisão periódica offline pode verificar evidências armazenadas quando "
+                     "iniciada explicitamente e disponível; não coleta novas fontes nem aprova fatos automaticamente.")
     parts.append("O chat não realizou pesquisa nem aprovou informações ao fornecer esta resposta.")
     return " ".join(parts)
