@@ -174,6 +174,49 @@ def agent_awareness_context(state):
              if snapshot.session_mode == "private" else ""))
 
 
+# Fixed request-scoped evidence from prepare_chat's existing checks. These
+# renderers neither contact providers nor inspect raw metadata, names, digests,
+# paths, model output or user text. Alternate providers require a reviewed route.
+_CHAT_PREFLIGHT = {
+    ("ollama", False): (
+        "Ollama catalog/metadata accepted", "Ollama; catálogo e metadados aceitos",
+    ),
+    ("ollama", True): (
+        "Ollama catalog/metadata and reviewed route accepted",
+        "Ollama; catálogo, metadados e rota revisada aceitos",
+    ),
+    ("llamacpp", True): (
+        "llama.cpp reviewed route accepted", "llama.cpp; rota revisada aceita",
+    ),
+    ("localai", True): (
+        "LocalAI reviewed route accepted", "LocalAI; rota revisada aceita",
+    ),
+}
+
+
+def _chat_preflight_fact(provider, routed):
+    if type(provider) is str and type(routed) is bool:
+        return _CHAT_PREFLIGHT.get((provider, routed))
+    return None
+
+
+def chat_provider_context(provider, *, routed):
+    """Render a successful preflight already observed by the chat caller."""
+    fact = _chat_preflight_fact(provider, routed)
+    if fact is None:
+        return "Request preflight: provider unconfirmed; do not infer model availability."
+    return "Request preflight: " + fact[0] + "; not evidence of completed inference."
+
+
+def chat_provider_diagnostic(provider, *, routed):
+    """Render the preflight for a deterministic response, after rechecks."""
+    fact = _chat_preflight_fact(provider, routed)
+    prefix = ("Provedor observado nesta requisição: " + fact[1] + "."
+              if fact is not None else "Provedor não confirmado nesta requisição.")
+    return (prefix + " Esta resposta operacional não realizou inferência neural; "
+            "não confirma disponibilidade futura.")
+
+
 def capability_context(state):
     """Report initialized components, session restrictions and bounded runtime facts."""
     snapshot = observe_capabilities(state)

@@ -52,3 +52,39 @@ Estimativa anterior de 64% do plano não foi recalculada sem critérios e evidê
 Revisar CI e regressão de integração da candidata exata; se base divergir, reconciliar antes de alteração. Em P01, aproveitar evidências do preflight já autorizado do provedor local e do monitor operacional existente, sem probes adicionais pelo chat e sem confundir metadados observados com inferência concluída. Auditar disponibilidade real do Developer/Local CI, memória e revisão só por meios autorizados, com estados desconhecidos explícitos. Tratar bloqueios de maneira segura e não duplicar trabalho.
 
 Rollback: não promover a branch; preservar master, instalação ativa, bancos, Guardian, HDs e permissões. Não fazer merge/deploy nem iniciar serviços ou ensaios longos sem gates e autorização específica.
+
+---
+
+## P01 R2 — autoconhecimento do provedor (28/12/2026, BRT)
+
+**R1 validado no CI do SHA exato** `472160f36caad072b2d9842e214ff54603725290`: NEXUS Foundation (run 52432829418) SUCCESS; NEXUS validation (run 52432829499) SUCCESS. O workflow Foundation incluiu backend, frontend, Rust, build e smoke; não realizar atribuição de homologação física no Launcher. PR #157 permanece draft e master intacta. O R2 parte desse HEAD, sem sobrepor builds na mesma candidata.
+
+### Incremento implementado
+
+Antes, o chat passava por catálogo/metadados ou rota revisada, mas não transformava essa evidência em fato operacional limitado do próprio NEXUS. Agora, somente depois do preflight já existente, o contexto do modelo identifica, por lista fixa, Ollama, llama.cpp ou LocalAI e a natureza da verificação. A consulta determinística de status recebe o mesmo tipo de evidência somente depois das rechecagens no stream, com aviso inequívoco de que não houve inferência neural nessa resposta. Um caso desconhecido não é promovido a disponível, nem ecoa entrada arbitrária.
+
+- Nenhuma nova requisição, endpoint, probe, leitura de arquivo, banco, execução, persistência, modelo de fallback ou alteração de privilégios. O orçamento do prompt continua calculado após todas as instruções.
+- Não emitir nome de modelo, digest, metadata bruta, URL, porta ou conteúdo de usuário no diagnóstico. Para provedor compatível, exigir a rota revisada existente. A observação vale apenas para esta requisição e não comprova disponibilidade futura, proveniência do modelo, saúde integral, execução concluída ou autorização para outra tarefa.
+- Os checks existentes de admissão, compatibilidade, identidade, Guardian, revogação, conexão e publicação continuam no mesmo fluxo. Provedor ausente/remoto, mudança de rota ou revogação não produzem sucesso.
+
+### Arquivos e evidência (Python 3.12.16)
+
+| Arquivo | Blob candidato |
+|---|---|
+| apps/backend/nexus/intelligence.py | `762c0ffa729f8254e4a4fee9e4fbde632afd6bdc` |
+| apps/backend/nexus/operational_capabilities.py | `6c1918b1f408451a53af1c5b39e0fd7431d8eeac` |
+| apps/backend/tests/test_chat_provider_awareness.py | `152ee59ce00b9c51958f16a3a9286cefb86f5538` |
+| apps/backend/tests/test_operational_capabilities.py | `ad1a64674410639bfb8dfc4c83f4db5f23b86a39` |
+| apps/backend/tests/test_intelligence.py | `0923f4c5c78daa0b7004213f9860ec60f9b0736c` |
+
+Validação em área de trabalho parcial isolada, com blobs da candidata R1 conferidos por git hash-object:
+- `PYTHONPATH=. python3 -B -m unittest discover -s tests -p test_chat_provider_awareness.py`: 6/6 PASS, código 0; baseline R1 falha por ausência do novo renderizador.
+- `PYTHONPATH=. python3 -B -m unittest discover -s tests -p test_operational_runtime_observation.py`: 13/13 PASS, código 0 (regressão R1).
+- Fixture local separada com FastAPI TestClient real e `intelligence.router`/renderizadores da candidata, HTTP Ollama MockTransport, provedores compatíveis/Guardian e dependências alheias simulados: 10/10 PASS, código 0; baseline R1 exit 1. Verificou fluxo normal, status sem geração, quantidade e sequência exata dos checks existentes, provedor ausente/remoto/alterado, revogação, negação de leitura do Guardian, rota Ollama revisada, llama.cpp/LocalAI, rechecagem final e orçamento economy (2048 ctx/512 saída). A fixture parcial não é execução do app completo, banco real, Guardian real ou inferência nativa; houve aviso de depreciação Starlette TestClient do ambiente auxiliar. Os cenários de integração correspondentes foram adicionados aos testes reais do repositório; pytest integral não foi executado localmente nesta revisão.
+- AST de todos os arquivos Python alterados e testes PASS. `git diff --no-index --check` sobre cada alteração: sem erros de espaço. Revisão local da ordem do preflight e da publicação; revisão independente e CI do novo HEAD pendentes.
+
+### Retomada
+
+R1: ambos os workflows PASS; R2: candidata implementada/testada parcialmente, PR #157 draft. Não confundir CI verde com homologação física ou pilar concluído. O status dos oito pilares permanece igual à matriz anterior, sem elevar percentuais com base em contagem de testes.
+
+Próximo incremento do P01: conferir checks do R2 exato; integrar evidência limitada do monitor operacional existente (frescor/estado, sem iniciar coleta nova ou expor relatório privado) e revisar capacidade real do Developer/Local CI por observações já autorizadas. Preservar as proteções, instalação ativa, HDs, master e os demais pilares. Rollback: não promover candidata; restauração de qualquer base requer procedimento autorizado.

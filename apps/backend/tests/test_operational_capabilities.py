@@ -54,6 +54,7 @@ def test_initialized_capabilities_in_chat_prompt(tmp_path, monkeypatch, mode):
         "does not fetch new information or auto-approve facts",
         "local voice synthesis", "invalid credentials must remain rejected",
         "cannot itself initiate research", "Never invent a training cutoff",
+        "Request preflight: Ollama catalog/metadata accepted; not evidence of completed inference.",
     ):
         assert fact in prompt
     assert ("Automatic approved-knowledge retrieval and scheduled review are disabled" in prompt) == (mode == "private")
@@ -121,7 +122,10 @@ def test_status_policy_diagnostic_requires_guardian_read(tmp_path, monkeypatch):
     monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
     monkeypatch.setattr(resources, "admit", lambda _: None)
 
+    calls = []
+
     def provider(request):
+        calls.append(request.url.path)
         if request.url.path == "/api/tags":
             return httpx.Response(200, json={"models": [{"name": "fixture"}]})
         if request.url.path == "/api/show":
@@ -135,16 +139,52 @@ def test_status_policy_diagnostic_requires_guardian_read(tmp_path, monkeypatch):
         payload = {"model": "fixture", "message": "Quais são suas capacidades?"}
         guardian = app.state.core.guardian
         before = guardian.policy
+        calls.clear()
         response = api.post("/api/v1/chat", json=payload)
         assert response.status_code == 200
+        assert calls == ["/api/tags", "/api/show", "/api/show"]
         answer = json.loads(response.text)["content"]
         assert "Política observada do Guardian:" in answer
         assert "rede externa bloqueada" in answer
+        assert "Provedor observado nesta requisição: Ollama" in answer
+        assert "não realizou inferência neural" in answer
         assert guardian.policy == before
         guardian.policy = replace(before, allowed=before.allowed - {"guardian.read"})
+        calls.clear()
         response = api.post("/api/v1/chat", json=payload)
         assert response.status_code == 200
+        assert calls == ["/api/tags", "/api/show", "/api/show"]
         answer = json.loads(response.text)["content"]
+        assert "Provedor observado nesta requisição: Ollama" in answer
         assert "Política do Guardian não consultada" in answer
         assert "Política observada do Guardian:" not in answer
         assert "Rede externa: bloqueada pela política" not in answer
+
+
+@pytest.mark.parametrize(("case", "expected_status"), [
+    ("missing", 400), ("remote", 415), ("changed", 200),
+])
+def test_failed_provider_preflight_does_not_publish_status(tmp_path, monkeypatch, case, expected_status):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    monkeypatch.setattr(resources, "admit", lambda _: None)
+    calls = []
+
+    def provider(request):
+        calls.append(request.url.path)
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [] if case == "missing" else [{"name": "fixture"}]})
+        assert request.url.path == "/api/show"
+        remote = case == "remote" or (case == "changed" and calls.count("/api/show") == 2)
+        return httpx.Response(200, json={"remote_host": "remote"} if remote else {})
+
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url="http://127.0.0.1:11434", transport=httpx.MockTransport(provider)))
+    with TestClient(app, base_url="http://127.0.0.1") as api:
+        api.headers["Authorization"] = "Bearer " + app.state.token
+        response = api.post("/api/v1/chat", json={"model": "fixture", "message": "Quais são suas capacidades?"})
+        assert response.status_code == expected_status
+        assert "Provedor observado" not in response.text
+        assert "/api/chat" not in calls
+        if case == "changed":
+            assert json.loads(response.text)["reason"] == "model_unavailable"

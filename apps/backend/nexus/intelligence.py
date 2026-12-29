@@ -14,7 +14,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from nexus.documents import extract_text
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
-from nexus.operational_capabilities import capability_context, operational_answer, operational_intents, operational_grounding, guardian_policy_summary
+from nexus.operational_capabilities import (
+    capability_context, operational_answer, operational_intents, operational_grounding,
+    guardian_policy_summary, chat_provider_context, chat_provider_diagnostic,
+)
 from nexus.media_input import MEDIA_KINDS, VIDEO_KINDS, MediaCanceled, analyze_media
 from nexus.vision_input import decode_attachment, validate_jpeg, validate_png
 from nexus.chat_attachment_limits import MAX_CHAT_ATTACHMENT_BASE64, chat_attachment_budget
@@ -485,7 +488,10 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             and (body.routing is None or body.routing.task == "chat")):
         fact_topics = operational_intents(body.message)
     messages = []
+    # Use only the successful preparation checks above; no new provider probe.
+    # Include the bounded observation before the existing context-budget calculation.
     instructions = [NEXUS_IDENTITY, capability_context(request.app.state),
+                    chat_provider_context(provider_id, routed=body.routing is not None),
                     USER_LANGUAGE_GUIDANCE, temporal_context()]
     if not fact_topics:
         grounding = operational_grounding(body.message, request.app.state)
@@ -640,6 +646,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         if answer is None:
             raise ValueError("Operational intent changed")
         if "status" in fact_topics:
+            # Both stream paths reach this frame only after their existing
+            # provider rechecks. Report evidence, not neural execution.
+            answer += "\n\n" + chat_provider_diagnostic(provider_id, routed=body.routing is not None)
             # Only an authorized diagnostic may expose the fixed policy
             # categories. Revocation produces no policy observation.
             try:
