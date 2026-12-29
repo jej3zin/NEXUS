@@ -166,6 +166,8 @@ def approved_context(root,guardian,*,model_identity,paths):
         guardian.require("learning.read")
         guardian.require("memory.read")
         with closing(sqlite3.connect((root/"nexus.db").as_uri()+"?mode=ro",uri=True,timeout=0.75)) as db:
+            # Keep proposals, linked observations and active memories in one snapshot.
+            db.execute("BEGIN")
             rows=db.execute("SELECT id,kind,content,source,confidence,state FROM learning_proposals "
                             "WHERE source LIKE ? ORDER BY created_at DESC,id LIMIT ?",
                             (PREFIX+"%",MAX_RECORDS+1)).fetchall()
