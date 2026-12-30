@@ -31,4 +31,16 @@ describe("resource telemetry", () => {
     expect(animationScale({cpu: {logical: 4, load: [3]}, ram: {total: 100, available: 80}})).toBe(.5);
     expect(animationScale({cpu: {logical: 4, load: [1]}, ram: {total: 100, available: 80}})).toBe(1);
   });
+  it("uses effective resources without falling back to host capacity", () => {
+    const cpu = {logical: 16, load: [1]};
+    const ram = {total: 100, available: 80};
+    expect(animationScale({cpu: {...cpu, effective_logical: .5}, ram})).toBe(.5);
+    expect(animationScale({cpu: {...cpu, effective_logical: null}, ram})).toBe(.5);
+    expect(animationScale({cpu: {...cpu, effective_logical: -1}, ram})).toBe(.5);
+    expect(animationScale({cpu, ram, effective_ram: {total: 100, available: 5}})).toBe(.25);
+    expect(animationScale({cpu, ram, effective_ram: null})).toBe(.5);
+    expect(animationScale({cpu: {...cpu, load: [16], effective_logical: .5}, ram})).toBe(.25);
+    expect(animationScale({cpu: {...cpu, effective_logical: 16}, ram})).toBe(1);
+    expect(animationScale({cpu, ram})).toBe(1);
+  });
 });
