@@ -68,10 +68,99 @@ def test_functional_review_and_reuse_only_after_approval(evidence_fixture):
     assert repeated["state"]=="approved" and memory_count(root)==baseline+1
 
 
+@pytest.mark.parametrize("reader", ["context", "reuse"])
+def test_approved_read_uses_one_snapshot(evidence_fixture, monkeypatch, reader):
+    root, _, guardian, evidence = evidence_fixture
+    key = record(evidence_fixture)["id"]
+    path = root / "nexus.db"
+    LearningStore(path).review(key, "approved", "Reviewed")
+    with closing(sqlite3.connect(path)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+
+    verify = functional.verify_stored_functional
+
+    def change_link_after_proposal(*args):
+        # Commit synthetic corruption between the proposal and its linked observation.
+        with closing(sqlite3.connect(path)) as writer, writer:
+            writer.execute("UPDATE learning_proposals SET content='{}' WHERE id=?",
+                           (evidence["observation_id"],))
+        return verify(*args)
+
+    def read():
+        if reader == "context":
+            return context(evidence_fixture)["approved_advisory"]
+        return functional.select_reuse(
+            root, guardian, ids=[key], model_identity=evidence["model_identity"],
+            model_profile_sha256=evidence["model_profile_sha256"], paths=evidence["paths"]
+        )["entries"]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(functional, "verify_stored_functional", change_link_after_proposal)
+        assert [item["id"] for item in read()] == [key]
+    with pytest.raises(ValueError):
+        read()
+
+
+@pytest.mark.parametrize("reader", ["context", "reuse"])
+def test_approved_read_rechecks_guardian_before_return(evidence_fixture, monkeypatch, reader):
+    root, owner, guardian, evidence = evidence_fixture
+    key = record(evidence_fixture)["id"]
+    LearningStore(root / "nexus.db").review(key, "approved", "Reviewed")
+    verify = functional.verify_stored_functional
+
+    def revoke_after_verification(*args):
+        result = verify(*args)
+        owner.set_stopped(True)
+        owner.set_stopped(False)
+        return result
+
+    monkeypatch.setattr(functional, "verify_stored_functional", revoke_after_verification)
+    with pytest.raises(PermissionError, match="revoked"):
+        if reader == "context":
+            context(evidence_fixture)
+        else:
+            functional.select_reuse(
+                root, guardian, ids=[key], model_identity=evidence["model_identity"],
+                model_profile_sha256=evidence["model_profile_sha256"], paths=evidence["paths"]
+            )
+
+
 def test_refused_functional_record_writes_nothing(evidence_fixture):
     with pytest.raises(PermissionError):
         record(evidence_fixture,confirm=lambda *_:False)
     assert context(evidence_fixture)["review_counts"]=={"pending":0,"approved":0,"rejected":0}
+
+
+@pytest.mark.parametrize("mode",["artifact","nested","caller"])
+def test_functional_consent_rejects_mutated_evidence(evidence_fixture,mode):
+    root,_,guardian,evidence=evidence_fixture
+    def confirm(_,review):
+        if mode=="artifact":
+            review["artifact_sha256"]="0"*64
+        elif mode=="nested":
+            review["paths"].append("apps/desktop/src/profileSounds.ts")
+        else:
+            evidence["artifact_sha256"]="0"*64
+        return True
+    with pytest.raises(PermissionError,match="Evidence changed"):
+        functional.publish_verified(root,guardian,evidence,confirm=confirm,recheck=lambda:None)
+    assert evidence["paths"]==[PATH]
+    assert context(evidence_fixture)["review_counts"]=={"pending":0,"approved":0,"rejected":0}
+    assert memory_count(root)==0
+
+
+@pytest.mark.parametrize("phase",[1,2])
+def test_functional_consent_rejects_mutation_during_evidence_recheck(evidence_fixture,phase):
+    root,_,guardian,evidence=evidence_fixture
+    calls=[]
+    def recheck():
+        calls.append(True)
+        if len(calls)==phase:
+            evidence["artifact_sha256"]="0"*64
+    with pytest.raises(PermissionError,match="Evidence changed"):
+        functional.publish_verified(root,guardian,evidence,confirm=lambda *_:True,recheck=recheck)
+    assert context(evidence_fixture)["review_counts"]["pending"]==0
+    assert memory_count(root)==0
 
 
 def test_recheck_failure_after_confirmation_blocks(evidence_fixture):

@@ -64,6 +64,15 @@ def hardware_budget(resources,gpus):
     return {"ram_mib":ram_mib,"vram_mib":max(free) if free else None}
 
 
+def resource_rejection(profile, budget):
+    """Use the same reviewed resource-fit contract for routing and launch."""
+    if budget["ram_mib"] is None or profile["ram_mib"] > budget["ram_mib"]:
+        return "ram"
+    if profile["device"] == "gpu" and (budget["vram_mib"] is None or profile["vram_mib"] > budget["vram_mib"]):
+        return "vram"
+    return None
+
+
 def route(profiles,installed,budget,task,context_tokens,preference):
     if task not in TASKS or preference not in ("balanced","quality","speed"):
         raise ValueError("Invalid routing request")
@@ -84,10 +93,8 @@ def route(profiles,installed,budget,task,context_tokens,preference):
             reason="capability"
         elif context_tokens>profile["context_tokens"]:
             reason="context"
-        elif budget["ram_mib"] is None or profile["ram_mib"]>budget["ram_mib"]:
-            reason="ram"
-        elif profile["device"]=="gpu" and (budget["vram_mib"] is None or profile["vram_mib"]>budget["vram_mib"]):
-            reason="vram"
+        else:
+            reason=resource_rejection(profile,budget)
         if reason:
             rejected.append({"identity":ident,"reason":reason})
             continue

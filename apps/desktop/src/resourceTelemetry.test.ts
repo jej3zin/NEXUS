@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { animationScale, formatFree, formatInodes, validCapacity } from "./resourceTelemetry";
+import { placementCapacity, animationScale, formatFree, formatInodes, validCapacity } from "./resourceTelemetry";
 
 describe("resource telemetry", () => {
   it("distinguishes absent, invalid, exhausted and unconfigured capacity", () => {
@@ -31,4 +31,26 @@ describe("resource telemetry", () => {
     expect(animationScale({cpu: {logical: 4, load: [3]}, ram: {total: 100, available: 80}})).toBe(.5);
     expect(animationScale({cpu: {logical: 4, load: [1]}, ram: {total: 100, available: 80}})).toBe(1);
   });
+  it("uses effective resources without falling back to host capacity", () => {
+    const cpu = {logical: 16, load: [1]};
+    const ram = {total: 100, available: 80};
+    expect(animationScale({cpu: {...cpu, effective_logical: .5}, ram})).toBe(.5);
+    expect(animationScale({cpu: {...cpu, effective_logical: null}, ram})).toBe(.5);
+    expect(animationScale({cpu: {...cpu, effective_logical: -1}, ram})).toBe(.5);
+    expect(animationScale({cpu, ram, effective_ram: {total: 100, available: 5}})).toBe(.25);
+    expect(animationScale({cpu, ram, effective_ram: null})).toBe(.5);
+    expect(animationScale({cpu: {...cpu, load: [16], effective_logical: .5}, ram})).toBe(.25);
+    expect(animationScale({cpu: {...cpu, effective_logical: 16}, ram})).toBe(1);
+    expect(animationScale({cpu, ram})).toBe(1);
+  });
+});
+
+it("limits local placement to visible resources without reviving unknown capacity", () => {
+  const cpu = {logical: 16, load: [1]};
+  const ram = {total: 8 * 2**30, available: 4 * 2**30};
+  expect(placementCapacity({cpu, ram})).toEqual({cpu: 16, ramMib: 4096});
+  expect(placementCapacity({cpu: {...cpu, effective_logical: .5}, ram,
+    effective_ram: {...ram, available: 128 * 2**20}})).toEqual({cpu: 0, ramMib: 128});
+  expect(placementCapacity({cpu: {...cpu, effective_logical: null}, ram,
+    effective_ram: null})).toEqual({cpu: null, ramMib: null});
 });
