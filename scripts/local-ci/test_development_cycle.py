@@ -73,7 +73,7 @@ def test_classification_separates_failed_checks_and_environment():
     doc.update(preflight={"ready":False},results=[])
     assert classify(doc,1)["state"]=="environment_or_export_blocked"
     doc=report()
-    doc.update(state="blocked",artifact=None)
+    doc.update(state="blocked",artifact=None,export_error="PermissionError")
     assert classify(doc,1)["state"]=="environment_or_export_blocked"
 
 

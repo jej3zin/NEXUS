@@ -20,8 +20,12 @@ def standard_system():
     return {"role": "system", "content": " ".join((
         intelligence.NEXUS_IDENTITY,
         capability_context(app.state),
+        # Keep the expected preflight independent of the production renderer.
+        "Request preflight: Ollama catalog/metadata accepted; not evidence of completed inference.",
         USER_LANGUAGE_GUIDANCE,
         FIXTURE_CLOCK,
+        "Request reference evidence: explicit memory lookup not requested; no approved knowledge excerpts supplied. "
+        "Do not claim retrieval beyond this evidence.",
     ))}
 
 
@@ -91,6 +95,7 @@ def test_chat_shows_opt_in_excerpts_and_excludes_archived_memory(tmp_path, monke
             "memory_excerpts": [excerpt], "done": False,
         }
         assert calls[0]["messages"][0]["role"] == "system"
+        assert "explicit memory excerpts supplied" in calls[0]["messages"][0]["content"]
         assert json.loads(calls[0]["messages"][-1]["content"]) == {
             "user_message": "question", "memory_excerpts": [excerpt],
         }
@@ -115,6 +120,95 @@ def test_chat_memory_requires_separate_guardian_permission(tmp_path, monkeypatch
         assert not calls
         assert client.post("/api/v1/chat", json=base).status_code == 200
         assert len(calls) == 1
+        assert "automatic knowledge retrieval not admitted" in calls[0]["messages"][0]["content"]
+
+
+def test_reference_evidence_is_request_scoped_and_preserves_private_mode(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    with session(tmp_path, monkeypatch) as (client, calls):
+        memory, learning = app.state.memory, app.state.learning
+        memory.add("fixture-memory-private")
+        actual_search, actual_knowledge = memory.search, learning.search_approved_knowledge
+        memory_reads, knowledge_reads = [], []
+
+        def search(query, limit):
+            memory_reads.append(True)
+            return actual_search(query, limit)
+
+        def approved(query):
+            knowledge_reads.append(True)
+            return actual_knowledge(query)
+
+        monkeypatch.setattr(memory, "search", search)
+        monkeypatch.setattr(learning, "search_approved_knowledge", approved)
+        base = {"model":"fixture", "message":"Pergunta genérica"}
+
+        def ask(**changes):
+            result = client.post("/api/v1/chat", json=dict(base, **changes))
+            assert result.status_code == 200, result.text
+            return calls[-1]["messages"][0]["content"]
+
+        prompt = ask()
+        assert "explicit memory lookup not requested" in prompt
+        assert "no approved knowledge excerpts supplied" in prompt
+        assert not memory_reads and len(knowledge_reads) == 1
+        prompt = ask(memory_query="absent-fixture")
+        assert "explicit memory lookup returned no excerpts" in prompt
+        assert len(memory_reads) == 1 and len(knowledge_reads) == 2
+        prompt = ask(memory_query="fixture-memory-private")
+        assert "explicit memory excerpts supplied" in prompt
+        assert "fixture-memory-private" not in prompt
+        assert len(memory_reads) == 2 and len(knowledge_reads) == 3
+
+        guardian = app.state.core.guardian
+        original = guardian.policy
+        guardian.policy = replace(original, allowed=original.allowed - {"learning.read"})
+        assert "automatic knowledge retrieval not admitted" in ask()
+        assert len(knowledge_reads) == 3
+        guardian.policy = original
+        app.state.session_mode = "private"
+        prompt = ask(memory_query="fixture-memory-private")
+        assert "explicit memory excerpts supplied" in prompt
+        assert "automatic knowledge retrieval disabled in private mode" in prompt
+        assert len(memory_reads) == 3 and len(knowledge_reads) == 3
+        app.state.session_mode = "offline"
+
+        def unavailable(query):
+            raise sqlite3.OperationalError("PRIVATE-DATABASE-DETAIL")
+
+        monkeypatch.setattr(learning, "search_approved_knowledge", unavailable)
+        prompt = ask()
+        assert "lexical lookup unavailable; no approved knowledge excerpts supplied" in prompt
+        assert "PRIVATE-DATABASE-DETAIL" not in prompt
+
+        def forbidden(*args, **kwargs):
+            raise AssertionError("Status must not query either reference store")
+
+        monkeypatch.setattr(memory, "search", forbidden)
+        monkeypatch.setattr(learning, "search_approved_knowledge", forbidden)
+        before = len(calls)
+        response = client.post("/api/v1/chat", json=dict(base, message="Quais são suas capacidades?"))
+        assert response.status_code == 200, response.text
+        assert "nenhuma consulta às bases nem recuperação de trechos" in json.loads(response.text)["content"]
+        assert len(calls) == before
+
+
+def test_explicit_memory_revoked_during_lookup_never_reaches_provider(tmp_path, monkeypatch):
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "private")
+    with session(tmp_path, monkeypatch) as (client, calls):
+        guardian = app.state.core.guardian
+
+        def revoke(query, limit):
+            guardian.policy = replace(guardian.policy, allowed=guardian.policy.allowed - {"memory.read"})
+            return [{"id":"fixture", "content":"PRIVATE-REVOKED-EXCERPT"}]
+
+        monkeypatch.setattr(app.state.memory, "search", revoke)
+        response = client.post("/api/v1/chat", json={
+            "model":"fixture", "message":"Pergunta", "memory_query":"fixture"})
+        assert response.status_code == 200, response.text
+        assert json.loads(response.text)["reason"] == "guardian_stop"
+        assert not calls and "PRIVATE-REVOKED-EXCERPT" not in response.text
 
 
 def test_chat_style_is_allowlisted_and_preserves_memory_instruction(tmp_path, monkeypatch):

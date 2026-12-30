@@ -32,10 +32,18 @@ def memory_snapshot(path=Path("/proc/meminfo")):
 
 
 def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgroup")):
-    """Read visible cgroup v2 hard limits, including ancestor constraints."""
+    """Read visible cgroup v2 hard limits and high watermarks, including ancestors."""
     unknown = {"status": "unavailable", "limit": None, "available": None}
     try:
-        entries = [line[3:] for line in membership.read_text().splitlines() if line.startswith("0::")]
+        lines = membership.read_text().splitlines()
+        # In a hybrid hierarchy the memory controller can belong to v1 even
+        # when a unified v2 membership is present. Its limits are not visible
+        # through memory.max; do not mistake them for unlimited host memory.
+        for line in lines:
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[0] != "0" and "memory" in parts[1].split(","):
+                return {"status": "unsupported", "limit": None, "available": None}
+        entries = [line[3:] for line in lines if line.startswith("0::")]
         if not entries:
             return {"status": "unsupported", "limit": None, "available": None}
         if len(entries) != 1:
@@ -47,6 +55,7 @@ def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgrou
         if not group.is_dir():
             return unknown
         limits, available = [], []
+        high_limits, high_available = [], []
         while True:
             try:
                 maximum = (group / "memory.max").read_text().strip()
@@ -55,38 +64,138 @@ def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgrou
                 # At the hierarchy root, memory.max can legitimately be absent.
                 if not group.is_dir() or (group != root and (group / "memory.current").exists()):
                     return unknown
-            else:
+                maximum = "max"
+            try:
+                high = (group / "memory.high").read_text().strip()
+            except FileNotFoundError:
+                # An absent controller (including the hierarchy root) has no
+                # visible high watermark at this level; ancestors still count.
+                if not group.is_dir():
+                    return unknown
+                high = "max"
+            finite = [value for value in (maximum, high) if value != "max"]
+            if finite:
+                current = (group / "memory.current").read_text().strip()
+                if (any(not value.isascii() or not value.isdecimal() for value in finite)
+                        or not current.isascii() or not current.isdecimal()):
+                    return unknown
+                used = int(current)
                 if maximum != "max":
-                    current = (group / "memory.current").read_text().strip()
-                    if not maximum.isascii() or not maximum.isdecimal() or not current.isascii() or not current.isdecimal():
-                        return unknown
-                    cap, used = int(maximum), int(current)
+                    cap = int(maximum)
                     limits.append(cap)
                     available.append(max(0, cap - used))
+                if high != "max":
+                    watermark = int(high)
+                    high_limits.append(watermark)
+                    high_available.append(max(0, watermark - used))
             if group == root:
                 break
             group = group.parent
-        if not limits:
-            return {"status": "unlimited", "limit": None, "available": None}
-        return {"status": "limited", "limit": min(limits), "available": min(available)}
+        result = ({"status": "limited", "limit": min(limits), "available": min(available)}
+                  if limits else {"status": "unlimited", "limit": None, "available": None})
+        # memory.high is a throttling threshold, not an enforced hard cap.
+        # Keep hard-limit telemetry unchanged and expose its own headroom.
+        if high_limits:
+            result.update(high_limit=min(high_limits), high_available=min(high_available))
+        return result
     except (OSError, ValueError):
         return unknown
 
 
 def effective_memory(ram, cgroup):
     """Conservative headroom, not an allocation or model-fit guarantee."""
-    if ram is None or cgroup["status"] == "unavailable":
+    if ram is None or cgroup["status"] not in {"limited", "unlimited"}:
         return None
-    if cgroup["status"] != "limited":
-        return ram
-    total = min(ram["total"], cgroup["limit"])
-    return {"total": total, "available": min(ram["available"], cgroup["available"], total)}
+    if cgroup["status"] == "unlimited":
+        total, available = ram["total"], ram["available"]
+    else:
+        total = min(ram["total"], cgroup["limit"])
+        available = min(ram["available"], cgroup["available"], total)
+    if "high_available" in cgroup:
+        # Admit against pressure headroom without mislabeling memory.high as
+        # physical capacity or attempting to modify the kernel's limits.
+        available = min(available, cgroup["high_available"])
+    return {"total": total, "available": available}
 
 
 def admission_ram(sample):
     # Preserve compatibility with callers providing the original host-only sample.
     # A present but unknown effective_ram must never fall back to host memory.
     return sample.get("effective_ram", sample.get("ram"))
+
+
+def cgroup_cpu(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgroup")):
+    """Read the tightest visible v2 CPU quota as fractional CPU equivalents."""
+    unknown = {"status": "unavailable", "quota_cores": None}
+    try:
+        lines = membership.read_text().splitlines()
+        if any(len(parts) == 3 and parts[0] != "0" and "cpu" in parts[1].split(",")
+               for parts in (line.split(":", 2) for line in lines)):
+            return {"status": "unsupported", "quota_cores": None}
+        entries = [line[3:] for line in lines if line.startswith("0::")]
+        if not entries:
+            return {"status": "unsupported", "quota_cores": None}
+        if len(entries) != 1:
+            return unknown
+        relative = Path(entries[0])
+        if not relative.is_absolute() or ".." in relative.parts:
+            return unknown
+        group = root.joinpath(*relative.parts[1:])
+        quotas = []
+        while True:
+            if not group.is_dir():
+                return unknown
+            try:
+                parts = (group / "cpu.max").read_text().split()
+            except FileNotFoundError:
+                # The root or an inactive controller can lack cpu.max;
+                # an ancestor can still impose a visible CPU quota.
+                if not group.is_dir():
+                    return unknown
+                parts = None
+            if parts is not None:
+                if len(parts) != 2:
+                    return unknown
+                quota, period = parts
+                if not period.isascii() or not period.isdecimal() or int(period) <= 0:
+                    return unknown
+                if quota != "max":
+                    if not quota.isascii() or not quota.isdecimal() or int(quota) <= 0:
+                        return unknown
+                    cores = int(quota) / int(period)
+                    if not 0 < cores < float("inf"):
+                        return unknown
+                    quotas.append(cores)
+            if group == root:
+                break
+            group = group.parent
+        return ({"status": "limited", "quota_cores": min(quotas)}
+                if quotas else {"status": "unlimited", "quota_cores": None})
+    except (OSError, ValueError, OverflowError):
+        return unknown
+
+
+def cpu_snapshot():
+    """Distinguish system-wide load from the backend's visible CPU capacity."""
+    logical = os.cpu_count()
+    try:
+        load = list(os.getloadavg())
+    except (OSError, AttributeError):
+        load = None
+    try:
+        affinity = len(os.sched_getaffinity(0)) or None
+    except (OSError, AttributeError):
+        affinity = None
+    quota = cgroup_cpu()
+    effective = None
+    if affinity is not None:
+        if quota["status"] == "limited":
+            effective = min(affinity, quota["quota_cores"])
+        elif quota["status"] == "unlimited":
+            effective = affinity
+    return {"logical": logical, "load": load, "affinity_logical": affinity,
+            "quota_status": quota["status"], "quota_cores": quota["quota_cores"],
+            "effective_logical": effective}
 
 
 def filesystem_snapshot(root):
@@ -105,17 +214,13 @@ def snapshot(root):
     ram, swap = memory_snapshot()
     cgroup = cgroup_memory()
     disk = shutil.disk_usage(root)
-    try:
-        load = list(os.getloadavg())
-    except OSError:
-        load = None
     # TMPDIR may be on a different filesystem from /tmp or the data directory.
     # Do not disclose the path, perform cleanup or infer an allocation guarantee.
     # tempfile.gettempdir() may probe/create files; inspect the configured path
     # instead, without writing to it.
     temp_root = next((os.environ[name] for name in ("TMPDIR", "TEMP", "TMP")
                       if os.environ.get(name)), "/tmp")
-    return {"cpu": {"logical": os.cpu_count(), "load": load}, "ram": ram,
+    return {"cpu": cpu_snapshot(), "ram": ram,
             "disk": {"total": disk.total, "free": disk.free},
             "cgroup_memory": cgroup, "effective_ram": effective_memory(ram, cgroup),
             "swap": swap, "temporary_disk": filesystem_snapshot(temp_root),

@@ -61,6 +61,20 @@ def test_managed_startup_exact_digest_and_database(prepared):
         worker.start()
 
 
+def test_managed_awareness_is_invalidated_by_independent_guardian_epoch(prepared):
+    worker=run(prepared)
+    guardian=prepared[3]
+    epoch=guardian.epoch
+    assert worker.awareness_state(epoch)=="passed"
+    # Owner control is independent of the backend/read-only observer.
+    owner=prepared[2]
+    owner.set_stopped(True)
+    owner.set_stopped(False)
+    assert guardian.epoch!=epoch
+    assert worker.awareness_state(guardian.epoch)=="stale"
+    assert worker.report()["authorization_to_execute"] is False
+
+
 def test_digest_matches_independent_launcher(prepared):
     path=Path(__file__).resolve().parents[3]/"scripts/local-ci/release_integrity.py"
     spec=importlib.util.spec_from_file_location("trusted_integrity",path)
