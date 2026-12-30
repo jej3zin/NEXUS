@@ -1,3 +1,4 @@
+import {askOffline, offlineBlock} from "./offlineQuestion";
 import {memoryChanged} from "./memoryChanged";
 import {selectChatEmbedding,chatEmbeddingRequest,type ChatEmbeddingSelection} from "./knowledgeUse";
 import {attachmentAccept,encodeAttachment, type Attachment} from "./attachment";
@@ -306,7 +307,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
   busy:embeddingLoading||generating||dictating||capturing,reviewOpen:developerSource!==null,
   attachments:attachments.length,memory:useMemory,embedding:!!activeEmbedding
  }):"";
- const sendBlock=explicitDeveloper?draftBlock:embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand?"Selecione um modelo local.":"";
+ const sendBlock=explicitDeveloper?draftBlock:embeddingLoading?"Conclua a consulta de embeddings.":activeEmbedding&&attachments.length?"Remova os anexos ou desative a seleção semântica.":generating?"Uma resposta está sendo gerada.":dictating?"Conclua ou cancele o ditado.":capturing?"Conclua ou cancele a captura.":useMemory&&!memoryQuery.trim()?"Informe o que buscar na memória ou desative a busca.":!model&&!musicCommand&&loading?"Aguarde a consulta de modelos.":!model&&!musicCommand?offlineBlock(message,attachments.length,useMemory,!!activeEmbedding,!!routing):"";
  async function send(voiceText?:string){
   const user=voiceText??message;
   if(requestId.current||!user.trim())return;
@@ -344,7 +345,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    paintTimer=undefined;
   }
   const channel=new Channel<Chunk>();
-  channel.onmessage=chunk=>{
+  const receiveChunk=(chunk:Chunk)=>{
    if(terminal)return;
    if(chunk.effective_context)setContextStatus(`Modelo ${model}; contexto efetivo ${chunk.effective_context} tokens.`);
    if(chunk.memory_excerpts)setExcerpts(chunk.memory_excerpts);
@@ -380,7 +381,17 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
     }, 80);
    }
   };
+  channel.onmessage=receiveChunk;
   try {
+   if(!model){
+    const answer=await askOffline(user,question=>invoke<unknown>("backend_operational_facts",{question}),
+     ()=>cancelIntent.current||requestId.current!==id);
+    if(answer===null)throw new TransferCanceled("Consulta interrompida.");
+    receiveChunk({content:answer,done:true});
+    setContextStatus("Consulta operacional local · sem inferência");
+    setMessage("");
+    return;
+   }
    let payload:Awaited<ReturnType<typeof encodeAttachment>>[]=[];
    if(uploaded){
     setUploadProgress("Verificando integridade dos anexos…");
@@ -410,7 +421,10 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    if(e instanceof TransferCanceled||(preparing.current&&cancelIntent.current)){setCancelStatus("Envio interrompido antes da geração.");setError("");return;}
    const failure=String(e);
    notify("error","Falha na geração","Não foi possível concluir a resposta local.",{source:"chat"});
-   if(failure.includes("HTTP 409"))setError("Recomendação indisponível ou recursos alterados. Reavalie o roteador.");
+   if(!model&&failure.includes("HTTP 422"))setError("Pergunta fora do escopo operacional. Selecione um modelo para conversar.");
+   else if(!model&&failure.includes("HTTP 403"))setError("Consulta operacional bloqueada pelo Guardian.");
+   else if(!model)setError("Consulta operacional indisponível. Verifique o backend local.");
+   else if(failure.includes("HTTP 409"))setError("Recomendação indisponível ou recursos alterados. Reavalie o roteador.");
    else if(attachment&&failure.includes("HTTP 415"))setError(
     attachment.kind==="png" || attachment.kind==="jpeg"
       ? "Escolha um modelo Ollama local com suporte a imagens."
@@ -536,7 +550,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    <VoicePreviewPanel reply={history.at(-1)?.assistant} replyId={history.at(-1)?.id} conversationId={active.id} nativeAvailable={nativeVoice.synthesis} neuralVoices={nativeVoice.neuralVoices} disabled={dictating||voiceExchange||reading} onActivity={onSpeaking}/></>,voiceTarget)}
  {model&&modelStatus&&!routing&&<p className="chat-error" role="status">{modelStatus} <button type="button" disabled={loading||generating} onClick={()=>void refresh()}>Atualizar modelos</button></p>}
   {!model && <div className="chat-settings">
-   <span role="status">{loading ? "Buscando modelos locais…" : modelStatus || "Escolha um modelo para enviar."}</span>
+   <span role="status">{loading ? "Buscando modelos locais…" : "Sem modelo, pergunte sobre o funcionamento do NEXUS. Exemplo: Você tem voz?"}</span>
    {!loading && <button type="button" disabled={generating} onClick={() => void refresh()}>Tentar buscar modelos</button>}
  </div>}
  {attachmentError && <p className="chat-error" role="alert">{attachmentError}</p>}
@@ -567,7 +581,7 @@ export function ChatPanel({settingsTarget,voiceTarget,initialStore,onSessionChan
    <input ref={el=>{folderInput.current=el;el?.setAttribute("webkitdirectory","");}} type="file" multiple hidden onChange={e=>{const selected=Array.from(e.target.files??[]);e.target.value="";void attachFolder(selected);}}/>
    <button type="button" className="chat-attach" aria-label="Anexar arquivo" title="Anexar arquivo"
      disabled={generating} aria-expanded={attachMenu} onClick={() => {cue("attach");setAttachMenu(v=>!v);}}><Paperclip size={19} aria-hidden="true"/></button>
-   <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading||!!(routing?.provider&&routing.provider!=="ollama")} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="" disabled>Modelo local</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
+   <select className="chat-model" aria-label="Modelo do chat" value={model} disabled={generating||loading||!!(routing?.provider&&routing.provider!=="ollama")} onChange={e=>{clearRouting();setModel(e.target.value);}}><option value="">Sem modelo · Consultas operacionais</option>{Array.from(new Set([...models,...(model?[model]:[])])).map(m=><option key={m} value={m}>{m}</option>)}</select>
  <LocalDictation nativeAvailable={nativeVoice.dictation} missing={nativeVoice.dictationMissing} microphones={nativeVoice.microphones} checkStatus={voiceCheck} onCheck={checkVoice} disabled={generating||reading||voiceExchange||!visible} recording={dictating} setRecording={setDictating} visible={visible}
    conversationAvailable={visible&&nativeVoice.dictation&&nativeVoice.synthesis&&!!model&&!message.trim()&&!attachments.length&&!useMemory&&!capturing&&!generating&&!reading&&!voiceExchange}
    onConversation={text=>setPendingVoice({text:text.trim().slice(0,4000),session:active.id,model,routing})}
