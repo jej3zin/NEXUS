@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 from threading import Event
 from base64 import b64encode
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
+from nexus.offline_facts import router as facts_router
 from nexus.documents import extract_text
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
@@ -25,6 +26,7 @@ from nexus.chat_attachment_limits import MAX_CHAT_ATTACHMENT_BASE64, chat_attach
 from nexus.knowledge_chat_context import approved_references, document_message
 
 router = APIRouter(prefix="/api/v1")
+router.include_router(facts_router)
 OLLAMA = "http://127.0.0.1:11434"
 generation = asyncio.Semaphore(1)
 document_extraction = asyncio.Semaphore(1)

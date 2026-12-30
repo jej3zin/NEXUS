@@ -1,0 +1,5 @@
+# P07 — Consulta operacional sem provedor
+
+Candidata cumulativa sobre P06 73b203a6fd81c7d9e35e10114bfbffcc106ffb7e. POST /api/v1/operational/facts com o token normal da API local e JSON {"question":"Você pode pesquisar na internet agora?"}. Usa a gramática e observação de P01, sem chamar geração, histórico, ferramenta ou catálogo. Entrada limitada a 400 caracteres. Exige chat.generate, guardian.read e resources.read, com rechecagem na publicação. Permissão negada retorna 403. Pergunta fora do escopo ou campo extra retorna 422. A resposta é informativa e não concede execução.
+
+Cinco testes unitários locais com FastAPI e observação reais, Guardian simulado, sem provedor configurado. O teste de resposta proíbe conexão de socket. A rota não muda o chat padrão. Pendente validar middleware completo, clientes desktop, operação sem rede e substituição de provedores em fluxos neurais. A carga comparativa de resistência ainda usa os modelos originais. Sem homologação. Descartar a branch para rollback.
