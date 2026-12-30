@@ -97,13 +97,36 @@ def verify_stored_observation(key, kind, content, source, confidence):
     return item
 
 
+def require_evidence_unchanged(evidence, content):
+    """Bind consent and publication to the same canonical evidence bytes."""
+    try:
+        same = cognition.canonical(evidence) == content.encode("ascii")
+    except (TypeError, ValueError, RecursionError):
+        same = False
+    if not same:
+        raise PermissionError("Evidence changed before publication")
+
+
+def confirm_exact_evidence(title, evidence, content, confirm):
+    # A callback receives a detached review document, not the caller's
+    # mutable object. Reject both altered review views and caller changes.
+    require_evidence_unchanged(evidence, content)
+    review = json.loads(content)
+    decision = confirm(title, review)
+    require_evidence_unchanged(review, content)
+    require_evidence_unchanged(evidence, content)
+    return decision is True
+
+
 def _publish(root, guardian, observation, check, confirm):
     key, source, content, evidence_sha = observation_row(observation)
     check()
     guardian.require("learning.write")
-    if confirm("Registrar observação pendente de revisão; não grava memória", observation) is not True:
+    if not confirm_exact_evidence("Registrar observação pendente de revisão; não grava memória",
+                                  observation, content, confirm):
         raise PermissionError("Explicit observation confirmation required")
     check()
+    require_evidence_unchanged(observation, content)
     epoch = guardian.epoch
     scope = "developer-learning:" + evidence_sha
     token = guardian.approve(ACTION, scope)
@@ -114,6 +137,7 @@ def _publish(root, guardian, observation, check, confirm):
                                      uri=True, timeout=0.75)) as db, db:
             db.execute("BEGIN IMMEDIATE")
             check()
+            require_evidence_unchanged(observation, content)
             row = db.execute("SELECT kind,content,source,confidence,state FROM learning_proposals WHERE id=?",
                              (key,)).fetchone()
             if row is None:

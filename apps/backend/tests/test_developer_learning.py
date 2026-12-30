@@ -89,6 +89,21 @@ def test_rejected_output_is_not_a_success_or_functional_claim(observed):
     assert memory_count(root)==0
 
 
+@pytest.mark.parametrize("field,value",[
+    ("functional_validation", True), ("model_output_sha256", "0"*64),
+])
+def test_observation_consent_rejects_mutated_evidence(observed,field,value):
+    root,_,guardian,_,_=observed
+    def confirm(title,review):
+        if title.startswith("Registrar observação"):
+            review[field]=value
+        return True
+    with pytest.raises(PermissionError,match="Evidence changed"):
+        invoke(observed,confirm=confirm)
+    assert learning.summarize(root,guardian)["distinct_evidence"]==0
+    assert memory_count(root)==0
+
+
 def test_declined_inference_does_not_call_model_or_write(observed):
     root,_,guardian,_,_=observed
     async def denied(*args,**kwargs):

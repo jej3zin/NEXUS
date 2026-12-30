@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Persistent-profile endurance pilot, 8h pretest and comparable 72h soak; not release certification."""
+"""Persistent-profile endurance pilot, 8h pretest and comparable 24h/72h runs; not release certification."""
 import argparse
 import errno
 import json
@@ -34,6 +34,8 @@ PRETEST_SECONDS = 8 * 3600
 MAX_SAMPLE_GAP = 30
 MAX_SUSPEND_GAP = 2
 MIN_PRETEST_ROUNDS = 120
+DAY_SECONDS = 24 * 3600
+MIN_DAY_ROUNDS = 3 * MIN_PRETEST_ROUNDS
 SOAK_SECONDS = 72 * 3600
 MIN_SOAK_ROUNDS = 9 * MIN_PRETEST_ROUNDS
 
@@ -380,8 +382,10 @@ def continue_rounds(number, elapsed, duration):
     return elapsed < duration if duration else number < ROUNDS
 
 
-def run_spec(pretest=False, soak=False):
-    require(not (pretest and soak), "Choose one endurance mode")
+def run_spec(pretest=False, soak=False, day=False):
+    require(sum((pretest, soak, day)) <= 1, "Choose one endurance mode")
+    if day:
+        return DAY_SECONDS, MIN_DAY_ROUNDS, "ENDURANCE_24H_PASS"
     if soak:
         return SOAK_SECONDS, MIN_SOAK_ROUNDS, "ENDURANCE_SOAK_72H_PASS"
     if pretest:
@@ -489,6 +493,55 @@ def ollama_environment(env, *, managed_cuda):
     return result
 
 
+def report_due(root, written, *, commit, duration, elapsed, rounds, samples,
+               ranges, growth, final=False):
+    """Publish cumulative validated observations once per milestone."""
+    if not duration:
+        return
+    require(duration in (PRETEST_SECONDS, DAY_SECONDS, SOAK_SECONDS), "Unknown duration")
+    require(re.fullmatch(r"[a-f0-9]{40}", commit) is not None, "Invalid report commit")
+    require(math.isfinite(elapsed) and elapsed >= 0 and rounds > 0 and samples > 0,
+            "Invalid report counters")
+    for hours, minimum in ((8, MIN_PRETEST_ROUNDS), (24, MIN_DAY_ROUNDS), (72, MIN_SOAK_ROUNDS)):
+        threshold = hours * 3600
+        if threshold > duration or hours in written or elapsed < threshold:
+            continue
+        terminal = threshold == duration
+        if terminal and not final:
+            continue
+        if terminal:
+            require_completion(elapsed, rounds, duration, minimum)
+        report = {
+            "version": 1, "commit": commit, "milestone_hours": hours,
+            "target_hours": duration // 3600, "elapsed_seconds": elapsed,
+            "status": "completed" if terminal else "intermediate",
+            "rounds": rounds, "samples": samples, "minimum_rounds": minimum,
+            "workload_met": rounds >= minimum, "ranges": ranges,
+            "process_growth": growth, "benchmark_exact_matches": rounds * 3,
+            "final_integrity_checked": terminal, "homologated": False,
+            "models": {MODEL: DIGEST, EMBED: EMBED_DIGEST},
+        }
+        name = f"endurance-{hours}h.json"
+        raw = json.dumps(report, sort_keys=True, allow_nan=False) + "\n"
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root,
+                                         delete=False) as tmp:
+            stage = Path(tmp.name)
+            try:
+                tmp.write(raw)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.link(stage, root / name)
+            finally:
+                stage.unlink(missing_ok=True)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        written.add(hours)
+        emit("endurance_report", file=name, milestone_hours=hours, status=report["status"])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--expected-commit", required=True)
@@ -499,9 +552,10 @@ def main():
                    help="Use the fixed CUDA 13 runtime of the managed sandbox")
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
+    modes.add_argument("--soak-24h", action="store_true", help="Explicit monitored 24-hour run")
     modes.add_argument("--soak-72h", action="store_true", help="Comparable 72-hour monitored soak")
     args = p.parse_args()
-    duration, minimum, pass_event = run_spec(args.pretest_8h, args.soak_72h)
+    duration, minimum, pass_event = run_spec(args.pretest_8h, args.soak_72h, args.soak_24h)
     os.umask(0o077)
     verify_candidate(args.expected_commit, args.release_digest)
     verify_network()
@@ -543,6 +597,12 @@ def main():
     ranges = {}
     samples = 0
     last_summary_hour = 0
+    written = set()
+
+    def reports(elapsed, *, final=False):
+        report_due(root, written, commit=args.expected_commit, duration=duration,
+                   elapsed=elapsed, rounds=number, samples=samples, ranges=ranges,
+                   growth=process_growth(warm_processes, latest_processes), final=final)
 
     def launch(label, argv, cwd=REPO, *, environment=None):
         options = dict(cwd=cwd, env=env if environment is None else environment,
@@ -668,6 +728,7 @@ def main():
                 verify_network()
                 emit("hourly_summary", hour=hour, rounds=number, samples=samples, ranges=ranges,
                      process_growth=process_growth(warm_processes, latest_processes))
+                reports(elapsed_round)
             if continue_rounds(number, time.monotonic()-run_started, duration):
                 deadline = time.monotonic()+PAUSE
                 while time.monotonic() < deadline:
@@ -693,6 +754,7 @@ def main():
         require(not failures, "Cleanup failed: " + "; ".join(failures))
     with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
         require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Final SQLite integrity_check failed")
+    reports(elapsed, final=True)
     emit("endurance_summary", rounds=number, samples=samples, ranges=ranges,
          process_growth=process_growth(warm_processes, latest_processes),
          initial_swap_mib=initial["swap_used_mib"], benchmark_exact_matches=number * 3)

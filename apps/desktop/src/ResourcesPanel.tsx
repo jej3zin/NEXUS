@@ -2,7 +2,7 @@ import React, {useState} from "react";
 import { ComputePlacementPanel } from "./ComputePlacementPanel";
 import {invoke} from "@tauri-apps/api/core";
 import {SpectralFigure} from "./SpectralViews";
-import {formatFree, formatInodes, validCapacity, type Capacity, type Filesystem} from "./resourceTelemetry";
+import {placementCapacity, formatFree, formatInodes, validCapacity, type Capacity, type Filesystem} from "./resourceTelemetry";
 type Resources = {swap?:Capacity|null;temporary_disk?:Filesystem|null;system_tmp?:Filesystem|null;npu?:number|null;cpu:{logical:number|null;load:number[]|null};ram:{total:number;available:number}|null;disk:{total:number;free:number};gpu:{name:string;total_mib:number;used_mib:number;utilization:number}[]};
 function FilesystemMetric({label, sample}: {label:string;sample?:Filesystem|null}){
  return <div><dt>{label}</dt><dd>{formatFree(sample)}</dd>
@@ -31,9 +31,8 @@ export function ResourcesPanel({ visible }: { visible: boolean }){
  const local = data ? {
   id: "local",
   name: "Este dispositivo",
-  cpu: data.cpu.logical,
+  ...placementCapacity(data),
   npu: data.npu ?? null,
-  ramMib: data.ram ? Math.floor(data.ram.available / 1_048_576) : null,
   gpuMib: data.gpu.length ? Math.max(...data.gpu.map(gpu => Math.max(0, gpu.total_mib - gpu.used_mib))) : null,
  } : null;
  return <>

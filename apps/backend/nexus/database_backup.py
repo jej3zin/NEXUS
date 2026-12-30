@@ -12,6 +12,15 @@ from time import monotonic
 from nexus.schema import SCHEMA_VERSION, check_current_objects, read_schema_version
 
 
+def _require_new_destination(destination: Path) -> None:
+    # A missing main file is insufficient: SQLite may consume an orphaned
+    # journal or WAL associated with this name. Never delete those files.
+    for suffix in ("", "-wal", "-shm", "-journal"):
+        path = destination.with_name(destination.name + suffix)
+        if os.path.lexists(path):
+            raise FileExistsError(path)
+
+
 def copy_database(
     source: Path,
     destination: Path,
@@ -23,8 +32,7 @@ def copy_database(
 ) -> None:
     source = source.resolve(strict=True)
     source_uri = source.as_uri() + "?mode=ro"
-    if os.path.lexists(destination):
-        raise FileExistsError(destination)
+    _require_new_destination(destination)
 
     deadline = monotonic() + 30
 
@@ -68,6 +76,10 @@ def copy_database(
             os.fsync(handle.fileno())
         with publication():
             check_deadline()
+            # Callers must serialize access to the trusted destination directory.
+            # Recheck after acquiring the publication context, since staging may
+            # have taken time. The hard link still prevents main-file overwrite.
+            _require_new_destination(destination)
             os.link(snapshot, destination)
             directory = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
             try:

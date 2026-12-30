@@ -211,12 +211,22 @@ def classify(report,*,base,head,unit,executor_sha,checks,exit_code,verify_artifa
         if row["exit_code"]!=0 and index!=len(rows)-1:
             raise ValueError("Execution continued after failed check")
     preflight=report.get("preflight")
-    ready=isinstance(preflight,dict) and preflight.get("ready") is True
+    if not isinstance(preflight,dict) or type(preflight.get("ready")) is not bool:
+        raise ValueError("Invalid validation preflight")
+    graphics=preflight.get("graphics")
+    # Early reports and historical fixtures may omit graphics, but an
+    # explicit graphics probe must be coherent with any subsequent checks.
+    if "graphics" in preflight and (not isinstance(graphics,dict)
+            or type(graphics.get("ready")) is not bool):
+        raise ValueError("Invalid graphics preflight")
+    ready=preflight["ready"] and (graphics is None or graphics["ready"])
+    artifact=report.get("artifact")
+    export_error=report.get("export_error")
     if exit_code==0:
-        artifact=report.get("artifact")
-        if (report.get("state")!="checks_completed" or report.get("export_error") is not None
+        if (report.get("state")!="checks_completed" or export_error is not None
                 or not ready or len(rows)!=len(checks)
                 or any(r["exit_code"]!=0 for r in rows) or not isinstance(artifact,dict)
+                or set(artifact)!={"format","name","sha256","packaged_health"}
                 or artifact.get("format")!="nexus-local-release-v1"
                 or artifact.get("packaged_health") is not True
                 or not isinstance(artifact.get("name"),str)
@@ -226,13 +236,24 @@ def classify(report,*,base,head,unit,executor_sha,checks,exit_code,verify_artifa
             raise ValueError("Incomplete or inconsistent successful validation")
         verify_artifact(artifact)
         return {"state":"validated","failed_check":None,"artifact":artifact}
-    if report.get("state")!="blocked":
+    if report.get("state")!="blocked" or artifact is not None:
         raise ValueError("Inconsistent blocked validation")
-    if ready and rows and rows[-1]["exit_code"]!=0:
+    if not ready:
+        # The executor cannot reach any check or export after preflight denial.
+        if rows or export_error is not None:
+            raise ValueError("Evidence contradicts blocked preflight")
+    elif rows and rows[-1]["exit_code"]!=0:
+        if export_error is not None:
+            raise ValueError("Export evidence contradicts failed check")
         # Setup/cache, compiler and smoke infrastructure errors are not
         # automatically diagnosed as code bugs. Human reviews the evidence.
         return {"state":"check_failed","failed_check":rows[-1]["name"],
                 "exit_code":rows[-1]["exit_code"],"artifact":None}
+    elif (not rows or len(rows)!=len(checks) or not isinstance(export_error,str)
+            or not export_error.strip()):
+        # A ready executor that stops before the end must report a failed
+        # check. After all checks pass, only a reported export error blocks.
+        raise ValueError("Incomplete or inconsistent blocked validation")
     return {"state":"environment_or_export_blocked","failed_check":None,"artifact":None}
 
 
@@ -317,23 +338,43 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
            "network_allowed":False,"integration_allowed":False}
     if repair is not None:
         cycle["repair_after_failure"]=True
-    publish(directory,"cycle.json",cycle)
+    # Pin the exact bytes of the bounded receipt chain in memory. Reuse the
+    # private, strict reader; no new journal, recovery authority or schema.
+    receipts=[]
+    def save_receipt(name,record):
+        expected_sha=digest(canonical(record))
+        if publish(directory,name,record)!=expected_sha:
+            raise PermissionError("Attempt evidence changed during publication")
+        receipts.append((name,expected_sha,record))
+        return expected_sha
+
+    def verify_receipts():
+        check()
+        for name,expected_sha,record in receipts:
+            stored,actual_sha=read_report(directory/name)
+            if actual_sha!=expected_sha or stored!=record:
+                raise PermissionError("Attempt evidence changed: "+name)
+        check()
+
+    save_receipt("cycle.json",cycle)
     outcomes=[]
     attempt_digests=[]
     state="attempt_budget_exhausted"
     for index,head in enumerate(heads,1):
-        check()
+        verify_receipts()
         request={"attempt":index,"base_sha":base,"head_sha":head,
                  "previous_attempt":outcomes[-1]["head_sha"] if outcomes else None,
                  "controller_sha256":manifest_sha,"integration_allowed":False}
-        if confirm(dict(request)) is not True:
+        confirmed=confirm(dict(request))
+        verify_receipts()
+        if confirmed is not True:
             state="operator_cancelled"
             break
-        check()
-        publish(directory,f"attempt-{index}-started.json",{**request,"started_at":now()})
+        save_receipt(f"attempt-{index}-started.json",{**request,"started_at":now()})
         try:
+            verify_receipts()
             outcome=execute(head)
-            check()
+            verify_receipts()
             validate_attempt(outcome,head,outcomes)
             # Detach mutable nested adapter objects before storing evidence.
             outcome=strict_evidence_json(canonical(outcome))
@@ -344,8 +385,9 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
             publish(directory,f"attempt-{index}-interrupted.json",
                     {**request,"state":"interrupted","error_type":type(exc).__name__,"finished_at":now()})
             raise
-        attempt_digests.append(publish(directory,f"attempt-{index}-result.json",outcome))
+        attempt_digests.append(save_receipt(f"attempt-{index}-result.json",outcome))
         outcomes.append(outcome)
+        verify_receipts()
         if outcome["state"]=="validated":
             state="candidate_validated"
             break
@@ -355,23 +397,17 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
         if repair is not None and index==1:
             # Only one later candidate may be generated, after the first
             # failure is verified and durably recorded. Never retry a block.
-            check()
+            verify_receipts()
             next_head=repair(dict(outcome))
-            check()
+            verify_receipts()
             if not isinstance(next_head,str) or not SHA.fullmatch(next_head) or next_head in {base,head}:
                 raise ValueError("Invalid diagnostic repair commit")
-            publish(directory,"repair-result.json",{"base_sha":head,"head_sha":next_head,
+            save_receipt("repair-result.json",{"base_sha":head,"head_sha":next_head,
                     "failed_report_sha256":outcome["report_sha256"],"integration_allowed":False})
             heads.append(next_head)
-    check()
+    verify_receipts()
     lesson=None
     if state=="candidate_validated" and len(outcomes)>1:
-        for index,(outcome,expected_sha) in enumerate(zip(outcomes,attempt_digests),1):
-            check()
-            stored,actual_sha=read_report(directory/f"attempt-{index}-result.json")
-            if actual_sha!=expected_sha or stored!=outcome:
-                raise PermissionError("Attempt evidence changed before learning proposal")
-        check()
         lesson={"state":"pending-human-review","kind":"correction",
                 "failed_attempts":[{"head_sha":o["head_sha"],"failed_check":o["failed_check"],
                                     "report_sha256":o["report_sha256"]} for o in outcomes[:-1]],
@@ -380,7 +416,8 @@ def run_cycle(directory,base,heads,*,trusted_sha,manifest_sha,confirm,execute,ch
                 "claim":"A later candidate passed the selected gate; causal correction requires review.",
                 "attempt_result_sha256":list(attempt_digests),
                 "causality_proven":False,"memory_written":False,"integration_allowed":False}
-        publish(directory,"learning-proposal.json",lesson)
+        save_receipt("learning-proposal.json",lesson)
+        verify_receipts()
     result={**cycle,"candidates":list(heads),"state":state,"attempts":outcomes,"learning_proposal":lesson,
             "finished_at":now(),"integration_allowed":False}
     publish(directory,"result.json",result)
