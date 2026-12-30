@@ -124,6 +124,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     """Real native clicks -> Tauri IPC -> HTTP -> independent Guardian/SQLite."""
     import sqlite3
     from contextlib import closing
+    from selenium.common.exceptions import TimeoutException
     from nexus.agent_controls import AgentControls
     local = build_opener(ProxyHandler({}))
 
@@ -162,10 +163,28 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     assert any(row["id"]=="developer-startup:"+status["session"] for row in api("home/timeline")["events"])
     print("NATIVE DEVELOPER STARTUP IPC AND TIMELINE: PASS (disposable digest fixture)",flush=True)
     text_in("", "Smoke pagination")
-    click(button("Próxima"))
-    text_in("", "Página 2")
-    click(button("Anterior"))
-    text_in("", "Página 1")
+    pager = "/div[@role='group' and @aria-label='Páginas de registros']"
+
+    def turn_page(source, target, label):
+        expected = api(f"developer/records?limit=20&offset={(target-1)*20}")["items"][0]["title"]
+        assert expected.startswith("Smoke pagination ")
+        origin = pager + f"[span[normalize-space()='Página {source}']]"
+        destination = pager + f"[span[normalize-space()='Página {target}']]"
+        control = (By.XPATH, panel + origin + f"/button[normalize-space()='{label}']")
+        click(control)
+        # WebKit can lose the first click during layout. Retry navigation once
+        # only while the original page is still rendered, never a write.
+        try:
+            WebDriverWait(browser, 3).until(conditions.invisibility_of_element_located(
+                (By.XPATH, panel + origin)))
+        except TimeoutException:
+            if browser.find_elements(By.XPATH, panel + origin):
+                click(control)
+        visible(destination)
+        text_in("/ul[@class='task-list']", expected)
+
+    turn_page(1, 2, "Próxima")
+    turn_page(2, 1, "Anterior")
     title = "Native Developer review " + uuid4().hex[:8]
     kind = visible(draft_form + "//select")
     kind.send_keys(Keys.HOME, Keys.ARROW_DOWN)
