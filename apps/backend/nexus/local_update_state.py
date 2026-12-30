@@ -218,6 +218,23 @@ def bootstrap_state(root, source, sha, *, config_paths: tuple[str, ...]):
                              and not os.path.lexists(root / "pending-install.json"))
 
 
+def _publish_backup_receipt(receipt, document):
+    # Stage privately on the same filesystem. A failed write or abrupt exit
+    # must never expose an incomplete receipt under its final name.
+    with tempfile.TemporaryDirectory(prefix=".receipt-", dir=receipt.parent) as directory:
+        staged = Path(directory) / "receipt.json"
+        with staged.open("x") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            json.dump(document, stream, sort_keys=True)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Publish without replacing any prior receipt. Keep the complete bundle
+        # for review if receipt publication or synchronization fails.
+        os.link(staged, receipt)
+    _sync(receipt.parent)
+
+
 def _prepare_from(root, source, target_sha, config_paths, base_sha, unchanged):
     files, directories = inventory(source)
     if len(set(config_paths)) != len(config_paths) or set(config_paths) != files:
@@ -233,15 +250,11 @@ def _prepare_from(root, source, target_sha, config_paths, base_sha, unchanged):
     backup = backups / name
     digest = create_bundle(source / DATABASE, source, config_paths, backup)
     receipt = backups / (name + ".json")
-    with receipt.open("x") as stream:
-        os.fchmod(stream.fileno(), 0o600)
-        json.dump({"base_sha": base_sha, "head_sha": target_sha,
-                   "bundle_sha256": digest, "config_paths": sorted(config_paths),
-                   "directories": sorted(directories)}, stream, sort_keys=True)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    _sync(backups)
+    _publish_backup_receipt(receipt, {
+        "base_sha": base_sha, "head_sha": target_sha,
+        "bundle_sha256": digest, "config_paths": sorted(config_paths),
+        "directories": sorted(directories),
+    })
     with tempfile.TemporaryDirectory(prefix=".prepare-", dir=parent) as directory:
         stage = Path(directory)
         recovered = stage / "recovered"
