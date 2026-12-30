@@ -124,6 +124,80 @@ def admission_ram(sample):
     return sample.get("effective_ram", sample.get("ram"))
 
 
+def cgroup_cpu(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgroup")):
+    """Read the tightest visible v2 CPU quota as fractional CPU equivalents."""
+    unknown = {"status": "unavailable", "quota_cores": None}
+    try:
+        lines = membership.read_text().splitlines()
+        if any(len(parts) == 3 and parts[0] != "0" and "cpu" in parts[1].split(",")
+               for parts in (line.split(":", 2) for line in lines)):
+            return {"status": "unsupported", "quota_cores": None}
+        entries = [line[3:] for line in lines if line.startswith("0::")]
+        if not entries:
+            return {"status": "unsupported", "quota_cores": None}
+        if len(entries) != 1:
+            return unknown
+        relative = Path(entries[0])
+        if not relative.is_absolute() or ".." in relative.parts:
+            return unknown
+        group = root.joinpath(*relative.parts[1:])
+        quotas = []
+        while True:
+            if not group.is_dir():
+                return unknown
+            try:
+                parts = (group / "cpu.max").read_text().split()
+            except FileNotFoundError:
+                # The root or an inactive controller can lack cpu.max;
+                # an ancestor can still impose a visible CPU quota.
+                if not group.is_dir():
+                    return unknown
+                parts = None
+            if parts is not None:
+                if len(parts) != 2:
+                    return unknown
+                quota, period = parts
+                if not period.isascii() or not period.isdecimal() or int(period) <= 0:
+                    return unknown
+                if quota != "max":
+                    if not quota.isascii() or not quota.isdecimal() or int(quota) <= 0:
+                        return unknown
+                    cores = int(quota) / int(period)
+                    if not 0 < cores < float("inf"):
+                        return unknown
+                    quotas.append(cores)
+            if group == root:
+                break
+            group = group.parent
+        return ({"status": "limited", "quota_cores": min(quotas)}
+                if quotas else {"status": "unlimited", "quota_cores": None})
+    except (OSError, ValueError, OverflowError):
+        return unknown
+
+
+def cpu_snapshot():
+    """Distinguish system-wide load from the backend's visible CPU capacity."""
+    logical = os.cpu_count()
+    try:
+        load = list(os.getloadavg())
+    except (OSError, AttributeError):
+        load = None
+    try:
+        affinity = len(os.sched_getaffinity(0)) or None
+    except (OSError, AttributeError):
+        affinity = None
+    quota = cgroup_cpu()
+    effective = None
+    if affinity is not None:
+        if quota["status"] == "limited":
+            effective = min(affinity, quota["quota_cores"])
+        elif quota["status"] == "unlimited":
+            effective = affinity
+    return {"logical": logical, "load": load, "affinity_logical": affinity,
+            "quota_status": quota["status"], "quota_cores": quota["quota_cores"],
+            "effective_logical": effective}
+
+
 def filesystem_snapshot(root):
     """Report free bytes and user-available inodes without touching files."""
     try:
@@ -140,17 +214,13 @@ def snapshot(root):
     ram, swap = memory_snapshot()
     cgroup = cgroup_memory()
     disk = shutil.disk_usage(root)
-    try:
-        load = list(os.getloadavg())
-    except OSError:
-        load = None
     # TMPDIR may be on a different filesystem from /tmp or the data directory.
     # Do not disclose the path, perform cleanup or infer an allocation guarantee.
     # tempfile.gettempdir() may probe/create files; inspect the configured path
     # instead, without writing to it.
     temp_root = next((os.environ[name] for name in ("TMPDIR", "TEMP", "TMP")
                       if os.environ.get(name)), "/tmp")
-    return {"cpu": {"logical": os.cpu_count(), "load": load}, "ram": ram,
+    return {"cpu": cpu_snapshot(), "ram": ram,
             "disk": {"total": disk.total, "free": disk.free},
             "cgroup_memory": cgroup, "effective_ram": effective_memory(ram, cgroup),
             "swap": swap, "temporary_disk": filesystem_snapshot(temp_root),
