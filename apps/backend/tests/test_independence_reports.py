@@ -29,6 +29,42 @@ class TestReports(unittest.TestCase):
         self.assertEqual(path.stat().st_mode & 0o077, 0)
         return json.loads(path.read_text())
 
+    def test_preflight_reports_all_blockers(self):
+        sample = {"disk_free_mib": 8639, "disk_inodes": 1000}
+        issues = pilot.endurance_preflight(self.root, sample)
+        self.assertEqual(len(issues), 3)
+        self.assertIn("1601 MiB", issues[0])
+        self.assertIn(pilot.MODEL, issues[1])
+        self.assertIn(pilot.EMBED, issues[2])
+        self.assertEqual(list(self.root.iterdir()), [])
+
+    def test_manifest_and_space_boundaries(self):
+        import hashlib
+        sample = {"disk_free_mib": 10240, "disk_inodes": 1000}
+        base = self.root / "manifests/registry.ollama.ai/library"
+        for name in (pilot.MODEL, pilot.EMBED):
+            model, tag = name.split(":")
+            (base / model).mkdir(parents=True)
+            (base / model / tag).write_bytes(b"fixture")
+        self.assertEqual(len(pilot.endurance_preflight(self.root, sample)), 2)
+        digest = hashlib.sha256(b"fixture").hexdigest()
+        with patch.object(pilot, "DIGEST", digest), patch.object(pilot, "EMBED_DIGEST", digest):
+            self.assertEqual(pilot.endurance_preflight(self.root, sample), [])
+            sample["disk_inodes"] = 999
+            self.assertEqual(len(pilot.endurance_preflight(self.root, sample)), 1)
+
+    def test_preflight_only_never_starts_services(self):
+        import sys
+        sample = {"disk_free_mib": 8639, "disk_inodes": 1000}
+        argv = ["pilot", "--preflight-only", "--expected-commit", "a"*40,
+                "--confirm", "--model-store", str(self.root)]
+        with patch.object(sys, "argv", argv), patch.object(pilot, "verify_network"), \
+             patch.object(pilot, "verify_candidate"), patch.object(pilot.os, "umask"), \
+             patch.object(pilot, "resources", return_value=sample), \
+             patch.object(pilot.subprocess, "Popen", side_effect=AssertionError("service")):
+            with self.assertRaisesRegex(RuntimeError, "prerequisites"):
+                pilot.main()
+
     def test_cumulative(self):
         self.report(28799.999)
         self.assertFalse(self.written)

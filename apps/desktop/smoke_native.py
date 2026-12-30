@@ -153,7 +153,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
             raise AssertionError("Expected Developer denial")
 
     navigate("Órbita Operacional")
-    visible("//form")
+    draft_form = "//form[h3[normalize-space()='Criar rascunho']]"
+    visible(draft_form)
     text_in(startup_article, "Integridade verificada")
     status=api("developer/startup")
     assert status["state"]=="passed" and status["authorization_to_execute"] is False
@@ -166,12 +167,12 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     click(button("Anterior"))
     text_in("", "Página 1")
     title = "Native Developer review " + uuid4().hex[:8]
-    kind = visible("//form//select")
+    kind = visible(draft_form + "//select")
     kind.send_keys(Keys.HOME, Keys.ARROW_DOWN)
-    wait.until(lambda _: visible("//form//select").get_attribute("value") == "review")
-    visible("//form//input").send_keys(title)
-    visible("//form//textarea").send_keys("Isolated native metadata")
-    click(button("Criar rascunho"))
+    wait.until(lambda _: visible(draft_form + "//select").get_attribute("value") == "review")
+    visible(draft_form + "//input").send_keys(title)
+    visible(draft_form + "//textarea").send_keys("Isolated native metadata")
+    click((By.XPATH, panel + draft_form + "//button[@type='submit' and normalize-space()='Criar rascunho']"))
 
     def record():
         return next((r for r in api("developer/records?limit=30")["items"] if r["title"] == title), None)
@@ -257,6 +258,20 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
         assert conn.execute("SELECT stopped FROM guardian_state").fetchone() == (1,)
     print("NATIVE DEVELOPER GUARDIAN AND AGENT REVOCATION: PASS", flush=True)
     print("NATIVE DEVELOPER E2E: PASS (disposable managed profile; synthetic run evidence)", flush=True)
+    navigate("Início")
+    # Exercise the real Tauri bridge on the disposable Developer profile.
+    model_box = (By.CSS_SELECTOR, "select[aria-label='Modelo do chat']")
+    model = wait.until(conditions.element_to_be_clickable(model_box))
+    model.send_keys(Keys.HOME)
+    wait.until(lambda driver: driver.find_element(*model_box).get_attribute("value") == "")
+    wait.until(conditions.element_to_be_clickable(composer)).send_keys("Voce tem voz?")
+    click((By.CSS_SELECTOR, "button[aria-label='Enviar mensagem']"))
+    wait.until(conditions.visibility_of_element_located((
+        By.XPATH, "//p[@role='status' and contains(.,'Consulta operacional local')]")))
+    wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+    wait.until(lambda driver: any("síntese de voz local" in el.get_attribute("textContent")
+                                  for el in driver.find_elements(By.CSS_SELECTOR, ".chat-message.assistant")))
+    print("NATIVE MODEL-FREE OPERATIONAL QUESTION: PASS", flush=True)
 
 
 def project_recovery_smoke(browser, wait, click, navigate, authorization):
