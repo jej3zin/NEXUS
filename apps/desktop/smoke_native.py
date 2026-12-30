@@ -264,7 +264,12 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     model = wait.until(conditions.element_to_be_clickable(model_box))
     model.send_keys(Keys.HOME)
     wait.until(lambda driver: driver.find_element(*model_box).get_attribute("value") == "")
-    wait.until(conditions.element_to_be_clickable(composer)).send_keys("Voce tem voz?")
+    # The previous /developer handoff intentionally preserves the synthetic draft.
+    click(composer)
+    browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+    wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+    browser.find_element(*composer).send_keys("Voce tem voz?")
+    wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "Voce tem voz?")
     click((By.CSS_SELECTOR, "button[aria-label='Enviar mensagem']"))
     wait.until(conditions.visibility_of_element_located((
         By.XPATH, "//p[@role='status' and contains(.,'Consulta operacional local')]")))
