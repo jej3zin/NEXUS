@@ -10,7 +10,7 @@ import httpx
 from nexus.intelligence import client, generation, background_busy, local_model_info
 from nexus.model_providers import OllamaCatalog
 from nexus.ollama_metrics import record
-from nexus.model_router import hardware_budget, identity, route
+from nexus.model_router import hardware_budget, identity, resource_rejection, route
 from nexus.resources import snapshot, gpu_snapshot
 from nexus.guardian import Decision
 
@@ -237,8 +237,15 @@ async def generate_local(g, catalog, root, prompt, task, context, output,
             if not live:
                 attempts.append({"identity": ident, "outcome": "no_longer_admitted"})
                 continue
-            before = snapshot(root).get("ram")
+            before_sample = snapshot(root)
+            before = before_sample.get("ram")
             gpu_before = gpu_snapshot()
+            # Use the final samples already collected for metrics. Capacity can
+            # have changed since the pinned profile was revalidated; do not
+            # launch on a known-insufficient budget or add another GPU probe.
+            if resource_rejection(live[0]["profile"], hardware_budget(before_sample, gpu_before)) is not None:
+                attempts.append({"identity": ident, "outcome": "no_longer_admitted"})
+                continue
             start = monotonic()
             try:
                 operation = lambda: generate(live[0]["profile"]["name"], prompt, context, output)
