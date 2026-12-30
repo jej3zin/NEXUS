@@ -208,12 +208,16 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
         click(button(action))
         wait.until(lambda _: record()["state"] == state)
     note = "Native smoke comment"
-    visible(record_article+"//textarea").send_keys(note)
-    click(button("Comentar"))
-    wait.until(lambda _: any(note in row["event"] for row in api(f"developer/records/{key}/history")["items"]))
+    field = record_article + "//textarea"
+    visible(field).send_keys(note)
+    wait.until(lambda driver: driver.find_element(By.XPATH, panel + field).get_property("value") == note)
+    click((By.XPATH, panel + record_article + "/button[normalize-space()='Comentar']"))
     history = record_article + "/h4[.='Histórico']/following-sibling::*[1][self::ul]"
     visible(history + f"/li/pre[contains(., '{note}')]")
-    assert len(api(f"developer/records/{key}/history")["items"]) == 5
+    # Read once after the UI has rendered the persisted event. A 403 is fatal.
+    events = api(f"developer/records/{key}/history")["items"]
+    assert len(events) == 5
+    assert sum(note in row["event"] for row in events) == 1
     print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
 
     navigate("Início")
