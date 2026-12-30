@@ -22,7 +22,9 @@ from nexus.local_update_release import selected
 DATABASE = "nexus/foundation/nexus.db"
 PROJECT_LEASE = DATABASE + ".project-activity"
 TRANSIENT = frozenset({
-    DATABASE, DATABASE + "-wal", DATABASE + "-shm", PROJECT_LEASE,
+    # SQLite owns all database sidecars, including PERSIST rollback journals.
+    # The online backup captures database state; never restore a raw journal.
+    DATABASE, DATABASE + "-wal", DATABASE + "-shm", DATABASE + "-journal", PROJECT_LEASE,
     "nexus/foundation/api-token",
     "nexus/foundation/.backend.lock",
     "nexus/foundation/.operational-history.lock",

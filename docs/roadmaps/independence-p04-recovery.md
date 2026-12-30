@@ -21,3 +21,13 @@ Python 3.12.16, SQLite 3.55.0, workspace descartável, sem FastAPI ou inferênci
 ## Retomada
 
 Auditar outros pontos de publicação e recuperação (bundles, recibos, interrupção, validação dos arquivos e falhas de I/O) antes de considerar P04 concluído. Executar CI Foundation e Validation no SHA exato. Reavaliar interferência na candidata integrada. Homologação física apenas após P01–P08 validados em CI, em ambiente isolado no computador do proprietário e com revisão independente. Reversão do incremento: descartar a branch candidata; não há migração ou alteração da instalação.
+
+## R2 — rollback journal fora da configuração gerenciada
+
+R1: CI Foundation 52661688966 e Validation 52661688965 aprovados no SHA `5ba300abda490a91af155bb22489b8dc76ccc6f7`. Primeira tentativa Foundation falhou no smoke nativo de memória por timeout; reexecução sem alteração passou. Causa não comprovada; não mascarar futuras falhas. Validation backend: 4209 passed, 37 skipped, 2 warnings, 1263 subtests, incluindo os cinco métodos R1.
+
+Lacuna R2: a lista TRANSIENT excluía WAL e SHM, mas não o journal de rollback. SQLite em modo PERSIST pode deixar um journal real não quente após COMMIT. Inventário confundia esse arquivo com configuração; omiti-lo da revisão impedia preparação e incluí-lo permitia transportar journal cru ao estado candidato. Não foi observada corrupção real. O backup online continua responsável pelo estado do banco; excluir apenas o sidecar exato do banco gerenciado sem excluir outros arquivos, mantendo verificação de propriedade, tipo, permissões e links. Um sidecar não é autorizável como configuração. Não remover ou alterar o journal na origem. Manter quiescência e não forçar recuperação de journal quente/ativo: cenário separado ainda pendente.
+
+Evidência: Python 3.12.16 e SQLite 3.55.0 reais, módulos de estado/schema/backup obtidos da candidata R1 e fixture descartável. Comando equivalente: `PYTHONPATH=<árvore-backend> python apps/backend/tests/test_managed_rollback_journal.py`. Base exit 1: quatro métodos, duas falhas e um erro; controle de symlink passou. Candidato: quatro métodos PASS (exit 0); confirma journal não revisável, rejeição de allowlist explícita, recuperação com recibo sem journal e dados/integridade preservados, recusa de link. Regressão R1: cinco métodos PASS (sete cenários). Nenhuma execução FastAPI/nativa local; CI do R2 e auditorias adicionais pendentes. Escopo do P04 continua em andamento, sem integração/deploy/homologação física.
+
+Próximo: auditar publicação durável de recibos e estados durante falhas de I/O/interrupção, integridade dos bundles e recuperação de journal quente em ambiente descartável. Reconciliar candidatos antes da fase física.
