@@ -32,7 +32,7 @@ def memory_snapshot(path=Path("/proc/meminfo")):
 
 
 def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgroup")):
-    """Read visible cgroup v2 hard limits, including ancestor constraints."""
+    """Read visible cgroup v2 hard limits and high watermarks, including ancestors."""
     unknown = {"status": "unavailable", "limit": None, "available": None}
     try:
         lines = membership.read_text().splitlines()
@@ -55,6 +55,7 @@ def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgrou
         if not group.is_dir():
             return unknown
         limits, available = [], []
+        high_limits, high_available = [], []
         while True:
             try:
                 maximum = (group / "memory.max").read_text().strip()
@@ -63,20 +64,40 @@ def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgrou
                 # At the hierarchy root, memory.max can legitimately be absent.
                 if not group.is_dir() or (group != root and (group / "memory.current").exists()):
                     return unknown
-            else:
+                maximum = "max"
+            try:
+                high = (group / "memory.high").read_text().strip()
+            except FileNotFoundError:
+                # An absent controller (including the hierarchy root) has no
+                # visible high watermark at this level; ancestors still count.
+                if not group.is_dir():
+                    return unknown
+                high = "max"
+            finite = [value for value in (maximum, high) if value != "max"]
+            if finite:
+                current = (group / "memory.current").read_text().strip()
+                if (any(not value.isascii() or not value.isdecimal() for value in finite)
+                        or not current.isascii() or not current.isdecimal()):
+                    return unknown
+                used = int(current)
                 if maximum != "max":
-                    current = (group / "memory.current").read_text().strip()
-                    if not maximum.isascii() or not maximum.isdecimal() or not current.isascii() or not current.isdecimal():
-                        return unknown
-                    cap, used = int(maximum), int(current)
+                    cap = int(maximum)
                     limits.append(cap)
                     available.append(max(0, cap - used))
+                if high != "max":
+                    watermark = int(high)
+                    high_limits.append(watermark)
+                    high_available.append(max(0, watermark - used))
             if group == root:
                 break
             group = group.parent
-        if not limits:
-            return {"status": "unlimited", "limit": None, "available": None}
-        return {"status": "limited", "limit": min(limits), "available": min(available)}
+        result = ({"status": "limited", "limit": min(limits), "available": min(available)}
+                  if limits else {"status": "unlimited", "limit": None, "available": None})
+        # memory.high is a throttling threshold, not an enforced hard cap.
+        # Keep hard-limit telemetry unchanged and expose its own headroom.
+        if high_limits:
+            result.update(high_limit=min(high_limits), high_available=min(high_available))
+        return result
     except (OSError, ValueError):
         return unknown
 
@@ -86,9 +107,15 @@ def effective_memory(ram, cgroup):
     if ram is None or cgroup["status"] not in {"limited", "unlimited"}:
         return None
     if cgroup["status"] == "unlimited":
-        return ram
-    total = min(ram["total"], cgroup["limit"])
-    return {"total": total, "available": min(ram["available"], cgroup["available"], total)}
+        total, available = ram["total"], ram["available"]
+    else:
+        total = min(ram["total"], cgroup["limit"])
+        available = min(ram["available"], cgroup["available"], total)
+    if "high_available" in cgroup:
+        # Admit against pressure headroom without mislabeling memory.high as
+        # physical capacity or attempting to modify the kernel's limits.
+        available = min(available, cgroup["high_available"])
+    return {"total": total, "available": available}
 
 
 def admission_ram(sample):
