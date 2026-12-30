@@ -135,7 +135,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
             return json.load(response)
 
     panel = "//section[@aria-label='Developer']"
-    records_article = "//article[not(@aria-label='Autovalidação na inicialização')]"
+    run_article = "/article[h3[normalize-space()='smoke-fixture']]"
     startup_article = "//article[@aria-label='Autovalidação na inicialização']"
     def button(label):
         return By.XPATH, panel + f"//button[normalize-space()='{label}']"
@@ -180,17 +180,20 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     key = record()["id"]
     assert record()["state"] == "draft"
     click((By.XPATH, panel + f"//button[contains(., '{title}')]"))
-    visible(records_article+"/h3")
+    # Endurance also renders an article before the selected record.
+    record_article = f"/article[h3[normalize-space()='{title}'] and p[.='ID: {key}']]"
+    visible(record_article)
     for action, state in (("Abrir registro", "open"),
                           ("Solicitar alterações", "changes_requested"),
                           ("Reabrir revisão", "open")):
         click(button(action))
         wait.until(lambda _: record()["state"] == state)
     note = "Native smoke comment"
-    visible(records_article+"//textarea").send_keys(note)
+    visible(record_article+"//textarea").send_keys(note)
     click(button("Comentar"))
     wait.until(lambda _: any(note in row["event"] for row in api(f"developer/records/{key}/history")["items"]))
-    text_in(records_article, note)
+    history = record_article + "/h4[.='Histórico']/following-sibling::*[1][self::ul]"
+    visible(history + f"/li/pre[contains(., '{note}')]")
     assert len(api(f"developer/records/{key}/history")["items"]) == 5
     print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
 
@@ -224,8 +227,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     text_in("", title)
     click(button("Execuções registradas"))
     click((By.XPATH, panel + "//button[contains(., 'smoke-fixture')]"))
-    text_in(records_article, "synthetic Developer smoke evidence")
-    text_in(records_article, "Integridade do log verificada pelo backend")
+    text_in(run_article, "synthetic Developer smoke evidence")
+    text_in(run_article, "Integridade do log verificada pelo backend")
     detail = api("developer/runs")["items"][0]
     evidence = api("developer/runs/" + detail["id"])
     assert evidence["authorization_to_execute"] is False and evidence["log_integrity_verified"] is True
@@ -235,8 +238,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     assert api("guardian/stop", {}) == {"stopped": True}
     try:
         denied("developer/records", 403)
-        text_in("//*[@role='alert']", "acesso revogado")
-        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + records_article)))
+        text_in("/p[@role='alert']", "acesso revogado")
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + run_article)))
         assert not browser.find_elements(By.XPATH, panel + "//button[contains(., 'smoke-fixture')]")
     finally:
         assert api("guardian/resume", {}) == {"stopped": False}
@@ -246,7 +249,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     controls.set("agent", "developer", False)
     try:
         denied("developer/records", 403)
-        text_in("//*[@role='alert']", "acesso revogado")
+        text_in("/p[@role='alert']", "acesso revogado")
         assert not browser.find_elements(By.XPATH, panel + "//form")
     finally:
         controls.set("agent", "developer", True)
