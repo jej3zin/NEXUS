@@ -368,6 +368,8 @@ def main():
             from datetime import datetime, timedelta, timezone
 
             with socket.socket() as probe:
+                # Match the backend socket reuse policy; an active listener still blocks bind.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(("127.0.0.1", 8765))
 
             state_home = Path(data) / "state"
@@ -405,6 +407,8 @@ def main():
         if args.developer_sha or args.dot_sha:
             # Fail rather than use an existing backend on the fixed IPC port.
             with socket.socket() as probe:
+                # Match the backend socket reuse policy; an active listener still blocks bind.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(("127.0.0.1", 8765))
             release_sha = args.developer_sha or args.dot_sha
             state, security, db = developer_profile(data, backend, release_sha, application)
@@ -419,6 +423,8 @@ def main():
         else:
             if args.project_recovery:
                 with socket.socket() as probe:
+                    # Match the backend socket reuse policy; an active listener still blocks bind.
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     probe.bind(("127.0.0.1", 8765))
                 environment.update(XDG_CONFIG_HOME=str(Path(data)/"config"),
                                    XDG_CACHE_HOME=str(Path(data)/"cache"), NEXUS_SESSION_MODE="offline")
