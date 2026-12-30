@@ -35,7 +35,15 @@ def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgrou
     """Read visible cgroup v2 hard limits, including ancestor constraints."""
     unknown = {"status": "unavailable", "limit": None, "available": None}
     try:
-        entries = [line[3:] for line in membership.read_text().splitlines() if line.startswith("0::")]
+        lines = membership.read_text().splitlines()
+        # In a hybrid hierarchy the memory controller can belong to v1 even
+        # when a unified v2 membership is present. Its limits are not visible
+        # through memory.max; do not mistake them for unlimited host memory.
+        for line in lines:
+            parts = line.split(":", 2)
+            if len(parts) == 3 and parts[0] != "0" and "memory" in parts[1].split(","):
+                return {"status": "unsupported", "limit": None, "available": None}
+        entries = [line[3:] for line in lines if line.startswith("0::")]
         if not entries:
             return {"status": "unsupported", "limit": None, "available": None}
         if len(entries) != 1:
@@ -75,9 +83,9 @@ def cgroup_memory(membership=Path("/proc/self/cgroup"), root=Path("/sys/fs/cgrou
 
 def effective_memory(ram, cgroup):
     """Conservative headroom, not an allocation or model-fit guarantee."""
-    if ram is None or cgroup["status"] == "unavailable":
+    if ram is None or cgroup["status"] not in {"limited", "unlimited"}:
         return None
-    if cgroup["status"] != "limited":
+    if cgroup["status"] == "unlimited":
         return ram
     total = min(ram["total"], cgroup["limit"])
     return {"total": total, "available": min(ram["available"], cgroup["available"], total)}
