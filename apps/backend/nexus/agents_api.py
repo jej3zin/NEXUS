@@ -6,11 +6,14 @@ from pydantic import BaseModel, Field, StrictBool, ConfigDict
 from nexus.guardian import Decision
 from nexus.intelligence import authorize
 from nexus.resources import admit
+from nexus.agent_budget import (BudgetConflict, BudgetDenied, BudgetExpired, GenerationBusy,
+                                audit_budget, audit_refusal, specialist_slot)
 
-def check_resources(request):
+def check_resources(request, operation):
     try:
         admit(request.app.state.db.parent)
     except (RuntimeError, OSError):
+        audit_refusal(request.app.state.core.guardian, operation, "resources")
         raise HTTPException(503,"Insufficient local resources")
 
 router = APIRouter(prefix="/api/v1/agents")
@@ -23,7 +26,8 @@ class TaskInput(BaseModel):
 def submit(body: TaskInput, request: Request):
     authorize(request,"agents.write")
     try:
-        return request.app.state.agents.submit(body.agent,body.goal)
+        with audit_budget(request.app.state.core.guardian, "submit"):
+            return request.app.state.agents.submit(body.agent,body.goal)
     except PermissionError:
         raise HTTPException(409,"Agent or area disabled")
     except ValueError:
@@ -75,7 +79,7 @@ def tasks(request: Request):
 @router.post("/tasks/{task}/run")
 def run(task: UUID, request: Request):
     authorize(request,"agents.run")
-    check_resources(request)
+    check_resources(request, "run")
     try:
         return request.app.state.agents.run(str(task),request.app.state.core.guardian)
     except ValueError:
@@ -91,7 +95,6 @@ def cancel(task: UUID, request: Request):
     return {"cancelled":True}
 
 from nexus.agent_planning import execute, _execute_reserved
-from nexus.agent_budget import GenerationBusy, specialist_slot
 import httpx
 
 class ProjectDotRef(BaseModel):
@@ -118,13 +121,15 @@ def check_project_dot(body, request):
     if body.provider != "ollama" or body.skill is not None:
         raise PermissionError("Project Dot requires text-only Ollama")
     authorize(request, "projects.read")
-    from nexus.project_dot import require_intent
+    authorize(request, "agents.read")
+    from nexus.project_dot import require_intent, require_advisory_capacity
     ref = body.project_ref.model_dump()
     state = request.app.state
     with state.core.guardian.lock, closing(state.agents.connect()) as db:
         epoch = state.core.guardian.epoch
         db.execute("BEGIN")
         require_intent(db, ref, body.agent, body.goal)
+        require_advisory_capacity(db, ref)
         if state.core.guardian.status()["stopped"] or state.core.guardian.epoch != epoch:
             raise PermissionError("Project Dot review revoked")
     return ref
@@ -140,13 +145,14 @@ async def dot_preview(body: DotPreviewInput, request: Request):
     from nexus.model_router_api import model_catalog, local_provider
     state = request.app.state
     try:
-        project_ref = check_project_dot(body, request)
-        receipt = await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
-                             local_provider(request, body.provider), state.skills, state.db.parent,
-                             agent=body.agent, provider_name=body.provider, model=body.model,
-                             skill=body.skill, goal=body.goal)
-        check_project_dot(body, request)
-        return reviews.issue(state.core.guardian, receipt, project_ref=project_ref)
+        with audit_budget(state.core.guardian, "preview"):
+            project_ref = check_project_dot(body, request)
+            receipt = await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
+                                 local_provider(request, body.provider), state.skills, state.db.parent,
+                                 agent=body.agent, provider_name=body.provider, model=body.model,
+                                 skill=body.skill, goal=body.goal)
+            check_project_dot(body, request)
+            return reviews.issue(state.core.guardian, receipt, project_ref=project_ref)
     except PermissionError:
         raise HTTPException(403, "Dot preview denied or revoked")
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -201,12 +207,16 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
         raise HTTPException(403, "Standing permission cannot authorize skills or project delegations")
     authorize(request, "agents.write")
     authorize(request, "agents.run")
-    check_resources(request)
+    check_resources(request, "dot")
     try:
-        with specialist_slot(request.app.state.agents.path) as check_slot:
+        with audit_budget(request.app.state.core.guardian, "dot"), specialist_slot(request.app.state.agents.path) as check_slot:
             return await _dispatch_reserved(body, request, check_slot)
     except GenerationBusy:
         raise HTTPException(409, "Generation busy")
+    except BudgetConflict:
+        raise HTTPException(409, "Dot budget unavailable")
+    except BudgetDenied:
+        raise HTTPException(403, "Dot budget denied")
     except (OSError, RuntimeError):
         raise HTTPException(503, "Specialist admission unavailable")
 
@@ -239,7 +249,7 @@ async def _dispatch_reserved(body, request, check_slot):
         with guardian.authorized_publication(binding["guardian_epoch"],actions):
             from nexus.intelligence import background_busy
             if background_busy():
-                raise HTTPException(409, "Generation busy")
+                raise GenerationBusy()
             check_slot(store.controls.profile(body.agent)["profile"])
             permission_id = body.permission_id
             if body.permission_mode == "always":
@@ -262,6 +272,8 @@ async def _dispatch_reserved(body, request, check_slot):
         # The exact queue binding is independently checked by the normal planning engine.
         return await _execute_reserved(check_slot,store,state.memory,guardian,task,None,state.skills,
                              catalog=catalog,root=state.db.parent,dot_review=body.review_id)
+    except (BudgetConflict, BudgetDenied, BudgetExpired):
+        raise
     except PermissionError:
         raise HTTPException(403,"Dot dispatch denied or revoked")
     except (ValueError,KeyError,TypeError,AttributeError):
@@ -292,7 +304,7 @@ class PlanInput(BaseModel):
 @router.post("/tasks/{task}/plan")
 async def plan(task: UUID, body: PlanInput, request: Request):
     authorize(request,"agents.run")
-    check_resources(request)
+    check_resources(request, "plan")
     if (body.conversation or body.knowledge_context or body.model is None or body.provider!="ollama") and not body.confirmed:
         raise HTTPException(403,"Explicit consultation required")
     if body.conversation:
@@ -347,7 +359,7 @@ async def evaluate_specialist(agent: str, body: ComparisonInput, request: Reques
     if body.confirmed is not True:
         raise HTTPException(403,"Explicit evaluation required")
     authorize(request,"agents.run")
-    check_resources(request)
+    check_resources(request, "comparison")
     from nexus.specialist_benchmark import compare
     try:
         return await compare(request.app.state.agents,request.app.state.core.guardian,agent,body.baseline,body.candidate,suite=body.suite)

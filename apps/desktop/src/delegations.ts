@@ -10,6 +10,7 @@ type Formal = Entry & {attempts: number; claims_match_attempts: boolean; sources
 type Advisory = Entry & {execution_id: string; checkpoint: string; checkpoint_matches: boolean;
   trace_complete: boolean; agent_revision: number; model_revision: number};
 export type Report = {project_id: string; checkpoint: string; authorization_to_execute: false;
+  advisory_budget?: {limit:number; used:number; remaining:number} | null;
   formal: Formal[]; advisory: Advisory[]; invalid_bindings: number; window_limited: boolean};
 
 const hash = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
@@ -35,6 +36,11 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
       || typeof r.window_limited !== "boolean" || !Array.isArray(r.formal) || r.formal.length > 30
       || !Array.isArray(r.advisory) || r.advisory.length + r.invalid_bindings > 50)
     throw Error("Invalid report");
+  const budget = r.advisory_budget;
+  if (budget != null && (!count(budget.limit) || budget.limit < 1 || budget.limit > 60
+      || !count(budget.used) || budget.used < r.advisory.length + r.invalid_bindings
+      || budget.remaining !== Math.max(0, budget.limit - budget.used)))
+    throw Error("Invalid project consultation budget");
   if (scope.kind === "project" && r.checkpoint !== scope.checkpoint) throw new StaleSelection();
   const tasks = new Map<string,string>();
   for (const t of r.formal) {

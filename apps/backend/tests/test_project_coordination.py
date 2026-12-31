@@ -62,6 +62,37 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(rows["e"]["missing_dependencies"], ["d"])
         self.assertEqual(state["attempts_used"], 0)
 
+    def test_batch_checks_largest_ram_floor_before_first_claim(self):
+        project = self.create([task("a", role="planner"), task("b", role="reviewer")], 2)
+        self.approve(project)
+        profile = self.agents.controls.profile("reviewer")["profile"]
+        self.agents.controls.configure("reviewer", dict(profile, minimum_available_ram_mib=2048), 0)
+        with patch("nexus.resources.snapshot", return_value={"effective_ram":{"available":1024**3}}):
+            with self.assertRaises(PermissionError):
+                self.store.batch(self.guard, None, self.agents, project, ["a","b"], True, lambda _:None)
+        self.assertEqual(self.read(project)["attempts_used"], 0)
+        self.assertEqual(len(self.guard.audit(decision="deny",action="agents.budget.batch.ram")),1)
+        # Sequential minima are not simultaneous allocations.
+        with patch("nexus.resources.snapshot", return_value={"effective_ram":{"available":2*1024**3}}):
+            result = self.store.batch(self.guard, None, self.agents, project, ["a","b"], True, lambda _:None)
+        self.assertEqual(result["attempts_used"], 2)
+
+    def test_priorities_consider_paths_and_unblocks_before_batch_limit(self):
+        tasks = [task(k, role="planner") for k in ("a", "b", "c", "d", "x", "y", "z")]
+        tasks += [task("follow", ["y"]), task("another", ["y"]), task("mixed", ["a","b"]),
+                  task("middle", ["z"]), task("release", ["middle"])]
+        project = self.store.create(self.guard, "Plan", tasks, {
+            "milestones":["release", "x"], "max_attempts":3})["id"]
+        self.approve(project)
+        state = self.read(project)
+        self.assertEqual(state["coordination"]["suggested_batch"], ["x","z","y"])
+        self.assertFalse(state["coordination"]["authorization_to_execute"])
+        self.assertEqual(state["attempts_used"], 0)
+        # The user's explicit, valid selection still wins.
+        result = self.run_batch(project, ["a"], state["coordination"]["state_sha256"])
+        self.assertEqual(result["attempts_used"], 1)
+        self.assertEqual(result["coordination"]["suggested_batch"], ["x","z"])
+
     def test_stale_snapshot_refused_without_claim(self):
         project = self.create([task("manual"), task("review", role="reviewer")])
         self.approve(project)

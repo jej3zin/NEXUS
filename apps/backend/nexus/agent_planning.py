@@ -8,13 +8,14 @@ import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment, background_busy
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
 from nexus.resources import snapshot
-from nexus.agent_budget import specialist_slot, specialist_threads
+from nexus.agent_budget import (BudgetConflict, GenerationBusy, audit_budget, budget_timeout,
+                                specialist_slot, specialist_threads)
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.operational_capabilities import agent_awareness_context
 
 async def execute(store, memory, guardian, task, model, skills=None, advanced=None, **options):
-    with specialist_slot(store.path) as check_slot:
+    with audit_budget(guardian, "plan"), specialist_slot(store.path) as check_slot:
         return await _execute_reserved(check_slot, store, memory, guardian, task, model,
                                       skills, advanced, **options)
 
@@ -75,7 +76,7 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
     if model is not None and model.casefold().endswith((":cloud", "-cloud")):
         raise ValueError("Remote models unavailable")
     if background_busy(generation):
-        raise ValueError("Generation busy")
+        raise GenerationBusy()
     started = False
 
     def check():
@@ -102,7 +103,7 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
         # No await between the busy check and acquisition on this event loop.
         # A task that loses admission must stay queued, not overwrite another run.
         if background_busy(generation):
-            raise ValueError("Generation busy")
+            raise GenerationBusy()
         async with generation:
             if guardian.epoch != epoch or guardian.status()["stopped"]:
                 raise PermissionError("Task stopped")
@@ -240,7 +241,7 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
                         if binding is not None and (envelope.get("model") != selected_model or envelope.get("done") is not True):
                             raise ValueError("Unbound Dot provider response")
                         if envelope.get("done_reason")=="length":
-                            raise ValueError("Agent output token budget exhausted")
+                            raise BudgetConflict("tokens", "Agent output token budget exhausted")
                         message=envelope.get("message")
                     else:
                         message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered)
@@ -275,7 +276,7 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
                             raise ValueError("Invalid plan")
                         break
                     if not offered or len(calls)>remaining or (provider is not None and len(calls)!=1):
-                        raise ValueError("Tool budget exceeded")
+                        raise BudgetConflict("tools", "Tool budget exceeded")
                     # Validate the entire batch before performing any dispatch.
                     allowed={tool["function"]["name"] for tool in offered}
                     batch=[]
@@ -345,7 +346,7 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
 
     pending = asyncio.create_task(workflow())
     try:
-        async with asyncio.timeout_at(deadline):
+        async with budget_timeout(deadline):
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.1)
                 if not pending.done() and started:

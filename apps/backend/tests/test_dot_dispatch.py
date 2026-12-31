@@ -300,6 +300,7 @@ class DotRouteTests(IsolatedAsyncioTestCase):
                     with inference_slot(path, chat=True):
                         busy=await client.post("/api/v1/agents/dots/dispatch",json=always)
                         self.assertEqual(busy.status_code,409)
+                        self.assertEqual(len(g.audit(decision="deny", action="agents.budget.dot.busy")),1)
                         self.assertEqual((await client.get("/api/v1/agents/dots/permissions")).json(),[])
                         self.assertEqual(len(store.list()),1)
                         self.assertEqual(len(called),1)

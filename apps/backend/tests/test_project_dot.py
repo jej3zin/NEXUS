@@ -32,7 +32,7 @@ class ProjectDotTests(TestCase):
                   "kind":"manual","arguments":{}},
                  {"key":"review","title":"Review","acceptance":"Checked","depends_on":["prepare"],
                   "kind":"agent","arguments":{"role":"reviewer","goal":"Review synthetic scope"}}]
-        self.project = self.projects.create(self.g, "Private project objective", tasks)["id"]
+        self.project = self.projects.create(self.g, "Private project objective", tasks, {"max_attempts":2})["id"]
         self.projects.transition(self.g, self.project, "approve", True)
         self.assertNotIn("dot_handoff", self.projects.get(self.g, self.project)["coordination"]["tasks"][1])
         self.projects.finish(self.g, self.project, "prepare", "Private acceptance note", True)
@@ -212,6 +212,65 @@ class ProjectDotTests(TestCase):
             self.assertIsNone(item["receipt_sha256"])
         self.assertEqual(report["formal"][0]["attempts"], 0)
 
+    def test_last_admission_is_atomic_across_stores_and_survives_restart(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from nexus.agent_budget import BudgetConflict
+        prior = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
+        self.assertTrue(self.agents.cancel(prior))
+        peer = AgentTasks(self.agents.path)
+        barrier = Barrier(2)
+
+        def attempt(store, review):
+            binding = dict(self.binding(), review_id=review*32)
+            barrier.wait(5)
+            try:
+                return store.submit_dot("reviewer", self.goal, binding)["id"]
+            except BudgetConflict as error:
+                self.assertEqual(error.reason, "advisory")
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, [self.agents, peer], ["d", "e"]))
+        self.assertEqual(results.count(None), 1)
+        self.assertEqual(len(self.agents.list()), 2)
+        peer.close()
+        self.agents.close()
+        reopened = AgentTasks(self.agents.path)
+        with closing(reopened.connect()) as db, db:
+            db.execute("DELETE FROM agent_execution_events")
+        self.assertEqual(self.report()["advisory_budget"], {"limit":2,"used":2,"remaining":0})
+        self.assertEqual(self.projects.get(self.g,self.project)["attempts_used"],0)
+        with self.assertRaises(BudgetConflict):
+            reopened.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
+
+    def test_consultations_outside_report_window_still_count(self):
+        import uuid
+        self.delegated()
+        ordinary = self.binding()
+        ordinary.pop("project_ref")
+        with closing(self.agents.connect()) as db, db:
+            # Unrelated, nonproject Dots push the admission out of the visible window.
+            for _ in range(2000):
+                task, review = str(uuid.uuid4()), uuid.uuid4().hex
+                db.execute("INSERT INTO agent_tasks VALUES(?,?,?,'cancelled',NULL,?)",
+                           (task,"reviewer",self.goal,"2026-12-31T00:00:00+00:00"))
+                db.execute("INSERT INTO agent_dot_bindings VALUES(?,?,?)",
+                           (task,review,json.dumps(dict(ordinary,review_id=review))))
+        report = self.report()
+        self.assertTrue(report["window_limited"])
+        self.assertEqual(report["advisory"], [])
+        self.assertEqual(report["advisory_budget"], {"limit":2,"used":1,"remaining":1})
+
+    def test_malformed_binding_does_not_grant_capacity(self):
+        from nexus.agent_budget import BudgetConflict
+        ident = self.delegated()
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_dot_bindings SET intent='{' WHERE task_id=?", (ident,))
+        self.assertIsNone(self.report()["advisory_budget"])
+        with self.assertRaises(BudgetConflict):
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
+
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
         task = self.agents.submit_dot("reviewer",self.goal,binding)
@@ -331,6 +390,16 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(rejected.status_code, 409)
                 current = (await client.get(root)).json()
                 self.assertEqual(current["attempts_used"], 0)
+                # New checkpoint, same project. Neither failure nor resume refunds a consultation.
+                self.assertEqual(evidence.json()["advisory_budget"], {"used":2, "limit":2, "remaining":0})
+                proposal = current["coordination"]["tasks"][1]["dot_handoff"]
+                fresh = {**body, "goal":proposal["goal"], "project_ref":proposal["project_ref"]}
+                probes = provider.installed.await_count
+                exhausted = await client.post(path+"preview", json=fresh)
+                self.assertEqual(exhausted.status_code, 409)
+                self.assertEqual(provider.installed.await_count, probes)
+                self.assertEqual(len(g.audit(decision="deny",action="agents.budget.preview.advisory")),1)
+                self.assertEqual(len(agents.list()), 2)
                 batch["expected_checkpoint"] = current["coordination"]["state_sha256"]
                 with patch("nexus.resources.snapshot", return_value={"ram":ram}):
                     executed = await client.post(root+"/batch", json=batch)

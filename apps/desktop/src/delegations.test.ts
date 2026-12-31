@@ -57,3 +57,12 @@ test("surfaces incomplete retention without manufacturing a receipt",()=>{
   Object.assign(r.advisory[0],{events:[],trace_complete:false,receipt_sha256:null});
   expect(readDelegations(r,scope)).toEqual(r);
 });
+
+test("project budget counts admissions outside the displayed window",()=>{
+  const r = {...sample(),window_limited:true,advisory_budget:{limit:3,used:4,remaining:0}};
+  expect(readDelegations(r,scope).advisory_budget?.remaining).toBe(0);
+  expect(readDelegations({...r,advisory_budget:null},scope).advisory_budget).toBeNull();
+  for (const bad of [{remaining:1},{used:0,remaining:3},{used:4.2},{limit:0},{limit:61,remaining:57}]) {
+    expect(()=>readDelegations({...r,advisory_budget:{...r.advisory_budget,...bad}},scope)).toThrow();
+  }
+});

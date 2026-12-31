@@ -7,7 +7,8 @@ from nexus.benchmark_metrics import sample, distribution
 from typing import Callable
 
 from nexus.resources import snapshot
-from nexus.agent_budget import specialist_slot, specialist_threads
+from nexus.agent_budget import (BudgetDenied, GenerationBusy, audit_budget, budget_timeout,
+                                specialist_slot, specialist_threads)
 from nexus.intelligence import background_busy
 from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
 
@@ -27,6 +28,11 @@ def local_provider():
 
 
 async def compare(store, guardian, agent, baseline, candidate, *, provider=None, suite=SUITE):
+    with audit_budget(guardian, "comparison"):
+        return await _compare(store, guardian, agent, baseline, candidate, provider, suite)
+
+
+async def _compare(store, guardian, agent, baseline, candidate, provider, suite):
     fixtures = fixtures_for(agent, suite)
     if baseline == candidate:
         raise ValueError("Select two distinct local models and an implemented specialist")
@@ -39,7 +45,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         raise PermissionError("Fixed model profile does not allow comparison")
     provider = provider if provider is not None else local_provider()
     if background_busy(provider.generation):
-        raise ValueError("Generation busy")
+        raise GenerationBusy()
     if store.controls.ticket(agent) != ticket:
         raise PermissionError("Profile changed")
 
@@ -48,7 +54,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.controls.ticket(agent) != ticket:
             raise PermissionError("Benchmark revoked")
         if specialist_threads(snapshot(store.path.parent), profile) < options["num_thread"]:
-            raise PermissionError("Specialist CPU budget changed")
+            raise BudgetDenied("cpu", "Specialist CPU budget changed")
 
     async def bounded(awaitable):
         pending = asyncio.ensure_future(awaitable)
@@ -113,7 +119,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         )
 
     with specialist_slot(store.path) as check_slot:
-        async with asyncio.timeout_at(check_slot(profile)), provider.generation:
+        async with budget_timeout(check_slot(profile)), provider.generation:
             check()
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}

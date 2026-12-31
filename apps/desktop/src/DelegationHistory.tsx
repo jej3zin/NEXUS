@@ -88,6 +88,13 @@ function Lookup({scope,onUnavailable}: Props) {
     {report && <>
       <p>Projeto · <code>{report.project_id}</code></p>
       <p>O recibo permite comparar consultas. Uma proposta de Dot não conclui a tarefa formal.</p>
+      {scope.kind==="project" && report.advisory_budget && <p>
+        <strong>Consultas de Dots no projeto</strong> · {report.advisory_budget.used} de {report.advisory_budget.limit} utilizadas.
+        {" "}{report.advisory_budget.remaining === 0 ? "Limite esgotado." : "Restantes · "+report.advisory_budget.remaining+"."}
+        {" "}Cada entrada na fila conta, inclusive em caso de falha ou cancelamento. As tentativas formais são separadas.
+      </p>}
+      {scope.kind==="project" && report.advisory_budget===null &&
+        <p role="alert">Contagem de consultas indisponível. Novos encaminhamentos do projeto estão bloqueados.</p>}
       <Entries report={report} observed={observed}/>
     </>}
   </section>;

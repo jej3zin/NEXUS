@@ -1,4 +1,5 @@
 """Local planning admission. Never install, switch mid-plan or use remote providers."""
+from nexus.agent_budget import reject_resource_fit
 from nexus.model_providers import OllamaCatalog
 from nexus.model_router import hardware_budget, identity, route
 from nexus.resources import snapshot, gpu_snapshot
@@ -30,5 +31,5 @@ async def planning_selection(guardian, catalog, root, epoch, action, pinned=None
         budget = hardware_budget(snapshot(root), gpu_snapshot(), reserve_ram_mib=reserve_ram_mib)
         result = route(profiles, installed, budget, "planning", context_tokens, "balanced")
         if result["selected"] is None:
-            raise ValueError("No admitted reviewed planning model")
+            reject_resource_fit(result, "No admitted reviewed planning model")
         return result["selected"]

@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import uuid4
 from nexus.schema_objects import initialize_domain
 from nexus.agent_ownership import AgentOwnership
+from nexus.agent_budget import BudgetConflict, audit_budget, require_ram
 
 class AgentTasks:
     def __init__(self, path):
@@ -55,12 +56,14 @@ class AgentTasks:
             if not self.controls.enabled(agent, db):
                 raise PermissionError("Agent or area disabled")
             if db.execute("SELECT count(*) FROM agent_tasks WHERE state IN ('queued','running','stopping','pausing','paused')").fetchone()[0]>=100:
-                raise ValueError("Queue full")
+                raise BudgetConflict("queue", "Queue full")
             if binding is not None and self.controls.ticket(agent, db) != binding["agent_revision"]:
                 raise PermissionError("Specialist changed")
             if binding is not None and "project_ref" in binding:
-                from nexus.project_dot import require_intent
+                from nexus.project_dot import require_advisory_capacity, require_intent
                 require_intent(db, binding["project_ref"], agent, goal)
+                # Admission and the binding that spends it share the writer transaction.
+                require_advisory_capacity(db, binding["project_ref"])
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
             if binding is not None:
                 # Protect the interval between confirmed enqueue and inference.
@@ -204,7 +207,7 @@ class AgentTasks:
 
     def run(self, task, guardian):
         guardian.require("agents.run")
-        from nexus.resources import admission_ram, snapshot
+        from nexus.resources import snapshot
         epoch=guardian.epoch
         item=self.get(task)
         if item is None:
@@ -215,9 +218,8 @@ class AgentTasks:
         ticket=self.controls.ticket(item["agent"])
         if ticket!=observed["revision"]:
             raise PermissionError("Profile changed")
-        ram=admission_ram(snapshot(self.path.parent))
-        if ram is None or ram["available"]<observed["profile"]["minimum_available_ram_mib"]*1024*1024:
-            raise PermissionError("Insufficient available RAM for specialist")
+        with audit_budget(guardian, "run"):
+            require_ram(snapshot(self.path.parent), observed["profile"]["minimum_available_ram_mib"])
         if not self.transition(task,"queued","running",expected_ticket=ticket):
             raise ValueError("Task not queued")
         try:

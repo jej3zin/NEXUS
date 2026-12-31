@@ -9,6 +9,7 @@ import re
 import sqlite3
 from time import monotonic
 from nexus.project_activity import project_activity
+from nexus.agent_budget import BudgetConflict, GenerationBusy, audit_budget, audit_refusal, require_ram
 from uuid import uuid4
 
 from nexus.schema_objects import initialize_domain
@@ -163,6 +164,18 @@ class ProjectStore:
         """
         remaining = state["recovery"]["attempts_remaining"]
         completed = set(state["recovery"]["completed"])
+        # Rank only runnable entries. Human acceptance is still required before
+        # a dependent can run. Equal priorities retain deterministic key order.
+        milestones = set(state["plan"]["milestones"]) - completed
+        dependencies = {t["key"]: set(t["definition"]["depends_on"]) - completed
+                        for t in state["tasks"] if t["state"] == "pending"}
+        path = set(milestones)
+        todo = list(path)
+        while todo:
+            for dependency in dependencies.get(todo.pop(), ()):
+                if dependency not in path:
+                    path.add(dependency)
+                    todo.append(dependency)
         suggestions = []
         rows = []
         for task in state["tasks"]:
@@ -215,8 +228,11 @@ class ProjectStore:
                     except ValueError:
                         integrity = "invalid"
                         decision = "invalid_handoff"
-                if integrity != "invalid" and len(suggestions) < min(3, remaining):
-                    suggestions.append(task["key"])
+                if integrity != "invalid":
+                    key = task["key"]
+                    unlocks = sum(missing == {key} for missing in dependencies.values())
+                    suggestions.append((key not in path, key not in milestones, -unlocks,
+                                        task["attempts"], key))
             row = {"key": task["key"], "decision": decision, "missing_dependencies": missing,
                    "specialist": role, "accepted_sources": sources, "handoff_integrity": integrity}
             if decision == "review_execution" and role is not None:
@@ -224,7 +240,8 @@ class ProjectStore:
                 row["dot_handoff"] = proposal(state, task, sources)
             rows.append(row)
         return {"state_sha256": state["recovery"]["state_sha256"], "tasks": rows,
-                "suggested_batch": suggestions, "executor_busy": busy,
+                "suggested_batch": [entry[-1] for entry in sorted(suggestions)[:min(3, remaining)]],
+                "executor_busy": busy,
                 "authorization_to_execute": False}
 
     def recovery_view(self, state, epoch):
@@ -504,9 +521,9 @@ class ProjectStore:
     def run(self,g,skills,project,key,confirmed,admit,agents=None):
         if confirmed is not True:
             raise PermissionError("Explicit execution required")
-        with project_activity(self.path) as acquired:
+        with audit_budget(g, "project"), project_activity(self.path) as acquired:
             if not acquired:
-                raise ValueError("Project execution busy")
+                raise GenerationBusy("Project execution busy")
             if self.recover_abandoned_claims(g):
                 raise ValueError("Interrupted projects recovered; read current checkpoint")
             return self._run(g,skills,project,key,confirmed,admit,agents)
@@ -610,7 +627,11 @@ class ProjectStore:
         claim=str(uuid4())
         with g.lock,closing(self.connect()) as db,db:
             g.require("projects.run")
-            admit(self.path.parent)
+            try:
+                admit(self.path.parent)
+            except (RuntimeError, OSError):
+                audit_refusal(g, "batch" if expected_epoch is not None else "project", "resources")
+                raise
             epoch=g.epoch
             declaration = db.execute("SELECT definition FROM strategic_tasks WHERE project_id=? AND key=?",
                                      (project, key)).fetchone()
@@ -628,7 +649,7 @@ class ProjectStore:
             if self.project(db,project)["state"]!="active":
                 raise ValueError("Project not active")
             if db.execute("SELECT 1 FROM strategic_tasks WHERE state='running' LIMIT 1").fetchone():
-                raise ValueError("Project execution busy")
+                raise GenerationBusy("Project execution busy")
             tasks=self.tasks(db,project)
             states={t["key"]:t["state"] for t in tasks}
             task=next((t for t in tasks if t["key"]==key),None)
@@ -644,15 +665,13 @@ class ProjectStore:
                 inputs = self.checked_agent_inputs(project, task, tasks)
                 source_snapshot = self.handoff_sources(inputs, tasks)
                 ticket = agents.controls.ticket(args["role"], db)
-                from nexus.resources import admission_ram, snapshot
+                from nexus.resources import snapshot
                 profile=agents.controls.profile(args["role"],db)["profile"]
-                ram=admission_ram(snapshot(self.path.parent))
-                if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
-                    raise PermissionError("Insufficient available RAM for specialist")
+                require_ram(snapshot(self.path.parent), profile["minimum_available_ram_mib"])
                 if expected_agent_ticket is not None and ticket != expected_agent_ticket:
                     raise PermissionError("Batch agent availability changed")
             if sum(t["attempts"] for t in tasks)>=self.metadata(db,project)["max_attempts"]:
-                raise ValueError("Project attempt budget exhausted")
+                raise BudgetConflict("attempts", "Project attempt budget exhausted")
             db.execute("UPDATE strategic_tasks SET state='running',claim=?,attempts=attempts+1 WHERE project_id=? AND key=?",(claim,project,key))
             self.event(db,project,key,"claimed")
             if g.status()["stopped"] or g.epoch != epoch:
@@ -745,9 +764,9 @@ class ProjectStore:
             raise PermissionError("Explicit batch approval required")
         if not isinstance(keys,list) or not 1<=len(keys)<=3 or not all(isinstance(k,str) and KEY.fullmatch(k) for k in keys) or len(set(keys))!=len(keys):
             raise ValueError("Invalid batch")
-        with project_activity(self.path) as acquired:
+        with audit_budget(g, "batch"), project_activity(self.path) as acquired:
             if not acquired:
-                raise ValueError("Project execution busy")
+                raise GenerationBusy("Project execution busy")
             if self.recover_abandoned_claims(g):
                 raise ValueError("Interrupted projects recovered; read current checkpoint")
             tickets = {}
@@ -762,8 +781,11 @@ class ProjectStore:
                         or not hmac.compare_digest(checkpoint(value), expected_checkpoint)):
                     raise ValueError("Project changed; review current checkpoint")
                 ready={t["key"] for t in value["tasks"] if t["ready"] and t["definition"]["kind"] in {"skill","agent"}}
-                if not set(keys)<=ready or value["attempts_used"]+len(keys)>value["plan"]["max_attempts"]:
+                if not set(keys)<=ready:
                     raise ValueError("Batch not ready or exceeds budget")
+                if value["attempts_used"]+len(keys)>value["plan"]["max_attempts"]:
+                    raise BudgetConflict("attempts", "Batch not ready or exceeds budget")
+                minimum_ram = 0
                 for task in value["tasks"]:
                     definition = task["definition"]
                     if task["key"] in keys and definition["kind"] == "agent":
@@ -772,7 +794,14 @@ class ProjectStore:
                         # Reject known bad inputs before any member spends budget.
                         # _run still checks each claim and publication for later drift.
                         self.checked_agent_inputs(project, task, value["tasks"])
-                        tickets[task["key"]] = agents.controls.ticket(definition["arguments"]["role"], db)
+                        role = definition["arguments"]["role"]
+                        tickets[task["key"]] = agents.controls.ticket(role, db)
+                        profile = agents.controls.profile(role, db)["profile"]
+                        minimum_ram = max(minimum_ram, profile["minimum_available_ram_mib"])
+                if minimum_ram:
+                    # Serial batch. Preserve earlier attempts if a later member cannot fit.
+                    from nexus.resources import snapshot
+                    require_ram(snapshot(self.path.parent), minimum_ram)
             for key in keys:
                 self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision,expected_agent_ticket=tickets.get(key))
             return self.get(g,project)

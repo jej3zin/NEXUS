@@ -65,3 +65,35 @@ def require_intent(db, reference, agent, goal):
     if observed["agent"] != agent or observed["goal"] != goal:
         raise PermissionError("Project Dot goal or role changed")
     return observed
+
+
+def advisory_budget(db, project, limit):
+    """Count committed admissions, including interruptions, outside the event/UI windows."""
+    if type(limit) is not int or not 1 <= limit <= 60:
+        return None
+    # Unknown ownership cannot safely replenish the budget. Avoid exposing any
+    # other project's records or interpreting a corrupt record as free capacity.
+    used, unknown = db.execute("""
+        SELECT count(*) FILTER (WHERE owner=?), count(*) FILTER (WHERE owner='')
+        FROM (
+            SELECT CASE WHEN NOT json_valid(intent) THEN ''
+                        WHEN json_type(intent,'$.review_id') IS NOT 'text' THEN ''
+                        WHEN json_type(intent,'$.project_ref') IS NULL THEN NULL
+                        WHEN json_type(intent,'$.project_ref.project_id') IS NOT 'text' THEN ''
+                        WHEN length(json_extract(intent,'$.project_ref.project_id')) != 36 THEN ''
+                        ELSE json_extract(intent,'$.project_ref.project_id')
+                   END AS owner
+            FROM agent_dot_bindings
+        )""", (project,)).fetchone()
+    if unknown:
+        return None
+    return {"limit": limit, "used": used, "remaining": max(0, limit - used)}
+
+
+def require_advisory_capacity(db, reference):
+    from nexus.agent_budget import BudgetConflict
+    from nexus.projects import ProjectStore
+    project = reference["project_id"]
+    budget = advisory_budget(db, project, ProjectStore.metadata(db, project)["max_attempts"])
+    if budget is None or not budget["remaining"]:
+        raise BudgetConflict("advisory", "Project advisory budget unavailable")

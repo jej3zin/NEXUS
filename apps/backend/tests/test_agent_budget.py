@@ -184,4 +184,73 @@ def test_reviewed_model_rechecked_before_each_call(tmp_path, monkeypatch, mode):
         with pytest.raises(ValueError, match="No admitted"):
             asyncio.run(execution)
         provider.complete_messages.assert_not_awaited()
+        expected = "ram" if mode == "low_ram" else "vram"
+        assert [e["action"] for e in guardian.audit(decision="deny")] == ["agents.budget.plan."+expected]
         assert store.get(task)["result"] is None
+
+
+@pytest.mark.parametrize("reason", ["ram", "cpu", "busy", "policy"])
+def test_audit_uses_fixed_codes_on_independent_guardian(tmp_path, monkeypatch, reason):
+    db = tmp_path / "private.db"
+    security = tmp_path / "guardian.db"
+    db.touch()
+    security.touch()
+    store = AgentTasks(db)
+    guardian = RuntimeGuardian(security, Policy(ACTIONS))
+    task = store.submit("planner", "Private prompt")["id"]
+    sample = dict(SAMPLE)
+    if reason == "ram":
+        sample["effective_ram"] = None
+    if reason == "cpu":
+        sample["cpu"] = {"effective_logical": None}
+    if reason == "policy":
+        guardian.policy = Policy(ACTIONS - {"agents.run"})
+    monkeypatch.setattr(planning, "snapshot", lambda _: sample)
+    run = planning.execute(store, None, guardian, task, "secret:model")
+    if reason == "busy":
+        with inference_slot(db, chat=True), pytest.raises(GenerationBusy):
+            asyncio.run(run)
+    else:
+        with pytest.raises(PermissionError):
+            asyncio.run(run)
+    assert store.get(task)["state"] == "queued"
+    reopened = RuntimeGuardian(security, Policy(ACTIONS))
+    denied = reopened.audit(decision="deny")
+    actions = [row["action"] for row in denied]
+    assert actions == (["agents.run"] if reason == "policy" else ["agents.budget.plan."+reason])
+    for secret in ("Private prompt", "secret:model", task, str(db)):
+        assert secret not in json.dumps(denied)
+
+
+def test_timer_distinguishes_provider_failure_and_expiration(tmp_path):
+    from nexus.agent_budget import audit_budget, budget_timeout, BudgetExpired
+    db = tmp_path / "db"
+    db.touch()
+    guardian = RuntimeGuardian(db, Policy(ACTIONS))
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        with pytest.raises(TimeoutError, match="simulated"):
+            with audit_budget(guardian, "plan"):
+                async with budget_timeout(loop.time()+30):
+                    raise TimeoutError("simulated")
+        assert not guardian.audit(decision="deny")
+        with pytest.raises(BudgetExpired):
+            with audit_budget(guardian, "plan"):
+                async with budget_timeout(loop.time()):
+                    await asyncio.sleep(0)
+        assert [e["action"] for e in guardian.audit(decision="deny")] == ["agents.budget.plan.timeout"]
+
+    asyncio.run(scenario())
+
+
+def test_audit_failure_keeps_denial_and_sanitizes_warning(tmp_path, caplog):
+    from nexus.agent_budget import audit_budget, BudgetDenied
+    db = tmp_path / "db"
+    db.touch()
+    guardian = RuntimeGuardian(db, Policy(ACTIONS))
+    with patch.object(guardian, "_audit", side_effect=OSError("private content")):
+        with pytest.raises(BudgetDenied), audit_budget(guardian, "dot"):
+            raise BudgetDenied("ram", "private request")
+    assert "dot/ram" in caplog.text
+    assert "private" not in caplog.text
