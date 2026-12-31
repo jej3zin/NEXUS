@@ -122,6 +122,7 @@ class ProjectStore:
     def ready(item,states):
         return item["state"]=="pending" and all(states.get(dep)=="completed" for dep in item["definition"]["depends_on"])
 
+    @classmethod
     def detail(self,db,project):
         value=self.project(db,project)
         tasks=self.tasks(db,project)
@@ -209,8 +210,12 @@ class ProjectStore:
                         decision = "invalid_handoff"
                 if integrity != "invalid" and len(suggestions) < min(3, remaining):
                     suggestions.append(task["key"])
-            rows.append({"key": task["key"], "decision": decision, "missing_dependencies": missing,
-                         "specialist": role, "accepted_sources": sources, "handoff_integrity": integrity})
+            row = {"key": task["key"], "decision": decision, "missing_dependencies": missing,
+                   "specialist": role, "accepted_sources": sources, "handoff_integrity": integrity}
+            if decision == "review_execution" and role is not None:
+                from nexus.project_dot import proposal
+                row["dot_handoff"] = proposal(state, task, sources)
+            rows.append(row)
         return {"state_sha256": state["recovery"]["state_sha256"], "tasks": rows,
                 "suggested_batch": suggestions, "executor_busy": busy,
                 "authorization_to_execute": False}

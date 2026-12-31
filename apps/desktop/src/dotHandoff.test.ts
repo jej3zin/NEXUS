@@ -64,3 +64,20 @@ it("recognizes only explicit managed persistence capability and validated persis
  expect(()=>parseDotPermissions([{...raw,extra:true}])).toThrow();
  expect(()=>dotDispatchArgs(prepareDotHandoff({...dot,skill:"normalize@1"},"abc"),review,"persistent")).toThrow();
 });
+
+it("carries exact project reference in one-task review and result",async()=>{
+ const dot={id:"12345678-1234-1234-1234-123456789abc",label:"Teste",agent:"reviewer",provider:"ollama",model:"local@"+"a".repeat(64),skill:null};
+ const ref={project_id:"12345678-1234-1234-1234-123456789abc",task_key:"review",checkpoint:"d".repeat(64)};
+ const intent=prepareDotHandoff(dot,"abc",ref);
+ const receipt={agent:"reviewer",provider:"ollama",model:dot.model,skill:null,goal_sha256:"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",review_id:"c".repeat(32),agent_revision:0,model_revision:1,guardian_epoch:0,review_only:true,authorization_to_execute:false,queued:false,inference_executed:false};
+ const review=await verifyDotReview(intent,receipt);
+ expect(JSON.parse(dotPreviewArgs(intent).task).project_ref).toEqual(ref);
+ expect(JSON.parse(dotDispatchArgs(intent,review).task).project_ref).toEqual(ref);
+ expect(()=>dotDispatchArgs(intent,review,"always")).toThrow();
+ expect(()=>dotDispatchArgs(intent,review,"persistent")).toThrow();
+ expect(()=>prepareDotHandoff({...dot,skill:"normalize@1"},"abc",ref)).toThrow();
+ const done={id:"12345678-1234-1234-1234-123456789abc",agent:"reviewer",goal:"abc",state:"completed",result:"Proposal",dot:{provider:"ollama",model:dot.model,skill:null,goal_sha256:review.goal_sha256,project_ref:ref}};
+ expect(verifyDotResult(intent,review,done).result).toBe("Proposal");
+ expect(()=>verifyDotResult(intent,review,{...done,dot:{...done.dot,project_ref:{...ref,task_key:"other"}}})).toThrow();
+ expect(()=>verifyDotResult(prepareDotHandoff(dot,"abc"),review,done)).toThrow();
+});

@@ -37,6 +37,8 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         if dot_review != binding["review_id"] or model is not None or provider is not None or conversation or history or knowledge_context:
             raise PermissionError("Exact Dot runtime required")
         required += ("agents.read","agents.write")
+        if "project_ref" in binding:
+            required += ("projects.read",)
         if binding["skill"] is not None:
             required += ("skills.read","skills.run")
         with guardian.lock:

@@ -1,15 +1,18 @@
 /** Portable Dot review and explicit dispatch contract, independent of chat layout. */
 import {parseDot,type Dot} from "./unifiedCapabilities";
 
-export type DotHandoff = Readonly<{dot:Dot; goal:string}>;
-export function prepareDotHandoff(dot:unknown,goal:string):DotHandoff {
+export type ProjectDotRef=Readonly<{project_id:string;task_key:string;checkpoint:string}>;
+export type ProjectDotProposal=Readonly<{project_ref:ProjectDotRef;agent:"planner"|"archivist"|"reviewer";goal:string;authorization_to_execute:false}>;
+export type DotHandoff = Readonly<{dot:Dot; goal:string;projectRef?:ProjectDotRef}>;
+export function prepareDotHandoff(dot:unknown,goal:string,projectRef?:ProjectDotRef):DotHandoff {
  const reference=parseDot(dot);
  if(reference.agent==="developer"||typeof goal!=="string"||!goal.trim()||goal.length>4000)throw Error("Invalid handoff");
- return Object.freeze({dot:Object.freeze(reference),goal});
+ if(projectRef&&(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(projectRef.project_id)||!/^[a-z][a-z0-9-]{0,39}$/.test(projectRef.task_key)||!/^[0-9a-f]{64}$/.test(projectRef.checkpoint)||reference.provider!=="ollama"||reference.skill!==null))throw Error("Invalid project handoff");
+ return Object.freeze({dot:Object.freeze(reference),goal,...(projectRef?{projectRef:Object.freeze({...projectRef})}:{})});
 }
 export function dotPreviewArgs(intent:DotHandoff){
  return {action:"dot-preview",agent:intent.dot.agent,provider:intent.dot.provider,goal:intent.goal,
-  task:JSON.stringify({model:intent.dot.model,skill:intent.dot.skill}),confirmed:true};
+  task:JSON.stringify({model:intent.dot.model,skill:intent.dot.skill,...(intent.projectRef?{project_ref:intent.projectRef}:{})}),confirmed:true};
 }
 export type DotReview=Readonly<{agent_revision:number;model_revision:number;guardian_epoch:number;goal_sha256:string;review_id:string}>;
 export async function verifyDotReview(intent:DotHandoff,value:unknown):Promise<DotReview>{
@@ -25,11 +28,11 @@ export async function verifyDotReview(intent:DotHandoff,value:unknown):Promise<D
 
 export function dotDispatchArgs(intent:DotHandoff,review:DotReview,mode:"task"|"always"|"persistent"|"saved"="task",permission?:DotPermission){
  if(intent.dot.provider!=="ollama"||!(/^[0-9a-f]{32}$/).test(review.review_id))throw Error("Dot runtime unavailable");
- if(mode!=="task"&&intent.dot.skill!==null)throw Error("Standing permission is text-only");
+ if(mode!=="task"&&(intent.dot.skill!==null||intent.projectRef))throw Error("Standing permission is text-only");
  if(mode==="saved"&&(!permission||!matchesDotPermission(intent,review,permission)))throw Error("Permission scope changed");
  if(mode!=="saved"&&permission)throw Error("Unexpected permission");
  return {...dotPreviewArgs(intent),action:"dot-dispatch",task:JSON.stringify({model:intent.dot.model,skill:intent.dot.skill,review_id:review.review_id,
-  permission_mode:mode,...(mode==="saved"?{permission_id:permission!.id}:{})})};
+  permission_mode:mode,...(intent.projectRef?{project_ref:intent.projectRef}:{}),...(mode==="saved"?{permission_id:permission!.id}:{})})};
 }
 export function verifyDotResult(intent:DotHandoff,review:DotReview,value:unknown):{id:string;result:string}{
  if(!value||typeof value!=="object"||Array.isArray(value))throw Error("Invalid Dot result");
@@ -37,6 +40,8 @@ export function verifyDotResult(intent:DotHandoff,review:DotReview,value:unknown
  if(typeof row.id!=="string"||!(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/).test(row.id)||
     row.agent!==intent.dot.agent||row.goal!==intent.goal||row.state!=="completed"||typeof row.result!=="string"||!row.result.trim()||row.result.length>16000||
     !ref||ref.model!==intent.dot.model||ref.skill!==intent.dot.skill||ref.provider!==intent.dot.provider||ref.goal_sha256!==review.goal_sha256)throw Error("Unbound Dot result");
+ const project=ref.project_ref as Record<string,unknown>|undefined;
+ if(intent.projectRef?(!project||Object.keys(project).length!==3||project.project_id!==intent.projectRef.project_id||project.task_key!==intent.projectRef.task_key||project.checkpoint!==intent.projectRef.checkpoint):project!==undefined)throw Error("Project reference changed");
  return {id:row.id,result:row.result};
 }
 

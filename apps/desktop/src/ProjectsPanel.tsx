@@ -1,10 +1,13 @@
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
+import {DotHandoffReview} from "./DotHandoffReview";
+import {DOT_KEY,parseDots,type Dot} from "./unifiedCapabilities";
+import type {ProjectDotProposal} from "./dotHandoff";
 
 export type ProjectSummary={id:string;objective:string;state:string};
 type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
 type Recovery={state_sha256:string;attempts_remaining:number;completed:string[];awaiting_review:string[];resume:string|null;retry:Record<string,string>};
-type Coordination={state_sha256:string;tasks:{key:string;decision:string;missing_dependencies:string[];specialist:string|null;accepted_sources:{task_key:string;agent:string}[];handoff_integrity?:'none'|'digest_match'|'legacy_match'|'invalid'}[];suggested_batch:string[];executor_busy:boolean;authorization_to_execute:false};
+type Coordination={state_sha256:string;tasks:{key:string;decision:string;missing_dependencies:string[];specialist:string|null;accepted_sources:{task_key:string;agent:string}[];handoff_integrity?:'none'|'digest_match'|'legacy_match'|'invalid';dot_handoff?:ProjectDotProposal}[];suggested_batch:string[];executor_busy:boolean;authorization_to_execute:false};
 const decisions:Record<string,string>={completed:"Aceita",cancelled:"Cancelada",running:"Em execução",project_inactive:"Projeto inativo",review_result:"Revisar resultado",review_retry:"Revisar nova tentativa",blocked:"Bloqueada",dependencies:"Aguardando dependências",manual_review:"Revisão manual",budget:"Limite de tentativas",executor_busy:"Executor ocupado",review_execution:"Candidata à revisão de execução",invalid_handoff:"Evidência de repasse inválida"};
 type Project=ProjectSummary&{recovery?:Recovery;coordination?:Coordination;tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
@@ -38,6 +41,17 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
  const [note,setNote]=useState("");
  const [status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
+ const [dotChoice,setDotChoice]=useState<{proposal:ProjectDotProposal;dots:Dot[]}|null>(null);
+ const [dotReview,setDotReview]=useState<{proposal:ProjectDotProposal;dot:Dot}|null>(null);
+ function prepareDot(proposal:ProjectDotProposal){
+  setDotChoice(null);setDotReview(null);setStatus("");
+  try{
+   if(proposal.authorization_to_execute!==false||proposal.project_ref.project_id!==selected?.id||proposal.project_ref.checkpoint!==selected?.coordination?.state_sha256)throw Error("Stale project");
+   const dots=parseDots(JSON.parse(localStorage.getItem(DOT_KEY)??"[]")).filter(d=>d.agent===proposal.agent&&d.provider==="ollama"&&d.skill===null);
+   if(!dots.length){setStatus("Nenhum Dot textual Ollama compatível. Configure uma referência na área de Dots.");return;}
+   setDotChoice({proposal,dots});
+  }catch{setStatus("Referências de Dots indisponíveis ou projeto alterado.");}
+ }
  async function call<T>(action:string,project="",key="",payload:unknown={}){
   return invoke<T>("backend_projects",{action,project,key,payload});
  }
@@ -48,7 +62,7 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
  async function run(action:string,id="",key=""){
   if(busy)return;
   if(["approve","pause","resume","cancel","run","accept","retry","batch","preview"].includes(action)&&!window.confirm("Confirmar "+action+" para o projeto selecionado"+(key?" / "+key:"")+"?"))return;
-  setBusy(true);setStatus("");
+  setBusy(true);setStatus("");setDotChoice(null);setDotReview(null);
   try {
    if(action==="create"){
     const created=await call<Project>("create","","",{objective,tasks:JSON.parse(definition),plan:JSON.parse(plan)});
@@ -91,7 +105,9 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
  <h4>Próximas decisões</h4>
  <p>Propostas locais. Permissões, disponibilidade dos especialistas e recursos são reavaliados antes de executar.</p>
  {selected.coordination.executor_busy&&<p>Há uma tarefa em execução registrada.</p>}
- <ul>{selected.coordination.tasks.map(t=><li key={t.key}>{t.key} · {decisions[t.decision]??"Indisponível"}{t.specialist&&" · "+t.specialist}{t.missing_dependencies.length>0&&" · Aguardando "+t.missing_dependencies.join(", ")}{t.handoff_integrity==="invalid"&&<p role="alert">Revisão bloqueada. O repasse diverge dos registros aceitos.</p>}{t.handoff_integrity==="digest_match"&&<p>Digest do repasse conferido com as fontes registradas.</p>}{t.handoff_integrity==="legacy_match"&&<p>Repasse anterior sem digest. Excerto conferido.</p>}{t.accepted_sources.length>0&&<p>Referências aceitas para repasse: {t.accepted_sources.map(s=>s.agent+" / "+s.task_key).join(", ")}</p>}</li>)}</ul>
+ <ul>{selected.coordination.tasks.map(t=><li key={t.key}>{t.key} · {decisions[t.decision]??"Indisponível"}{t.specialist&&" · "+t.specialist}{t.missing_dependencies.length>0&&" · Aguardando "+t.missing_dependencies.join(", ")}{t.handoff_integrity==="invalid"&&<p role="alert">Revisão bloqueada. O repasse diverge dos registros aceitos.</p>}{t.handoff_integrity==="digest_match"&&<p>Digest do repasse conferido com as fontes registradas.</p>}{t.handoff_integrity==="legacy_match"&&<p>Repasse anterior sem digest. Excerto conferido.</p>}{t.accepted_sources.length>0&&<p>Referências aceitas para repasse: {t.accepted_sources.map(s=>s.agent+" / "+s.task_key).join(", ")}</p>}{t.dot_handoff&&<button type="button" disabled={busy||!!dotReview} onClick={()=>prepareDot(t.dot_handoff!)}>Preparar encaminhamento Dot · {t.key}</button>}</li>)}</ul>
+ {dotChoice&&<section aria-label="Selecionar Dot para tarefa"><p>Selecione explicitamente o Dot para {dotChoice.proposal.project_ref.task_key}.</p>{dotChoice.dots.map(dot=><button type="button" key={dot.id} disabled={busy} onClick={()=>{setDotReview({dot,proposal:dotChoice.proposal});setDotChoice(null);}}>{dot.label} · {dot.model}</button>)}<button type="button" onClick={()=>setDotChoice(null)}>Cancelar seleção</button></section>}
+ {dotReview&&<DotHandoffReview key={dotReview.dot.id+dotReview.proposal.project_ref.checkpoint+dotReview.proposal.project_ref.task_key} dot={dotReview.dot} project={dotReview.proposal} onClose={()=>setDotReview(null)}/>}
  <button disabled={busy||selected.coordination.suggested_batch.length===0} onClick={()=>setBatchKeys([...selected.coordination!.suggested_batch])}>Preparar lote sugerido ({selected.coordination.suggested_batch.length}/3)</button>
  </section>}
  <p>Plano anterior: {selected.plan.parent||"nenhum"}</p>

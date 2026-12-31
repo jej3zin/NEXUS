@@ -1,4 +1,5 @@
 from uuid import UUID
+from contextlib import closing
 from typing import Literal
 from fastapi import APIRouter, Request, HTTPException
 from pydantic import BaseModel, Field, StrictBool, ConfigDict
@@ -92,6 +93,13 @@ def cancel(task: UUID, request: Request):
 from nexus.agent_planning import execute
 import httpx
 
+class ProjectDotRef(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    project_id: str = Field(pattern=r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+    task_key: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    checkpoint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class DotPreviewInput(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     agent: Literal["planner", "archivist", "reviewer"]
@@ -100,6 +108,25 @@ class DotPreviewInput(BaseModel):
     skill: str | None = Field(max_length=44)
     goal: str = Field(min_length=1, max_length=4000)
     confirmed: StrictBool
+    project_ref: ProjectDotRef | None = None
+
+
+def check_project_dot(body, request):
+    if body.project_ref is None:
+        return None
+    if body.provider != "ollama" or body.skill is not None:
+        raise PermissionError("Project Dot requires text-only Ollama")
+    authorize(request, "projects.read")
+    from nexus.project_dot import require_intent
+    ref = body.project_ref.model_dump()
+    state = request.app.state
+    with state.core.guardian.lock, closing(state.agents.connect()) as db:
+        epoch = state.core.guardian.epoch
+        db.execute("BEGIN")
+        require_intent(db, ref, body.agent, body.goal)
+        if state.core.guardian.status()["stopped"] or state.core.guardian.epoch != epoch:
+            raise PermissionError("Project Dot review revoked")
+    return ref
 
 
 @router.post("/dots/preview")
@@ -112,11 +139,13 @@ async def dot_preview(body: DotPreviewInput, request: Request):
     from nexus.model_router_api import model_catalog, local_provider
     state = request.app.state
     try:
+        project_ref = check_project_dot(body, request)
         receipt = await preview(state.core.guardian, state.agents.controls, model_catalog(request, body.provider),
                              local_provider(request, body.provider), state.skills, state.db.parent,
                              agent=body.agent, provider_name=body.provider, model=body.model,
                              skill=body.skill, goal=body.goal)
-        return reviews.issue(state.core.guardian, receipt)
+        check_project_dot(body, request)
+        return reviews.issue(state.core.guardian, receipt, project_ref=project_ref)
     except PermissionError:
         raise HTTPException(403, "Dot preview denied or revoked")
     except (ValueError, KeyError, TypeError, AttributeError):
@@ -167,8 +196,8 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
         raise HTTPException(403, "Explicit Ollama Dot dispatch required")
     if (body.permission_mode == "saved") != (body.permission_id is not None):
         raise HTTPException(422, "Exact saved permission identity required")
-    if body.permission_mode != "task" and body.skill is not None:
-        raise HTTPException(403, "Standing permission cannot authorize skills")
+    if body.permission_mode != "task" and (body.skill is not None or body.project_ref is not None):
+        raise HTTPException(403, "Standing permission cannot authorize skills or project delegations")
     authorize(request, "agents.write")
     authorize(request, "agents.run")
     check_resources(request)
@@ -180,16 +209,20 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
     guardian, store = state.core.guardian, state.agents
     task = None
     try:
+        project_ref = check_project_dot(body, request)
         reviewed = reviews.consume(guardian,body.review_id,agent=body.agent,provider=body.provider,
-                                   model=body.model,skill=body.skill,goal=body.goal)
+                                   model=body.model,skill=body.skill,goal=body.goal,project_ref=project_ref)
         catalog = model_catalog(request,body.provider)
         fresh = await preview(guardian,store.controls,catalog,local_provider(request,body.provider),
                               state.skills,state.db.parent,agent=body.agent,provider_name=body.provider,
                               model=body.model,skill=body.skill,goal=body.goal)
         if reviewed != fresh:
             raise PermissionError("Review changed")
-        binding = binding_for(guardian,fresh,body.review_id)
+        check_project_dot(body, request)
+        binding = binding_for(guardian,fresh,body.review_id,project_ref=project_ref)
         actions = ("agents.write","agents.read","agents.run","models.read","resources.read","chat.generate")
+        if project_ref is not None:
+            actions += ("projects.read",)
         if body.skill is not None:
             actions += ("skills.read","skills.run")
         with guardian.authorized_publication(binding["guardian_epoch"],actions):

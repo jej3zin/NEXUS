@@ -56,7 +56,7 @@ def available(guardian, store):
 def _scope(binding):
     from nexus.dot_dispatch import SCOPE_FIELDS, validate_binding
     validate_binding(binding)
-    if binding["skill"] is not None:
+    if "project_ref" in binding or binding["skill"] is not None:
         raise PermissionError("Durable consent cannot authorize a Skill")
     return {k: binding[k] for k in SCOPE_FIELDS - {"guardian_epoch"}}
 

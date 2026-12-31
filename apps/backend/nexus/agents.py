@@ -49,6 +49,9 @@ class AgentTasks:
                 raise ValueError("Queue full")
             if binding is not None and self.controls.ticket(agent, db) != binding["agent_revision"]:
                 raise PermissionError("Specialist changed")
+            if binding is not None and "project_ref" in binding:
+                from nexus.project_dot import require_intent
+                require_intent(db, binding["project_ref"], agent, goal)
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
             if binding is not None:
                 db.execute("INSERT INTO agent_dot_bindings VALUES (?,?,?)",
@@ -62,6 +65,8 @@ class AgentTasks:
         if raw is not None:
             binding = json.loads(raw)
             item["dot"] = {key: binding[key] for key in ("provider","model","skill","goal_sha256")}
+            if "project_ref" in binding:
+                item["dot"]["project_ref"] = binding["project_ref"]
         return item
 
     @staticmethod
@@ -131,14 +136,19 @@ class AgentTasks:
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             if after in {"running", "completed"}:
-                bound = db.execute("SELECT review_id FROM agent_dot_bindings WHERE task_id=?", (task,)).fetchone()
+                bound = db.execute("SELECT review_id,intent FROM agent_dot_bindings WHERE task_id=?", (task,)).fetchone()
                 if (bound is None and dot_review is not None) or (bound is not None and bound["review_id"] != dot_review):
                     raise PermissionError("Exact Dot dispatch required")
-                row = db.execute("SELECT agent FROM agent_tasks WHERE id=?", (task,)).fetchone()
+                row = db.execute("SELECT agent,goal FROM agent_tasks WHERE id=?", (task,)).fetchone()
                 if row is None or not self.controls.enabled(row["agent"], db):
                     raise PermissionError("Agent or area disabled")
                 if expected_ticket is not None and self.controls.ticket(row["agent"], db)!=expected_ticket:
                     raise PermissionError("Specialist profile changed")
+                if bound is not None:
+                    binding = json.loads(bound["intent"])
+                    if "project_ref" in binding:
+                        from nexus.project_dot import require_intent
+                        require_intent(db, binding["project_ref"], row["agent"], row["goal"])
             return db.execute("UPDATE agent_tasks SET state=?,result=? WHERE id=? AND state=?",(after,result,task,before)).rowcount==1
 
     def cancel(self, task):

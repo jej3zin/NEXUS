@@ -19,7 +19,7 @@ DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
 
 def validate_binding(binding):
-    if not isinstance(binding, dict) or set(binding) not in (BINDING_FIELDS, BINDING_FIELDS | {"permission_id"}):
+    if not isinstance(binding, dict) or set(binding) not in (BINDING_FIELDS, BINDING_FIELDS | {"permission_id"}, BINDING_FIELDS | {"project_ref"}):
         raise ValueError("Invalid Dot binding")
     if binding["agent"] not in ("planner","archivist","reviewer") or binding["provider"] != "ollama":
         raise ValueError("Unsupported Dot runtime")
@@ -36,6 +36,11 @@ def validate_binding(binding):
         raise ValueError("Invalid goal digest")
     if "permission_id" in binding and (skill is not None or not isinstance(binding["permission_id"], str) or not TOKEN.fullmatch(binding["permission_id"])):
         raise ValueError("Invalid standing permission binding")
+    if "project_ref" in binding:
+        from nexus.project_dot import validate_reference
+        validate_reference(binding["project_ref"])
+        if skill is not None:
+            raise ValueError("Project Dot does not authorize skills")
     for key,minimum in (("agent_revision",0),("model_revision",1),("guardian_epoch",0)):
         if type(binding[key]) is not int or not minimum <= binding[key] <= (1<<53)-1:
             raise ValueError("Invalid revision")
@@ -47,19 +52,22 @@ class ReviewBook:
         self._lock = Lock()
         self._reviews = {}
 
-    def issue(self, guardian, receipt):
+    def issue(self, guardian, receipt, *, project_ref=None):
         if set(receipt) != RECEIPT_FIELDS or receipt["review_only"] is not True or any(receipt[k] is not False for k in ("authorization_to_execute","queued","inference_executed")):
             raise ValueError("Invalid preview")
+        if project_ref is not None:
+            from nexus.project_dot import validate_reference
+            validate_reference(project_ref)
         with self._lock:
             now = monotonic()
             self._reviews = {k:v for k,v in self._reviews.items() if v[0] > now}
             if len(self._reviews) >= 64:
                 raise ValueError("Too many outstanding reviews")
             review = token_hex(16)
-            self._reviews[review] = (now+120,guardian.instance,dict(receipt))
+            self._reviews[review] = (now+120,guardian.instance,dict(receipt),dict(project_ref) if project_ref is not None else None)
             return dict(receipt,review_id=review)
 
-    def consume(self, guardian, review, *, agent, provider, model, skill, goal):
+    def consume(self, guardian, review, *, agent, provider, model, skill, goal, project_ref=None):
         if not isinstance(review,str) or not TOKEN.fullmatch(review):
             raise ValueError("Invalid review identity")
         with self._lock:
@@ -67,7 +75,9 @@ class ReviewBook:
         if entry is None or entry[0] <= monotonic() or entry[1] != guardian.instance:
             raise PermissionError("Review expired, consumed or from another runtime")
         receipt = entry[2]
-        if guardian.epoch != receipt["guardian_epoch"] or guardian.status()["stopped"]:
+        if entry[3] != project_ref:
+            raise PermissionError("Project review changed")
+        if guardian.status()["stopped"] or guardian.epoch != receipt["guardian_epoch"]:
             raise PermissionError("Review revoked")
         expected = (agent,provider,model,skill,sha256(goal.encode("utf-8")).hexdigest())
         if expected != tuple(receipt[k] for k in ("agent","provider","model","skill","goal_sha256")):
@@ -78,11 +88,13 @@ class ReviewBook:
 reviews = ReviewBook()
 
 
-def binding_for(guardian, receipt, review_id, permission_id=None):
+def binding_for(guardian, receipt, review_id, permission_id=None, *, project_ref=None):
     binding = {k:receipt[k] for k in BINDING_FIELDS - {"review_id","guardian_instance"}}
     binding.update(review_id=review_id,guardian_instance=guardian.instance)
     if permission_id is not None:
         binding["permission_id"] = permission_id
+    if project_ref is not None:
+        binding["project_ref"] = dict(project_ref)
     validate_binding(binding)
     return binding
 
@@ -95,6 +107,16 @@ def check_binding(guardian, store, task, item, binding, catalog, skills, *, chec
             or item["agent"] != binding["agent"] or sha256(item["goal"].encode()).hexdigest() != binding["goal_sha256"]
             or store.controls.ticket(item["agent"]) != binding["agent_revision"]):
         raise PermissionError("Dot binding changed or revoked")
+    if "project_ref" in binding:
+        from nexus.project_dot import require_intent
+        from nexus.guardian import Decision
+        if guardian.policy.evaluate("projects.read") != Decision.ALLOW:
+            raise PermissionError("Project read denied")
+        with closing(store.connect()) as db:
+            db.execute("BEGIN")
+            require_intent(db, binding["project_ref"], item["agent"], item["goal"])
+        if guardian.status()["stopped"] or guardian.epoch != binding["guardian_epoch"]:
+            raise PermissionError("Project Dot revoked")
     if "permission_id" in binding:
         require_permission(guardian, binding["permission_id"], binding, store=store)
     if not check_model:
@@ -133,7 +155,7 @@ def _prune(guardian):
 
 def issue_permission(guardian, binding):
     validate_binding(binding)
-    if binding["skill"] is not None or binding["guardian_instance"] != guardian.instance:
+    if "project_ref" in binding or binding["skill"] is not None or binding["guardian_instance"] != guardian.instance:
         raise PermissionError("Standing permission is text-only and runtime-bound")
     with guardian.lock:
         _prune(guardian)
@@ -153,6 +175,8 @@ def issue_permission(guardian, binding):
 
 
 def require_permission(guardian, key, binding, *, store=None):
+    if "project_ref" in binding:
+        raise PermissionError("Project Dot requires one-task consent")
     with guardian.lock:
         _prune(guardian)
         if guardian.status()["stopped"] or binding["guardian_instance"] != guardian.instance:

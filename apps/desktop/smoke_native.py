@@ -410,6 +410,29 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     assert observed["coordination"]["authorization_to_execute"] is False
     print("NATIVE COORDINATION SUGGESTION AND STALE BATCH DENIAL: PASS", flush=True)
 
+    # Fixture only: a local reference, not an installed model or permission.
+    dot = {"id":str(uuid4()),"label":"Coordination smoke Dot","agent":"reviewer",
+           "provider":"ollama","model":"local:test@"+"a"*64,"skill":None}
+    browser.execute_script("localStorage.setItem('nexus.dots.references.v1', arguments[0])", json.dumps([dot]))
+    def agent_tasks():
+        with opener.open(Request("http://127.0.0.1:8765/api/v1/agents/tasks", headers=authorization), timeout=5) as reply:
+            return json.load(reply)
+    initial = agent_tasks()
+    click((By.XPATH, coordination + "//button[.='Preparar encaminhamento Dot · review']"))
+    picker = section + "//section[@aria-label='Selecionar Dot para tarefa']"
+    click((By.XPATH, picker + "//button[contains(., 'Coordination smoke Dot')]"))
+    review = section + "//section[@aria-label='Revisão de encaminhamento do Dot']"
+    goal_field = wait.until(conditions.visibility_of_element_located((By.XPATH, review+"//textarea")))
+    proposal = request(project)["coordination"]["tasks"][1]["dot_handoff"]
+    assert goal_field.get_property("readOnly")
+    assert goal_field.get_property("value") == proposal["goal"]
+    assert not browser.find_elements(By.XPATH, review+"//button[.='Permitir só nesta tarefa']")
+    assert agent_tasks() == initial
+    assert request(project)["attempts_used"] == 0
+    click((By.XPATH, review+"//button[.='Fechar revisão']"))
+    wait.until(conditions.invisibility_of_element_located((By.XPATH, review)))
+    print("NATIVE PROJECT DOT PROPOSAL WITHOUT IMPLICIT DISPATCH: PASS", flush=True)
+
 
 def main():
     desktop = Path(__file__).resolve().parent
