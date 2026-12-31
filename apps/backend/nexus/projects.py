@@ -183,7 +183,14 @@ class ProjectStore:
                         integrity = "digest_match" if "handoff_sha256" in execution else "legacy_match"
                 except ValueError:
                     integrity = "invalid"
-            if status in {"completed", "cancelled", "running"}:
+            if role is not None and status in {"failed", "interrupted"}:
+                try:
+                    self.checked_agent_inputs(state["id"], task, state["tasks"])
+                except ValueError:
+                    integrity = "invalid"
+            if integrity == "invalid" and status in {"failed", "interrupted"}:
+                decision = "invalid_handoff"
+            elif status in {"completed", "cancelled", "running"}:
                 decision = status
             elif state["state"] != "active":
                 decision = "project_inactive"
@@ -234,6 +241,12 @@ class ProjectStore:
             definition = task["definition"]
             if (available and remaining and task["state"] in {"failed", "interrupted"} and task["attempts"] < 2
                     and definition["kind"] in {"skill", "agent"} and completed.issuperset(definition["depends_on"])):
+                # This view also backs require_recovery inside the retry transaction.
+                if definition["kind"] == "agent":
+                    try:
+                        self.checked_agent_inputs(state["id"], task, state["tasks"])
+                    except ValueError:
+                        continue
                 retries[task["key"]] = receipt("retry", task["key"])
         return {"state_sha256": content, "attempts_remaining": remaining,
                 "completed": sorted(completed), "awaiting_review": [task["key"] for task in state["tasks"]
@@ -756,6 +769,9 @@ class ProjectStore:
                     if task["key"] in keys and definition["kind"] == "agent":
                         if agents is None:
                             raise ValueError("Agent store unavailable")
+                        # Reject known bad inputs before any member spends budget.
+                        # _run still checks each claim and publication for later drift.
+                        self.checked_agent_inputs(project, task, value["tasks"])
                         tickets[task["key"]] = agents.controls.ticket(definition["arguments"]["role"], db)
             for key in keys:
                 self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision,expected_agent_ticket=tickets.get(key))

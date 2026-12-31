@@ -457,6 +457,36 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     wait.until(conditions.invisibility_of_element_located((By.XPATH, review)))
     print("NATIVE PROJECT DOT PROPOSAL WITHOUT IMPLICIT DISPATCH: PASS", flush=True)
 
+    # Disposable profile only. Run the fixed formal specialist after closing
+    # the consultative review. No model, no Dot dispatch, no implicit acceptance.
+    click((By.XPATH, coordination + "//button[.='Preparar lote sugerido (1/3)']"))
+    click(execute)
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Compare o resultado"))
+    pending = request(project)
+    assert pending["attempts_used"] == 1 and pending["completed"] == 1
+    assert pending["tasks"][1]["state"] == "awaiting_review"
+    assert agent_tasks() == initial
+    click((By.XPATH, audit + "//button[.='Consultar delegações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Em revisão 1"))
+    summary = audit + "//summary[contains(.,'Tarefa formal · review')]"
+    click((By.XPATH, summary))
+    receipt = request(project + "/delegations")["formal"][0]["receipt_sha256"]
+    assert receipt and len(receipt) == 64
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), receipt))
+    note = wait.until(conditions.element_to_be_clickable((
+        By.XPATH, section + "//label[contains(.,'Nota de aceitação')]//textarea")))
+    note.send_keys("Synthetic acceptance")
+    click((By.XPATH, section + "//article[h4='Review']//button[.='Aceitar resultado']"))
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, section), "completed · 2/2 tarefas aceitas"))
+    click((By.XPATH, audit + "//button[.='Consultar delegações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Revisor · 1/1 tarefas aceitas"))
+    final = request(project + "/delegations")
+    assert final["formal"][0]["receipt_sha256"] == receipt
+    assert final["advisory"] == [] and agent_tasks() == initial
+    print("NATIVE FORMAL BATCH, REVIEW AND STABLE RECEIPT: PASS", flush=True)
+
 
 def main():
     desktop = Path(__file__).resolve().parent

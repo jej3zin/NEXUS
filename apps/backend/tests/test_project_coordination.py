@@ -260,6 +260,72 @@ class CoordinationTests(unittest.TestCase):
             with self.assertRaises(PermissionError):
                 self.store.delegation_evidence(self.guard, project)
 
+    def archive_fixture(self):
+        project = self.create([task("plan", role="planner"), task("review", ["plan"], "reviewer"),
+                               task("archive", ["review"], "archivist"), task("extra", role="planner")])
+        self.approve(project)
+        for key in ("plan", "review"):
+            self.run_batch(project, [key], self.read(project)["coordination"]["state_sha256"])
+            self.store.finish(self.guard, project, key, "Reviewed", True)
+        return project
+
+    def fail_archive(self, project):
+        with patch.object(self.agents, "advisory", side_effect=RuntimeError("fixture failure")):
+            with self.assertRaisesRegex(RuntimeError, "fixture failure"):
+                self.run_batch(project, ["archive"], self.read(project)["coordination"]["state_sha256"])
+        return self.read(project)["recovery"]["retry"]["archive"]
+
+    def test_invalid_second_handoff_denied_before_first_claim(self):
+        project = self.archive_fixture()
+        self.edit_result(project, "plan", lambda r: r.update(acceptance_note="Changed source"))
+        before = self.read(project)
+        with self.assertRaises(ValueError):
+            self.run_batch(project, ["extra", "archive"], before["coordination"]["state_sha256"])
+        self.assertEqual(self.read(project)["attempts_used"], before["attempts_used"])
+        self.assertFalse(any(e["task_key"] == "extra" for e in self.store.audit(self.guard, project)))
+
+    def test_failed_task_cannot_requeue_with_invalid_source_chain(self):
+        project = self.archive_fixture()
+        receipt = self.fail_archive(project)
+        self.edit_result(project, "plan", lambda r: r.update(acceptance_note="Changed source"))
+        for paused in (False, True):
+            if paused:
+                self.store.transition(self.guard, project, "pause", True)
+            state = self.read(project)
+            self.assertNotIn("archive", state["recovery"]["retry"])
+            self.assertEqual(state["coordination"]["tasks"][0]["handoff_integrity"], "invalid")
+            with self.assertRaises(ValueError):
+                self.store.reconcile(self.guard, project, "archive", True, receipt, agents=self.agents)
+            self.assertEqual(self.read(project)["tasks"][0]["state"], "failed")
+
+    def test_retry_recovery_to_accepted_receipt_across_restart(self):
+        project = self.archive_fixture()
+        old = self.fail_archive(project)
+        self.guard.set_stopped(True)
+        self.guard.set_stopped(False)
+        with self.assertRaises(ValueError):
+            self.store.reconcile(self.guard, project, "archive", True, old, agents=self.agents)
+        fresh = self.read(project)["recovery"]["retry"]["archive"]
+        self.store.reconcile(self.guard, project, "archive", True, fresh, agents=self.agents)
+        self.assertEqual(self.read(project)["attempts_used"], 3)
+        self.assertEqual(self.read(project)["tasks"][0]["state"], "pending")
+        with self.assertRaises(ValueError):
+            self.store.reconcile(self.guard, project, "archive", True, fresh, agents=self.agents)
+        self.run_batch(project, ["archive"], self.read(project)["coordination"]["state_sha256"])
+        report = self.store.delegation_evidence(self.guard, project)["formal"][0]
+        self.assertEqual(report["state"], "awaiting_review")
+        self.assertEqual(report["integrity"], "digest_match")
+        self.assertEqual(report["attempts"], 2)
+        self.assertEqual([e["action"] for e in report["events"]],
+                         ["claimed", "failed", "retry_authorized", "claimed", "agent_handoff", "result_ready"])
+        self.store.finish(self.guard, project, "archive", "Accepted", True)
+        reopened = ProjectStore(self.store.path)
+        final = reopened.delegation_evidence(self.guard, project)["formal"][0]
+        self.assertEqual(final["state"], "completed")
+        self.assertEqual(final["receipt_sha256"], report["receipt_sha256"])
+        self.assertEqual(final["events"][-1]["action"], "accepted")
+        self.assertEqual(self.agents.list(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

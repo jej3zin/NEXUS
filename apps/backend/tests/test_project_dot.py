@@ -293,3 +293,38 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(completed["execution_id"], done.json()["id"])
                 self.assertFalse(completed["checkpoint_matches"])
                 self.assertNotIn("Synthetic proposal", evidence.text)
+
+                # R8: a rejected consultation must not consume a formal attempt.
+                # Resume and approve the built-in specialist separately.
+                root = f"/api/v1/projects/{fixture.project}"
+                paused = (await client.get(root)).json()
+                self.assertEqual(paused["state"], "paused")
+                resume = await client.post(root+"/control/resume", json={
+                    "confirmed": True, "expected_checkpoint": paused["recovery"]["resume"]})
+                self.assertEqual(resume.status_code, 200, resume.text)
+                batch = {"confirmed": True, "keys": ["review"], "expected_checkpoint": fixture.ref["checkpoint"]}
+                rejected = await client.post(root+"/batch", json=batch)
+                self.assertEqual(rejected.status_code, 409)
+                current = (await client.get(root)).json()
+                self.assertEqual(current["attempts_used"], 0)
+                batch["expected_checkpoint"] = current["coordination"]["state_sha256"]
+                with patch("nexus.resources.snapshot", return_value={"ram":ram}):
+                    executed = await client.post(root+"/batch", json=batch)
+                self.assertEqual(executed.status_code, 200, executed.text)
+                self.assertEqual(executed.json()["attempts_used"], 1)
+                before = (await client.get(root+"/delegations")).json()
+                formal, = before["formal"]
+                self.assertEqual(formal["state"], "awaiting_review")
+                self.assertRegex(formal["receipt_sha256"], "^[a-f0-9]{64}$")
+                self.assertNotEqual(formal["receipt_sha256"], completed["receipt_sha256"])
+                accepted = await client.post(root+"/tasks/review/accept",
+                                             json={"confirmed": True,"note":"Fixture acceptance"})
+                self.assertEqual(accepted.status_code, 200, accepted.text)
+                self.assertEqual(accepted.json()["state"], "completed")
+                after = (await client.get(root+"/delegations")).json()
+                self.assertEqual(after["formal"][0]["receipt_sha256"], formal["receipt_sha256"])
+                self.assertEqual(after["advisory"], before["advisory"])
+                self.assertNotIn("Fixture acceptance", json.dumps(after))
+                self.assertEqual(len(calls), 2)
+                g.set_stopped(True)
+                self.assertEqual((await client.get(root+"/delegations")).status_code, 403)
