@@ -71,7 +71,7 @@ def developer_profile(data, backend, sha, application):
     sys.path.insert(0, str(backend))
     from nexus.schema import initialize_schema
     from nexus.guardian import Policy
-    from nexus.guardian_storage import provision_guardian
+    from nexus.guardian_storage import enable_wal_quiesced, provision_guardian
     from nexus.developer import DeveloperStore
     from nexus.startup_integrity import tree_digest
     import shutil
@@ -111,6 +111,15 @@ def developer_profile(data, backend, sha, application):
     owner = provision_guardian(security, db, Policy(
         allowed=frozenset({"guardian.stop", "guardian.resume"})), confirmed_quiesced=True)
     owner.set_stopped(False)
+    # Only this fresh, disposable profile is quiescent. No backend or WebView
+    # has started. Use the existing durability and identity checks unchanged.
+    del owner
+    journal = enable_wal_quiesced(security, confirmed_quiesced=True)
+    assert journal["journal_mode"] == "wal" and journal["integration_allowed"] is False
+    # Missing evidence storage is an error. Provision an empty private ledger
+    # without manufacturing a pilot or claiming a successful endurance run.
+    (managed / "endurance").mkdir(mode=0o700)
+    (managed / "endurance" / "ledger").mkdir(mode=0o700)
     store = DeveloperStore(db)
     # This evidence is synthetic, not an actual successful test execution.
     run = store.begin_test_run("smoke-fixture", sha)
@@ -162,6 +171,12 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     assert all(value=="passed" for value in status["result"]["checks"].values())
     assert any(row["id"]=="developer-startup:"+status["session"] for row in api("home/timeline")["events"])
     print("NATIVE DEVELOPER STARTUP IPC AND TIMELINE: PASS (disposable digest fixture)",flush=True)
+    assert api("developer/endurance/runs") == {
+        "items": [], "has_more": False, "live_status_verified": False,
+        "authorization_to_execute": False, "integration_allowed": False,
+    }
+    visible("/article[@aria-label='Resistência G6']/p[.='Nenhum ensaio registrado.']")
+    print("NATIVE EMPTY G6 LEDGER AND DISPOSABLE GUARDIAN WAL: PASS", flush=True)
     text_in("", "Smoke pagination")
     pager = "/div[@role='group' and @aria-label='Páginas de registros']"
 
