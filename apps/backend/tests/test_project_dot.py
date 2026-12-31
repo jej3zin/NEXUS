@@ -188,6 +188,29 @@ class ProjectDotTests(TestCase):
                 with self.assertRaises(PermissionError):
                     self.report()
 
+    def test_restart_preserves_project_dot_evidence_without_reusing_consent(self):
+        queued = self.binding()
+        running = dict(queued, review_id="d"*32)
+        first = self.agents.submit_dot("reviewer", self.goal, queued)["id"]
+        second = self.agents.submit_dot("reviewer", self.goal, running)["id"]
+        self.assertTrue(self.agents.transition(second, "queued", "running", dot_review=running["review_id"]))
+        guardian = RuntimeGuardian(self.agents.path, Policy(allowed=ACTIONS))
+        reopened = ProjectStore(self.agents.path)
+        agents = AgentTasks(self.agents.path)
+        for ident, binding in ((first, queued), (second, running)):
+            stored = agents.get(ident)
+            self.assertEqual(stored["state"], "interrupted")
+            self.assertIsNone(stored["result"])
+            self.assertFalse(agents.resume(ident))
+            with self.assertRaises(PermissionError):
+                check_binding(guardian, agents, ident, stored, binding, None, None, check_model=False)
+        report = reopened.delegation_evidence(guardian, self.project)
+        self.assertEqual({item["execution_id"] for item in report["advisory"]}, {first, second})
+        for item in report["advisory"]:
+            self.assertTrue(item["trace_complete"])
+            self.assertIsNone(item["receipt_sha256"])
+        self.assertEqual(report["formal"][0]["attempts"], 0)
+
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
         task = self.agents.submit_dot("reviewer",self.goal,binding)
