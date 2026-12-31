@@ -124,6 +124,80 @@ def test_chat_rechecks_admission_before_provider_generation(tmp_path, monkeypatc
         assert not intelligence.generation.locked()
 
 
+@pytest.mark.parametrize("case", ["recovered", "repeated", "revoked", "route", "ram",
+                                 "partial", "unrouted", "other_status", "memory"])
+def test_chat_runner_start_failure(tmp_path, monkeypatch, case):
+    from nexus import model_router_api
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    digest = "a" * 64
+    posts = []
+    previews = []
+    checks = []
+
+    async def preview(body, request):
+        previews.append(body)
+        if case == "route" and len(previews) > 2:
+            return {"selected": None}
+        return {"selected": {"identity": "local:latest@" + digest}}
+
+    def admit(root):
+        checks.append(root)
+        if case == "ram" and len(checks) > 2:
+            raise RuntimeError("Insufficient local resources")
+
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        assert request.url.path == "/api/chat"
+        posts.append(request.content)
+        if case == "partial":
+            return httpx.Response(200, text='{"message":{"content":"partial"},"done":false}\n')
+        if case == "revoked":
+            app.state.core.guardian.set_stopped(True)
+        if case == "other_status":
+            return httpx.Response(403)
+        if len(posts) == 1 or case == "repeated":
+            return httpx.Response(500, json={"error": "llama-server process has terminated: exit status 1"})
+        return httpx.Response(200, text='{"message":{"content":"4"},"done":true}\n')
+
+    monkeypatch.setattr(model_router_api, "preview", preview)
+    monkeypatch.setattr(resources, "admit", admit)
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url=intelligence.OLLAMA, transport=httpx.MockTransport(handler)))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        body = {"model": "local:latest", "message": "Quanto é 2 + 2?", "routing": {
+            "digest": digest, "context_tokens": 4096, "task": "chat", "preference": "balanced"}}
+        if case == "unrouted":
+            body.pop("routing")
+        if case == "memory":
+            body["memory_query"] = "local"
+        response = client.post("/api/v1/chat", json=body)
+        assert response.status_code == 200
+        frames = [json.loads(line) for line in response.text.splitlines()]
+        assert frames[-1]["done"] is True
+        assert not intelligence.generation.locked()
+        assert not intelligence.active_generations
+        if case in {"recovered", "repeated"}:
+            assert len(posts) == 2 and posts[0] == posts[1]
+            assert len(previews) == 3 and len(checks) == 3
+        else:
+            assert len(posts) == 1
+        if case == "recovered":
+            assert frames == [{"content": "4", "done": True}]
+        else:
+            assert frames[-1]["error"]
+            if case == "partial":
+                assert frames[0] == {"content": "partial", "done": False}
+            if case in {"revoked", "route", "ram"}:
+                assert frames[-1]["reason"] == {"revoked": "guardian_stop", "route": "routing_changed",
+                                                "ram": "resource_unavailable"}[case]
+
+
 @pytest.mark.parametrize("mode", ["remote_host","remote_model","uppercase_cloud","changed_alias"])
 def test_chat_rejects_remote_alias_before_private_context(tmp_path,monkeypatch,mode):
     monkeypatch.setattr(resources, "snapshot", lambda _: {"ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}, "effective_ram": {"total": 4 * 1024**3, "available": 3 * 1024**3}})

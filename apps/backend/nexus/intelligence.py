@@ -734,6 +734,24 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
         # No effective_context field: no neural context was used.
         return json.dumps({"content": answer, "done": True}) + "\n"
 
+    async def check_admission():
+        if interrupted():
+            raise MediaCanceled()
+        try:
+            admit(request.app.state.db.parent)
+        except (RuntimeError, OSError):
+            return json.dumps({"error": "Insufficient local resources", "reason": "resource_unavailable", "done": True}) + "\n"
+        if body.routing is not None:
+            try:
+                await recheck_routing()
+            except (HTTPException, ValueError):
+                if interrupted():
+                    raise MediaCanceled()
+                return json.dumps({"error": "Recommendation unavailable; review routing again", "reason": "routing_changed", "done": True}) + "\n"
+        if interrupted():
+            raise MediaCanceled()
+        return None
+
     async def stream():
         if generation.locked():
             yield json.dumps({"error": "Generation already running", "done": True}) + "\n"
@@ -743,24 +761,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                 async with asyncio.timeout(180):
                     if interrupted():
                         raise MediaCanceled()
-                    # Admission is a fresh observation, not a memory reservation.
-                    # Recheck under the generation slot before transmitting content.
-                    try:
-                        admit(request.app.state.db.parent)
-                    except (RuntimeError, OSError):
-                        yield json.dumps({"error": "Insufficient local resources", "reason": "resource_unavailable", "done": True}) + "\n"
-                        return
-                    if body.routing is not None:
-                        try:
-                            await recheck_routing()
-                        except (HTTPException, ValueError):
-                            if interrupted():
-                                yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
-                            else:
-                                yield json.dumps({"error": "Recommendation unavailable; review routing again", "reason": "routing_changed", "done": True}) + "\n"
-                            return
-                    if interrupted():
-                        yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
+                    rejection = await check_admission()
+                    if rejection:
+                        yield rejection
                         return
                     if alternate:
                         from nexus.model_router import identity
@@ -819,9 +822,34 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
                                 and (body.routing is None or body.routing.task == "chat")):
                             payload["think"] = False
                         async with AsyncExitStack() as stack:
-                            response = await await_interruptible(stack.enter_async_context(
-                                c.stream("POST", "/api/chat", json=payload)), interrupted)
-                            response.raise_for_status()
+                            # A local runner can fail to start before sending any frames.
+                            # Only replay plain text with an explicitly pinned chat route.
+                            retry = (body.routing is not None and body.routing.task == "chat"
+                                     and not attachments and not body.uploaded_attachments
+                                     and not body.memory_query and not knowledge
+                                     and not semantic_choice and not saved_choice)
+                            while True:
+                                response = await await_interruptible(stack.enter_async_context(
+                                    c.stream("POST", "/api/chat", json=payload)), interrupted)
+                                if not retry or response.status_code != 500:
+                                    response.raise_for_status()
+                                    break
+                                retry = False
+                                await stack.aclose()
+                                if await request.is_disconnected():
+                                    return
+                                rejection = await check_admission()
+                                if rejection:
+                                    yield rejection
+                                    return
+                                fresh = await await_interruptible(local_model_info(c, body.model), interrupted)
+                                if fresh != metadata:
+                                    yield json.dumps({"error": "Model metadata changed", "reason": "routing_changed", "done": True}) + "\n"
+                                    return
+                                if await request.is_disconnected():
+                                    return
+                                if interrupted():
+                                    raise MediaCanceled()
                             if interrupted():
                                 raise MediaCanceled()
                             if excerpts:
@@ -897,6 +925,9 @@ async def prepare_chat(body: ChatInput, request: Request, canceled: Event):
             except PermissionError:
                 yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
             except (httpx.HTTPError, ValueError, TypeError, AttributeError, KeyError, TimeoutError, sqlite3.Error, OSError, RuntimeError):
-                yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
+                if interrupted():
+                    yield CANCELED_CHUNK if canceled.is_set() else STOPPED_CHUNK
+                else:
+                    yield json.dumps({"error": "Local generation failed", "done": True}) + "\n"
 
     return StreamingResponse(stream(), media_type="application/x-ndjson")
