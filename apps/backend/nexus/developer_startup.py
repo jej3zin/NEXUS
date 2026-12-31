@@ -182,6 +182,10 @@ class StartupValidation:
         self.lock=Lock()
         self.state="pending" if self.enabled else "disabled"
         self.row=None
+        # Ephemeral provenance for coarse chat observations only. The
+        # persisted/UI report remains historical and never grants execution.
+        self._awareness_epoch=None
+        self._awareness_at=None
         self.thread=Thread(target=self.run_periodic,name="nexus-startup-validation",daemon=True)
 
     def start(self):
@@ -200,6 +204,46 @@ class StartupValidation:
                     {**self.row,"checks":dict(self.row["checks"])},
                     "authorization_to_execute":False}
 
+    def awareness_state(self, epoch):
+        """Observe a fixed category under the caller's diagnostic lease.
+
+        No report/history/schema/identity read, probe, or managed admission.
+        A recent completed diagnostic is never current execution readiness.
+        """
+        if not self.lock.acquire(blocking=False):
+            return "unconfirmed"
+        try:
+            if self.closed.is_set():
+                return "closed"
+            if self.release_sha is None:
+                return "unmanaged_startup"
+            if not self.enabled:
+                return "disabled"
+            state=self.state
+            if type(state) is not str:
+                state="unconfirmed"
+            elif state=="pending":
+                state=state if self.thread.is_alive() else "worker_not_running"
+            elif state=="running":
+                if type(epoch) is not int or self._awareness_epoch!=epoch:
+                    state="stale"
+                elif not self.thread.is_alive():
+                    state="worker_not_running"
+            elif state=="cancelled":
+                pass
+            elif state in STATES:
+                # An interrupted/incomplete diagnostic may have no result.
+                if self._awareness_at is None or self._awareness_epoch is None:
+                    state="incomplete" if state=="incomplete" else "unconfirmed"
+                elif (type(epoch) is not int or self._awareness_epoch!=epoch
+                      or not 0<=monotonic()-self._awareness_at<=RECHECK_INTERVAL):
+                    state="stale"
+            else:
+                state="unconfirmed"
+            return "closed" if self.closed.is_set() else state
+        finally:
+            self.lock.release()
+
     def run_periodic(self):
         self.run()
         while self.recurring and not self.closed.wait(RECHECK_INTERVAL):
@@ -209,6 +253,8 @@ class StartupValidation:
                 self.session=secrets.token_hex(16)
                 self.state="pending"
                 self.row=None
+                self._awareness_epoch=None
+                self._awareness_at=None
             self.run()
 
     def run(self):
@@ -220,6 +266,8 @@ class StartupValidation:
                 epoch=self.guardian.epoch
                 with self.lock:
                     self.state="running"
+                    self._awareness_epoch=epoch
+                    self._awareness_at=None
                 def check():
                     nonlocal last
                     if self.closed.is_set():
@@ -255,14 +303,21 @@ class StartupValidation:
                 admission()
             # The managed-operation context rechecks admission on exit.
             # Expose completed evidence only after that check succeeds.
+            observed_at=monotonic()
             with self.lock:
                 self.state=state
                 self.row=row
+                self._awareness_epoch=epoch
+                self._awareness_at=observed_at
         except PermissionError:
             with self.lock:
                 self.state="cancelled"
                 self.row=None
+                self._awareness_epoch=None
+                self._awareness_at=None
         except (OSError,ValueError,sqlite3.Error,RuntimeError,KeyError,TypeError):
             with self.lock:
                 self.state="incomplete"
                 self.row=None
+                self._awareness_epoch=None
+                self._awareness_at=None

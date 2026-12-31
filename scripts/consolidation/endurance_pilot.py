@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Persistent-profile endurance pilot, 8h pretest and comparable 72h soak; not release certification."""
+"""Persistent-profile endurance pilot, 8h pretest and comparable 24h/72h runs; not release certification."""
 import argparse
 import errno
+import hashlib
 import json
 import math
 import os
@@ -34,6 +35,8 @@ PRETEST_SECONDS = 8 * 3600
 MAX_SAMPLE_GAP = 30
 MAX_SUSPEND_GAP = 2
 MIN_PRETEST_ROUNDS = 120
+DAY_SECONDS = 24 * 3600
+MIN_DAY_ROUNDS = 3 * MIN_PRETEST_ROUNDS
 SOAK_SECONDS = 72 * 3600
 MIN_SOAK_ROUNDS = 9 * MIN_PRETEST_ROUNDS
 
@@ -213,11 +216,41 @@ def resources(root):
             "gpu": gpu, "cpu_temp_c": max(cpu_temps) if cpu_temps else None}
 
 
+MIN_FREE_MIB = 10240
+
+
+def endurance_preflight(store, sample):
+    """Read only the two pinned local manifests. Never replace approved identities."""
+    issues = []
+    deficit = max(0, MIN_FREE_MIB - sample["disk_free_mib"])
+    if deficit:
+        issues.append(f"SSD reserve breached: missing {deficit} MiB")
+    if sample["disk_inodes"] < 1000:
+        issues.append("SSD inode reserve breached")
+    for name, expected in ((MODEL, DIGEST), (EMBED, EMBED_DIGEST)):
+        model, tag = name.split(":")
+        path = store / "manifests" / "registry.ollama.ai" / "library" / model / tag
+        try:
+            if path.resolve(strict=True) != path or not path.is_file():
+                raise ValueError
+            with path.open("rb") as stream:
+                raw = stream.read(1048577)
+            if len(raw) > 1048576:
+                raise ValueError
+            actual = hashlib.sha256(raw).hexdigest()
+        except (OSError, RuntimeError, ValueError):
+            issues.append(f"{name}: local manifest unavailable or invalid")
+            continue
+        if actual != expected:
+            issues.append(f"{name}: expected {expected}, observed {actual}")
+    return issues
+
+
 def enforce(sample, initial_swap):
     require(sample["ram_available_mib"] >= 2048, "RAM reserve breached")
     require(0 <= sample["swap_used_mib"] <= min(8192, initial_swap + 2048),
             "Swap limit breached")
-    require(sample["disk_free_mib"] >= 10240 and sample["disk_inodes"] >= 1000,
+    require(sample["disk_free_mib"] >= MIN_FREE_MIB and sample["disk_inodes"] >= 1000,
             "SSD reserve breached")
     require(sample["tmp_free_mib"] >= 512, "System tmp reserve breached")
     require(all(row[0] < 85 for row in sample["gpu"]), "GPU temperature limit breached")
@@ -380,8 +413,10 @@ def continue_rounds(number, elapsed, duration):
     return elapsed < duration if duration else number < ROUNDS
 
 
-def run_spec(pretest=False, soak=False):
-    require(not (pretest and soak), "Choose one endurance mode")
+def run_spec(pretest=False, soak=False, day=False):
+    require(sum((pretest, soak, day)) <= 1, "Choose one endurance mode")
+    if day:
+        return DAY_SECONDS, MIN_DAY_ROUNDS, "ENDURANCE_24H_PASS"
     if soak:
         return SOAK_SECONDS, MIN_SOAK_ROUNDS, "ENDURANCE_SOAK_72H_PASS"
     if pretest:
@@ -489,19 +524,71 @@ def ollama_environment(env, *, managed_cuda):
     return result
 
 
+def report_due(root, written, *, commit, duration, elapsed, rounds, samples,
+               ranges, growth, final=False):
+    """Publish cumulative validated observations once per milestone."""
+    if not duration:
+        return
+    require(duration in (PRETEST_SECONDS, DAY_SECONDS, SOAK_SECONDS), "Unknown duration")
+    require(re.fullmatch(r"[a-f0-9]{40}", commit) is not None, "Invalid report commit")
+    require(math.isfinite(elapsed) and elapsed >= 0 and rounds > 0 and samples > 0,
+            "Invalid report counters")
+    for hours, minimum in ((8, MIN_PRETEST_ROUNDS), (24, MIN_DAY_ROUNDS), (72, MIN_SOAK_ROUNDS)):
+        threshold = hours * 3600
+        if threshold > duration or hours in written or elapsed < threshold:
+            continue
+        terminal = threshold == duration
+        if terminal and not final:
+            continue
+        if terminal:
+            require_completion(elapsed, rounds, duration, minimum)
+        report = {
+            "version": 1, "commit": commit, "milestone_hours": hours,
+            "target_hours": duration // 3600, "elapsed_seconds": elapsed,
+            "status": "completed" if terminal else "intermediate",
+            "rounds": rounds, "samples": samples, "minimum_rounds": minimum,
+            "workload_met": rounds >= minimum, "ranges": ranges,
+            "process_growth": growth, "benchmark_exact_matches": rounds * 3,
+            "final_integrity_checked": terminal, "homologated": False,
+            "models": {MODEL: DIGEST, EMBED: EMBED_DIGEST},
+        }
+        name = f"endurance-{hours}h.json"
+        raw = json.dumps(report, sort_keys=True, allow_nan=False) + "\n"
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=root,
+                                         delete=False) as tmp:
+            stage = Path(tmp.name)
+            try:
+                tmp.write(raw)
+                tmp.flush()
+                os.fsync(tmp.fileno())
+                os.link(stage, root / name)
+            finally:
+                stage.unlink(missing_ok=True)
+        fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        written.add(hours)
+        emit("endurance_report", file=name, milestone_hours=hours, status=report["status"])
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--expected-commit", required=True)
     p.add_argument("--model-store", type=Path, required=True)
     p.add_argument("--release-digest", help="Externally approved staged release digest; otherwise verify Git checkout")
     p.add_argument("--confirm", action="store_true", required=True)
+    p.add_argument("--preflight-only", action="store_true",
+                   help="Check private manifests and resource reserves without launching services")
     p.add_argument("--managed-cuda", action="store_true",
                    help="Use the fixed CUDA 13 runtime of the managed sandbox")
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--pretest-8h", action="store_true", help="Explicit eight-hour monitored pretest")
+    modes.add_argument("--soak-24h", action="store_true", help="Explicit monitored 24-hour run")
     modes.add_argument("--soak-72h", action="store_true", help="Comparable 72-hour monitored soak")
     args = p.parse_args()
-    duration, minimum, pass_event = run_spec(args.pretest_8h, args.soak_72h)
+    duration, minimum, pass_event = run_spec(args.pretest_8h, args.soak_72h, args.soak_24h)
     os.umask(0o077)
     verify_candidate(args.expected_commit, args.release_digest)
     verify_network()
@@ -513,6 +600,14 @@ def main():
     require(store.is_dir() and store.stat().st_uid == os.getuid()
             and store.stat().st_mode & 0o077 == 0
             and store != Path("/var/lib/ollama"), "Use a private verified model copy")
+    if args.preflight_only:
+        sample = resources(Path(tempfile.gettempdir()))
+        issues = endurance_preflight(store, sample)
+        emit("preflight", issues=issues, disk_free_mib=sample["disk_free_mib"],
+             required_mib=MIN_FREE_MIB)
+        require(not issues, "Endurance prerequisites not met")
+        enforce(sample, sample["swap_used_mib"])
+        return
     require(bool(os.environ.get("DISPLAY")) and bool(os.environ.get("XAUTHORITY")),
             "Run under xvfb-run -a")
     root = Path(tempfile.mkdtemp(prefix="nexus-endurance-pilot-")).resolve()
@@ -531,6 +626,10 @@ def main():
                OLLAMA_MAX_LOADED_MODELS="1", OLLAMA_NUM_PARALLEL="1",
                TMP=env["TMPDIR"], TEMP=env["TMPDIR"])
     initial = resources(root)
+    issues = endurance_preflight(store, initial)
+    if issues:
+        emit("preflight", issues=issues, disk_free_mib=initial["disk_free_mib"],
+             required_mib=MIN_FREE_MIB)
     enforce(initial, initial["swap_used_mib"])
     emit("baseline", **initial)
     processes = []
@@ -543,6 +642,12 @@ def main():
     ranges = {}
     samples = 0
     last_summary_hour = 0
+    written = set()
+
+    def reports(elapsed, *, final=False):
+        report_due(root, written, commit=args.expected_commit, duration=duration,
+                   elapsed=elapsed, rounds=number, samples=samples, ranges=ranges,
+                   growth=process_growth(warm_processes, latest_processes), final=final)
 
     def launch(label, argv, cwd=REPO, *, environment=None):
         options = dict(cwd=cwd, env=env if environment is None else environment,
@@ -668,6 +773,7 @@ def main():
                 verify_network()
                 emit("hourly_summary", hour=hour, rounds=number, samples=samples, ranges=ranges,
                      process_growth=process_growth(warm_processes, latest_processes))
+                reports(elapsed_round)
             if continue_rounds(number, time.monotonic()-run_started, duration):
                 deadline = time.monotonic()+PAUSE
                 while time.monotonic() < deadline:
@@ -693,6 +799,7 @@ def main():
         require(not failures, "Cleanup failed: " + "; ".join(failures))
     with closing(sqlite3.connect((profile_data(root) / "nexus.db").as_uri()+"?mode=ro", uri=True)) as db:
         require(db.execute("PRAGMA integrity_check").fetchall() == [("ok",)], "Final SQLite integrity_check failed")
+    reports(elapsed, final=True)
     emit("endurance_summary", rounds=number, samples=samples, ranges=ranges,
          process_growth=process_growth(warm_processes, latest_processes),
          initial_swap_mib=initial["swap_used_mib"], benchmark_exact_matches=number * 3)
