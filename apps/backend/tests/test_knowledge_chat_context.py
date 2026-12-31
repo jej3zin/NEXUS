@@ -12,6 +12,7 @@ def test_optional_lookup_failure_has_no_internal_detail(failure):
         raise failure("private database detail")
     rows, note = approved_references(SimpleNamespace(search_approved_knowledge=fail), "Saturno")
     assert rows == [] and note == LOOKUP_UNAVAILABLE
+    assert "lexical lookup" in note
     assert "private database detail" not in note
 
 

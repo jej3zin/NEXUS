@@ -1,6 +1,23 @@
 use super::{intelligence_client, local_token};
 
 #[tauri::command]
+pub(crate) async fn backend_operational_facts(question: String) -> Result<serde_json::Value, String> {
+ let question = question.trim();
+ if question.is_empty() || question.chars().count() > 400 {
+    return Err("Invalid question (HTTP 422)".into());
+ }
+ let response = intelligence_client()?.post("http://127.0.0.1:8765/api/v1/operational/facts")
+    .timeout(std::time::Duration::from_secs(8))
+    .bearer_auth(local_token()?)
+    .json(&serde_json::json!({"question": question}))
+    .send().await.map_err(|_| "Backend unavailable")?;
+ if !response.status().is_success() {
+    return Err(format!("Operational facts unavailable (HTTP {})", response.status().as_u16()));
+ }
+ response.json().await.map_err(|_| "Invalid response".into())
+}
+
+#[tauri::command]
 pub(crate) async fn backend_models() -> Result<serde_json::Value, String> {
  let response = intelligence_client()?.get("http://127.0.0.1:8765/api/v1/models").bearer_auth(local_token()?).send().await.map_err(|_| "Backend unavailable")?;
  if !response.status().is_success() { return Err("Models unavailable".into()); }

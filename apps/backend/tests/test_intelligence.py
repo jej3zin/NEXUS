@@ -66,7 +66,16 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
         response = c.post("/api/v1/chat", json=body)
         assert response.status_code == 200
         assert calls[-1]["options"]["num_ctx"] == 4096
+        assert "Ollama catalog/metadata and reviewed route accepted" in calls[-1]["messages"][0]["content"]
+        assert digest not in calls[-1]["messages"][0]["content"]
         assert json.loads(response.text)["effective_context"] == 4096
+        status = c.post("/api/v1/chat", json=dict(body, message="Quais são suas capacidades?"))
+        assert status.status_code == 200
+        report = json.loads(status.text)["content"]
+        assert "Ollama; catálogo, metadados e rota revisada aceitos" in report
+        assert "não realizou inferência neural" in report
+        assert digest not in report
+        assert len(calls) == 1
         effective[0] = 2048
         response = c.post("/api/v1/chat", json=body)
         assert json.loads(response.text)["reason"] == "context_mismatch"
@@ -113,6 +122,80 @@ def test_chat_rechecks_admission_before_provider_generation(tmp_path, monkeypatc
         assert json.loads(response.text)["reason"]==("routing_changed" if change=="routing" else "resource_unavailable")
         assert generations==[]
         assert not intelligence.generation.locked()
+
+
+@pytest.mark.parametrize("case", ["recovered", "repeated", "revoked", "route", "ram",
+                                 "partial", "unrouted", "other_status", "memory"])
+def test_chat_runner_start_failure(tmp_path, monkeypatch, case):
+    from nexus import model_router_api
+
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path))
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    digest = "a" * 64
+    posts = []
+    previews = []
+    checks = []
+
+    async def preview(body, request):
+        previews.append(body)
+        if case == "route" and len(previews) > 2:
+            return {"selected": None}
+        return {"selected": {"identity": "local:latest@" + digest}}
+
+    def admit(root):
+        checks.append(root)
+        if case == "ram" and len(checks) > 2:
+            raise RuntimeError("Insufficient local resources")
+
+    def handler(request):
+        if request.url.path == "/api/tags":
+            return httpx.Response(200, json={"models": [{"name": "local:latest"}]})
+        if request.url.path == "/api/show":
+            return httpx.Response(200, json={})
+        assert request.url.path == "/api/chat"
+        posts.append(request.content)
+        if case == "partial":
+            return httpx.Response(200, text='{"message":{"content":"partial"},"done":false}\n')
+        if case == "revoked":
+            app.state.core.guardian.set_stopped(True)
+        if case == "other_status":
+            return httpx.Response(403)
+        if len(posts) == 1 or case == "repeated":
+            return httpx.Response(500, json={"error": "llama-server process has terminated: exit status 1"})
+        return httpx.Response(200, text='{"message":{"content":"4"},"done":true}\n')
+
+    monkeypatch.setattr(model_router_api, "preview", preview)
+    monkeypatch.setattr(resources, "admit", admit)
+    monkeypatch.setattr(intelligence, "client", lambda: httpx.AsyncClient(
+        base_url=intelligence.OLLAMA, transport=httpx.MockTransport(handler)))
+    with TestClient(app, base_url="http://127.0.0.1") as client:
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        body = {"model": "local:latest", "message": "Quanto é 2 + 2?", "routing": {
+            "digest": digest, "context_tokens": 4096, "task": "chat", "preference": "balanced"}}
+        if case == "unrouted":
+            body.pop("routing")
+        if case == "memory":
+            body["memory_query"] = "local"
+        response = client.post("/api/v1/chat", json=body)
+        assert response.status_code == 200
+        frames = [json.loads(line) for line in response.text.splitlines()]
+        assert frames[-1]["done"] is True
+        assert not intelligence.generation.locked()
+        assert not intelligence.active_generations
+        if case in {"recovered", "repeated"}:
+            assert len(posts) == 2 and posts[0] == posts[1]
+            assert len(previews) == 3 and len(checks) == 3
+        else:
+            assert len(posts) == 1
+        if case == "recovered":
+            assert frames == [{"content": "4", "done": True}]
+        else:
+            assert frames[-1]["error"]
+            if case == "partial":
+                assert frames[0] == {"content": "partial", "done": False}
+            if case in {"revoked", "route", "ram"}:
+                assert frames[-1]["reason"] == {"revoked": "guardian_stop", "route": "routing_changed",
+                                                "ram": "resource_unavailable"}[case]
 
 
 @pytest.mark.parametrize("mode", ["remote_host","remote_model","uppercase_cloud","changed_alias"])
@@ -178,7 +261,7 @@ def test_chat_rejects_invalid_provider_stream(tmp_path,monkeypatch,mode):
 
 
 @pytest.mark.parametrize("provider", ["llamacpp","localai"])
-@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment","truncated","empty"])
+@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment","truncated","empty","diagnostic"])
 def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,mode):
     from nexus import resources, model_router_runtime as runtime
     from nexus.model_compatible import CompatibleProvider
@@ -202,6 +285,9 @@ def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,m
         assert endpoint=="/v1/chat/completions"
         assert payload["model"]=="local" and payload["stream"] is False
         assert payload["messages"][-1]["content"]=="private question"
+        provider_name = "llama.cpp" if provider == "llamacpp" else "LocalAI"
+        assert ("Request preflight: " + provider_name + " reviewed route accepted") in payload["messages"][0]["content"]
+        assert digest not in payload["messages"][0]["content"]
         if mode=="revoked":
             app.state.core.guardian.set_stopped(True)
             app.state.core.guardian.set_stopped(False)
@@ -222,8 +308,19 @@ def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,m
         body={"model":"local","message":"private question","routing":{"provider":provider,"digest":"b"*64 if mode=="wrong_digest" else digest,"context_tokens":2048,"task":"chat","preference":"balanced"}}
         if mode=="attachment":
             body["attachment"]={"kind":"txt","data":"aGVsbG8="}
+        if mode=="diagnostic":
+            body["message"]="Quais são suas capacidades?"
         response=c.post("/api/v1/chat",json=body)
-        if mode=="normal":
+        if mode=="diagnostic":
+            assert response.status_code==200,response.text
+            frame=json.loads(response.text)
+            assert frame["done"] is True
+            provider_name="llama.cpp" if provider=="llamacpp" else "LocalAI"
+            assert ("Provedor observado nesta requisição: "+provider_name) in frame["content"]
+            assert "não realizou inferência neural" in frame["content"]
+            assert digest not in frame["content"]
+            assert "/v1/chat/completions" not in calls
+        elif mode=="normal":
             assert response.status_code==200,response.text
             assert json.loads(response.text)=={"content":"private answer","done":True}
             assert calls.count("/v1/chat/completions")==1
