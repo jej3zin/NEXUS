@@ -1,4 +1,5 @@
 """Local coordination snapshots use real SQLite and RuntimeGuardian."""
+import json
 import sqlite3
 import tempfile
 import unittest
@@ -22,9 +23,11 @@ class CoordinationTests(unittest.TestCase):
         self.addCleanup(self.root.cleanup)
         path = Path(self.root.name) / "nexus.db"
         sqlite3.connect(path).close()
-        self.guard = RuntimeGuardian(path, Policy(frozenset({
+        security = Path(self.root.name) / "guardian.db"
+        sqlite3.connect(security).close()
+        self.guard = RuntimeGuardian(security, Policy(frozenset({
             "projects.read", "projects.propose", "projects.review", "projects.control",
-            "projects.run", "agents.run", "guardian.stop", "guardian.resume",
+            "projects.run", "agents.run", "agents.read", "guardian.stop", "guardian.resume",
         })))
         self.store = ProjectStore(path)
         self.agents = AgentTasks(path)
@@ -108,6 +111,128 @@ class CoordinationTests(unittest.TestCase):
         self.guard.set_stopped(True)
         with self.assertRaises(PermissionError):
             self.read(project)
+
+    def handoff_project(self, third=False):
+        tasks = [task("plan", role="planner"), task("review", ["plan"], "reviewer")]
+        if third:
+            tasks.append(task("archive", ["review"], "archivist"))
+        project = self.create(tasks)
+        self.approve(project)
+        self.run_batch(project, ["plan"], self.read(project)["coordination"]["state_sha256"])
+        self.store.finish(self.guard, project, "plan", "Reviewed source", True)
+        self.run_batch(project, ["review"], self.read(project)["coordination"]["state_sha256"])
+        return project
+
+    def edit_result(self, project, key, edit):
+        with sqlite3.connect(self.store.path) as db:
+            raw = db.execute("SELECT result FROM strategic_tasks WHERE project_id=? AND key=?",
+                             (project, key)).fetchone()[0]
+            result = json.loads(raw)
+            edit(result)
+            db.execute("UPDATE strategic_tasks SET result=? WHERE project_id=? AND key=?",
+                       (json.dumps(result), project, key))
+
+    def test_digest_detects_change_outside_excerpt_and_prevents_acceptance(self):
+        project = self.handoff_project()
+        state = self.read(project)
+        result = state["tasks"][1]["result"]
+        self.assertRegex(result["handoff_sha256"], r"^[0-9a-f]{64}$")
+        self.assertEqual(state["coordination"]["tasks"][1]["handoff_integrity"], "digest_match")
+        self.assertEqual(len(self.store.collaborations(self.guard)), 1)
+        # Keep the exact excerpt, change the accepted note.
+        self.edit_result(project, "plan", lambda row: row.update(acceptance_note="Changed note"))
+        self.assertEqual(self.store.collaborations(self.guard), [])
+        self.assertEqual(self.read(project)["coordination"]["tasks"][1]["decision"], "invalid_handoff")
+        with self.assertRaises(ValueError):
+            self.store.finish(self.guard, project, "review", "Reviewed", True)
+        self.assertEqual(self.read(project)["tasks"][1]["state"], "awaiting_review")
+
+    def test_legacy_exact_inputs_and_forgery(self):
+        project = self.handoff_project()
+        # Simulate a result recorded before the digest was introduced.
+        self.edit_result(project, "review", lambda result: result.pop("handoff_sha256"))
+        self.assertEqual(self.read(project)["coordination"]["tasks"][1]["handoff_integrity"], "legacy_match")
+        self.assertEqual(len(self.store.collaborations(self.guard)), 1)
+        self.edit_result(project, "review", lambda result: result["accepted_inputs"][0].update(excerpt="Forged"))
+        self.assertEqual(self.store.collaborations(self.guard), [])
+        with self.assertRaises(ValueError):
+            self.store.finish(self.guard, project, "review", "Reviewed", True)
+
+    def test_corrupt_transitive_source_blocks_new_attempt(self):
+        project = self.handoff_project(third=True)
+        self.store.finish(self.guard, project, "review", "Accepted", True)
+        self.edit_result(project, "plan", lambda row: row.update(acceptance_note="Changed"))
+        state = self.read(project)
+        self.assertEqual(state["coordination"]["tasks"][0]["decision"], "invalid_handoff")
+        self.assertEqual(state["coordination"]["suggested_batch"], [])
+        with self.assertRaises(ValueError):
+            self.run_batch(project, ["archive"], state["coordination"]["state_sha256"])
+        self.assertEqual(self.read(project)["attempts_used"], 2)
+
+    def test_guardian_revocation_during_history_read(self):
+        self.handoff_project()
+        verify = self.store.verified_handoff
+
+        def revoke(*args):
+            value = verify(*args)
+            self.guard.set_stopped(True)
+            self.guard.set_stopped(False)
+            return value
+
+        with patch.object(self.store, "verified_handoff", side_effect=revoke):
+            with self.assertRaises(PermissionError):
+                self.store.collaborations(self.guard)
+
+    def test_guardian_revocation_during_result_publication_rolls_back(self):
+        project = self.create([task("plan", role="planner")])
+        self.approve(project)
+        before = self.read(project)["coordination"]["state_sha256"]
+        detail = self.store.detail
+
+        def revoke(db, key):
+            value = detail(db, key)
+            if value["tasks"][0]["state"] == "awaiting_review":
+                self.guard.set_stopped(True)
+                self.guard.set_stopped(False)
+            return value
+
+        with patch.object(self.store, "detail", side_effect=revoke):
+            with self.assertRaises(PermissionError):
+                self.run_batch(project, ["plan"], before)
+        state = self.read(project)
+        self.assertEqual(state["tasks"][0]["state"], "failed")
+        self.assertIsNone(state["tasks"][0]["result"])
+        self.assertNotIn("result_ready", [e["action"] for e in self.store.audit(self.guard, project)])
+
+
+    def test_receipt_survives_acceptance_and_restart_but_not_project_replay(self):
+        project = self.handoff_project()
+        result = self.read(project)["tasks"][1]["result"]
+        self.store.finish(self.guard, project, "review", "Accepted", True)
+        reopened = ProjectStore(self.store.path)
+        state = reopened.get(self.guard, project)
+        self.assertEqual(state["coordination"]["tasks"][1]["handoff_integrity"], "digest_match")
+        with self.assertRaises(ValueError):
+            reopened.verified_handoff("different-project", state["tasks"][1], state["tasks"], result)
+
+    def test_guardian_revocation_during_acceptance_rolls_back(self):
+        project = self.create([task("manual")])
+        self.approve(project)
+        detail = self.store.detail
+
+        def revoke(db, key):
+            value = detail(db, key)
+            if value["state"] == "completed":
+                self.guard.set_stopped(True)
+                self.guard.set_stopped(False)
+            return value
+
+        with patch.object(self.store, "detail", side_effect=revoke):
+            with self.assertRaises(PermissionError):
+                self.store.finish(self.guard, project, "manual", "Accepted", True)
+        self.assertEqual(self.read(project)["tasks"][0]["state"], "pending")
+        self.assertNotIn("accepted", [e["action"] for e in self.store.audit(self.guard, project)])
+
 
 
 if __name__ == "__main__":

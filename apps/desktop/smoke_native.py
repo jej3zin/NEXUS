@@ -379,6 +379,37 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
         By.XPATH, section + "//p[contains(., 'active · 1/2 tarefas aceitas')]")))
     print("V101 NATIVE PROJECT RECOVERY PASS", flush=True)
 
+    # A01/A02: prepare a bounded batch via native UI without authorizing it.
+    title = "Native coordination " + uuid4().hex[:8]
+    candidate = [
+        {"key":"prepare","title":"Prepare","acceptance":"Reviewed","depends_on":[],
+         "kind":"manual","arguments":{}},
+        {"key":"review","title":"Review","acceptance":"Reviewed","depends_on":[],
+         "kind":"agent","arguments":{"role":"reviewer","goal":"Synthetic review"}},
+    ]
+    project = "/" + request(payload={"objective":title,"tasks":candidate})["id"]
+    request(project + "/control/approve", {"confirmed":True})
+    click((By.XPATH, section + "//button[.='Atualizar projetos']"))
+    click((By.XPATH, section + "//button[.='" + title + " — active']"))
+    coordination = section + "//section[@aria-label='Próximas decisões do projeto']"
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, coordination), "review · Candidata à revisão de execução"))
+    click((By.XPATH, coordination + "//button[.='Preparar lote sugerido (1/3)']"))
+    execute = (By.XPATH, section + "//button[.='Executar lote selecionado (1/3)']")
+    wait.until(conditions.element_to_be_clickable(execute))
+    assert request(project)["attempts_used"] == 0
+    # The manual acceptance changes the checkpoint but leaves the suggested
+    # specialist independently ready. Clicking the stale batch must fail
+    # before resource admission, and the UI must reload the current snapshot.
+    request(project + "/tasks/prepare/accept", {"confirmed":True,"note":"Verified"})
+    click(execute)
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element(status, "Operação indisponível ou negada"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, coordination), "prepare · Aceita"))
+    observed = request(project)
+    assert observed["completed"] == 1 and observed["attempts_used"] == 0
+    assert observed["coordination"]["authorization_to_execute"] is False
+    print("NATIVE COORDINATION SUGGESTION AND STALE BATCH DENIAL: PASS", flush=True)
+
 
 def main():
     desktop = Path(__file__).resolve().parent
