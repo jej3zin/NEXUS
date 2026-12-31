@@ -8,6 +8,12 @@ def test_restart(tmp_path):
     tasks=AgentTasks(path)
     task=tasks.submit("planner","objective")["id"]
     assert tasks.transition(task,"queued","running")
+    # A second observer is not a restart. Only closing the original owner
+    # makes this running task eligible for interruption on reopen.
+    observer=AgentTasks(path)
+    assert observer.get(task)["state"]=="running"
+    assert not observer.transition(task,"running","completed","Foreign result")
+    tasks.close()
     reopened=AgentTasks(path)
     assert reopened.get(task)["state"]=="interrupted"
     assert not reopened.transition(task,"queued","running")
