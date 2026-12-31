@@ -10,6 +10,7 @@ import re
 
 from starlette.responses import JSONResponse
 
+from nexus.agent_budget import GenerationBusy, inference_slot
 from nexus.inference_reservation import InferenceBusy, normal_inference
 from nexus.managed_guardian import managed_identity
 
@@ -55,16 +56,20 @@ class InferenceReservationMiddleware:
         sha = getattr(state, "release_sha", None)
         # Disposable profiles (including the G6 guest) must not adopt the
         # managed host lease or touch its state.
-        if sha is None:
-            await self.app(scope, receive, send)
-            return
         with ExitStack() as stack:
             try:
-                root = state.db.parent
-                identity = managed_identity(root)
-                if identity is None or identity.release_sha != sha:
-                    raise PermissionError("Managed inference identity unavailable")
-                stack.enter_context(normal_inference(root.parents[3]))
+                if sha is not None:
+                    root = state.db.parent
+                    identity = managed_identity(root)
+                    if identity is None or identity.release_sha != sha:
+                        raise PermissionError("Managed inference identity unavailable")
+                    stack.enter_context(normal_inference(root.parents[3]))
+                if scope["method"] == "POST" and scope["path"].rstrip("/") == PREFIX + "/chat":
+                    stack.enter_context(inference_slot(state.db, chat=True))
+            except GenerationBusy:
+                response = JSONResponse(status_code=429, content={
+                    "detail": "Generation already running", "reason": "specialist_busy",
+                })
             except InferenceBusy:
                 response = JSONResponse(status_code=409, content={
                     "detail": "Local inference reserved for G6 or recovery",

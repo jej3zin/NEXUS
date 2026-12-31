@@ -6,7 +6,8 @@ from time import monotonic_ns
 from nexus.benchmark_metrics import sample, distribution
 from typing import Callable
 
-from nexus.resources import snapshot, admission_ram
+from nexus.resources import snapshot
+from nexus.agent_budget import specialist_slot, specialist_threads
 from nexus.intelligence import background_busy
 from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
 
@@ -43,11 +44,11 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         raise PermissionError("Profile changed")
 
     def check():
+        check_slot(profile)
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.controls.ticket(agent) != ticket:
             raise PermissionError("Benchmark revoked")
-        ram = admission_ram(snapshot(store.path.parent))
-        if ram is None or ram["available"] < profile["minimum_available_ram_mib"] * 1024**2:
-            raise PermissionError("Insufficient RAM")
+        if specialist_threads(snapshot(store.path.parent), profile) < options["num_thread"]:
+            raise PermissionError("Specialist CPU budget changed")
 
     async def bounded(awaitable):
         pending = asyncio.ensure_future(awaitable)
@@ -79,7 +80,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         return selected
 
     options = {"num_predict": min(64, profile["output_tokens"]),
-               "num_ctx": profile["context_tokens"], "num_thread": profile["cpu_threads"],
+               "num_ctx": profile["context_tokens"], "num_thread": specialist_threads(snapshot(store.path.parent), profile),
                "temperature": 0, "seed": 42}
 
     async def answer(c, model, question):
@@ -111,8 +112,8 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
             measurement
         )
 
-    async with asyncio.timeout(profile["timeout_seconds"]):
-        async with provider.generation:
+    with specialist_slot(store.path) as check_slot:
+        async with asyncio.timeout_at(check_slot(profile)), provider.generation:
             check()
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}

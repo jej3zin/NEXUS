@@ -2,6 +2,7 @@
 import asyncio
 from hashlib import sha256
 import re
+from nexus.agent_budget import cpu_capacity
 from nexus.model_router import identity, route, hardware_budget
 from nexus.resources import admission_ram, snapshot, gpu_snapshot
 
@@ -57,10 +58,11 @@ async def preview(guardian, controls, catalog, provider, skills, root, *, agent,
             raise PermissionError("Review state changed")
         profile = observed["profile"]
         resources = snapshot(root)
+        cpu_capacity(resources)
         ram = admission_ram(resources)
         if ram is None or ram["available"] < profile["minimum_available_ram_mib"] * 1024 * 1024:
             raise PermissionError("Insufficient specialist RAM")
-        selected = route([model_row["profile"]], installed, hardware_budget(resources, gpu_snapshot()),
+        selected = route([model_row["profile"]], installed, hardware_budget(resources, gpu_snapshot(), reserve_ram_mib=profile["minimum_available_ram_mib"]),
                          "planning", profile["context_tokens"], "balanced")["selected"]
         if selected is None or selected["identity"] != model:
             raise ValueError("Exact model not admitted")

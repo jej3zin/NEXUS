@@ -90,7 +90,8 @@ def cancel(task: UUID, request: Request):
         raise HTTPException(409,"Task not cancellable")
     return {"cancelled":True}
 
-from nexus.agent_planning import execute
+from nexus.agent_planning import execute, _execute_reserved
+from nexus.agent_budget import GenerationBusy, specialist_slot
 import httpx
 
 class ProjectDotRef(BaseModel):
@@ -201,6 +202,16 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
     authorize(request, "agents.write")
     authorize(request, "agents.run")
     check_resources(request)
+    try:
+        with specialist_slot(request.app.state.agents.path) as check_slot:
+            return await _dispatch_reserved(body, request, check_slot)
+    except GenerationBusy:
+        raise HTTPException(409, "Generation busy")
+    except (OSError, RuntimeError):
+        raise HTTPException(503, "Specialist admission unavailable")
+
+
+async def _dispatch_reserved(body, request, check_slot):
     from nexus.dot_dispatch import reviews, binding_for, issue_permission, require_permission, _audit_permission
     from nexus.dot_preflight import preview
     from nexus.dot_permissions_persistent import issue as issue_persistent, revoke_under_lease
@@ -226,6 +237,10 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
         if body.skill is not None:
             actions += ("skills.read","skills.run")
         with guardian.authorized_publication(binding["guardian_epoch"],actions):
+            from nexus.intelligence import background_busy
+            if background_busy():
+                raise HTTPException(409, "Generation busy")
+            check_slot(store.controls.profile(body.agent)["profile"])
             permission_id = body.permission_id
             if body.permission_mode == "always":
                 permission_id = issue_permission(guardian,binding)
@@ -245,7 +260,7 @@ async def dot_dispatch(body: DotDispatchInput, request: Request):
                     revoke_under_lease(guardian,store,permission_id)
                 raise
         # The exact queue binding is independently checked by the normal planning engine.
-        return await execute(store,state.memory,guardian,task,None,state.skills,
+        return await _execute_reserved(check_slot,store,state.memory,guardian,task,None,state.skills,
                              catalog=catalog,root=state.db.parent,dot_review=body.review_id)
     except PermissionError:
         raise HTTPException(403,"Dot dispatch denied or revoked")
@@ -299,6 +314,8 @@ async def plan(task: UUID, body: PlanInput, request: Request):
                               awareness_state=request.app.state,knowledge_context=body.knowledge_context,**options)
     except PermissionError:
         raise HTTPException(403,"Forbidden or stopped")
+    except GenerationBusy:
+        raise HTTPException(409,"Generation busy")
     except ValueError:
         raise HTTPException(409,"Task or model unavailable")
     except (httpx.HTTPError, TimeoutError, KeyError, TypeError, OSError, RuntimeError, AttributeError):

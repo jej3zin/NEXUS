@@ -15,6 +15,15 @@ def project_activity(path):
 @contextmanager
 def activity_lock(lock_path, *, temporary=False):
     """Nonblocking kernel lock. Temporary task locks are opened under SQLite's writer lock."""
+    with activity_lease(lock_path, temporary=temporary) as check:
+        yield check is not None
+
+
+@contextmanager
+def activity_lease(lock_path, *, temporary=False, shared=False):
+    """Yield a live identity check or None on contention. Windows serializes readers."""
+    if shared and temporary:
+        raise ValueError("Shared locks require stable files")
     owner = os.getpid()
     acquired = False
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
@@ -32,7 +41,7 @@ def activity_lock(lock_path, *, temporary=False):
             if meta.st_uid != os.getuid() or meta.st_mode & 0o077:
                 raise PermissionError("Unsafe project activity lock")
             def acquire():
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         try:
             acquire()
         except OSError as error:
@@ -44,7 +53,15 @@ def activity_lock(lock_path, *, temporary=False):
         if temporary and acquired and (meta.st_size or not os.path.samestat(meta, lock_path.lstat())):
             acquired = False
             raise PermissionError("Invalid task activity file")
-        yield acquired
+        def check():
+            if not acquired or owner != os.getpid() or not os.path.samestat(meta, lock_path.lstat()):
+                raise PermissionError("Activity lease changed")
+            current = os.fstat(fd)
+            if current.st_nlink != 1 or (os.name != "nt" and current.st_mode & 0o077):
+                raise PermissionError("Unsafe activity lease")
+        if acquired:
+            check()
+        yield check if acquired else None
     finally:
         # The kernel releases the lease on close, including process termination.
         try:
@@ -56,4 +73,5 @@ def activity_lock(lock_path, *, temporary=False):
                 except FileNotFoundError:
                     pass
         finally:
+            acquired = False
             os.close(fd)

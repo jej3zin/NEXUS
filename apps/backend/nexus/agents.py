@@ -204,7 +204,7 @@ class AgentTasks:
 
     def run(self, task, guardian):
         guardian.require("agents.run")
-        from nexus.resources import snapshot
+        from nexus.resources import admission_ram, snapshot
         epoch=guardian.epoch
         item=self.get(task)
         if item is None:
@@ -215,7 +215,7 @@ class AgentTasks:
         ticket=self.controls.ticket(item["agent"])
         if ticket!=observed["revision"]:
             raise PermissionError("Profile changed")
-        ram=snapshot(self.path.parent)["ram"]
+        ram=admission_ram(snapshot(self.path.parent))
         if ram is None or ram["available"]<observed["profile"]["minimum_available_ram_mib"]*1024*1024:
             raise PermissionError("Insufficient available RAM for specialist")
         if not self.transition(task,"queued","running",expected_ticket=ticket):

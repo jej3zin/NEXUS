@@ -167,3 +167,31 @@ def test_inflight_dot_excludes_endurance_until_response_finished(profile):
     assert call(dispatch, scope | {"path": "/api/v1/agents/dots/dispatch"})[0]["status"] == 200
     with endurance_reservation(managed, RUN) as (_, finish):
         finish(cleanup_verified=True)
+
+
+@pytest.mark.parametrize("managed_profile", [True, False])
+def test_chat_stream_protects_preparation_and_body_from_specialists(profile, managed_profile):
+    from nexus.agent_budget import GenerationBusy, inference_slot
+    _, scope = profile
+    state = scope["app"].state
+    if not managed_profile:
+        state.release_sha = None
+
+    async def stream(scope, receive, send):
+        with pytest.raises(GenerationBusy), inference_slot(state.db):
+            pytest.fail("Specialist during preparation")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await asyncio.sleep(0)
+        with pytest.raises(GenerationBusy), inference_slot(state.db):
+            pytest.fail("Specialist during streaming")
+        await send({"type": "http.response.body", "body": b""})
+
+    assert call(stream, scope)[0]["status"] == 200
+    with inference_slot(state.db):
+        assert call(stream, scope)[0]["status"] == 429
+
+        async def control(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        assert call(control, scope | {"path":"/api/v1/chat/fixture/cancel"})[0]["status"] == 200
+        assert call(control, scope | {"path":"/api/v1/guardian/stop"})[0]["status"] == 200

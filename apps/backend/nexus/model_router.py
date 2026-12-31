@@ -48,12 +48,13 @@ def validate_profile(profile):
     return dict(profile,digest=profile["digest"].removeprefix("sha256:"))
 
 
-def hardware_budget(resources,gpus):
+def hardware_budget(resources,gpus, *, reserve_ram_mib=512):
+    reserve = max(512, integer(reserve_ram_mib, 0, 32768))
     ram=admission_ram(resources)
     available=ram.get("available") if isinstance(ram,dict) else None
     total=ram.get("total") if isinstance(ram,dict) else None
     valid=type(available) is int and available>=0 and (total is None or (type(total) is int and 0<=available<=total))
-    ram_mib=max(0,available//MIB-512) if valid else None
+    ram_mib=max(0,available//MIB-reserve) if valid else None
     free=[]
     for gpu in gpus:
         if not isinstance(gpu,dict):

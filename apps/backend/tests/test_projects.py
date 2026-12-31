@@ -198,7 +198,30 @@ def test_approval_requires_active_skill(setup):
     assert store.get(g,p)["state"]=="draft"
 
 
-def test_batch_budget_and_advisory_role(setup):
+@pytest.fixture
+def available_ram(monkeypatch):
+    monkeypatch.setattr("nexus.resources.snapshot", lambda _: {"effective_ram":{"available":2**30}})
+
+
+@pytest.mark.parametrize("effective", [None, {"available": 128 * 1024**2}])
+def test_agent_budget_checked_before_formal_attempt(setup, monkeypatch, effective):
+    from nexus.agents import AgentTasks
+    store, guardian, skills = setup
+    agents = AgentTasks(store.path)
+    ident = project(setup, [task("review", kind="agent", arguments={"role":"reviewer","goal":"Review"})])
+    store.transition(guardian, ident, "approve", True, skills)
+    monkeypatch.setattr("nexus.resources.snapshot", lambda _: {
+        "ram": {"available": 8 * 1024**3}, "effective_ram": effective})
+    with pytest.raises(PermissionError, match="RAM"):
+        store.run(guardian, skills, ident, "review", True, lambda _: None, agents)
+    assert store.get(guardian, ident)["attempts_used"] == 0
+    queued = agents.submit("reviewer", "Review")["id"]
+    with pytest.raises(PermissionError, match="RAM"):
+        agents.run(queued, guardian)
+    assert agents.get(queued)["state"] == "queued"
+
+
+def test_batch_budget_and_advisory_role(setup, available_ram):
     from nexus.agents import AgentTasks
     store,g,skills=setup
     agents=AgentTasks(store.path)
@@ -265,7 +288,7 @@ def test_batch_revocation_between_tasks(setup,monkeypatch):
     assert result["tasks"][1]["attempts"]==0
 
 
-def test_disabled_agent_cannot_run_indirectly_or_admit_batch(setup):
+def test_disabled_agent_cannot_run_indirectly_or_admit_batch(setup, available_ram):
     from nexus.agents import AgentTasks
 
     store, guardian, skills = setup
@@ -287,7 +310,7 @@ def test_disabled_agent_cannot_run_indirectly_or_admit_batch(setup):
     assert store.get(guardian, ident)["attempts_used"] == 1
 
 
-def test_agent_reenabled_mid_batch_is_not_automatically_run(setup, monkeypatch):
+def test_agent_reenabled_mid_batch_is_not_automatically_run(setup, monkeypatch, available_ram):
     from nexus.agents import AgentTasks
 
     store, guardian, skills = setup

@@ -644,9 +644,9 @@ class ProjectStore:
                 inputs = self.checked_agent_inputs(project, task, tasks)
                 source_snapshot = self.handoff_sources(inputs, tasks)
                 ticket = agents.controls.ticket(args["role"], db)
-                from nexus.resources import snapshot
+                from nexus.resources import admission_ram, snapshot
                 profile=agents.controls.profile(args["role"],db)["profile"]
-                ram=snapshot(self.path.parent)["ram"]
+                ram=admission_ram(snapshot(self.path.parent))
                 if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
                     raise PermissionError("Insufficient available RAM for specialist")
                 if expected_agent_ticket is not None and ticket != expected_agent_ticket:

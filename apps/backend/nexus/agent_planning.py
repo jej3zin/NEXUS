@@ -7,12 +7,19 @@ from nexus.ollama_metrics import record
 import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment, background_busy
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
-from nexus.resources import snapshot, admission_ram
+from nexus.resources import snapshot
+from nexus.agent_budget import specialist_slot, specialist_threads
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.operational_capabilities import agent_awareness_context
 
-async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None, conversation=False, history=(), awareness_state=None, knowledge_context=False, dot_review=None):
+async def execute(store, memory, guardian, task, model, skills=None, advanced=None, **options):
+    with specialist_slot(store.path) as check_slot:
+        return await _execute_reserved(check_slot, store, memory, guardian, task, model,
+                                      skills, advanced, **options)
+
+
+async def _execute_reserved(check_slot, store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None, conversation=False, history=(), awareness_state=None, knowledge_context=False, dot_review=None):
     if type(conversation) is not bool or len(history)>3 or (history and not conversation):
         raise ValueError("Invalid consultation context")
     for turn in history:
@@ -63,9 +70,8 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise ValueError("Alternate provider requires reviewed selection")
     if profile["model"] is not None and (provider is not None or (model is not None and model!=profile["model"])):
         raise PermissionError("Model not allowed by specialist profile")
-    ram=admission_ram(snapshot(store.path.parent))
-    if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
-        raise PermissionError("Insufficient available RAM for specialist")
+    deadline = check_slot(profile)
+    specialist_threads(snapshot(store.path.parent), profile)
     if model is not None and model.casefold().endswith((":cloud", "-cloud")):
         raise ValueError("Remote models unavailable")
     if background_busy(generation):
@@ -73,6 +79,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
     started = False
 
     def check():
+        check_slot(profile)
         with guardian.lock:
             if any(guardian.policy.evaluate(action) != Decision.ALLOW for action in required):
                 raise PermissionError("Agent inference permission revoked")
@@ -103,14 +110,18 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                 raise ValueError("Task not queued")
             started = True
             check()
-            ram=admission_ram(snapshot(store.path.parent))
-            if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
-                raise PermissionError("Insufficient available RAM for specialist")
+            specialist_threads(snapshot(store.path.parent), profile)
             selected_model=model
             pinned=None
             if model is None:
                 from nexus.model_router_execution import planning_selection
-                selected=await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned=binding["model"] if binding else None,provider=provider,context_tokens=profile["context_tokens"])
+                async def select_model(identity):
+                    return await planning_selection(
+                        guardian, catalog, root or store.path.parent, epoch, "agents.run",
+                        pinned=identity, provider=provider, context_tokens=profile["context_tokens"],
+                        reserve_ram_mib=profile["minimum_available_ram_mib"])
+
+                selected = await select_model(binding["model"] if binding else None)
                 check_dot()
                 selected_model=selected["profile"]["name"]
                 pinned=selected["identity"]
@@ -201,15 +212,17 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             for entry in tool_results:
                                 guardian.require({"memory_search":"memory.read","research_plan":"research.read","skill_list":"skills.read","skill_run":"skills.run"}[entry["tool"]])
                     if pinned is not None:
-                        await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned,provider=provider,context_tokens=profile["context_tokens"])
+                        await select_model(pinned)
                         check()
                         check_dot()
+                    threads = specialist_threads(snapshot(store.path.parent), profile)
+                    check()
                     if provider is None:
                         started_at=monotonic()
                         record("agent","start",started_at,step=step+1,output_budget=profile["output_tokens"])
                         async with c.stream("POST", "/api/chat", json={
                             "model": selected_model, "stream": False, "keep_alive": 30 if offered else 0, "think": False,
-                            "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":profile["cpu_threads"], "temperature":0},
+                            "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":threads, "temperature":0},
                             "messages": request_messages, "tools": offered
                         }) as response:
                             response.raise_for_status()
@@ -233,9 +246,10 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                         message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered)
                     check()
                     if pinned is not None:
-                        await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned,provider=provider,context_tokens=profile["context_tokens"])
+                        await select_model(pinned)
                         check()
                         check_dot()
+                    specialist_threads(snapshot(store.path.parent), profile)
                     if not isinstance(message,dict):
                         raise ValueError("Invalid agent message")
                     calls=message.get("tool_calls", [])
@@ -325,12 +339,13 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                 check()
                 check_dot()
                 guardian.require("agents.run")
+                check_slot(profile)
                 if not store.transition(task, "running", "completed", result, expected_ticket=ticket,dot_review=dot_review):
                     raise PermissionError("Task state changed")
 
     pending = asyncio.create_task(workflow())
     try:
-        async with asyncio.timeout(profile["timeout_seconds"]):
+        async with asyncio.timeout_at(deadline):
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.1)
                 if not pending.done() and started:
