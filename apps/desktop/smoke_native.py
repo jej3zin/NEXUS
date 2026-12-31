@@ -397,6 +397,10 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     click((By.XPATH, audit + "//button[.='Consultar delegações']"))
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Tarefa formal · review · Revisor · Pendente"))
     assert request(project)["attempts_used"] == 0
+    metrics = audit + "//section[@aria-label='Desempenho por especialista']"
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Revisor · 0/1 tarefas aceitas"))
+    click((By.XPATH, metrics + "//summary[contains(.,'Tempos e diagnóstico')]"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Execução formal · sem amostras"))
     click((By.XPATH, coordination + "//button[.='Preparar lote sugerido (1/3)']"))
     execute = (By.XPATH, section + "//button[.='Executar lote selecionado (1/3)']")
     wait.until(conditions.element_to_be_clickable(execute))
@@ -408,6 +412,7 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     click((By.XPATH, audit + "//button[.='Atualizar auditoria']"))
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Registro alterado"))
     assert not browser.find_elements(By.XPATH, audit + "//summary")
+    assert not browser.find_elements(By.XPATH, metrics)
     print("NATIVE DELEGATION AUDIT AND STALE SNAPSHOT REMOVAL: PASS", flush=True)
     click(execute)
     wait.until(conditions.alert_is_present()).accept()

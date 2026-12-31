@@ -1,3 +1,4 @@
+import {DelegationSummary} from "./DelegationSummary";
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
@@ -12,10 +13,11 @@ const labels: Record<string,string> = {
   invalid:"Repasse inválido. Confira as fontes antes de prosseguir."
 };
 
-function Entries({report}: {report: Report}) {
+function Entries({report,observed}: {report: Report;observed: number}) {
   return <>
     {report.window_limited && <p>Histórico parcial. A consulta cobre até 50 vínculos entre os 2.000 mais recentes.</p>}
     {report.invalid_bindings > 0 && <p role="alert">Vínculos inconsistentes omitidos no projeto · {report.invalid_bindings}</p>}
+    <DelegationSummary report={report} observed={observed}/>
     {!report.formal.length && !report.advisory.length && <p>Nenhuma delegação disponível nesta consulta.</p>}
     {[...report.formal, ...report.advisory].map(row => {
       const dot = "execution_id" in row;
@@ -49,6 +51,7 @@ export function DelegationHistory({scope}: {scope: Scope}) {
 }
 
 function Lookup({scope}: {scope: Scope}) {
+  const [observed,setObserved] = useState(0);
   const [report,setReport] = useState<Report|null>(null);
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
@@ -60,7 +63,9 @@ function Lookup({scope}: {scope: Scope}) {
         action:"delegations",project:scope.project,key:"",payload:{}
       });
       setReport(readDelegations(raw,scope));
-      setMessage("Consulta local · " + new Date().toLocaleString("pt-BR"));
+      const now=Date.now();
+      setObserved(now);
+      setMessage("Consulta local · " + new Date(now).toLocaleString("pt-BR"));
     } catch (error) {
       setMessage(error instanceof StaleSelection
         ? "Registro alterado ou fora do histórico disponível. Atualize a seleção."
@@ -76,7 +81,7 @@ function Lookup({scope}: {scope: Scope}) {
     {report && <>
       <p>Projeto · <code>{report.project_id}</code></p>
       <p>O recibo permite comparar consultas. Uma proposta de Dot não conclui a tarefa formal.</p>
-      <Entries report={report}/>
+      <Entries report={report} observed={observed}/>
     </>}
   </section>;
 }
