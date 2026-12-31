@@ -44,7 +44,7 @@ def audit_refusal(guardian, operation, reason):
             with closing(sqlite3.connect(guardian.path.resolve().as_uri()+"?mode=rw",
                                          uri=True, timeout=0.15)) as db, db:
                 guardian._audit(db, f"agents.budget.{operation}.{reason}", "deny")
-    except (OSError, RuntimeError, ValueError, sqlite3.Error):
+    except (AttributeError, OSError, RuntimeError, ValueError, sqlite3.Error):
         # A failed audit must never turn a refusal into a grant or log user data.
         logging.getLogger(__name__).warning("Budget refusal audit unavailable (%s/%s)", operation, reason)
 

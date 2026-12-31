@@ -31,3 +31,9 @@ python -m pytest -q tests/test_{agents_persistence,agent_ownership,agent_plannin
 O acumulado mede entradas de Dots por projeto. Não soma segundos, tokens reais ou energia, nem cria uma missão persistente. A prioridade ordena sugestões, sem preempção nem ativação de agendamento. O cálculo depende do histórico íntegro de vínculos e do JSON do SQLite, com custo linear. Um registro ilegível ou de titularidade indeterminada pode bloquear novas consultas em todos os projetos até revisão. O relatório formal continua acessível. Não apagar vínculos para liberar saldo. O controle é cooperativo entre versões compatíveis.
 
 Sem migração ou modificação de Guardian, PQD-001, Launcher, instalação ativa ou ensaio independente. Sem merge ou deploy. Para reverter, parar os executores da candidata e retirar a R12 em conjunto. A R11 conserva os vínculos, mas perde os limites e a auditoria novos. Próxima validação física, quando autorizada, deve conferir uma recusa controlada e a recuperação do chat com modelo local em ambiente isolado no EndeavourOS.
+
+## Revalidação da recusa
+
+O CI de 91c84a1c83deedea22529996348d1b9faad5fb79 encontrou uma falha em test_agent_basic_admission.py. A tentativa de auditar uma recusa por RAM com um controlador mínimo, sem atributos de persistência, substituía a exceção original por AttributeError. Falha reproduzida com o teste original. A correção trata a indisponibilidade do registro dentro do trecho de auditoria e preserva a recusa e a fila. Repetição da suíte acima com tests/test_agent_basic_admission.py incluído e sem alterar o teste, 236 aprovações, dois avisos e saída 0.
+
+Ensaio adicional com oito processos, SQLite descartável e sincronização por barreira em memória. Em cada uma das 25 rodadas, uma admissão para o último saldo e sete recusas, sem consumir tentativa formal. O primeiro dispositivo de sincronização do ensaio exigia socket indisponível e foi substituído antes de medir.
