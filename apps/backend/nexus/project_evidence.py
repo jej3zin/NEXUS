@@ -1,0 +1,116 @@
+"""Read-only project evidence. Digests identify observations, never permissions."""
+from collections import defaultdict
+from hashlib import sha256
+import json
+from uuid import UUID
+
+from nexus.dot_dispatch import validate_binding
+from nexus.projects import ProjectStore, checkpoint
+
+
+def digest(value):
+    return sha256(json.dumps(value, sort_keys=True, separators=(",", ":"),
+                             allow_nan=False).encode()).hexdigest()
+
+
+def formal(state, task):
+    item = {"task_key": task["key"], "agent": task["definition"]["arguments"]["role"],
+            "state": task["state"], "attempts": task["attempts"], "receipt_sha256": None}
+    if task["state"] not in ("awaiting_review", "completed"):
+        return item
+    result = task["result"]
+    if task["state"] == "completed" and isinstance(result, dict):
+        result = result.get("execution")
+    try:
+        sources = ProjectStore.verified_handoff(state["id"], task, state["tasks"], result)
+        receipt = digest(["formal-v1", state["id"], task["definition"], task["attempts"], result])
+    except (ValueError, TypeError, KeyError):
+        return dict(item, integrity="invalid")
+    return dict(item, receipt_sha256=receipt, sources=[s["task_key"] for s in sources],
+                integrity=("digest_match" if "handoff_sha256" in result else
+                           "legacy_match" if sources else "no_handoff"))
+
+
+# Project Dots cannot pause or resume. A retained suffix is not a full trace.
+PATHS = (("queued",), ("queued", "running")) + tuple(
+    prefix + (end,) for prefix in (("queued",), ("queued", "running"))
+    for end in ("interrupted", "cancelled", "failed")
+) + (("queued", "running", "completed"), ("queued", "running", "stopping"),
+     ("queued", "running", "stopping", "interrupted"),
+     ("queued", "running", "stopping", "cancelled"))
+
+
+def advisory(db, binding, row, tasks, current, history):
+    validate_binding(binding)
+    key = binding["project_ref"]["task_key"]
+    task = tasks[key]
+    ident = row["task_id"]
+    if (str(UUID(ident)) != ident or binding["review_id"] != row["review_id"]
+            or task["definition"]["arguments"]["role"] != binding["agent"]):
+        raise ValueError("Inconsistent delegation")
+    record = db.execute("SELECT agent,goal,state,result FROM agent_tasks WHERE id=?", (ident,)).fetchone()
+    if (not record or record["agent"] != binding["agent"]
+            or sha256(record["goal"].encode()).hexdigest() != binding["goal_sha256"]):
+        raise ValueError("Inconsistent queue entry")
+    status, result = record["state"], record["result"]
+    if (status == "completed" and (not isinstance(result, str) or not result.strip())
+            or status != "completed" and result is not None):
+        raise ValueError("Inconsistent publication")
+    path = tuple(event["state"] for event in history)
+    candidates = [p for p in PATHS if p[-1] == status]
+    if (not candidates or any(event["agent"] != binding["agent"] for event in history)
+            or (path and not any(p[-len(path):] == path for p in candidates))):
+        raise ValueError("Inconsistent event history")
+    ref = binding["project_ref"]
+    return {"execution_id": ident, "agent": binding["agent"], "task_key": key,
+            "checkpoint": ref["checkpoint"], "checkpoint_matches": current == ref["checkpoint"],
+            "agent_revision": binding["agent_revision"], "model_revision": binding["model_revision"],
+            "state": status, "trace_complete": path in candidates,
+            "events": [{k: e[k] for k in ("id", "state", "timestamp")} for e in history],
+            "receipt_sha256": digest(["dot-v1", ident, binding, status, result])
+            if status == "completed" and path in candidates else None}
+
+
+def evidence(db, state):
+    current = checkpoint(state)
+    tasks = {t["key"]: t for t in state["tasks"] if t["definition"]["kind"] == "agent"}
+    formal_rows = {key: dict(formal(state, t), events=[]) for key, t in tasks.items()}
+    for event in db.execute("""SELECT id,task_key,action,timestamp FROM strategic_events
+                               WHERE project_id=? ORDER BY id""", (state["id"],)):
+        key = event["task_key"]
+        if key in formal_rows and event["action"] in {
+                "claimed", "failed", "retry_authorized", "interrupted",
+                "agent_handoff", "result_ready", "accepted"}:
+            formal_rows[key]["events"].append({k: event[k] for k in ("id", "action", "timestamp")})
+    for row in formal_rows.values():
+        row["claims_match_attempts"] = sum(e["action"] == "claimed" for e in row["events"]) == row["attempts"]
+    events = defaultdict(list)
+    for event in db.execute("SELECT * FROM agent_execution_events ORDER BY id DESC LIMIT 2000"):
+        events[event["task_id"]].append(event)
+    dots = []
+    invalid = 0
+    # Bound work independently of queue lifetime, including unrelated Dots.
+    rows = db.execute("SELECT task_id,review_id,intent FROM agent_dot_bindings ORDER BY rowid DESC LIMIT 2001")
+    truncated = False
+    for index, row in enumerate(rows):
+        if index == 2000:
+            truncated = True
+            break
+        try:
+            binding = json.loads(row["intent"])
+        except (ValueError, TypeError, RecursionError):
+            continue  # Cannot safely attribute this record to any project.
+        ref = binding.get("project_ref") if isinstance(binding, dict) else None
+        if not isinstance(ref, dict) or ref.get("project_id") != state["id"]:
+            continue
+        if len(dots) + invalid >= 50:
+            truncated = True
+            break
+        try:
+            history = events[row["task_id"]][::-1]
+            dots.append(advisory(db, binding, row, tasks, current, history))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            invalid += 1
+    return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
+            "formal": list(formal_rows.values()), "advisory": dots,
+            "invalid_bindings": invalid, "window_limited": truncated}

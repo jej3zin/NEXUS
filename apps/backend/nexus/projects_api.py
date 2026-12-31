@@ -110,6 +110,14 @@ def get(project: UUID,request: Request):
     return call(request,"get",str(project))
 
 
+@router.get("/{project}/delegations")
+def delegations(project: UUID, request: Request):
+    try:
+        return call(request, "delegation_evidence", str(project))
+    except sqlite3.Error:
+        raise HTTPException(503, "Delegation history unavailable")
+
+
 @router.get("/{project}/audit")
 def audit(project: UUID,request: Request):
     return call(request,"audit",str(project))

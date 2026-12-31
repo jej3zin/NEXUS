@@ -116,6 +116,78 @@ class ProjectDotTests(TestCase):
         self.assertEqual(state["attempts_used"],0)
         self.assertEqual(state["completed"],1)
 
+    def report(self):
+        return self.projects.delegation_evidence(self.g, self.project)
+
+    def delegated(self):
+        binding = self.binding()
+        ident = self.agents.submit_dot("reviewer", self.goal, binding)["id"]
+        self.assertTrue(self.agents.transition(ident, "queued", "running", dot_review=binding["review_id"]))
+        self.assertTrue(self.agents.transition(ident, "running", "completed", "Secret proposal",
+                                               dot_review=binding["review_id"]))
+        return ident
+
+    def test_receipt_is_private_stable_and_separate(self):
+        ident = self.delegated()
+        report = self.report()
+        self.assertEqual(report, self.report())
+        self.assertFalse(report["authorization_to_execute"])
+        self.assertEqual(report["formal"][0]["attempts"], 0)
+        dot, = report["advisory"]
+        self.assertEqual(dot["execution_id"], ident)
+        self.assertTrue(dot["checkpoint_matches"])
+        self.assertEqual([e["state"] for e in dot["events"]], ["queued","running","completed"])
+        self.assertRegex(dot["receipt_sha256"], "^[a-f0-9]{64}$")
+        for secret in ("Secret proposal", "Private", "Review synthetic", "b"*32, self.g.instance, MODEL):
+            self.assertNotIn(secret, json.dumps(report))
+        self.projects.transition(self.g, self.project, "pause", True)
+        later = self.report()["advisory"][0]
+        self.assertFalse(later["checkpoint_matches"])
+        self.assertEqual(later["receipt_sha256"], dot["receipt_sha256"])
+        other = self.projects.create(self.g, "Other", [dict(key="manual", title="Other",
+            acceptance="OK", depends_on=[], kind="manual", arguments={})])["id"]
+        self.assertEqual(self.projects.delegation_evidence(self.g, other)["advisory"], [])
+
+    def test_incomplete_or_contradictory_trace(self):
+        ident = self.delegated()
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM agent_execution_events WHERE state='queued'")
+        dot, = self.report()["advisory"]
+        self.assertFalse(dot["trace_complete"])
+        self.assertIsNone(dot["receipt_sha256"])
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_execution_events SET agent='planner' WHERE task_id=?", (ident,))
+        self.assertEqual(self.report()["invalid_bindings"], 1)
+        self.assertEqual(self.report()["advisory"], [])
+
+    def test_interruption_by_specialist_control(self):
+        binding = self.binding()
+        ident = self.agents.submit_dot("reviewer", self.goal, binding)["id"]
+        self.agents.transition(ident, "queued", "running", dot_review=binding["review_id"])
+        with closing(self.agents.connect()) as db, db:
+            self.agents.controls._set(db, "agent", "reviewer", False)
+        self.assertEqual(self.report()["advisory"][0]["state"], "stopping")
+        self.assertTrue(self.agents.transition(ident, "stopping", "interrupted"))
+        dot, = self.report()["advisory"]
+        self.assertTrue(dot["trace_complete"])
+        self.assertIsNone(dot["receipt_sha256"])
+
+    def test_cancellation_and_altered_goal(self):
+        ident = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
+        self.assertTrue(self.agents.cancel(ident))
+        dot, = self.report()["advisory"]
+        self.assertEqual(dot["state"], "cancelled")
+        self.assertIsNone(dot["receipt_sha256"])
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_tasks SET goal='changed' WHERE id=?", (ident,))
+        self.assertEqual(self.report()["invalid_bindings"], 1)
+
+    def test_evidence_requires_both_reads(self):
+        for action in ("agents.read", "projects.read"):
+            with patch.object(self.g, "policy", Policy(ACTIONS - {action})):
+                with self.assertRaises(PermissionError):
+                    self.report()
+
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
         task = self.agents.submit_dot("reviewer",self.goal,binding)
@@ -142,6 +214,9 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
         g, agents, projects = fixture.g, fixture.agents, fixture.projects
         app = FastAPI()
         app.include_router(router)
+        from nexus.projects_api import router as project_router
+        app.include_router(project_router)
+        app.state.projects = projects
         app.state.core = SimpleNamespace(guardian=g)
         app.state.agents = agents
         app.state.memory = object()
@@ -209,3 +284,12 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(agents.list()[0]["state"],"failed")
                 self.assertIsNone(agents.list()[0]["result"])
                 self.assertEqual(projects.get(g,fixture.project)["attempts_used"],0)
+
+                evidence = await client.get(f"/api/v1/projects/{fixture.project}/delegations")
+                self.assertEqual(evidence.status_code, 200, evidence.text)
+                failed, completed = evidence.json()["advisory"]
+                self.assertEqual(failed["state"], "failed")
+                self.assertIsNone(failed["receipt_sha256"])
+                self.assertEqual(completed["execution_id"], done.json()["id"])
+                self.assertFalse(completed["checkpoint_matches"])
+                self.assertNotIn("Synthetic proposal", evidence.text)

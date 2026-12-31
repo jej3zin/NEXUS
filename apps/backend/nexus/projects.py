@@ -319,6 +319,18 @@ class ProjectStore:
                 raise PermissionError("Collaboration history revoked")
             return rows
 
+    def delegation_evidence(self, g, project):
+        from nexus.project_evidence import evidence
+        actions = ("projects.read", "agents.read")
+        with g.lock, closing(self.connect()) as db:
+            epoch = g.epoch
+            for action in actions:
+                g.require(action)
+            db.execute("BEGIN")
+            report = evidence(db, self.detail(db, project))
+            with g.authorized_publication(epoch, actions):
+                return report
+
     def audit(self,g,project):
         with g.lock,closing(self.connect()) as db:
             g.require("projects.read")

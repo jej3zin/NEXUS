@@ -233,6 +233,32 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(self.read(project)["tasks"][0]["state"], "pending")
         self.assertNotIn("accepted", [e["action"] for e in self.store.audit(self.guard, project)])
 
+    def test_formal_receipt_survives_acceptance_and_rejects_source_drift(self):
+        project = self.handoff_project()
+        def review():
+            return self.store.delegation_evidence(self.guard, project)["formal"][1]
+        row = review()
+        self.assertEqual(row["integrity"], "digest_match")
+        self.assertEqual(row["sources"], ["plan"])
+        self.assertTrue(row["claims_match_attempts"])
+        self.assertEqual([e["action"] for e in row["events"]], ["claimed", "agent_handoff", "result_ready"])
+        self.store.finish(self.guard, project, "review", "Private note", True)
+        self.assertEqual(review()["receipt_sha256"], row["receipt_sha256"])
+        self.edit_result(project, "plan", lambda item: item.update(acceptance_note="Changed"))
+        self.assertEqual(review()["integrity"], "invalid")
+        self.assertIsNone(review()["receipt_sha256"])
+
+    def test_revocation_blocks_delegation_report(self):
+        project = self.handoff_project()
+        from nexus.project_evidence import evidence
+        def revoke(*args):
+            report = evidence(*args)
+            self.guard.set_stopped(True)
+            self.guard.set_stopped(False)
+            return report
+        with patch("nexus.project_evidence.evidence", side_effect=revoke):
+            with self.assertRaises(PermissionError):
+                self.store.delegation_evidence(self.guard, project)
 
 
 if __name__ == "__main__":
