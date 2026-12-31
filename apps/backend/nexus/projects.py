@@ -150,9 +150,55 @@ class ProjectStore:
             db.execute("BEGIN")
             state = self.detail(db, project)
             state["recovery"] = self.recovery_view(state, epoch)
-            if g.epoch != epoch or g.status()["stopped"]:
+            busy = bool(db.execute("SELECT 1 FROM strategic_tasks WHERE state='running' LIMIT 1").fetchone())
+            state["coordination"] = self.coordination_view(state, busy)
+            if g.status()["stopped"] or g.epoch != epoch:
                 raise PermissionError("Project read revoked")
             return state
+
+    def coordination_view(self, state, busy):
+        """Derive next decisions from the same read transaction as the checkpoint.
+        Suggestions are advisory: no admission, permission or execution grant.
+        """
+        remaining = state["recovery"]["attempts_remaining"]
+        completed = set(state["recovery"]["completed"])
+        suggestions = []
+        rows = []
+        for task in state["tasks"]:
+            definition = task["definition"]
+            missing = sorted(set(definition["depends_on"]) - completed)
+            kind = definition["kind"]
+            role = definition["arguments"]["role"] if kind == "agent" else None
+            sources = []
+            status = task["state"]
+            if status in {"completed", "cancelled", "running"}:
+                decision = status
+            elif state["state"] != "active":
+                decision = "project_inactive"
+            elif status == "awaiting_review":
+                decision = "review_result"
+            elif status in {"failed", "interrupted"}:
+                decision = "review_retry" if task["key"] in state["recovery"]["retry"] else "blocked"
+            elif status != "pending" or missing:
+                decision = "dependencies" if status == "pending" else "blocked"
+            elif kind == "manual":
+                decision = "manual_review"
+            elif remaining == 0 or task["attempts"] >= 2:
+                decision = "budget"
+            elif busy:
+                decision = "executor_busy"
+            else:
+                decision = "review_execution"
+                if len(suggestions) < min(3, remaining):
+                    suggestions.append(task["key"])
+                if role is not None:
+                    sources = [{"task_key": item["task_key"], "agent": item["agent"]}
+                               for item in self.accepted_agent_inputs(task, state["tasks"])]
+            rows.append({"key": task["key"], "decision": decision, "missing_dependencies": missing,
+                         "specialist": role, "accepted_sources": sources})
+        return {"state_sha256": state["recovery"]["state_sha256"], "tasks": rows,
+                "suggested_batch": suggestions, "executor_busy": busy,
+                "authorization_to_execute": False}
 
     def recovery_view(self, state, epoch):
         content = checkpoint(state)
@@ -552,7 +598,7 @@ class ProjectStore:
             elif definition["kind"]=="agent":
                 g.require("agents.run")
 
-    def batch(self,g,skills,agents,project,keys,confirmed,admit):
+    def batch(self,g,skills,agents,project,keys,confirmed,admit,expected_checkpoint=None):
         if confirmed is not True:
             raise PermissionError("Explicit batch approval required")
         if not isinstance(keys,list) or not 1<=len(keys)<=3 or not all(isinstance(k,str) and KEY.fullmatch(k) for k in keys) or len(set(keys))!=len(keys):
@@ -566,8 +612,13 @@ class ProjectStore:
             with g.lock,closing(self.connect()) as db:
                 g.require("projects.run")
                 epoch=g.epoch
+                db.execute("BEGIN")
                 revision=self.control_revision(db,project)
                 value=self.detail(db,project)
+                if expected_checkpoint is not None and (
+                        not isinstance(expected_checkpoint, str) or not expected_checkpoint.isascii()
+                        or not hmac.compare_digest(checkpoint(value), expected_checkpoint)):
+                    raise ValueError("Project changed; review current checkpoint")
                 ready={t["key"] for t in value["tasks"] if t["ready"] and t["definition"]["kind"] in {"skill","agent"}}
                 if not set(keys)<=ready or value["attempts_used"]+len(keys)>value["plan"]["max_attempts"]:
                     raise ValueError("Batch not ready or exceeds budget")
@@ -576,7 +627,7 @@ class ProjectStore:
                     if task["key"] in keys and definition["kind"] == "agent":
                         if agents is None:
                             raise ValueError("Agent store unavailable")
-                        tickets[task["key"]] = agents.controls.ticket(definition["arguments"]["role"])
+                        tickets[task["key"]] = agents.controls.ticket(definition["arguments"]["role"], db)
             for key in keys:
                 self._run(g,skills,project,key,True,admit,agents,expected_epoch=epoch,expected_revision=revision,expected_agent_ticket=tickets.get(key))
             return self.get(g,project)

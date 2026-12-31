@@ -4,7 +4,9 @@ import {invoke} from "@tauri-apps/api/core";
 export type ProjectSummary={id:string;objective:string;state:string};
 type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key:string;title:string;acceptance:string;depends_on:string[];kind:"manual"|"skill"|"agent";arguments:Record<string,unknown>};result:unknown};
 type Recovery={state_sha256:string;attempts_remaining:number;completed:string[];awaiting_review:string[];resume:string|null;retry:Record<string,string>};
-type Project=ProjectSummary&{recovery?:Recovery;tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
+type Coordination={state_sha256:string;tasks:{key:string;decision:string;missing_dependencies:string[];specialist:string|null;accepted_sources:{task_key:string;agent:string}[]}[];suggested_batch:string[];executor_busy:boolean;authorization_to_execute:false};
+const decisions:Record<string,string>={completed:"Aceita",cancelled:"Cancelada",running:"Em execução",project_inactive:"Projeto inativo",review_result:"Revisar resultado",review_retry:"Revisar nova tentativa",blocked:"Bloqueada",dependencies:"Aguardando dependências",manual_review:"Revisão manual",budget:"Limite de tentativas",executor_busy:"Executor ocupado",review_execution:"Candidata à revisão de execução"};
+type Project=ProjectSummary&{recovery?:Recovery;coordination?:Coordination;tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
 export async function listWorkspaceProjects() {
  const projects = await invoke<ProjectSummary[]>("backend_projects", {
@@ -50,20 +52,20 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
   try {
    if(action==="create"){
     const created=await call<Project>("create","","",{objective,tasks:JSON.parse(definition),plan:JSON.parse(plan)});
-    setSelected(created);setEvents(await call<Event[]>("audit",created.id));
+    await load(created.id);
    }else if(action==="preview"){
     const result=await call<{tasks:unknown;plan:Record<string,unknown>}>("preview","","",{objective,model:autoModel?null:model,provider:autoModel?autoProvider:"ollama",feedback_id:feedback||null,cognition_case_id:cognitionCase||null,confirmed:true});
     const existing=JSON.parse(plan);setDefinition(JSON.stringify(result.tasks,null,2));setPlan(JSON.stringify({...result.plan,parent:existing.parent??null,reason:existing.reason??"",feedback_id:feedback||null},null,2));
    }else if(action==="get"){await load(id);}
    else if(action!=="list"){
-    await call(action,id,key,action==="accept"?{confirmed:true,note}:action==="batch"?{confirmed:true,keys:batchKeys}:action==="resume"?{confirmed:true,expected_checkpoint:selected?.recovery?.resume}:action==="retry"?{confirmed:true,expected_checkpoint:selected?.recovery?.retry[key]}:{confirmed:true});
+    await call(action,id,key,action==="accept"?{confirmed:true,note}:action==="batch"?{confirmed:true,keys:batchKeys,expected_checkpoint:selected?.coordination?.state_sha256??selected?.recovery?.state_sha256}:action==="resume"?{confirmed:true,expected_checkpoint:selected?.recovery?.resume}:action==="retry"?{confirmed:true,expected_checkpoint:selected?.recovery?.retry[key]}:{confirmed:true});
     await load(id);
     if(action==="accept")setNote("");
    }
    await refreshProjects();setStatus("Operação concluída.");
   }catch{
    setStatus("Operação indisponível ou negada. Atualize o projeto para verificar o estado real antes de repetir.");
-   if(id){try{await load(id);}catch{/* preserve last known state */}}
+   if(id){try{await load(id);}catch{setSelected(null);setEvents([]);setBatchKeys([]);}}else{setSelected(null);setEvents([]);setBatchKeys([]);}
   }finally{setBusy(false);}
  }
  return <section><h2>Projetos e planejamento estratégico</h2><p>Projetos locais com dependências, aprovação explícita e execução supervisionada. Nenhuma tarefa é executada em segundo plano.</p>
@@ -85,6 +87,13 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
  <p>Tarefas já concluídas · {selected.recovery.completed.join(", ") || "nenhuma"}</p>
  <p>Resultados aguardando revisão · {selected.recovery.awaiting_review.join(", ") || "nenhum"}</p>
  <p>SHA-256 do estado · <code>{selected.recovery.state_sha256}</code></p></details>}
+ {selected.coordination?.authorization_to_execute===false&&<section aria-label="Próximas decisões do projeto">
+ <h4>Próximas decisões</h4>
+ <p>Propostas locais. Permissões, disponibilidade dos especialistas e recursos são reavaliados antes de executar.</p>
+ {selected.coordination.executor_busy&&<p>Há uma tarefa em execução registrada.</p>}
+ <ul>{selected.coordination.tasks.map(t=><li key={t.key}>{t.key} · {decisions[t.decision]??"Indisponível"}{t.specialist&&" · "+t.specialist}{t.missing_dependencies.length>0&&" · Aguardando "+t.missing_dependencies.join(", ")}{t.accepted_sources.length>0&&<p>Referências aceitas para repasse: {t.accepted_sources.map(s=>s.agent+" / "+s.task_key).join(", ")}</p>}</li>)}</ul>
+ <button disabled={busy||selected.coordination.suggested_batch.length===0} onClick={()=>setBatchKeys([...selected.coordination!.suggested_batch])}>Preparar lote sugerido ({selected.coordination.suggested_batch.length}/3)</button>
+ </section>}
  <p>Plano anterior: {selected.plan.parent||"nenhum"}</p>
  {selected.plan.alternatives.map((x,i)=><p key={i}>Alternativa: {x}</p>)}{selected.plan.risks.map((x,i)=><p key={i}>Risco: {x}</p>)}{selected.plan.assumptions.map((x,i)=><p key={i}>Hipótese: {x}</p>)}{selected.milestones.map(m=><p key={m.key}>Marco: {m.key} — {m.completed?"concluído":"pendente"}</p>)}
  <button disabled={busy||selected.state!=="paused"} onClick={()=>{setObjective(selected.objective);setDefinition(JSON.stringify(selected.tasks.map(t=>t.definition),null,2));setPlan(JSON.stringify({alternatives:selected.plan.alternatives,risks:selected.plan.risks,assumptions:selected.plan.assumptions,milestones:selected.milestones.map(m=>m.key),max_attempts:selected.plan.max_attempts,parent:selected.id,reason:"",feedback_id:null},null,2));setStatus("Revise o grafo e preencha reason; os resultados antigos não serão aceitos automaticamente.");}}>Preparar revisão vinculada</button>
