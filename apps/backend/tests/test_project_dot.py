@@ -196,6 +196,7 @@ class ProjectDotTests(TestCase):
         self.assertTrue(self.agents.transition(second, "queued", "running", dot_review=running["review_id"]))
         guardian = RuntimeGuardian(self.agents.path, Policy(allowed=ACTIONS))
         reopened = ProjectStore(self.agents.path)
+        self.agents.close()
         agents = AgentTasks(self.agents.path)
         for ident, binding in ((first, queued), (second, running)):
             stored = agents.get(ident)

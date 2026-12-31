@@ -116,7 +116,8 @@ async def foundation_services(app, root, *, managed=None):
     app.state.metacognition = ReviewSessions()
     app.state.research = ResearchEngine(ResearchStore(app.state.db))
     app.state.integrations = Registry(app.state.db)
-    app.state.agents = AgentTasks(app.state.db)
+    agents = AgentTasks(app.state.db)
+    app.state.agents = agents
     app.state.core = Core(guardian=guardian or RuntimeGuardian(app.state.db, policy))
     if managed and managed_identity(root) != managed:
         raise PermissionError("Managed release changed during initialization")
@@ -158,6 +159,7 @@ async def foundation_services(app, root, *, managed=None):
         cleanup_task.cancel()
         knowledge_cleanup_task.cancel()
         await asyncio.gather(cleanup_task, knowledge_cleanup_task, return_exceptions=True)
+        agents.close()
         app.state.chat_uploads.close()
         app.state.knowledge_uploads.close()
         await app.state.knowledge_index_scheduler.close()

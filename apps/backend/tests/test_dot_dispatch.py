@@ -83,6 +83,7 @@ class DotQueueTests(TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.submit_dot("reviewer",GOAL,binding)
         self.assertEqual(len(self.store.list()),1)
+        self.store.close()
         reopened=AgentTasks(self.path)
         self.assertEqual(reopened.get(key)["state"],"interrupted")
         self.assertEqual(reopened.dot_binding(key),binding)

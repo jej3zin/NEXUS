@@ -8,7 +8,15 @@ import stat
 @contextmanager
 def project_activity(path):
     path = path.resolve()
-    lock_path = path.with_name(path.name + ".project-activity")
+    with activity_lock(path.with_name(path.name + ".project-activity")) as acquired:
+        yield acquired
+
+
+@contextmanager
+def activity_lock(lock_path, *, temporary=False):
+    """Nonblocking kernel lock. Temporary task locks are opened under SQLite's writer lock."""
+    owner = os.getpid()
+    acquired = False
     flags = os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     fd = os.open(lock_path, flags, 0o600)
     try:
@@ -33,7 +41,19 @@ def project_activity(path):
             acquired = False
         else:
             acquired = True
+        if temporary and acquired and (meta.st_size or not os.path.samestat(meta, lock_path.lstat())):
+            acquired = False
+            raise PermissionError("Invalid task activity file")
         yield acquired
     finally:
         # The kernel releases the lease on close, including process termination.
-        os.close(fd)
+        try:
+            if temporary and acquired and owner == os.getpid() and os.name != "nt":
+                # Remove only our own empty sidecar, while still holding its lock.
+                try:
+                    if not os.fstat(fd).st_size and os.path.samestat(meta, lock_path.lstat()):
+                        lock_path.unlink()
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(fd)
