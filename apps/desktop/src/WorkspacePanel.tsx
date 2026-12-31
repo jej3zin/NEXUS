@@ -21,7 +21,7 @@ export function WorkspacePanel({ visible }: { visible: boolean }) {
   }, [refreshProjects]);
 
   return <>
-    <ProjectsPanel projects={projects} refreshProjects={refreshProjects}/>
+    <ProjectsPanel visible={visible} projects={projects} refreshProjects={refreshProjects}/>
     <details>
       <summary>Bússola estratégica</summary>
       <StrategicCompassPanel projects={projects}/>

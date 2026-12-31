@@ -1,0 +1,59 @@
+import {expect, test} from "vitest";
+import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
+
+const project="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+const execution="bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+const checkpoint="a".repeat(64);
+const scope={kind:"project",project,checkpoint} as const;
+const dotScope={kind:"dot",project,task:"review",agent:"reviewer",execution,state:"completed",checkpoint} as const;
+function sample(): Report {
+  const task={task_key:"review",agent:"reviewer"};
+  return {project_id:project,checkpoint,authorization_to_execute:false,invalid_bindings:0,window_limited:false,
+    formal:[{...task,state:"pending",attempts:0,claims_match_attempts:true,events:[],receipt_sha256:null}],
+    advisory:[{...task,state:"completed",execution_id:execution,checkpoint,checkpoint_matches:true,
+      trace_complete:true,agent_revision:0,model_revision:1,receipt_sha256:"c".repeat(64),
+      events:["queued","running","completed"].map((state,id)=>({id,state,timestamp:"2026-12-31T03:04:05.123+00:00"}))}]};
+}
+test("keeps completed proposals separate from pending work",()=>{
+  const r=readDelegations(sample(),scope);
+  expect(r.formal[0].receipt_sha256).toBeNull();
+  expect(r.advisory[0].receipt_sha256).toHaveLength(64);
+});
+test("rejects another project, stale state or an execution grant",()=>{
+  expect(()=>readDelegations(sample(),{...scope,project:execution})).toThrow();
+  expect(()=>readDelegations(sample(),{...scope,checkpoint:"b".repeat(64)})).toThrow(StaleSelection);
+  expect(()=>readDelegations({...sample(),authorization_to_execute:true},scope)).toThrow();
+});
+test("matches a historical Dot by exact execution and reference",()=>{
+  const r=sample();
+  r.checkpoint="f".repeat(64);
+  r.advisory[0].checkpoint_matches=false;
+  expect(readDelegations(r,dotScope).formal).toEqual([]);
+  for(const change of [{execution:project},{checkpoint:r.checkpoint},{task:"plan"},{agent:"planner"},{state:"failed"}])
+    expect(()=>readDelegations(r,{...dotScope,...change})).toThrow(StaleSelection);
+});
+test("omits unrelated proposals from a specialist transfer",()=>{
+  const r=sample();
+  const t=r.formal[0];
+  Object.assign(t,{state:"awaiting_review",integrity:"digest_match",sources:["plan"],receipt_sha256:checkpoint});
+  const selection: Scope={kind:"formal",project,task:"review",agent:"reviewer",state:t.state};
+  expect(readDelegations(r,selection).advisory).toEqual([]);
+  expect(readDelegations(r,selection).formal).toEqual([t]);
+});
+test("rejects inconsistent or duplicated receipts",()=>{
+  for(const change of [{trace_complete:false},{state:"failed"},{events:[]},{receipt_sha256:"bad"},{checkpoint_matches:false}]){
+    const r=sample();
+    Object.assign(r.advisory[0],change);
+    expect(()=>readDelegations(r,scope)).toThrow();
+  }
+  const r=sample();
+  r.advisory.push(r.advisory[0]);
+  expect(()=>readDelegations(r,scope)).toThrow();
+});
+test("surfaces incomplete retention without manufacturing a receipt",()=>{
+  const r=sample();
+  r.window_limited=true;
+  r.invalid_bindings=2;
+  Object.assign(r.advisory[0],{events:[],trace_complete:false,receipt_sha256:null});
+  expect(readDelegations(r,scope)).toEqual(r);
+});

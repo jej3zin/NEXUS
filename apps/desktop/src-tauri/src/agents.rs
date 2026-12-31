@@ -175,6 +175,7 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
    "autonomy-save" if confirmed => client.post(format!("{base}/autonomy-review")).json(&payload),
    "batch" if valid_project && confirmed => client.post(format!("{base}/{project}/batch")).json(&payload),
    "get" if valid_project => client.get(format!("{base}/{project}")),
+   "delegations" if valid_project && key.is_empty() && payload == serde_json::json!({}) => client.get(format!("{base}/{project}/delegations")),
    "audit" if valid_project => client.get(format!("{base}/{project}/audit")),
    "approve" | "pause" | "resume" | "cancel" if valid_project && confirmed => client.post(format!("{base}/{project}/control/{action}")).json(&payload),
    "run" | "accept" | "retry" if valid_project && valid_key && confirmed => client.post(format!("{base}/{project}/tasks/{key}/{action}")).json(&payload),

@@ -1,3 +1,4 @@
+import {DelegationHistory} from "./DelegationHistory";
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {DotHandoffReview} from "./DotHandoffReview";
@@ -26,7 +27,7 @@ export function getWorkspaceProject(id: string) {
 
 const initialTasks=JSON.stringify([{key:"prepare",title:"Preparar requisitos",acceptance:"Requisitos conferidos",depends_on:[],kind:"manual",arguments:{}},{key:"review",title:"Revisar entrega",acceptance:"Entrega validada",depends_on:["prepare"],kind:"manual",arguments:{}}],null,2);
 
-export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummary[];refreshProjects:()=>Promise<void>}){
+export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:boolean;projects:ProjectSummary[];refreshProjects:()=>Promise<void>}){
  const [objective,setObjective]=useState("");
  const [definition,setDefinition]=useState(initialTasks);
  const [plan,setPlan]=useState("{}");
@@ -127,6 +128,7 @@ export function ProjectsPanel({projects,refreshProjects}:{projects:ProjectSummar
  <button disabled={busy||selected.coordination?.tasks.find(item=>item.key===t.key)?.handoff_integrity==="invalid"||selected.state!=="active"||!note.trim()||!(t.state==="awaiting_review"||(t.ready&&t.definition.kind==="manual"))} onClick={()=>run("accept",selected.id,t.key)}>Aceitar resultado</button>
  <button disabled={busy||!selected.recovery?.retry[t.key]} onClick={()=>run("retry",selected.id,t.key)}>Autorizar nova tentativa</button>
  </article>)}
+ {visible&&!busy&&!dotReview&&!dotChoice&&selected.coordination&&<DelegationHistory scope={{kind:"project",project:selected.id,checkpoint:selected.coordination.state_sha256}}/>}
  <h4>Histórico recente</h4>{events.map(e=><p key={e.id}>{e.timestamp} · {e.task_key||"projeto"} · {e.action}</p>)}</article>}
  </section>;
 }

@@ -1,7 +1,8 @@
+import {DelegationHistory} from "./DelegationHistory";
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {SpectralFigure} from "./SpectralViews";
-type Task={id:string;agent:string;goal:string;state:string;result:string|null;created_at?:string;dot?:{provider:string;model:string;skill:string|null;goal_sha256:string}};
+type Task={id:string;agent:string;goal:string;state:string;result:string|null;created_at?:string;dot?:{provider:string;model:string;skill:string|null;goal_sha256:string;project_ref?:import("./dotHandoff").ProjectDotRef}};
 const taskStates: Record<string, string> = {
  queued:"Na fila", running:"Executando", stopping:"Interrompendo", pausing:"Pausando",
  interrupted:"Interrompida", paused:"Pausada", completed:"Concluída", failed:"Falha", cancelled:"Cancelada",
@@ -100,6 +101,8 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
    <p>{taskStates[selected.state]??selected.state}</p>
    {selected.created_at&&<time dateTime={selected.created_at}>{new Date(selected.created_at).toLocaleString("pt-BR")}</time>}
    {selected.dot&&<p>Dot · {selected.dot.provider} · <code>{selected.dot.model}</code>{selected.dot.skill?" · "+selected.dot.skill:""} · revisão necessária para nova execução.</p>}
+   {visible&&!controlBusy&&selected.dot?.project_ref&&<DelegationHistory scope={{kind:"dot",project:selected.dot.project_ref.project_id,
+     task:selected.dot.project_ref.task_key,checkpoint:selected.dot.project_ref.checkpoint,execution:selected.id,agent:selected.agent,state:selected.state}}/>}
    {selected.result&&<p>{selected.result}</p>}
    <div>
     <button disabled={!!selected.dot||busy||controlBusy||selected.state!=="queued"} onClick={()=>void run("run",selected.id)}>Plano básico</button>

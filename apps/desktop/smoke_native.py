@@ -393,6 +393,10 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     click((By.XPATH, section + "//button[.='" + title + " — active']"))
     coordination = section + "//section[@aria-label='Próximas decisões do projeto']"
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, coordination), "review · Candidata à revisão de execução"))
+    audit = section + "//section[@aria-label='Auditoria de delegações']"
+    click((By.XPATH, audit + "//button[.='Consultar delegações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Tarefa formal · review · Revisor · Pendente"))
+    assert request(project)["attempts_used"] == 0
     click((By.XPATH, coordination + "//button[.='Preparar lote sugerido (1/3)']"))
     execute = (By.XPATH, section + "//button[.='Executar lote selecionado (1/3)']")
     wait.until(conditions.element_to_be_clickable(execute))
@@ -401,6 +405,10 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     # specialist independently ready. Clicking the stale batch must fail
     # before resource admission, and the UI must reload the current snapshot.
     request(project + "/tasks/prepare/accept", {"confirmed":True,"note":"Verified"})
+    click((By.XPATH, audit + "//button[.='Atualizar auditoria']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Registro alterado"))
+    assert not browser.find_elements(By.XPATH, audit + "//summary")
+    print("NATIVE DELEGATION AUDIT AND STALE SNAPSHOT REMOVAL: PASS", flush=True)
     click(execute)
     wait.until(conditions.alert_is_present()).accept()
     wait.until(conditions.text_to_be_present_in_element(status, "Operação indisponível ou negada"))
