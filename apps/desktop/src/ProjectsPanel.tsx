@@ -1,3 +1,4 @@
+import {RecoveryAdvicePanel} from "./RecoveryAdvicePanel";
 import {DelegationHistory} from "./DelegationHistory";
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
@@ -37,6 +38,7 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  const [feedback,setFeedback]=useState("");
  const [cognitionCase,setCognitionCase]=useState("");
  const [batchKeys,setBatchKeys]=useState<string[]>([]);
+ const [adviceStale,setAdviceStale]=useState(false);
  const [selected,setSelected]=useState<Project|null>(null);
  const [events,setEvents]=useState<Event[]>([]);
  const [note,setNote]=useState("");
@@ -59,6 +61,7 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  async function load(id:string){
   setSelected(await getWorkspaceProject(id));setBatchKeys([]);
   setEvents(await call<Event[]>("audit",id));
+  setAdviceStale(false);
  }
  async function run(action:string,id="",key=""){
   if(busy)return;
@@ -97,6 +100,7 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  {projects.map(p=><p key={p.id}><button disabled={busy} onClick={()=>run("get",p.id)}>{p.objective} — {p.state}</button></p>)}
  {selected&&<article><h3>{selected.objective}</h3><p>{selected.state} · {selected.completed}/{selected.total} tarefas aceitas ({selected.progress_percent}%)</p><progress value={selected.completed} max={selected.total}/>
  <p>Tentativas utilizadas: {selected.attempts_used}/{selected.plan.max_attempts}</p>
+ {visible&&!busy&&!dotReview&&!dotChoice&&<RecoveryAdvicePanel project={selected} stale={adviceStale} refresh={()=>void run("get",selected.id)}/>}
  {selected.recovery && (selected.state==="paused" || Object.keys(selected.recovery.retry).length>0) && <details open>
  <summary>Estado para retomada</summary><p>Tentativas restantes · {selected.recovery.attempts_remaining}</p>
  <p>Tarefas já concluídas · {selected.recovery.completed.join(", ") || "nenhuma"}</p>
@@ -128,7 +132,7 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  <button disabled={busy||selected.coordination?.tasks.find(item=>item.key===t.key)?.handoff_integrity==="invalid"||selected.state!=="active"||!note.trim()||!(t.state==="awaiting_review"||(t.ready&&t.definition.kind==="manual"))} onClick={()=>run("accept",selected.id,t.key)}>Aceitar resultado</button>
  <button disabled={busy||!selected.recovery?.retry[t.key]} onClick={()=>run("retry",selected.id,t.key)}>Autorizar nova tentativa</button>
  </article>)}
- {visible&&!busy&&!dotReview&&!dotChoice&&selected.coordination&&<DelegationHistory scope={{kind:"project",project:selected.id,checkpoint:selected.coordination.state_sha256}}/>}
+ {visible&&!busy&&!dotReview&&!dotChoice&&selected.coordination&&<DelegationHistory onUnavailable={()=>setAdviceStale(true)} scope={{kind:"project",project:selected.id,checkpoint:selected.coordination.state_sha256}}/>}
  <h4>Histórico recente</h4>{events.map(e=><p key={e.id}>{e.timestamp} · {e.task_key||"projeto"} · {e.action}</p>)}</article>}
  </section>;
 }

@@ -353,6 +353,12 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     wait.until(conditions.text_to_be_present_in_element(checkpoint, paused["recovery"]["state_sha256"]))
     wait.until(conditions.visibility_of_element_located((
         By.XPATH, section + "//p[.='Tarefas já concluídas · prepare']")))
+    advice = section + "//section[@aria-label='Recuperação operacional']"
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Avaliar retomada"))
+    assert paused["recovery"]["resume"] not in browser.find_element(By.XPATH, advice).text
+    click((By.XPATH, advice + "//button[.='Atualizar recomendações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Avaliar retomada"))
+    assert request(ident)["recovery"] == paused["recovery"]
     resume = (By.XPATH, section + "//button[.='Retomar projeto']")
     status = (By.XPATH, section + "//*[@role='status']")
 
@@ -377,6 +383,9 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     assert {t["key"]:t["state"] for t in observed["tasks"]} == {"prepare":"completed","review":"pending"}
     wait.until(conditions.visibility_of_element_located((
         By.XPATH, section + "//p[contains(., 'active · 1/2 tarefas aceitas')]")))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Confira a entrega manual"))
+    assert "Avaliar retomada" not in browser.find_element(By.XPATH, advice).text
+    print("NATIVE RECOVERY ADVICE READ ONLY: PASS", flush=True)
     print("V101 NATIVE PROJECT RECOVERY PASS", flush=True)
 
     # A01/A02: prepare a bounded batch via native UI without authorizing it.
@@ -413,6 +422,8 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Registro alterado"))
     assert not browser.find_elements(By.XPATH, audit + "//summary")
     assert not browser.find_elements(By.XPATH, metrics)
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Consulta desatualizada"))
+    assert "Confira a entrega manual" not in browser.find_element(By.XPATH, advice).text
     print("NATIVE DELEGATION AUDIT AND STALE SNAPSHOT REMOVAL: PASS", flush=True)
     click(execute)
     wait.until(conditions.alert_is_present()).accept()

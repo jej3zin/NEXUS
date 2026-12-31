@@ -1,5 +1,6 @@
+import {dotAdvice} from "./recoveryAdvice";
 import {DelegationSummary} from "./DelegationSummary";
-import {useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
 
@@ -21,11 +22,13 @@ function Entries({report,observed}: {report: Report;observed: number}) {
     {!report.formal.length && !report.advisory.length && <p>Nenhuma delegação disponível nesta consulta.</p>}
     {[...report.formal, ...report.advisory].map(row => {
       const dot = "execution_id" in row;
+      const guidance=dot?dotAdvice(row):null;
       const problem = ["failed","interrupted"].includes(row.state)
         || (dot ? !row.trace_complete : row.integrity === "invalid" || !row.claims_match_attempts);
       return <details key={dot ? row.execution_id : row.task_key} open={problem}>
         <summary>{dot ? "Dot consultivo" : "Tarefa formal"} · {row.task_key} · {labels[row.agent]} · {labels[row.state]}</summary>
         {dot ? <>
+          {guidance && <p>{guidance}</p>}
           <p>Execução · <code>{row.execution_id}</code></p>
           <p>Revisão do especialista {row.agent_revision} · revisão do modelo {row.model_revision}</p>
           {!row.checkpoint_matches && <p>O projeto mudou desde esta proposta.</p>}
@@ -46,11 +49,14 @@ function Entries({report,observed}: {report: Report;observed: number}) {
 }
 
 // Changing selection unmounts the entire request, including any late response.
-export function DelegationHistory({scope}: {scope: Scope}) {
-  return <Lookup key={JSON.stringify(scope)} scope={scope}/>;
+type Props = {scope: Scope; onUnavailable?:()=>void};
+export function DelegationHistory({scope,onUnavailable}: Props) {
+  return <Lookup key={JSON.stringify(scope)} scope={scope} onUnavailable={onUnavailable}/>;
 }
 
-function Lookup({scope}: {scope: Scope}) {
+function Lookup({scope,onUnavailable}: Props) {
+  const mounted=useRef(false);
+  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
   const [observed,setObserved] = useState(0);
   const [report,setReport] = useState<Report|null>(null);
   const [busy,setBusy] = useState(false);
@@ -67,6 +73,7 @@ function Lookup({scope}: {scope: Scope}) {
       setObserved(now);
       setMessage("Consulta local · " + new Date(now).toLocaleString("pt-BR"));
     } catch (error) {
+      if (mounted.current) onUnavailable?.();
       setMessage(error instanceof StaleSelection
         ? "Registro alterado ou fora do histórico disponível. Atualize a seleção."
         : "Consulta indisponível. Verifique o acesso a projetos e especialistas.");
