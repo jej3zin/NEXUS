@@ -101,10 +101,17 @@ export function DelegationHistory({scope,onUnavailable}: Props) {
 
 function Lookup({scope,onUnavailable}: Props) {
   const stop=useRef<(()=>void)|null>(null);
+  const pending=useRef(false);
   const [snapshot,setSnapshot]=useState<{report:Report; observed:number}|null>(null);
   const [busy,setBusy]=useState(false);
+  const [retry,setRetry]=useState(false);
   const [message,setMessage]=useState("");
   const report=snapshot?.report;
+
+  function setPending(value:boolean) {
+    pending.current=value;
+    setBusy(value);
+  }
 
   // Discard the local view, not the backend operation. An old completion
   // must not replace a newer read or invalidate another selection's advice.
@@ -112,7 +119,8 @@ function Lookup({scope,onUnavailable}: Props) {
     stop.current?.();
     stop.current=null;
     setSnapshot(null);
-    setBusy(false);
+    setPending(false);
+    setRetry(false);
     setMessage("");
   }
   useLayoutEffect(()=>{
@@ -128,27 +136,31 @@ function Lookup({scope,onUnavailable}: Props) {
   },[]);
 
   function load() {
-    if (busy || document.hidden) return;
+    if (pending.current || document.hidden) return;
     stop.current?.();
-    setBusy(true); setSnapshot(null); setMessage("");
+    setPending(true); setSnapshot(null); setMessage("");
     stop.current=watchAudit(scope,audits,
       (next,observed)=>{
-        setBusy(false);
+        setPending(false);
+        setRetry(false);
         setSnapshot({report:next,observed});
         setMessage("Consulta local · " + new Date(observed).toLocaleString("pt-BR"));
       },
       error=>{
-        setBusy(false);
+        stop.current=null;
+        setPending(false);
+        setRetry(error==="delegations_unavailable");
         setSnapshot(null);
         setMessage(auditMessage(error));
         onUnavailable?.();
-      });
+      },{retry,checking:()=>setPending(true)});
   }
   return <section aria-label="Auditoria de delegações" style={{overflowWrap:"anywhere"}}>
     <button type="button" disabled={busy} onClick={load}>
-      {busy ? "Consultando…" : report ? "Atualizar auditoria" : "Consultar delegações"}
+      {busy ? (report ? "Verificando…" : "Consultando…") :
+        retry ? "Tentar novamente" : report ? "Atualizar auditoria" : "Consultar delegações"}
     </button>
-    {(busy || report) && <button type="button" onClick={close}>Fechar auditoria</button>}
+    {(busy || report || retry) && <button type="button" onClick={close}>Fechar auditoria</button>}
     <p aria-live="polite">{message}</p>
     {snapshot && report && <>
       <p>A evidência é conferida periodicamente enquanto a auditoria está aberta.</p>

@@ -518,7 +518,7 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization, db, se
             cleared("Auditoria temporariamente indisponível")
         finally:
             conn.rollback()
-    click(consult)
+    click((By.XPATH, audit + "//button[.='Tentar novamente']"))
     show_receipt()
     print("NATIVE DELEGATION LOCK AND RECOVERY: PASS", flush=True)
 

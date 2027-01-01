@@ -3,6 +3,7 @@ import {readDelegations, StaleSelection, type Report, type Scope} from "./delega
 
 const RECHECK_MS = 8_000;
 const MAX_AGE_MS = 15_000;
+const RETRY_GROUP_MS = 200;
 export class AuditExpired extends Error {}
 export class EvidenceChanged extends Error {}
 
@@ -13,6 +14,7 @@ export function watchAudit(
   source: AuditSchedule,
   confirmed: (report: Report, observed: number) => void,
   unavailable: (reason: unknown) => void,
+  options: {retry?:boolean; checking?:()=>void} = {},
 ) {
   let closed=false;
   let previous:string|undefined;
@@ -23,6 +25,7 @@ export function watchAudit(
 
   function stop() {
     closed=true;
+    source.release(fail);
     previous=undefined;
     cancelNext?.();
     cancelNext=undefined;
@@ -45,13 +48,16 @@ export function watchAudit(
     if (closed) return;
     if (age()>=MAX_AGE_MS) return fail(new AuditExpired());
     const sent=Date.now(), monotonic=performance.now();
+    const order=source.begin(scope.project,fail);
     try {
+      if (previous!==undefined) options.checking?.();
       const raw=await read();
       if (closed) return;
       const report=readDelegations(raw,scope);
       const signature=JSON.stringify(report);
       if (age()>=MAX_AGE_MS) throw new AuditExpired();
       if (previous!==undefined && signature!==previous) throw new EvidenceChanged();
+      source.confirm(fail,order);
       previous=signature;
       // Count time spent in IPC against the new deadline. An in-flight
       // refresh cannot extend the previous deadline by itself.
@@ -62,12 +68,17 @@ export function watchAudit(
       cancelNext=source.schedule(scope.project,Math.max(1000,RECHECK_MS-age()),check);
       confirmed(report,Date.now());
     } catch (error) {
+      if (closed) return;
+      if (error==="delegations_unavailable" || error==="delegations_denied")
+        return source.invalidate(scope.project,order,error);
       fail(error);
     }
   }
 
   deadline=setTimeout(()=>fail(new AuditExpired()),MAX_AGE_MS);
-  void check(()=>source.read(scope.project));
+  // Only an explicit retry after a 503 can enter the short retry queue.
+  if (options.retry) cancelNext=source.schedule(scope.project,RETRY_GROUP_MS,check,true);
+  else void check(()=>source.read(scope.project));
   return stop;
 }
 

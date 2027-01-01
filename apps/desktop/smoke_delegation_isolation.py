@@ -128,6 +128,8 @@ def expire_first_event(db, dot):
 
 
 def verify_retention(browser, wait, click, db, ids, request):
+    import sqlite3
+
     from selenium.webdriver.common.by import By
     from selenium.webdriver.support import expected_conditions as conditions
 
@@ -145,8 +147,6 @@ def verify_retention(browser, wait, click, db, ids, request):
     click((By.XPATH, panel + "//button[.='Consultar delegações']"))
     wait.until(conditions.presence_of_element_located(formal_code))
     label = (By.XPATH, panel + "//p[@aria-live='polite']")
-    observed = browser.find_element(*label).text
-    assert "Consulta local" in observed
     dot, = before["advisory"]
     root = "//section[h2='Tarefas do especialista']"
     audit = root + "//section[@aria-label='Auditoria de delegações']"
@@ -155,6 +155,28 @@ def verify_retention(browser, wait, click, db, ids, request):
     click(consult)
     receipt = (By.XPATH, audit + "//code[.='" + dot["receipt_sha256"] + "']")
     wait.until(conditions.presence_of_element_located(receipt))
+
+    # A manual failure in the Dot must also clear the project's formal view.
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True)) as conn:
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            click((By.XPATH, audit + "//button[.='Atualizar auditoria']"))
+            for view in (audit, panel):
+                wait.until(conditions.text_to_be_present_in_element(
+                    (By.XPATH, view), "Auditoria temporariamente indisponível"))
+                assert not browser.find_elements(By.XPATH, view + "//code | " + view + "//summary")
+                assert "Consulta local" not in browser.find_element(By.XPATH, view).text
+        finally:
+            conn.rollback()
+    click((By.XPATH, panel + "//button[.='Tentar novamente']"))
+    wait.until(conditions.presence_of_element_located(formal_code))
+    assert not browser.find_elements(*receipt)
+    click((By.XPATH, audit + "//button[.='Tentar novamente']"))
+    wait.until(conditions.presence_of_element_located(receipt))
+    observed = browser.find_element(*label).text
+    assert "Consulta local" in observed
+    print("NATIVE PROJECT AUDIT RETRY: PASS", flush=True)
+
     expire_first_event(db, dot)
     # No manual refresh. The previous digest must disappear even from closed details.
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "As evidências mudaram"))
