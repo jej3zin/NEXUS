@@ -33,3 +33,9 @@ Ensaio adicional com código de esquema e fila da R12, banco SQLite descartável
 ## Continuidade
 
 Não foram alterados Guardian, PQD-001, Launcher, instalação ativa ou ensaios em curso. Sem ativação de Mission, merge ou deploy. Próximo passo recomendado é comparar os contadores recebidos com uma execução local supervisionada de modelo real, em ambiente descartável autorizado e separado da resistência. Verificar também atualização e recuperação pelo fluxo oficial de instalação antes de integrar.
+
+## Revalidação de migrações
+
+O primeiro CI em ad892c7b31464330994eb4c9745258233d43377c encontrou cinco verificações de versão fixadas em 22 nos testes de Knowledge e permissões persistentes. Reproduzidas as cinco falhas. Os testes de atualização desde 16, 17, 18, 19 e 21 agora partem sem a nova tabela, verificam a versão corrente e exigem a tabela de medições vazia. Um caso adicional desde a versão 22 confere os metadados de uma permissão existente e sua revogação pelo Guardian independente após a atualização. Suíte acima ampliada com tests/test_dot_persistent_permissions.py e tests/test_knowledge_chunk_migration.py, 282 aprovações, dois avisos e saída 0.
+
+Em ensaio descartável adicional, outro escritor SQLite reteve o banco. A gravação da medição expirou em aproximadamente 151 ms, gerou aviso sanitizado e não inventou dados. Após liberar a escrita, a medição seguinte foi persistida. Verificação de esquema aprovada.
