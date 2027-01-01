@@ -1,0 +1,20 @@
+# Licenciamento do NEXUS — estado e decisão pendente
+
+**Estado:** proposta de organização documental, não uma licença. A revisão de referência não contém um arquivo LICENSE identificado. Não se estabelece por este texto autorização de uso, cópia, distribuição, modificação ou comercialização.
+
+## Política a definir
+
+A decisão do fundador deve precisar os termos aplicáveis a:
+
+- Código do núcleo, desktop, backend, SDK e ferramentas.
+- Documentação, identidade visual, marca, personagens e recursos criativos.
+- Modelos, pesos, serviços, bibliotecas e componentes de terceiros.
+- Contribuições externas, distribuição de versões e eventual finalidade comercial.
+
+A documentação de cada componente deve apontar aos termos realmente aplicáveis, sem presumir que todos compartilham a mesma licença. Dados pessoais, segredos e acervos privados não compõem uma oferta de distribuição por esta proposta.
+
+## Próximos passos
+
+Inventariar titularidade e dependências; escolher modelo de licenciamento, avaliar compatibilidade dos termos, registrar decisão do fundador e adicionar os textos integrais das licenças e avisos pertinentes após revisão. Não inserir uma licença padronizada antes dessa decisão.
+
+A [Constituição](vault/04-Decisions/Constituicao-NEXUS.md) define governança do projeto; não substitui uma licença de software. A [contribuição](CONTRIBUTING.md) não implica concessão de direitos.

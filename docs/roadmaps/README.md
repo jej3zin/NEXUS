@@ -1,4 +1,6 @@
-# Roadmaps — cópias de continuidade na master
+# Roadmaps — continuidade e prioridades
+
+Este índice organiza referências de planejamento, cópias preservadas e decisões históricas. Para conhecer o projeto antes de consultar os registros, utilize a [Wiki](../wiki/README.md). Datas, revisões de origem e blobs abaixo são parâmetros históricos e não certificam o estado do candidato atual.
 
 **Registro autorizado pelo proprietário — 11/12/2026.** Preservação documental, local-first, sem antecipar merge ou implantação das PRs de origem.
 
