@@ -320,18 +320,21 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     print("NATIVE MODEL-FREE OPERATIONAL QUESTION: PASS", flush=True)
 
 
-def project_recovery_smoke(browser, wait, click, navigate, authorization):
+def project_recovery_smoke(browser, wait, click, navigate, authorization, db):
     """Exercise real UI/IPC resume, including stale receipt rejection."""
+    import sqlite3
+    from contextlib import closing
+
     opener = build_opener(ProxyHandler({}))
     base = "http://127.0.0.1:8765/api/v1/projects"
 
-    def request(path="", payload=None):
+    def request(path="", payload=None, *, endpoint=base):
         headers = dict(authorization)
         body = None
         if payload is not None:
             body = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
-        with opener.open(Request(base + path, data=body, headers=headers), timeout=5) as response:
+        with opener.open(Request(endpoint + path, data=body, headers=headers), timeout=5) as response:
             return json.load(response)
 
     objective = "V101 Native Recovery " + uuid4().hex[:8]
@@ -486,6 +489,68 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     assert final["formal"][0]["receipt_sha256"] == receipt
     assert final["advisory"] == [] and agent_tasks() == initial
     print("NATIVE FORMAL BATCH, REVIEW AND STABLE RECEIPT: PASS", flush=True)
+
+    # Only the isolated --project-recovery profile has this disposable database.
+    # Prove a completed receipt is visible before each failure and only returns
+    # through a new, explicitly requested read.
+    refresh = (By.XPATH, audit + "//button[.='Atualizar auditoria']")
+    consult = (By.XPATH, audit + "//button[.='Consultar delegações']")
+
+    def show_receipt():
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Revisor · 1/1 tarefas aceitas"))
+        click((By.XPATH, summary))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), receipt))
+
+    def cleared(message):
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), message))
+        assert not browser.find_elements(By.XPATH, audit + "//code | " + audit + "//summary | " + audit + "//section")
+        assert "Consulta local" not in browser.find_element(By.XPATH, audit).text
+
+    show_receipt()
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert conn.execute("SELECT 1 FROM strategic_projects WHERE id=?", (project[1:],)).fetchone()
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            click(refresh)
+            cleared("Consultando…")
+            cleared("Auditoria temporariamente indisponível")
+        finally:
+            conn.rollback()
+    click(consult)
+    show_receipt()
+    print("NATIVE DELEGATION LOCK AND RECOVERY: PASS", flush=True)
+
+    guardian = "http://127.0.0.1:8765/api/v1/guardian"
+    if request("/status", endpoint=guardian)["stopped"] is not False:
+        raise RuntimeError("Unexpected initial state of the disposable Guardian")
+    try:
+        stopped = request("/stop", {}, endpoint=guardian)
+        assert stopped == {"stopped": True}
+        click(refresh)
+        cleared("Acesso à auditoria negado")
+    finally:
+        resumed = request("/resume", {}, endpoint=guardian)
+        assert resumed == {"stopped": False}
+    cleared("Acesso à auditoria negado")
+    click(consult)
+    show_receipt()
+    print("NATIVE DELEGATION ACCESS DENIAL AND RECOVERY: PASS", flush=True)
+
+    # Close while the reader is blocked, then let the pending read succeed.
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True)) as conn:
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            click(refresh)
+            cleared("Consultando…")
+            click((By.XPATH, audit + "//button[.='Fechar auditoria']"))
+            cleared("Consultar delegações")
+        finally:
+            conn.rollback()
+    assert request(project + "/delegations") == final
+    assert request(project)["attempts_used"] == 1 and agent_tasks() == initial
+    cleared("Consultar delegações")
+    print("NATIVE DELEGATION CLOSE DURING READ: PASS", flush=True)
 
 
 def main():
@@ -657,7 +722,8 @@ def main():
             try:
                 wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
                 print("V101 NATIVE HOME READY", flush=True)
-                project_recovery_smoke(browser, wait, click, navigate, authorization)
+                project_recovery_smoke(browser, wait, click, navigate, authorization,
+                                       Path(data).resolve() / "nexus/foundation/nexus.db")
             except Exception:
                 # Preserve the original failure; diagnostics are best effort
                 # and contain only the disposable smoke profile's UI.

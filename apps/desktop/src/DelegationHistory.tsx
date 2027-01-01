@@ -2,7 +2,7 @@ import {ProjectAudit} from "./SpecialistAudit";
 import {InferenceUsage} from "./InferenceUsage";
 import {dotAdvice} from "./recoveryAdvice";
 import {DelegationSummary} from "./DelegationSummary";
-import {useEffect,useRef,useState} from "react";
+import {useLayoutEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
 
@@ -94,37 +94,70 @@ export function DelegationHistory({scope,onUnavailable}: Props) {
 }
 
 function Lookup({scope,onUnavailable}: Props) {
-  const mounted=useRef(false);
-  useEffect(()=>{mounted.current=true;return ()=>{mounted.current=false;};},[]);
-  const [observed,setObserved] = useState(0);
-  const [report,setReport] = useState<Report|null>(null);
-  const [busy,setBusy] = useState(false);
-  const [message,setMessage] = useState("");
+  const active=useRef<symbol|null>(null);
+  const [snapshot,setSnapshot]=useState<{report:Report; observed:number}|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState("");
+  const report=snapshot?.report;
+
+  // Discard the local view, not the backend operation. An old completion
+  // must not replace a newer read or invalidate another selection's advice.
+  function close() {
+    active.current=null;
+    setSnapshot(null);
+    setBusy(false);
+    setMessage("");
+  }
+  useLayoutEffect(()=>{
+    function visibility() { if(document.hidden) close(); }
+    document.addEventListener("visibilitychange",visibility);
+    window.addEventListener("pagehide",close);
+    return ()=>{
+      active.current=null;
+      document.removeEventListener("visibilitychange",visibility);
+      window.removeEventListener("pagehide",close);
+    };
+  },[]);
+
   async function load() {
-    if (busy) return;
-    setBusy(true); setReport(null); setMessage("");
+    if (active.current || document.hidden) return;
+    const request=Symbol();
+    active.current=request;
+    setBusy(true); setSnapshot(null); setMessage("");
     try {
       const raw = await invoke<unknown>("backend_projects", {
         action:"delegations",project:scope.project,key:"",payload:{}
       });
-      setReport(readDelegations(raw,scope));
-      const now=Date.now();
-      setObserved(now);
-      setMessage("Consulta local · " + new Date(now).toLocaleString("pt-BR"));
+      if (active.current!==request) return;
+      const next=readDelegations(raw,scope);
+      const observed=Date.now();
+      setSnapshot({report:next,observed});
+      setMessage("Consulta local · " + new Date(observed).toLocaleString("pt-BR"));
     } catch (error) {
-      if (mounted.current) onUnavailable?.();
-      setMessage(error instanceof StaleSelection
-        ? "Registro alterado ou fora do histórico disponível. Atualize a seleção."
-        : "Consulta indisponível. Verifique o acesso a projetos e especialistas.");
-    } finally { setBusy(false); }
+      if (active.current!==request) return;
+      onUnavailable?.();
+      if (error instanceof StaleSelection)
+        setMessage("Registro alterado ou fora do histórico disponível. Atualize a seleção.");
+      else if (error==="delegations_denied")
+        setMessage("Acesso à auditoria negado. Verifique as permissões de projetos e especialistas antes de consultar novamente.");
+      else if (error==="delegations_unavailable")
+        setMessage("Auditoria temporariamente indisponível. Tente consultar novamente em instantes.");
+      else
+        setMessage("Não foi possível validar a consulta. Verifique a conexão local e tente novamente.");
+    } finally {
+      if (active.current===request) {
+        active.current=null;
+        setBusy(false);
+      }
+    }
   }
   return <section aria-label="Auditoria de delegações" style={{overflowWrap:"anywhere"}}>
     <button type="button" disabled={busy} onClick={()=>void load()}>
       {busy ? "Consultando…" : report ? "Atualizar auditoria" : "Consultar delegações"}
     </button>
-    {report && <button type="button" onClick={()=>{setReport(null);setMessage("");}}>Fechar auditoria</button>}
+    {(busy || report) && <button type="button" onClick={close}>Fechar auditoria</button>}
     <p aria-live="polite">{message}</p>
-    {report && <>
+    {snapshot && report && <>
       <p>Projeto · <code>{report.project_id}</code></p>
       <p>O recibo permite comparar consultas. Uma proposta de Dot não conclui a tarefa formal.</p>
       {scope.kind==="project" && report.advisory_budget && <p>
@@ -137,7 +170,7 @@ function Lookup({scope,onUnavailable}: Props) {
       {scope.kind==="project" && (!report.specialist_audit?.issue || report.dot_budget===null) &&
         <DotBalances budget={report.dot_budget}/>}
       {scope.kind==="project" && <ProjectAudit report={report}/>}
-      <Entries report={report} observed={observed}/>
+      <Entries report={report} observed={snapshot.observed}/>
     </>}
   </section>;
 }

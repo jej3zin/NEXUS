@@ -184,6 +184,14 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
  // Allow the bounded 300s backend preview to finish, without changing other actions.
  let timeout = if action == "preview" { 310 } else { 100 };
  let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Projects unavailable")?;
+ // Only disclose a bounded failure category to the read-only audit panel.
+ if action == "delegations" {
+  match response.status().as_u16() {
+   401 | 403 => return Err("delegations_denied".into()),
+   503 => return Err("delegations_unavailable".into()),
+   _ => {}
+  }
+ }
  if !response.status().is_success() { return Err("Project operation denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Project response interrupted")? {
