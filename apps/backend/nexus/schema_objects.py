@@ -109,6 +109,15 @@ SCHEMA_OBJECTS = {
             DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
         END""",
     ),
+    "agent_inference_usage": (
+        """CREATE TABLE IF NOT EXISTS agent_inference_usage (
+        id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+        wall_us INTEGER NOT NULL CHECK(typeof(wall_us)='integer' AND wall_us BETWEEN 1 AND 86400000000),
+        input_tokens INTEGER CHECK(input_tokens IS NULL OR
+            (typeof(input_tokens)='integer' AND input_tokens BETWEEN 0 AND 1048576)),
+        output_tokens INTEGER CHECK(output_tokens IS NULL OR
+            (typeof(output_tokens)='integer' AND output_tokens BETWEEN 0 AND 512)))""",
+    ),
     "specialist_evaluations": (
         """CREATE TABLE IF NOT EXISTS specialist_evaluations (id TEXT PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, report TEXT NOT NULL)""",
     ),

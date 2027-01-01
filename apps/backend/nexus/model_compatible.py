@@ -123,7 +123,7 @@ class CompatibleProvider:
                           "identity_source": "operator_manifest"})
         return found
 
-    async def complete_messages(self, name, messages, output, tools=None, json_mode=False):
+    async def complete_messages(self, name, messages, output, tools=None, json_mode=False, *, observe_usage=None):
         if name not in self.config[1]:
             raise ValueError("Unknown reviewed model")
         if type(output) is not int or not 1 <= output <= (1800 if json_mode else 1024):
@@ -146,6 +146,9 @@ class CompatibleProvider:
         message = choice.get("message")
         if not isinstance(message, dict):
             raise ValueError("Invalid completion message")
+        usage = value.get("usage")
+        if observe_usage is not None and isinstance(usage, dict):
+            observe_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"))
         calls = message.get("tool_calls") or []
         if calls:
             if not tools or choice.get("finish_reason") != "tool_calls" or not isinstance(calls, list) or len(calls) != 1:

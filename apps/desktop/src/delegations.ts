@@ -7,7 +7,7 @@ export type Scope = { project: string } & (
 type Event = {id: number; timestamp: string; action?: string; state?: string};
 type Entry = {task_key: string; agent: string; state: string; events: Event[]; receipt_sha256: string | null};
 type Formal = Entry & {attempts: number; claims_match_attempts: boolean; sources?: string[]; integrity?: string};
-type Advisory = Entry & {execution_id: string; checkpoint: string; checkpoint_matches: boolean;
+type Advisory = Entry & {usage?: unknown; execution_id: string; checkpoint: string; checkpoint_matches: boolean;
   trace_complete: boolean; agent_revision: number; model_revision: number};
 export type Report = {project_id: string; checkpoint: string; authorization_to_execute: false;
   advisory_budget?: {limit:number; used:number; remaining:number} | null;

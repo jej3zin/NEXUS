@@ -6,6 +6,7 @@ from uuid import UUID
 
 from nexus.dot_dispatch import validate_binding
 from nexus.project_dot import advisory_budget
+from nexus.agent_usage import attach_usage
 from nexus.projects import ProjectStore, checkpoint
 
 
@@ -112,6 +113,7 @@ def evidence(db, state):
             dots.append(advisory(db, binding, row, tasks, current, history))
         except (KeyError, TypeError, ValueError, AttributeError):
             invalid += 1
+    attach_usage(db, dots)
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
             "advisory_budget": advisory_budget(db, state["id"], state["plan"]["max_attempts"]),
             "formal": list(formal_rows.values()), "advisory": dots,

@@ -321,6 +321,7 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
             if drift:
                 projects.transition(g,fixture.project,"pause",True)
             return httpx.Response(200,json={"model":"local:test","done":True,
+                                           "prompt_eval_count":44,"eval_count":9,
                                            "message":{"content":"Synthetic proposal"}})
 
         with patch("nexus.model_router_api.model_catalog",return_value=catalog), \
@@ -374,6 +375,20 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(failed["state"], "failed")
                 self.assertIsNone(failed["receipt_sha256"])
                 self.assertEqual(completed["execution_id"], done.json()["id"])
+                self.assertEqual(completed["usage"]["calls"], 1)
+                self.assertEqual(completed["usage"]["input_tokens"], 44)
+                self.assertEqual(completed["usage"]["output_tokens"], 9)
+                self.assertGreater(completed["usage"]["wall_us"], 0)
+                self.assertEqual(failed["usage"]["calls"], 1)
+                self.assertIsNone(failed["usage"]["output_tokens"])
+                specialist = await client.get("/api/v1/agents/evidence/reviewer")
+                self.assertEqual(specialist.status_code, 200, specialist.text)
+                totals = specialist.json()["usage"]
+                self.assertEqual(totals["calls"], 2)
+                self.assertEqual(totals["output_samples"], 1)
+                self.assertEqual(totals["output_us"], completed["usage"]["wall_us"])
+                self.assertEqual(totals["wall_us"], failed["usage"]["wall_us"] + totals["output_us"])
+                self.assertNotIn("Synthetic proposal", specialist.text)
                 self.assertFalse(completed["checkpoint_matches"])
                 self.assertNotIn("Synthetic proposal", evidence.text)
 

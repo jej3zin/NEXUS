@@ -6,6 +6,7 @@ from hashlib import sha256
 from uuid import uuid4
 from nexus.schema_objects import initialize_domain
 from nexus.agent_ownership import AgentOwnership
+from nexus.agent_usage import specialist_usage, RETENTION
 from nexus.agent_budget import BudgetConflict, audit_budget, require_ram
 
 class AgentTasks:
@@ -18,6 +19,7 @@ class AgentTasks:
             initialize_domain(db, "agents")
             initialize_domain(db, "agent_dot_bindings")
             initialize_domain(db, "agent_execution_audit")
+            initialize_domain(db, "agent_inference_usage")
             initialize_domain(db, "specialist_evaluations")
         self.recover_abandoned()
 
@@ -125,6 +127,7 @@ class AgentTasks:
             events=[dict(row) for row in db.execute(
                 "SELECT id,task_id,state,timestamp FROM agent_execution_events WHERE agent=? ORDER BY id DESC LIMIT 50",(agent,))]
             return {"states":counts,"events":events,"event_retention_limit":2000,
+                    "usage":specialist_usage(db, agent), "usage_retention_limit":RETENTION,
                     "model_improvement_verified":False}
 
     def pause(self, task):

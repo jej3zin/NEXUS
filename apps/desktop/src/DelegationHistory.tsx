@@ -1,3 +1,4 @@
+import {InferenceUsage} from "./InferenceUsage";
 import {dotAdvice} from "./recoveryAdvice";
 import {DelegationSummary} from "./DelegationSummary";
 import {useEffect,useRef,useState} from "react";
@@ -30,6 +31,7 @@ function Entries({report,observed}: {report: Report;observed: number}) {
         {dot ? <>
           {guidance && <p>{guidance}</p>}
           <p>Execução · <code>{row.execution_id}</code></p>
+          <InferenceUsage values={[row.usage]}/>
           <p>Revisão do especialista {row.agent_revision} · revisão do modelo {row.model_revision}</p>
           {!row.checkpoint_matches && <p>O projeto mudou desde esta proposta.</p>}
           <p>Checkpoint original · <code>{row.checkpoint}</code></p>

@@ -4,6 +4,8 @@ import json
 import re
 from time import monotonic
 from nexus.ollama_metrics import record
+from nexus.agent_usage import measure
+from nexus.model_compatible import CompatibleProvider
 import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment, background_busy
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
@@ -218,33 +220,37 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
                         check_dot()
                     threads = specialist_threads(snapshot(store.path.parent), profile)
                     check()
-                    if provider is None:
-                        started_at=monotonic()
-                        record("agent","start",started_at,step=step+1,output_budget=profile["output_tokens"])
-                        async with c.stream("POST", "/api/chat", json={
-                            "model": selected_model, "stream": False, "keep_alive": 30 if offered else 0, "think": False,
-                            "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":threads, "temperature":0},
-                            "messages": request_messages, "tools": offered
-                        }) as response:
-                            response.raise_for_status()
-                            raw=bytearray()
-                            async for chunk in response.aiter_bytes(chunk_size=4096):
-                                check()
-                                raw.extend(chunk)
-                                if len(raw)>1_048_576:
-                                    raise ValueError("Agent response too large")
-                        from nexus.model_router_runtime import unique_object
-                        envelope=json.loads(raw,object_pairs_hook=unique_object)
-                        record("agent","response",started_at,step=step+1,output_budget=profile["output_tokens"],envelope=envelope)
-                        if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
-                            raise ValueError("Unexpected agent response")
-                        if binding is not None and (envelope.get("model") != selected_model or envelope.get("done") is not True):
-                            raise ValueError("Unbound Dot provider response")
-                        if envelope.get("done_reason")=="length":
-                            raise BudgetConflict("tokens", "Agent output token budget exhausted")
-                        message=envelope.get("message")
-                    else:
-                        message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered)
+                    with measure(store, task, profile["output_tokens"]) as observe:
+                        if provider is None:
+                            started_at=monotonic()
+                            record("agent","start",started_at,step=step+1,output_budget=profile["output_tokens"])
+                            async with c.stream("POST", "/api/chat", json={
+                                "model": selected_model, "stream": False, "keep_alive": 30 if offered else 0, "think": False,
+                                "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":threads, "temperature":0},
+                                "messages": request_messages, "tools": offered
+                            }) as response:
+                                response.raise_for_status()
+                                raw=bytearray()
+                                async for chunk in response.aiter_bytes(chunk_size=4096):
+                                    check()
+                                    raw.extend(chunk)
+                                    if len(raw)>1_048_576:
+                                        raise ValueError("Agent response too large")
+                            from nexus.model_router_runtime import unique_object
+                            envelope=json.loads(raw,object_pairs_hook=unique_object)
+                            record("agent","response",started_at,step=step+1,output_budget=profile["output_tokens"],envelope=envelope)
+                            if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
+                                raise ValueError("Unexpected agent response")
+                            if binding is not None and (envelope.get("model") != selected_model or envelope.get("done") is not True):
+                                raise ValueError("Unbound Dot provider response")
+                            if envelope.get("done") is True and envelope.get("model") == selected_model:
+                                observe(envelope.get("prompt_eval_count"), envelope.get("eval_count"))
+                            if envelope.get("done_reason")=="length":
+                                raise BudgetConflict("tokens", "Agent output token budget exhausted")
+                            message=envelope.get("message")
+                        else:
+                            options = {"observe_usage": observe} if isinstance(provider, CompatibleProvider) else {}
+                            message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered,**options)
                     check()
                     if pinned is not None:
                         await select_model(pinned)

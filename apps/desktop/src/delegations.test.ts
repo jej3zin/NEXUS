@@ -66,3 +66,12 @@ test("project budget counts admissions outside the displayed window",()=>{
     expect(()=>readDelegations({...r,advisory_budget:{...r.advisory_budget,...bad}},scope)).toThrow();
   }
 });
+
+test("usage travels with the selected execution and cannot replace a receipt",()=>{
+  const r=sample();
+  const usage={calls:1,wall_us:50,input_samples:1,input_tokens:4,output_samples:1,output_tokens:2,output_us:50};
+  r.advisory[0].usage=usage;
+  expect(readDelegations(r,dotScope).advisory[0].usage).toEqual(usage);
+  r.advisory[0].receipt_sha256=null;
+  expect(()=>readDelegations(r,dotScope)).toThrow();
+});
