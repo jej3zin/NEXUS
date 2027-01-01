@@ -26,3 +26,7 @@ A [proposta R8](docs/governance/licensing-proposal-r8.md) recomenda uma opção 
 ## Inventário de dependências
 
 O [levantamento R9](docs/governance/dependency-inventory-r9.md) e o [registro de versões fixadas](docs/governance/dependency-register-r9.md) contabilizam os três locks da revisão de referência, sem confundir licença declarada com licença verificada ou inventário de release. A decisão e a verificação de titularidade continuam pendentes.
+
+## Conferência externa de declarações
+
+A [evidência R10](docs/governance/license-evidence-r10.md) associa declarações de licença às versões pesquisadas, discrimina consultas não conclusivas e registra limites. Não certifica compatibilidade ou concede direitos; os resultados R9 continuam como inventário histórico.
