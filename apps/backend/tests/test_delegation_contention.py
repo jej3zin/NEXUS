@@ -105,20 +105,20 @@ def _service(path, security, jobs):
 
 
 def _held(path, security, jobs):
-    # Suspend one fully assembled report before the real publication lease.
+    # Hold an actual SQLite reader, before returning the captured inputs.
     (key, reference, pipe), = jobs
     reader = open_guardian(security, READ)
     store = ProjectStore(path)
-    original = project_evidence.evidence
+    original = project_evidence.capture
 
-    def hold(*args):
-        report = original(*args)
-        assert report == reference
+    def hold(db, state):
+        snapshot = original(db, state)
+        assert db.in_transaction and state["id"] == key
         pipe.send("ready")
         assert _recv(pipe) == "resumed"
-        return report
+        return snapshot
 
-    with patch.object(project_evidence, "evidence", hold):
+    with patch.object(project_evidence, "capture", hold):
         with pytest.raises(PermissionError, match="Publication revoked"):
             store.delegation_evidence(reader, key)
     assert store.delegation_evidence(reader, key) == reference
@@ -525,7 +525,27 @@ def _publishing(path, security, jobs):
     pipe.send("recovered")
 
 
-def test_two_pending_publications_allow_embedded_access_logging(tmp_path, monkeypatch):
+def _validating(path, security, jobs):
+    """Pause outside SQLite, during verification and before final authorization."""
+    (key, reference, pipe), = jobs
+    reader = open_guardian(security, READ)
+    store = ProjectStore(path)
+    verify = project_evidence.advisory
+
+    def wait_during_validation(*args):
+        pipe.send("ready")
+        assert _recv(pipe) == "resumed"
+        return verify(*args)
+
+    with patch.object(project_evidence, "advisory", wait_during_validation):
+        with pytest.raises(PermissionError, match="Publication revoked"):
+            store.delegation_evidence(reader, key)
+    assert store.delegation_evidence(reader, key) == reference
+    pipe.send("recovered")
+
+
+@pytest.mark.parametrize("worker", [_validating, _publishing])
+def test_two_pending_publications_allow_embedded_access_logging(tmp_path, monkeypatch, worker):
     from fastapi.testclient import TestClient
     from nexus.main import app
 
@@ -538,7 +558,7 @@ def test_two_pending_publications_allow_embedded_access_logging(tmp_path, monkey
         before = _snapshot(path)
         pipes = []
         for report in reports:
-            pipe, = stack.enter_context(_process(_publishing, path, security, [report]))
+            pipe, = stack.enter_context(_process(worker, path, security, [report]))
             assert _recv(pipe) == "ready"
             pipes.append(pipe)
         with closing(sqlite3.connect(path, timeout=0)) as db:

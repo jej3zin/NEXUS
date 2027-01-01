@@ -327,8 +327,8 @@ def test_revocation_after_read_prevents_stale_publication(data):
     with _worker(_revoke, data.with_name("security.db")) as pipe:
         assert _receive(pipe) == "ready"
 
-        def revoke_after_snapshot(db, state):
-            report = evidence(db, state)
+        def revoke_after_snapshot(snapshot):
+            report = evidence(snapshot)
             pipe.send("revoke")
             assert _receive(pipe) == "resumed"
             return report

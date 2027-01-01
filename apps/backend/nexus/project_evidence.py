@@ -1,6 +1,8 @@
 """Read-only project evidence. Digests identify observations, never permissions."""
 from collections import defaultdict
+from dataclasses import dataclass
 from hashlib import sha256
+from sqlite3 import Row
 import json
 from uuid import UUID
 
@@ -169,26 +171,60 @@ def specialist_audit(project, rows, verified, admissions, accounting):
     return {"issue": None, "groups": [groups[agent] for agent in sorted(groups)]}
 
 
-def evidence(db, state):
+@dataclass(frozen=True, slots=True, repr=False)
+class EvidenceSnapshot:
+    """Private to one authorized read. Includes untrusted inputs, never an API response."""
+    state: dict
+    formal_events: list[Row]
+    admissions: dict | None
+    rows: list[Row]
+    visible: list[str]
+    truncated: bool
+    events: dict[str, list[Row]]
+    annotations: dict[str, dict]
+    accounting: dict
+
+
+def capture(db, state):
+    """Exhaust all project queries in the caller's single read transaction."""
+    from nexus.project_dot_budget import balances
+
+    project = state["id"]
+    formal_events = db.execute("""
+        SELECT id,task_key,action,timestamp FROM strategic_events
+        WHERE project_id=? AND task_key IS NOT NULL
+          AND action IN ('claimed','failed','retry_authorized','interrupted',
+                         'agent_handoff','result_ready','accepted')
+        ORDER BY id""", (project,)).fetchall()
+    admissions = advisory_budget(db, project, state["plan"]["max_attempts"])
+    rows, visible, truncated = _executions(db, project, admissions)
+    events = _events(db, rows)
+    # Keep measurements for the whole bounded rollup. Only visible executions
+    # need reservation details. Neither is evidence until the binding checks pass.
+    annotations = {row["task_id"]: {"execution_id": row["task_id"], "state": row["state"]}
+                   for row in rows}
+    attach_usage(db, annotations.values())
+    details = [annotations[key] for key in visible if key in annotations]
+    accounting = balances(db, project, state["plan"], admissions, details)
+    return EvidenceSnapshot(state, formal_events, admissions, rows, visible, truncated,
+                            events, annotations, accounting)
+
+
+def evidence(snapshot: EvidenceSnapshot):
+    """Validate and hash the captured revision without opening another connection."""
+    state = snapshot.state
+    project = state["id"]
     current = checkpoint(state)
     tasks = {t["key"]: t for t in state["tasks"] if t["definition"]["kind"] == "agent"}
     formal_rows = {key: dict(formal(state, t), events=[]) for key, t in tasks.items()}
-    # Avoid materializing unrelated project activity in the read transaction.
-    for event in db.execute("""SELECT id,task_key,action,timestamp FROM strategic_events
-                               WHERE project_id=? AND task_key IS NOT NULL
-                               AND action IN ('claimed','failed','retry_authorized','interrupted',
-                                              'agent_handoff','result_ready','accepted')
-                               ORDER BY id""", (state["id"],)):
+    for event in snapshot.formal_events:
         key = event["task_key"]
         if key in formal_rows:
             formal_rows[key]["events"].append({k: event[k] for k in ("id", "action", "timestamp")})
     for row in formal_rows.values():
         row["claims_match_attempts"] = sum(e["action"] == "claimed" for e in row["events"]) == row["attempts"]
-    from nexus.project_dot_budget import balances
-    project = state["id"]
-    admissions = advisory_budget(db, project, state["plan"]["max_attempts"])
-    rows, visible, truncated = _executions(db, project, admissions)
-    events = _events(db, rows)
+    rows, visible = snapshot.rows, snapshot.visible
+    admissions, accounting = snapshot.admissions, snapshot.accounting
     verified = {}
     for row in rows:
         try:
@@ -196,18 +232,21 @@ def evidence(db, state):
             if binding["project_ref"]["project_id"] != project:
                 continue
             task_id = row["task_id"]
-            verified[task_id] = advisory(binding, row, tasks, current, events[task_id])
+            dot = advisory(binding, row, tasks, current, snapshot.events.get(task_id, ()))
         except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
             continue
-    attach_usage(db, list(verified.values()))
+        annotations = snapshot.annotations[task_id]
+        for field in ("usage", "reservation_release", "reservation_retained"):
+            if field in annotations:
+                dot[field] = annotations[field]
+        verified[task_id] = dot
     dots = [verified[key] for key in visible if key in verified]
     invalid = len(visible) - len(dots)
-    accounting = balances(db, project, state["plan"], admissions, dots)
     audit = specialist_audit(project, rows, verified, admissions, accounting)
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
             "advisory_budget": admissions, "specialist_audit": audit, **accounting,
             "formal": list(formal_rows.values()), "advisory": dots,
-            "invalid_bindings": invalid, "window_limited": truncated}
+            "invalid_bindings": invalid, "window_limited": snapshot.truncated}
 
 
 _EXECUTIONS = """

@@ -279,6 +279,28 @@ class CoordinationTests(unittest.TestCase):
         self.assertEqual(review()["integrity"], "invalid")
         self.assertIsNone(review()["receipt_sha256"])
 
+    def test_formal_validation_releases_reader_and_observes_drift_on_next_read(self):
+        from contextlib import closing
+        from nexus import project_evidence
+        project = self.handoff_project()
+        before = self.store.delegation_evidence(self.guard, project)
+        original = project_evidence.formal
+
+        def change_source(state, task):
+            if task["key"] == "review":
+                with closing(sqlite3.connect(self.store.path, timeout=0)) as writer, writer:
+                    writer.execute("BEGIN EXCLUSIVE")
+                    writer.execute("""UPDATE strategic_tasks SET result=json_set(result,'$.acceptance_note','Drift')
+                                      WHERE project_id=? AND key='plan'""", (project,))
+            return original(state, task)
+
+        with patch.object(project_evidence, "formal", change_source):
+            self.assertEqual(self.store.delegation_evidence(self.guard, project), before)
+        self.assertIsNotNone(before["formal"][1]["receipt_sha256"])
+        fresh = self.store.delegation_evidence(self.guard, project)
+        self.assertEqual(fresh["formal"][1]["integrity"], "invalid")
+        self.assertIsNone(fresh["formal"][1]["receipt_sha256"])
+
     def test_revocation_blocks_delegation_report(self):
         project = self.handoff_project()
         from nexus.project_evidence import evidence

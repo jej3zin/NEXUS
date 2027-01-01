@@ -151,6 +151,56 @@ class ProjectDotTests(TestCase):
             acceptance="OK", depends_on=[], kind="manual", arguments={})])["id"]
         self.assertEqual(self.projects.delegation_evidence(self.g, other)["advisory"], [])
 
+    def test_dot_validation_uses_one_snapshot_after_writer_commits(self):
+        from nexus import project_evidence
+        from nexus.agent_controls import DEFAULT_PROFILE
+        from nexus.agent_usage import measure
+
+        self.start_project(dot_tokens=4608)
+        binding = self.binding()
+        ident = self.agents.submit_dot("reviewer", self.goal, binding)["id"]
+        self.begin_call(ident)
+        with measure(self.agents, ident, 512) as observe:
+            observe(20, 2)
+        self.assertTrue(self.agents.transition(ident, "running", "completed", "Private",
+                                               dot_review=binding["review_id"]))
+        original = self.report()
+        verify = project_evidence.advisory
+
+        def change_during_validation(*args):
+            with closing(sqlite3.connect(self.projects.path, timeout=0)) as writer, writer:
+                writer.execute("BEGIN EXCLUSIVE")
+                writer.execute("DELETE FROM agent_execution_events WHERE task_id=? AND state='queued'", (ident,))
+                writer.execute("DELETE FROM agent_inference_usage WHERE task_id=?", (ident,))
+            self.agents.controls.configure("reviewer", dict(DEFAULT_PROFILE, context_tokens=512, output_tokens=32), 0)
+            return verify(*args)
+
+        with patch.object(project_evidence, "advisory", side_effect=change_during_validation) as called:
+            self.assertEqual(self.report(), original)
+            called.assert_called_once()
+        self.assertIsNotNone(original["advisory"][0]["receipt_sha256"])
+        self.assertEqual(original["advisory"][0]["usage"]["input_tokens"], 20)
+        self.assertEqual(original["dot_budget"]["required_tokens"], {"reviewer": 4608})
+        fresh = self.report()
+        self.assertEqual(fresh["dot_budget"]["required_tokens"], {"reviewer": 544})
+        self.assertIsNone(fresh["advisory"][0]["receipt_sha256"])
+        self.assertNotIn("usage", fresh["advisory"][0])
+        self.assertEqual(fresh["dot_budget"]["tokens"]["used"], 22)
+
+    def test_invalid_binding_cannot_publish_captured_measurements(self):
+        from nexus.agent_usage import measure
+        ident = self.delegated()
+        with measure(self.agents, ident, 512) as observe:
+            observe(54321, 2)
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_tasks SET goal='Drift' WHERE id=?", (ident,))
+        report = self.report()
+        self.assertEqual(report["invalid_bindings"], 1)
+        self.assertEqual(report["advisory"], [])
+        self.assertEqual(report["specialist_audit"], {"issue": "binding", "groups": []})
+        self.assertNotIn("input_tokens", json.dumps(report))
+        self.assertNotIn(ident, json.dumps(report))
+
     def test_incomplete_or_contradictory_trace(self):
         ident = self.delegated()
         with closing(self.agents.connect()) as db, db:
@@ -608,7 +658,7 @@ class ProjectDotTests(TestCase):
 
     def test_audit_covers_more_than_display_window_and_is_read_only(self):
         from uuid import uuid4
-        from nexus.project_evidence import evidence
+        from nexus.project_evidence import capture, evidence
         self.start_project(dot_tokens=4608,max_attempts=60)
         for _ in range(60):
             ident=self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id=uuid4().hex))["id"]
@@ -618,7 +668,7 @@ class ProjectDotTests(TestCase):
             db.execute("BEGIN")
             state=self.projects.detail(db,self.project)
             before=tuple(db.iterdump())
-            result=evidence(db,state)
+            result=evidence(capture(db,state))
             self.assertEqual(tuple(db.iterdump()),before)
         self.assertEqual(len(result["advisory"]),50)
         self.assertTrue(result["window_limited"])

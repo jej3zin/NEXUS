@@ -60,7 +60,7 @@ def specialist_usage(db, agent):
 
 
 def attach_usage(db, dots):
-    # Use only verified bindings in the authorized report, once per task.
+    # Capture once per task. The report may expose usage only after binding validation.
     by_id = {dot["execution_id"]: dot for dot in dots}
     if not by_id:
         return
