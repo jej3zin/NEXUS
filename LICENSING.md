@@ -22,3 +22,7 @@ A [Constituição](vault/04-Decisions/Constituicao-NEXUS.md) define governança 
 ## Proposta para deliberação
 
 A [proposta R8](docs/governance/licensing-proposal-r8.md) recomenda uma opção por classe de material, compara alternativas e explicita verificações de titularidade e dependências. Ainda não estabelece licença. O [registro de deliberação](docs/governance/ratification-r8.md) mantém a decisão separada da ratificação constitucional.
+
+## Inventário de dependências
+
+O [levantamento R9](docs/governance/dependency-inventory-r9.md) e o [registro de versões fixadas](docs/governance/dependency-register-r9.md) contabilizam os três locks da revisão de referência, sem confundir licença declarada com licença verificada ou inventário de release. A decisão e a verificação de titularidade continuam pendentes.
