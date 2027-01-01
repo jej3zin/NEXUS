@@ -116,3 +116,45 @@ test("preserves a hold with unknown outcome and rejects contradictory counts",()
   r.dot_budget.held=0;
   expect(()=>readDelegations(r,scope)).toThrow();
 });
+
+test("projects with identical task keys and multiple Dot attempts stay isolated",()=>{
+  const r=sample();
+  r.advisory.push({...r.advisory[0],execution_id:project,receipt_sha256:"e".repeat(64)});
+  r.formal.push({...r.formal[0],task_key:"plan",agent:"planner"});
+  r.window_limited=true;
+  r.invalid_bindings=1;
+  r.advisory_budget={used:3,remaining:3,limit:6};
+  r.dot_budget={held:0,partial:0,wall_us:{limit:8000000,used:3000000,remaining:5000000,warning:false}};
+  const formal=readDelegations(r,{kind:"formal",project,task:"plan",agent:"planner",state:"pending"});
+  const first=readDelegations(r,dotScope);
+  const second=readDelegations(r,{...dotScope,execution:project});
+  expect(first.advisory).toEqual([r.advisory[0]]);
+  expect(second.advisory).toEqual([r.advisory[1]]);
+  expect(formal.formal).toEqual([r.formal[1]]);
+  expect(formal.advisory).toEqual([]);
+  for (const view of [first,second,formal]) {
+    expect(Object.keys(view).sort()).toEqual(["advisory","authorization_to_execute","checkpoint","formal","project_id"]);
+    expect(view.authorization_to_execute).toBe(false);
+  }
+  expect(()=>readDelegations({...r,project_id:execution},dotScope)).toThrow();
+  expect(readDelegations(r,scope)).toEqual(r);
+});
+
+test("a disputed measurement stays hidden in a Dot without removing the verified receipt",()=>{
+  const r=sample();
+  r.specialist_audit={issue:"usage",groups:[]};
+  r.advisory[0].usage={calls:1,wall_us:100};
+  const dot=readDelegations(r,dotScope);
+  expect(dot.specialist_audit).toEqual({issue:"usage",groups:[]});
+  expect(dot.advisory[0].usage).toBeUndefined();
+  expect(dot.advisory[0].receipt_sha256).toBe("c".repeat(64));
+  expect(r.advisory[0].usage).toBeDefined();
+});
+
+test("a formal row cannot carry the Dot discriminator or omit project diagnostics on input",()=>{
+  const r=sample();
+  const transfer:Scope={kind:"formal",project,task:"review",agent:"reviewer",state:"pending"};
+  expect(()=>readDelegations({...r,formal:[{...r.formal[0],execution_id:execution}]},transfer)).toThrow();
+  for(const change of [{invalid_bindings:undefined},{window_limited:undefined}])
+    expect(()=>readDelegations({...r,...change},transfer)).toThrow();
+});

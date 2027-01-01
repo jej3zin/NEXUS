@@ -47,7 +47,7 @@ const labels: Record<string,string> = {
 function Entries({report,observed}: {report: Report;observed: number}) {
   return <>
     {report.window_limited && <p>Histórico parcial. A consulta cobre até 50 vínculos entre os 2.000 mais recentes.</p>}
-    {report.invalid_bindings > 0 && <p role="alert">Vínculos inconsistentes omitidos no projeto · {report.invalid_bindings}</p>}
+    {!!report.invalid_bindings && <p role="alert">Vínculos inconsistentes omitidos no projeto · {report.invalid_bindings}</p>}
     <DelegationSummary report={report} observed={observed}/>
     {!report.formal.length && !report.advisory.length && <p>Nenhuma delegação disponível nesta consulta.</p>}
     {[...report.formal, ...report.advisory].map(row => {
@@ -65,8 +65,8 @@ function Entries({report,observed}: {report: Report;observed: number}) {
             : "Os registros disponíveis não comprovam que a consulta foi interrompida antes do envio."}</p>}
           {row.reservation_release && <p>Reserva liberada antes do envio em{" "}
             <time dateTime={row.reservation_release.at}>{new Date(row.reservation_release.at).toLocaleString("pt-BR")}</time>
-            {report.dot_budget?.wall_us && " · "+(row.reservation_release.wall_us/1000000).toLocaleString("pt-BR",{maximumFractionDigits:6})+" s"}
-            {report.dot_budget?.tokens && " · "+row.reservation_release.tokens.toLocaleString("pt-BR")+" tokens"}
+            {(!report.dot_budget || report.dot_budget.wall_us) && " · "+(row.reservation_release.wall_us/1000000).toLocaleString("pt-BR",{maximumFractionDigits:6})+" s"}
+            {(!report.dot_budget || report.dot_budget.tokens) && " · "+row.reservation_release.tokens.toLocaleString("pt-BR")+" tokens"}
           </p>}
           {!report.specialist_audit?.issue && <InferenceUsage values={[row.usage]}/>}
           <p>Revisão do especialista {row.agent_revision} · revisão do modelo {row.model_revision}</p>
@@ -170,6 +170,8 @@ function Lookup({scope,onUnavailable}: Props) {
       {scope.kind==="project" && (!report.specialist_audit?.issue || report.dot_budget===null) &&
         <DotBalances budget={report.dot_budget}/>}
       {scope.kind==="project" && <ProjectAudit report={report}/>}
+      {scope.kind==="dot" && report.specialist_audit?.issue &&
+        <p role="alert">Medições ocultas por inconsistência na auditoria do projeto.</p>}
       <Entries report={report} observed={snapshot.observed}/>
     </>}
   </section>;

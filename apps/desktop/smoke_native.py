@@ -320,7 +320,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     print("NATIVE MODEL-FREE OPERATIONAL QUESTION: PASS", flush=True)
 
 
-def project_recovery_smoke(browser, wait, click, navigate, authorization, db):
+def project_recovery_smoke(browser, wait, click, navigate, authorization, db, select_by_keyboard, fixture_ids):
     """Exercise real UI/IPC resume, including stale receipt rejection."""
     import sqlite3
     from contextlib import closing
@@ -552,6 +552,10 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization, db):
     cleared("Consultar delegações")
     print("NATIVE DELEGATION CLOSE DURING READ: PASS", flush=True)
 
+    from smoke_delegation_isolation import verify
+    verify(browser, wait, click, navigate, select_by_keyboard, fixture_ids, request)
+    assert agent_tasks() == initial
+
 
 def main():
     desktop = Path(__file__).resolve().parent
@@ -643,6 +647,11 @@ def main():
                 environment.update(XDG_CONFIG_HOME=str(Path(data)/"config"),
                                    XDG_CACHE_HOME=str(Path(data)/"cache"), NEXUS_SESSION_MODE="offline")
             stack.enter_context(synthetic_catalog(data))
+            if args.project_recovery:
+                sys.path.insert(0, str(backend))
+                from smoke_delegation_isolation import seed
+                fixture_db = Path(data).resolve() / "nexus/foundation/nexus.db"
+                fixture_ids = seed(fixture_db)
         api = stack.enter_context(service(
             [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
             backend,
@@ -723,7 +732,7 @@ def main():
                 wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
                 print("V101 NATIVE HOME READY", flush=True)
                 project_recovery_smoke(browser, wait, click, navigate, authorization,
-                                       Path(data).resolve() / "nexus/foundation/nexus.db")
+                                       fixture_db, select_by_keyboard, fixture_ids)
             except Exception:
                 # Preserve the original failure; diagnostics are best effort
                 # and contain only the disposable smoke profile's UI.

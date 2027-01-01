@@ -17,7 +17,10 @@ export type Report = {project_id: string; checkpoint: string; authorization_to_e
   specialist_audit?: SpecialistAudit;
   dot_budget?: DotBudget | null;
   advisory_budget?: {limit:number; used:number; remaining:number} | null;
-  formal: Formal[]; advisory: Advisory[]; invalid_bindings: number; window_limited: boolean};
+  formal: Formal[]; advisory: Advisory[]; invalid_bindings?: number; window_limited?: boolean};
+
+// Both project-wide diagnostics are mandatory on the wire, absent in individual views.
+type ProjectReport = Report & Required<Pick<Report,"invalid_bindings"|"window_limited">>;
 
 const hash = (v: unknown) => typeof v === "string" && /^[a-f0-9]{64}$/.test(v);
 const uuid = (v: unknown) => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
@@ -36,7 +39,7 @@ function validEntry(row: Entry, dot: boolean) {
 
 export class StaleSelection extends Error {}
 export function readDelegations(raw: unknown, scope: Scope): Report {
-  const r = raw as Report;
+  const r = raw as ProjectReport;
   if (!r || !uuid(r.project_id) || r.project_id !== scope.project || !hash(r.checkpoint)
       || r.authorization_to_execute !== false || !count(r.invalid_bindings)
       || typeof r.window_limited !== "boolean" || !Array.isArray(r.formal) || r.formal.length > 30
@@ -66,7 +69,7 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
   const tasks = new Map<string,string>();
   for (const t of r.formal) {
     const ready = ["completed","awaiting_review"].includes(t.state);
-    if (!validEntry(t,false) || tasks.has(t.task_key) || !count(t.attempts)
+    if (!validEntry(t,false) || "execution_id" in t || tasks.has(t.task_key) || !count(t.attempts)
         || typeof t.claims_match_attempts !== "boolean"
         || !["pending","running","completed","awaiting_review","failed","interrupted","cancelled"].includes(t.state)
         || (ready && !["no_handoff","digest_match","legacy_match","invalid"].includes(t.integrity ?? ""))
@@ -119,6 +122,14 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
   const advisory = scope.kind === "dot" ? r.advisory.filter(d => matches(d)
     && d.execution_id === scope.execution && d.checkpoint === scope.checkpoint) : [];
   if (formal.length + advisory.length !== 1) throw new StaleSelection();
-  const {specialist_audit: _audit,...selection}=r;
-  return {...selection,formal,advisory};
+  // Project totals, other executions and retention diagnostics stay in the
+  // project view. A disputed measurement must not reappear after filtering.
+  const selected:Report={project_id:r.project_id,checkpoint:r.checkpoint,
+    authorization_to_execute:false,formal,advisory};
+  if (scope.kind==="dot" && r.specialist_audit?.issue) {
+    const {usage: _usage,...dot}=advisory[0];
+    selected.advisory=[dot];
+    selected.specialist_audit={issue:r.specialist_audit.issue,groups:[]};
+  }
+  return selected;
 }

@@ -27,14 +27,31 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
  const execution=useRef(false),control=useRef(false);
  currentAgent.current=agent;
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;readSeq.current++;};},[]);
- useEffect(()=>{if(!selection||busy||controlBusy||handled.current===selection.seq)return;handled.current=selection.seq;setAgent(selection.name);setGoal("");void refresh(selection.name);requestAnimationFrame(()=>panel.current?.scrollIntoView({block:"nearest"}));},[selection,busy,controlBusy]);
+ useEffect(()=>{
+  if(!visible||!selection||busy||controlBusy||handled.current===selection.seq)return;
+  handled.current=selection.seq;
+  selectAgent(selection.name);
+  setGoal("");
+  if(selection.name===agent)void refresh();
+  requestAnimationFrame(()=>panel.current?.scrollIntoView({block:"nearest"}));
+ },[selection,busy,controlBusy,visible,agent]);
+ function selectAgent(name:string){
+  readSeq.current++;
+  setSelectedTask("");
+  setAgent(name);
+ }
  async function refresh(name=agent){
   const seq=++readSeq.current;
-  try{const rows=await invoke<Task[]>("backend_agents",{action:"history",agent:name,goal:"",task:""});if(alive.current&&seq===readSeq.current&&currentAgent.current===name)setTasks(rows);}
-  catch{if(alive.current&&seq===readSeq.current){setTasks([]);setError("Histórico local indisponível.");}}
+  try{
+   const rows=await invoke<Task[]>("backend_agents",{action:"history",agent:name,goal:"",task:""});
+   if(!alive.current||seq!==readSeq.current||currentAgent.current!==name)return;
+   setTasks(rows);
+   setSelectedTask(id=>rows.some(row=>row.id===id&&row.agent===name)?id:"");
+  }
+  catch{if(alive.current&&seq===readSeq.current){setTasks([]);setSelectedTask("");setError("Histórico local indisponível.");}}
  }
  useEffect(()=>{
-  if(!visible)return;
+  if(!visible){setSelectedTask("");return;}
   setTasks([]);
   let polling=false;
   async function poll(){
@@ -70,7 +87,7 @@ export function AgentPanel({model,selection,visible=true}:{model:string;selectio
  const selected=filtered.find(task=>task.id===selectedTask);
  return <section ref={panel}>
   <h2>Tarefas do especialista</h2>
-  <label><input type="checkbox" checked={autoModel} disabled={busy} onChange={e=>setAutoModel(e.target.checked)}/>Selecionar modelo revisado automaticamente</label>{autoModel&&<label>Provedor local <select disabled={busy} value={autoProvider} onChange={e=>setAutoProvider(e.target.value)}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>}<label>Agente <select disabled={busy||controlBusy} value={agent} onChange={e=>setAgent(e.target.value)}>
+  <label><input type="checkbox" checked={autoModel} disabled={busy} onChange={e=>setAutoModel(e.target.checked)}/>Selecionar modelo revisado automaticamente</label>{autoModel&&<label>Provedor local <select disabled={busy} value={autoProvider} onChange={e=>setAutoProvider(e.target.value)}><option value="ollama">Ollama</option><option value="llamacpp">llama.cpp</option><option value="localai">LocalAI</option></select></label>}<label>Agente <select disabled={busy||controlBusy} value={agent} onChange={e=>selectAgent(e.target.value)}>
     <option value="planner">Planejador</option><option value="archivist">Arquivista</option><option value="reviewer">Revisor</option>
   </select></label>
   <label>Objetivo <textarea disabled={busy} maxLength={4000} value={goal} onChange={e=>setGoal(e.target.value)}/></label>
