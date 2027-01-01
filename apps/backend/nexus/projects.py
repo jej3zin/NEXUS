@@ -86,7 +86,13 @@ class ProjectStore:
                 return
             # A restart never resumes or retries an interrupted claim automatically.
             db.execute("BEGIN IMMEDIATE")
-            for row in db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall():
+            running = db.execute("SELECT project_id,key FROM strategic_tasks WHERE state='running'").fetchall()
+            if not running and not db.execute("SELECT 1 FROM strategic_projects WHERE state='active' LIMIT 1").fetchone():
+                # Even an empty IMMEDIATE commit can contend with an audit
+                # reader in DELETE mode. Release the reservation without a commit.
+                db.rollback()
+                return
+            for row in running:
                 self.event(db,row["project_id"],row["key"],"interrupted")
             db.execute("UPDATE strategic_tasks SET state='interrupted',claim=NULL WHERE state='running'")
             db.execute("UPDATE strategic_projects SET state='paused',updated_at=? WHERE state='active'",(now(),))

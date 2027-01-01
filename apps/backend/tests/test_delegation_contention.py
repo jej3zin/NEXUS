@@ -1,4 +1,4 @@
-"""R24. Exercise concurrent delegation reports and external stop on disposable stores.
+"""R24/R25. Exercise concurrent delegation reports and external stop on disposable stores.
 
 From apps/backend run PYTHONPATH=. python tests/test_delegation_contention.py
 Only synthetic projects are used. The command accepts no database paths.
@@ -153,7 +153,7 @@ def _exercise(path, security, reports, groups, seconds):
     control = open_guardian(security, CONTROL)
     initial = control.stop_generation()
     with ExitStack() as stack:
-        # ProjectStore startup performs recovery writes. Finish it in each
+        # ProjectStore startup may perform recovery writes. Finish it in each
         # service before holding a project read transaction open.
         streams, leaders = [], []
         for group in groups:
@@ -228,6 +228,97 @@ def test_concurrent_revocation_and_receipt_recovery(mode):
     result = _run(mode, 7204, .1)
     assert result["denied_probes"] == 2
     assert result["recovered"] == 3 and result["stale_rejected"] == 1
+
+
+def _snapshot(path):
+    tables = ("strategic_projects", "strategic_tasks", "strategic_events", "strategic_control",
+              "strategic_metadata", "agent_tasks", "agent_execution_events", "agent_dot_bindings")
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("BEGIN")
+        return {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+                for table in tables}
+
+
+@pytest.mark.parametrize("mode", ["delete", "wal"])
+def test_idle_startup_during_held_delegation_read(tmp_path, mode):
+    path, security, reports = _fixture(tmp_path.resolve(), 0)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode,)
+    control = open_guardian(security, CONTROL)
+    reader = open_guardian(security, READ)
+    before = _snapshot(path)
+    with _process(_held, path, security, reports[:1]) as (pipe,):
+        assert _recv(pipe) == "ready"
+        for _ in range(2):
+            peer = ProjectStore(path)
+            for key, reference in reports:
+                assert peer.delegation_evidence(reader, key) == reference
+        control.set_stopped(True)
+        control.set_stopped(False)
+        pipe.send("resumed")
+        assert _recv(pipe) == "recovered"
+    assert _snapshot(path) == before
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == (mode,)
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+    check_schema(path)
+
+
+@pytest.mark.parametrize("scenario", ["active", "abandoned", "paused_with_claim"])
+def test_required_recovery_is_atomic_and_never_replays(tmp_path, scenario):
+    path, security, reports = _fixture(tmp_path.resolve(), 0)
+    store = ProjectStore(path)
+    author = open_guardian(security, Policy(frozenset({"projects.propose", "projects.review", "agents.run"})))
+    task = dict(key="plan", title="Plan", acceptance="Review", kind="agent",
+                arguments=dict(role="planner", goal="Synthetic"), depends_on=[])
+    key = store.create(author, "Startup", [task])["id"]
+    store.transition(author, key, "approve", True)
+    claimed = scenario != "active"
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        if claimed:
+            db.execute("UPDATE strategic_tasks SET state='running', attempts=1, claim='orphan' "
+                       "WHERE project_id=?", (key,))
+            store.event(db, key, "plan", "claimed")
+        if scenario == "paused_with_claim":
+            db.execute("UPDATE strategic_projects SET state='paused' WHERE id=?", (key,))
+
+    # A real write still needs exclusive access to commit. A failed attempt
+    # must leave no partial event or task change behind.
+    before = _snapshot(path)
+    with closing(sqlite3.connect(path)) as blocker:
+        blocker.execute("BEGIN")
+        blocker.execute("SELECT * FROM strategic_tasks").fetchall()
+        with pytest.raises(sqlite3.OperationalError) as error:
+            ProjectStore(path)
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_BUSY
+        assert _snapshot(path) == before
+
+    reader = open_guardian(security, READ)
+    recovered = None
+    for _ in range(2):
+        reopened = ProjectStore(path)
+        state = reopened.get(reader, key)
+        item, = state["tasks"]
+        assert state["state"] == "paused" and state["attempts_used"] == int(claimed)
+        assert item["state"] == ("interrupted" if claimed else "pending")
+        assert item["result"] is None and not item["ready"]
+        events = reopened.audit(reader, key)
+        assert sum(event["action"] == "interrupted" for event in events) == int(claimed)
+        assert sum(event["action"] == "claimed" for event in events) == int(claimed)
+        formal, = reopened.delegation_evidence(reader, key)["formal"]
+        assert formal["receipt_sha256"] is None
+        for project, reference in reports:
+            assert reopened.delegation_evidence(reader, project) == reference
+        after = _snapshot(path)
+        if recovered is not None:
+            assert after == recovered
+        recovered = after
+        for table in ("agent_tasks", "agent_execution_events", "agent_dot_bindings"):
+            assert after[table] == before[table]
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT claim FROM strategic_tasks WHERE project_id=?", (key,)).fetchone() == (None,)
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
 
 
 if __name__ == "__main__":
