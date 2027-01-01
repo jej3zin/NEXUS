@@ -7,7 +7,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from nexus.schema_objects import SCHEMA_OBJECTS, create_domain
+from nexus.schema_objects import AUDIT_INDEXES, SCHEMA_OBJECTS, create_domain
 
 
 def _migrate_guardian_state(db: sqlite3.Connection) -> None:
@@ -122,8 +122,15 @@ def _migrate_project_dot_dispatch(db):
     create_domain(db, "project_dot_dispatch")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews, 14: _migrate_strategic_reviews, 15: _migrate_daily_journals, 16: _migrate_knowledge_chunks, 17: _migrate_knowledge_embedding_settings, 18: _migrate_knowledge_lineage, 19: _migrate_knowledge_preference, 20: _migrate_agent_dot_bindings, 21: _migrate_agent_dot_permissions, 22: _migrate_agent_usage, 23: _migrate_project_dot_reservations, 24: _migrate_project_dot_dispatch}
-SCHEMA_VERSION = 25
+def _migrate_audit_indexes(db):
+    # Check table shapes before indexing a migrated or incompatible snapshot.
+    check_current_objects(db, include_indexes=False)
+    for statement in AUDIT_INDEXES.values():
+        db.execute(statement)
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews, 14: _migrate_strategic_reviews, 15: _migrate_daily_journals, 16: _migrate_knowledge_chunks, 17: _migrate_knowledge_embedding_settings, 18: _migrate_knowledge_lineage, 19: _migrate_knowledge_preference, 20: _migrate_agent_dot_bindings, 21: _migrate_agent_dot_permissions, 22: _migrate_agent_usage, 23: _migrate_project_dot_reservations, 24: _migrate_project_dot_dispatch, 25: _migrate_audit_indexes}
+SCHEMA_VERSION = 26
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 
@@ -154,15 +161,17 @@ def _normalized(sql: str) -> str:
 
 EXPECTED_OBJECTS = {
     match.group(2): _normalized(statement)
-    for statements in SCHEMA_OBJECTS.values()
+    for statements in (*SCHEMA_OBJECTS.values(), AUDIT_INDEXES.values())
     for statement in statements
-    if (match := re.match(r"CREATE (TABLE|TRIGGER) IF NOT EXISTS (\w+)", statement))
+    if (match := re.match(r"CREATE (TABLE|TRIGGER|INDEX) IF NOT EXISTS (\w+)", statement))
 }
 
 
-def check_current_objects(db: sqlite3.Connection) -> None:
-    objects = dict(db.execute("SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'trigger') AND sql IS NOT NULL"))
+def check_current_objects(db: sqlite3.Connection, *, include_indexes=True) -> None:
+    objects = dict(db.execute("SELECT name, sql FROM sqlite_schema WHERE type IN ('table', 'trigger', 'index') AND sql IS NOT NULL"))
     for name, definition in EXPECTED_OBJECTS.items():
+        if not include_indexes and definition.startswith("CREATE INDEX "):
+            continue
         if name not in objects or _normalized(objects[name]) != definition:
             raise ValueError(f"Incompatible Foundation schema object: {name}")
     if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() not in ((0,), (1,)):

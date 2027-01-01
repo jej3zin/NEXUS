@@ -7,6 +7,8 @@ import hmac
 import re
 from uuid import UUID
 
+from nexus.schema_objects import DOT_OWNER_SQL
+
 
 def validate_reference(value):
     if not isinstance(value, dict) or set(value) != {"project_id", "task_key", "checkpoint"}:
@@ -73,18 +75,10 @@ def advisory_budget(db, project, limit):
         return None
     # Unknown ownership cannot safely replenish the budget. Avoid exposing any
     # other project's records or interpreting a corrupt record as free capacity.
-    used, unknown = db.execute("""
-        SELECT count(*) FILTER (WHERE owner=?), count(*) FILTER (WHERE owner='')
-        FROM (
-            SELECT CASE WHEN NOT json_valid(intent) THEN ''
-                        WHEN json_type(intent,'$.review_id') IS NOT 'text' THEN ''
-                        WHEN json_type(intent,'$.project_ref') IS NULL THEN NULL
-                        WHEN json_type(intent,'$.project_ref.project_id') IS NOT 'text' THEN ''
-                        WHEN length(json_extract(intent,'$.project_ref.project_id')) != 36 THEN ''
-                        ELSE json_extract(intent,'$.project_ref.project_id')
-                   END AS owner
-            FROM agent_dot_bindings
-        )""", (project,)).fetchone()
+    used, unknown = db.execute(f"""
+        SELECT (SELECT count(*) FROM agent_dot_bindings WHERE {DOT_OWNER_SQL}=?),
+               EXISTS(SELECT 1 FROM agent_dot_bindings WHERE {DOT_OWNER_SQL}='')
+        """, (project,)).fetchone()
     if unknown:
         return None
     return {"limit": limit, "used": used, "remaining": max(0, limit - used)}

@@ -5,6 +5,25 @@ from nexus.knowledge_embedding_settings import DDL as KNOWLEDGE_EMBEDDING_DDL
 from nexus.knowledge_lineage import DDL as KNOWLEDGE_LINEAGE_DDL
 from nexus.knowledge_preference import DDL as KNOWLEDGE_PREFERENCE_DDL
 
+# The exact same expression is required for the SQLite index and both readers.
+# NULL is an ordinary Dot. Empty text denotes ambiguous ownership and blocks
+# admission, even when that row lies outside the visible history.
+DOT_OWNER_SQL = """CASE WHEN NOT json_valid(intent) THEN ''
+WHEN json_type(intent,'$.review_id') IS NOT 'text' THEN ''
+WHEN json_type(intent,'$.project_ref') IS NULL THEN NULL
+WHEN json_type(intent,'$.project_ref.project_id') IS NOT 'text' THEN ''
+WHEN length(json_extract(intent,'$.project_ref.project_id')) != 36 THEN ''
+ELSE json_extract(intent,'$.project_ref.project_id')
+END"""
+
+AUDIT_INDEXES = {
+    "agent_dot_bindings": f"CREATE INDEX IF NOT EXISTS dot_owner_idx ON agent_dot_bindings({DOT_OWNER_SQL})",
+    "agent_execution_audit": "CREATE INDEX IF NOT EXISTS agent_event_task_idx ON agent_execution_events(task_id)",
+    "agent_inference_usage": "CREATE INDEX IF NOT EXISTS agent_usage_task_idx ON agent_inference_usage(task_id)",
+    "project_dot_reservations": "CREATE INDEX IF NOT EXISTS dot_reservation_project_idx ON project_dot_reservations(project_id)",
+    "projects": "CREATE INDEX IF NOT EXISTS strategic_event_project_idx ON strategic_events(project_id)",
+}
+
 SCHEMA_OBJECTS = {
     "agenda": (
         """CREATE TABLE IF NOT EXISTS agenda_collection (
@@ -314,3 +333,5 @@ def initialize_domain(db, domain):
     # Standalone stores remain usable with unversioned databases.
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='schema_version' AND type='table'").fetchone() is None:
         create_domain(db, domain)
+        if domain in AUDIT_INDEXES:
+            db.execute(AUDIT_INDEXES[domain])

@@ -670,6 +670,76 @@ class ProjectDotTests(TestCase):
             db.execute("UPDATE agent_dot_bindings SET intent=json_set(intent,'$.model_revision',99)")
         self.assertEqual(self.report()["specialist_audit"],dict(issue="binding",groups=[]))
 
+    def test_indexed_details_keep_global_boundaries_and_rowid_gaps(self):
+        ident = self.delegated()
+        original = self.report()["advisory"][0]["receipt_sha256"]
+        with closing(self.agents.connect()) as db, db:
+            db.executemany("""INSERT INTO agent_dot_bindings(rowid,task_id,review_id,intent)
+                               VALUES(?,?,?,?)""",
+                           [(i*3, f"other{i}", str(i), '{"review_id":"other"}')
+                            for i in range(1, 2000)])
+        report = self.report()
+        self.assertFalse(report["window_limited"])
+        self.assertEqual(report["advisory"][0]["receipt_sha256"], original)
+        with closing(self.agents.connect()) as db, db:
+            db.execute("""INSERT INTO agent_dot_bindings VALUES('extra','extra','{"review_id":"extra"}')""")
+        report = self.report()
+        self.assertTrue(report["window_limited"])
+        self.assertEqual(report["advisory"], [])
+        self.assertEqual(report["specialist_audit"]["groups"][0]["completed"],1)
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM agent_dot_bindings WHERE task_id='extra'")
+        self.assertEqual(self.report()["advisory"][0]["execution_id"],ident)
+        self.assertEqual(self.report()["advisory"][0]["receipt_sha256"],original)
+
+    def test_old_unknown_binding_blocks_even_outside_detail_window(self):
+        from nexus.agent_budget import BudgetConflict
+        with closing(self.agents.connect()) as db, db:
+            db.execute("INSERT INTO agent_dot_bindings VALUES('bad','bad','{')")
+            db.executemany("""INSERT INTO agent_dot_bindings VALUES(?,?,'{"review_id":"ordinary"}')""",
+                           [(f"other{i}",str(i)) for i in range(2000)])
+        with self.assertRaises(BudgetConflict):
+            self.agents.submit_dot("reviewer", self.goal, self.binding())
+        self.assertIsNone(self.report()["advisory_budget"])
+        with closing(self.agents.connect()) as db, db:
+            db.execute("""UPDATE agent_dot_bindings SET intent='{"review_id":"fixed"}' WHERE task_id='bad'""")
+        self.assertEqual(self.report()["advisory_budget"]["used"],0)
+        self.delegated()
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_dot_bindings SET intent='{}' WHERE task_id='bad'")
+        report=self.report()
+        self.assertIsNone(report["advisory_budget"])
+        self.assertEqual(report["specialist_audit"]["issue"],"admissions")
+        self.assertEqual(len(report["advisory"]),1)
+        self.assertIsNotNone(report["advisory"][0]["receipt_sha256"])
+
+    def test_event_window_is_global_even_with_unpruned_history(self):
+        self.delegated()
+        with closing(self.agents.connect()) as db, db:
+            db.executemany("""INSERT INTO agent_execution_events VALUES(?, 'another', 'reviewer',
+                               'queued', '2027-01-01T00:00:00+00:00')""",[(4*i,) for i in range(1,1999)])
+        report = self.report()
+        dot, = report["advisory"]
+        self.assertEqual([e["state"] for e in dot["events"]],["running","completed"])
+        self.assertIsNone(dot["receipt_sha256"])
+        self.assertEqual(report["specialist_audit"]["groups"][0]["trace_gaps"],1)
+
+    def test_rollup_reuses_verified_rows_and_indexed_lookup(self):
+        from nexus import project_evidence
+        from uuid import uuid4
+        self.start_project(max_attempts=60)
+        for i in range(52):
+            task=self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id=uuid4().hex))
+            self.agents.cancel(task["id"])
+        with closing(self.agents.connect()) as db:
+            plan = db.execute("EXPLAIN QUERY PLAN "+project_evidence._PROJECT_ROWS,(self.project,))
+            self.assertTrue(any("SEARCH" in r[-1] and "dot_owner_idx" in r[-1] for r in plan))
+        with patch.object(project_evidence,"advisory",wraps=project_evidence.advisory) as verify:
+            report=self.report()
+        self.assertEqual(verify.call_count,52)
+        self.assertEqual(len(report["advisory"]),50)
+        self.assertEqual(report["specialist_audit"]["groups"][0]["admitted"],52)
+
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
         task = self.agents.submit_dot("reviewer",self.goal,binding)

@@ -7,6 +7,7 @@ from uuid import UUID
 from nexus.dot_dispatch import validate_binding
 from nexus.project_dot import advisory_budget
 from nexus.agent_usage import attach_usage
+from nexus.schema_objects import DOT_OWNER_SQL
 from nexus.projects import ProjectStore, checkpoint
 
 
@@ -42,7 +43,7 @@ PATHS = (("queued",), ("queued", "running")) + tuple(
      ("queued", "running", "stopping", "cancelled"))
 
 
-def advisory(db, binding, row, tasks, current, history):
+def advisory(binding, row, tasks, current, history):
     validate_binding(binding)
     key = binding["project_ref"]["task_key"]
     task = tasks[key]
@@ -50,11 +51,10 @@ def advisory(db, binding, row, tasks, current, history):
     if (str(UUID(ident)) != ident or binding["review_id"] != row["review_id"]
             or task["definition"]["arguments"]["role"] != binding["agent"]):
         raise ValueError("Inconsistent delegation")
-    record = db.execute("SELECT agent,goal,state,result FROM agent_tasks WHERE id=?", (ident,)).fetchone()
-    if (not record or record["agent"] != binding["agent"]
-            or sha256(record["goal"].encode()).hexdigest() != binding["goal_sha256"]):
+    if (row["agent"] != binding["agent"]
+            or sha256(row["goal"].encode()).hexdigest() != binding["goal_sha256"]):
         raise ValueError("Inconsistent queue entry")
-    status, result = record["state"], record["result"]
+    status, result = row["state"], row["result"]
     if (status == "completed" and (not isinstance(result, str) or not result.strip())
             or status != "completed" and result is not None):
         raise ValueError("Inconsistent publication")
@@ -127,7 +127,7 @@ def _account(group, row, dot):
     return None
 
 
-def specialist_audit(db, project, tasks, current, events, admissions, accounting):
+def specialist_audit(project, rows, verified, admissions, accounting):
     """Bound the rollup by the admission cap, not by the 50 displayed executions."""
     def unavailable(reason):
         return {"issue": reason, "groups": []}
@@ -137,34 +137,21 @@ def specialist_audit(db, project, tasks, current, events, admissions, accounting
     if accounting.get("dot_budget", {}) is None:
         return unavailable("ledger")
     budget = accounting.get("dot_budget")
-    rows = db.execute("""
-        SELECT b.task_id,b.review_id,b.intent,r.project_id,r.wall_us,r.tokens,r.status,
-               d.phase,d.binding_sha256
-        FROM agent_dot_bindings b
-        LEFT JOIN project_dot_reservations r USING(task_id)
-        LEFT JOIN project_dot_dispatch d USING(task_id)
-        WHERE CASE WHEN json_valid(b.intent)
-                   THEN json_extract(b.intent,'$.project_ref.project_id')=? END
-        ORDER BY b.rowid DESC LIMIT 61""", (project,)).fetchall()
     if len(rows) != admissions["used"]:
         return unavailable("admissions")
-    verified = []
     for row in rows:
         if ((budget is not None) != (row["status"] is not None)
                 or row["project_id"] not in (None, project)):
             return unavailable("ledger")
-        try:
-            binding = json.loads(row["intent"])
-            if (binding["project_ref"]["project_id"] != project or
-                    (row["phase"] is not None and (budget is None or
-                     sha256(row["intent"].encode()).hexdigest() != row["binding_sha256"]))):
-                return unavailable("binding")
-            verified.append(advisory(db, binding, row, tasks, current, events[row["task_id"]][::-1]))
-        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+        if row["task_id"] not in verified:
             return unavailable("binding")
-    attach_usage(db, verified)
+        if row["phase"] is not None:
+            if (budget is None or not isinstance(row["intent"], str)
+                    or sha256(row["intent"].encode()).hexdigest() != row["binding_sha256"]):
+                return unavailable("binding")
     groups = {}
-    for row, dot in zip(rows, verified):
+    for row in rows:
+        dot = verified[row["task_id"]]
         agent = dot["agent"]
         if agent not in groups:
             groups[agent] = _audit_group(agent)
@@ -195,39 +182,90 @@ def evidence(db, state):
             formal_rows[key]["events"].append({k: event[k] for k in ("id", "action", "timestamp")})
     for row in formal_rows.values():
         row["claims_match_attempts"] = sum(e["action"] == "claimed" for e in row["events"]) == row["attempts"]
-    events = defaultdict(list)
-    for event in db.execute("SELECT * FROM agent_execution_events ORDER BY id DESC LIMIT 2000"):
-        events[event["task_id"]].append(event)
-    dots = []
-    invalid = 0
-    # Bound work independently of queue lifetime, including unrelated Dots.
-    rows = db.execute("SELECT task_id,review_id,intent FROM agent_dot_bindings ORDER BY rowid DESC LIMIT 2001")
-    truncated = False
-    for index, row in enumerate(rows):
-        if index == 2000:
-            truncated = True
-            break
+    from nexus.project_dot_budget import balances
+    project = state["id"]
+    admissions = advisory_budget(db, project, state["plan"]["max_attempts"])
+    rows, visible, truncated = _executions(db, project, admissions)
+    events = _events(db, rows)
+    verified = {}
+    for row in rows:
         try:
             binding = json.loads(row["intent"])
-        except (ValueError, TypeError, RecursionError):
-            continue  # Cannot safely attribute this record to any project.
-        ref = binding.get("project_ref") if isinstance(binding, dict) else None
-        if not isinstance(ref, dict) or ref.get("project_id") != state["id"]:
+            if binding["project_ref"]["project_id"] != project:
+                continue
+            task_id = row["task_id"]
+            verified[task_id] = advisory(binding, row, tasks, current, events[task_id])
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
             continue
-        if len(dots) + invalid >= 50:
-            truncated = True
-            break
-        try:
-            history = events[row["task_id"]][::-1]
-            dots.append(advisory(db, binding, row, tasks, current, history))
-        except (KeyError, TypeError, ValueError, AttributeError):
-            invalid += 1
-    from nexus.project_dot_budget import balances
-    attach_usage(db, dots)
-    admissions = advisory_budget(db, state["id"], state["plan"]["max_attempts"])
-    accounting = balances(db, state["id"], state["plan"], admissions, dots)
-    audit = specialist_audit(db, state["id"], tasks, current, events, admissions, accounting)
+    attach_usage(db, list(verified.values()))
+    dots = [verified[key] for key in visible if key in verified]
+    invalid = len(visible) - len(dots)
+    accounting = balances(db, project, state["plan"], admissions, dots)
+    audit = specialist_audit(project, rows, verified, admissions, accounting)
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
             "advisory_budget": admissions, "specialist_audit": audit, **accounting,
             "formal": list(formal_rows.values()), "advisory": dots,
             "invalid_bindings": invalid, "window_limited": truncated}
+
+
+_EXECUTIONS = """
+    SELECT b.rowid AS position,b.task_id,b.review_id,b.intent,
+           r.project_id,r.wall_us,r.tokens,r.status,d.phase,d.binding_sha256,
+           t.agent,t.goal,t.state,t.result
+    FROM agent_dot_bindings b
+    LEFT JOIN project_dot_reservations r USING(task_id)
+    LEFT JOIN project_dot_dispatch d USING(task_id)
+    LEFT JOIN agent_tasks t ON t.id=b.task_id
+"""
+_PROJECT_ROWS = _EXECUTIONS + f" WHERE {DOT_OWNER_SQL}=? ORDER BY b.rowid DESC LIMIT 61"
+
+
+def _executions(db, project, admissions):
+    # Keep the global detail window even when unrelated Dots hide this
+    # project's entire history. Rowids may have gaps after deletions.
+    if admissions is not None and admissions["used"] <= admissions["limit"]:
+        edge = db.execute("SELECT rowid FROM agent_dot_bindings ORDER BY rowid DESC LIMIT 1 OFFSET 2000").fetchone()
+        rows = db.execute(_PROJECT_ROWS, (project,)).fetchall()
+        recent = [row["task_id"] for row in rows if edge is None or row["position"] > edge[0]]
+        return rows, recent[:50], edge is not None or len(recent) > 50
+
+    # Ownership is ambiguous or the cap was exceeded. Preserve the old bounded
+    # detail reader for diagnosis, without computing a trusted rollup.
+    visible = []
+    truncated = False
+    for index, row in enumerate(db.execute(
+            "SELECT task_id,intent FROM agent_dot_bindings ORDER BY rowid DESC LIMIT 2001")):
+        if index == 2000:
+            truncated = True
+            break
+        try:
+            if json.loads(row["intent"])["project_ref"]["project_id"] != project:
+                continue
+        except (ValueError, KeyError, TypeError, RecursionError):
+            continue
+        if len(visible) == 50:
+            truncated = True
+            break
+        visible.append(row["task_id"])
+    if not visible:
+        return [], [], truncated
+    params = ",".join("?" for _ in visible)
+    rows = db.execute(_EXECUTIONS + f" WHERE b.task_id IN ({params})", visible).fetchall()
+    return rows, visible, truncated
+
+
+def _events(db, rows):
+    events = defaultdict(list)
+    if not rows:
+        return events
+    ids = [row["task_id"] for row in rows]
+    params = ",".join("?" for _ in ids)
+    # Filter by task only after fixing the global event retention boundary.
+    for event in db.execute(f"""
+        SELECT * FROM agent_execution_events
+        WHERE task_id IN ({params}) AND id >= coalesce(
+            (SELECT id FROM agent_execution_events ORDER BY id DESC LIMIT 1 OFFSET 1999),
+            (SELECT min(id) FROM agent_execution_events))
+        ORDER BY id""", ids):
+        events[event["task_id"]].append(event)
+    return events
