@@ -91,3 +91,5 @@ Owner authority, human control, verifiable truth and security guide NEXUS evolut
 - [Technical architecture index](../../architecture/README.md)
 
 These categories are not executable skills and the documents do not confer permissions.
+
+- [Technical navigation and capability families](technical-overview.md)

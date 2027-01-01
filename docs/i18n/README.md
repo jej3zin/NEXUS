@@ -12,6 +12,19 @@ Português brasileiro é a fonte canônica. Seis idiomas adicionais oferecem uma
 | 日本語 (`ja`) | [README](ja/README.md) | [Wiki](ja/wiki.md) | [Participação](ja/participation.md) | [R2](ja/constitution-r2.md) |
 | 简体中文 (`zh-CN`) | [README](zh-CN/README.md) | [Wiki](zh-CN/wiki.md) | [Participação](zh-CN/participation.md) | [R2](zh-CN/constitution-r2.md) |
 
+## Navegação técnica internacional
+
+Os guias localizados da R5 reúnem os papéis de agentes, as 36 categorias editoriais de habilidades e a visão de segurança, recursos, cognição e integração. Não constituem tradução integral das especificações nem novos contratos.
+
+- [Technical navigation and capability families](en/technical-overview.md)
+- [Navegación técnica y familias de capacidades](es/technical-overview.md)
+- [Navigation technique et familles de capacités](fr/technical-overview.md)
+- [Техническая навигация и категории возможностей](ru/technical-overview.md)
+- [技術ナビゲーションと能力の分類](ja/technical-overview.md)
+- [技术导航与能力分类](zh-CN/technical-overview.md)
+
+Fonte: revisão `f7f71bccb15803e35e3f47d225d95d433c246ff7` e guias transversais R5 no [índice técnico](../architecture/README.md). Revisão linguística independente pendente.
+
 ## Fonte e manutenção
 
 As páginas partem dos documentos da revisão `1219935da1b118da9c91f9ebda500e0f46e7c946`, com adaptação de apresentação e navegação; não representam tradução integral de todos os arquivos .md nem do software. A R2 é tradução completa dos artigos e seções substantivas, não uma ratificação. Revisão linguística independente ainda pendente. A rodada de expansão, baseada na revisão `b657fcd31fee2aa8f3aaa4e45d2d6d6abc7c68ff`, localiza o conteúdo substantivo da Wiki de entrada (capacidades, arquitetura, primeiros passos e governança) e das páginas de contribuição, segurança e estado do licenciamento em cada idioma. As referências técnicas completas, normas e guias de instalação e recuperação permanecem nas fontes originais. Essas traduções são informativas e aguardam revisão linguística independente.

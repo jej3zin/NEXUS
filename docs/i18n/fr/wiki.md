@@ -91,3 +91,5 @@ L’autorité du propriétaire, le contrôle humain, la vérité vérifiable et 
 - [Index de l’architecture technique](../../architecture/README.md)
 
 Ces catégories ne sont pas des compétences exécutables et ces documents ne confèrent aucune permission.
+
+- [Navigation technique et familles de capacités](technical-overview.md)

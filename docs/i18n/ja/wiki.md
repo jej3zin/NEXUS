@@ -91,3 +91,5 @@ Foundation はローカル Linux を対象とします。開発には Python 3.1
 - [技術アーキテクチャ索引](../../architecture/README.md)
 
 これらの分類は実行可能なスキルではなく、文書は権限を付与しません。
+
+- [技術ナビゲーションと能力の分類](technical-overview.md)

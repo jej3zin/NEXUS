@@ -251,3 +251,7 @@ Revisar especificações por domínio, conciliando contratos, status e referênc
 ## Complemento R4 — revisão por domínio
 
 Base da rodada: `2a2fa22c2211a190b50796f6d143097be53f4999`, 264 arquivos Markdown na árvore antes das alterações R4. Este complemento não modifica a classificação histórica dos 226 arquivos da base original. A rodada classifica os 47 documentos existentes de arquitetura no [índice técnico](../architecture/README.md), consulta 11 fontes técnicas selecionadas e reorganiza apenas Agents v0.5 e Learning v0.6, preservando links fixados aos textos originais. Os demais documentos são referências preservadas ou aguardam revisão específica. A [conciliação R4](reconciliation-r4.md) documenta ambiguidades e próximos lotes; novos modelos e catálogos não são contratos de execução.
+
+## Complemento R5 — revisão transversal de arquitetura
+
+Base: `f7f71bccb15803e35e3f47d225d95d433c246ff7`, 271 arquivos Markdown antes da rodada. 15 fontes técnicas consultadas, 5 já na R4 (21 referências de arquitetura distintas somadas). Resources v0.7 e Integration v0.8 receberam organização e tradução editorial com fonte fixada; Linux Execution v1.8 e Predictive v1.9 receberam nota de leitura para separar checklist de proposta e incremento parcial posterior, preservando o texto original. Quatro guias transversais organizam segurança, recursos, cognição e integração; consulte o [índice](../architecture/README.md). Os guias são referência, não evidência de execução. Revisão restante por domínio e revisão linguística independente pendentes.

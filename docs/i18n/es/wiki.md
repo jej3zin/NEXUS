@@ -91,3 +91,5 @@ La autoridad del propietario, el control humano, la verdad verificable y la segu
 - [Índice de arquitectura técnica](../../architecture/README.md)
 
 Estas categorías no son habilidades ejecutables y los documentos no conceden permisos.
+
+- [Navegación técnica y familias de capacidades](technical-overview.md)

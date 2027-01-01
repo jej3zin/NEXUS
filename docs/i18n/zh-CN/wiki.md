@@ -91,3 +91,5 @@ Foundation 面向本地 Linux。开发需要 Python 3.12+、uv、Node.js 22、np
 - [技术架构索引](../../architecture/README.md)
 
 这些类别不是可执行技能，文档不授予权限。
+
+- [技术导航与能力分类](technical-overview.md)

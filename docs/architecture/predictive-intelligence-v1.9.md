@@ -1,5 +1,7 @@
 # NEXUS Predictive Intelligence — proposta v1.9.0
 
+**Leitura por recorte:** o checklist inicial descreve a proposta ampla. A seção posterior “Avaliação retrospectiva implementada” descreve um incremento de avaliação sob demanda, não a conclusão do motor de previsão. Não há coleta contínua, alertas ou comprovação independente dos dados declarados nessa implementação. Os estados históricos e critérios originais abaixo permanecem preservados.
+
 ## Objetivo
 Antecipar problemas e avaliar cenários por previsões probabilísticas e consciência situacional autorizada.
 

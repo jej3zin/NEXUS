@@ -7,6 +7,7 @@ A [Wiki](wiki/README.md) é o ponto inicial para usuários e novos colaboradores
 | Introdução, capacidades e uso | [Wiki](wiki/README.md), [documentação internacional](i18n/README.md) |
 | Arquitetura | [Índice técnico](architecture/README.md), [Ecossistema](ECOSYSTEM.md), [Mission](architecture/nexus-mission.md) |
 | Agentes e habilidades | [Papéis de agentes](agents/README.md), [Catálogo editorial](skills/README.md) |
+| Guias técnicos transversais | [Segurança e privacidade](architecture/security-privacy.md) · [Recursos e independência](architecture/resources-independence.md) · [Cognição e aprendizado](architecture/cognition-knowledge.md) · [Integração](architecture/integration-boundaries.md) |
 | Segurança e governança | [Constituição vigente](../vault/04-Decisions/Constituicao-NEXUS.md), [PQD-001](governance/NEXUS-PQD-001.md) |
 | Instalação e recuperação | [Guia](guides/mvp-installation-recovery.md) |
 | Roadmaps e evidências | [Índice de continuidade](roadmaps/README.md) |
