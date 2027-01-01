@@ -73,6 +73,9 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
         raise ValueError("Alternate provider requires reviewed selection")
     if profile["model"] is not None and (provider is not None or (model is not None and model!=profile["model"])):
         raise PermissionError("Model not allowed by specialist profile")
+    if binding is not None and "project_ref" in binding:
+        from nexus.project_dot_budget import runtime_profile
+        profile = runtime_profile(store, task, binding["project_ref"]["project_id"], profile)
     deadline = check_slot(profile)
     specialist_threads(snapshot(store.path.parent), profile)
     if model is not None and model.casefold().endswith((":cloud", "-cloud")):

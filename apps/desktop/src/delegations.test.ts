@@ -75,3 +75,15 @@ test("usage travels with the selected execution and cannot replace a receipt",()
   r.advisory[0].receipt_sha256=null;
   expect(()=>readDelegations(r,dotScope)).toThrow();
 });
+
+test("checks committed amounts, holds and the 80 percent threshold",()=>{
+  const tokens={limit:10000,used:8000,remaining:2000,warning:true};
+  const dot_budget={tokens,held:0,partial:1,required_tokens:{reviewer:4608}};
+  const r={...sample(),advisory_budget:{limit:2,used:1,remaining:1},dot_budget};
+  expect(readDelegations(r,scope).dot_budget).toEqual(dot_budget);
+  expect(readDelegations({...r,dot_budget:null},scope).dot_budget).toBeNull();
+  for(const bad of [{held:1},{required_tokens:{}},{required_tokens:{reviewer:543}},{tokens:null},{tokens:{...tokens,warning:false}},
+    {tokens:{...tokens,remaining:1}},{tokens:{...tokens,used:7999,remaining:2001}},{wall_us:tokens}]){
+    expect(()=>readDelegations({...r,dot_budget:{...dot_budget,...bad}},scope)).toThrow();
+  }
+});

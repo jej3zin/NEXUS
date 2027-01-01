@@ -9,7 +9,10 @@ type Entry = {task_key: string; agent: string; state: string; events: Event[]; r
 type Formal = Entry & {attempts: number; claims_match_attempts: boolean; sources?: string[]; integrity?: string};
 type Advisory = Entry & {usage?: unknown; execution_id: string; checkpoint: string; checkpoint_matches: boolean;
   trace_complete: boolean; agent_revision: number; model_revision: number};
+type Balance = {limit:number; used:number; remaining:number; warning:boolean};
+export type DotBudget = {required_tokens?:Record<string,number>; wall_us?:Balance; tokens?:Balance; held:number; partial:number};
 export type Report = {project_id: string; checkpoint: string; authorization_to_execute: false;
+  dot_budget?: DotBudget | null;
   advisory_budget?: {limit:number; used:number; remaining:number} | null;
   formal: Formal[]; advisory: Advisory[]; invalid_bindings: number; window_limited: boolean};
 
@@ -41,6 +44,20 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
       || !count(budget.used) || budget.used < r.advisory.length + r.invalid_bindings
       || budget.remaining !== Math.max(0, budget.limit - budget.used)))
     throw Error("Invalid project consultation budget");
+  const ledger = r.dot_budget;
+  if (ledger != null) {
+    if (!budget || !count(ledger.held) || !count(ledger.partial) || ledger.held + ledger.partial > budget.used
+        || (!ledger.wall_us && !ledger.tokens)) throw Error("Invalid reservation count");
+    for (const key of ["wall_us","tokens"] as const) {
+      if (!(key in ledger)) continue;
+      const b=ledger[key];
+      if (!b || !count(b.limit) || !b.limit || !count(b.used)
+          || b.limit > (key==="wall_us" ? 7200000000 : 276480)
+          || (key==="wall_us" && b.limit%1000000!==0)
+          || b.remaining!==Math.max(0,b.limit-b.used) || b.warning!==(b.used*5>=b.limit*4))
+        throw Error("Invalid project resource budget");
+    }
+  }
   if (scope.kind === "project" && r.checkpoint !== scope.checkpoint) throw new StaleSelection();
   const tasks = new Map<string,string>();
   for (const t of r.formal) {
@@ -53,6 +70,13 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
         || (t.receipt_sha256 !== null) !== (ready && t.integrity !== "invalid"))
       throw Error("Invalid task");
     tasks.set(t.task_key,t.agent);
+  }
+  if (ledger?.tokens) {
+    const needs=ledger.required_tokens;
+    const roles=new Set(tasks.values());
+    if (!needs || typeof needs!=="object" || Array.isArray(needs) || Object.keys(needs).length!==roles.size
+        || [...roles].some(role=>!count(needs[role]) || needs[role]<544 || needs[role]>4608))
+      throw Error("Invalid specialist token reservation");
   }
   const seen = new Set<string>();
   for (const d of r.advisory) {

@@ -35,6 +35,7 @@ def audit_refusal(guardian, operation, reason):
     if operation not in {"submit", "run", "plan", "dot", "preview", "comparison", "project", "batch"}:
         raise ValueError("Unknown budget operation")
     if reason not in {"ram", "cpu", "vram", "memory", "busy", "timeout", "advisory",
+                      "dot_time", "dot_tokens", "dot_ledger",
                       "attempts", "resources", "tools", "tokens", "queue"}:
         raise ValueError("Unknown budget reason")
     try:

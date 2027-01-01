@@ -1,5 +1,6 @@
 import {RecoveryAdvicePanel} from "./RecoveryAdvicePanel";
-import {DelegationHistory} from "./DelegationHistory";
+import {readDelegations,type DotBudget} from "./delegations";
+import {DelegationHistory,DotBalances} from "./DelegationHistory";
 import {useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {DotHandoffReview} from "./DotHandoffReview";
@@ -11,7 +12,7 @@ type Task={key:string;state:string;attempts:number;ready:boolean;definition:{key
 type Recovery={state_sha256:string;attempts_remaining:number;completed:string[];awaiting_review:string[];resume:string|null;retry:Record<string,string>};
 type Coordination={state_sha256:string;tasks:{key:string;decision:string;missing_dependencies:string[];specialist:string|null;accepted_sources:{task_key:string;agent:string}[];handoff_integrity?:'none'|'digest_match'|'legacy_match'|'invalid';dot_handoff?:ProjectDotProposal}[];suggested_batch:string[];executor_busy:boolean;authorization_to_execute:false};
 const decisions:Record<string,string>={completed:"Aceita",cancelled:"Cancelada",running:"Em execução",project_inactive:"Projeto inativo",review_result:"Revisar resultado",review_retry:"Revisar nova tentativa",blocked:"Bloqueada",dependencies:"Aguardando dependências",manual_review:"Revisão manual",budget:"Limite de tentativas",executor_busy:"Executor ocupado",review_execution:"Candidata à revisão de execução",invalid_handoff:"Evidência de repasse inválida"};
-type Project=ProjectSummary&{recovery?:Recovery;coordination?:Coordination;tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
+type Project=ProjectSummary&{recovery?:Recovery;coordination?:Coordination;tasks:Task[];completed:number;total:number;progress_percent:number;attempts_used:number;plan:{max_attempts:number;dot_tokens?:number;dot_time_seconds?:number;parent:string|null;alternatives:string[];risks:string[];assumptions:string[];reason:string;feedback_id:string|null};milestones:{key:string;completed:boolean}[]};
 type Event={id:number;task_key:string|null;action:string;timestamp:string};
 export async function listWorkspaceProjects() {
  const projects = await invoke<ProjectSummary[]>("backend_projects", {
@@ -44,16 +45,31 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  const [note,setNote]=useState("");
  const [status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
- const [dotChoice,setDotChoice]=useState<{proposal:ProjectDotProposal;dots:Dot[]}|null>(null);
+ const [dotChoice,setDotChoice]=useState<{proposal:ProjectDotProposal;dots:Dot[];budget?:DotBudget}|null>(null);
  const [dotReview,setDotReview]=useState<{proposal:ProjectDotProposal;dot:Dot}|null>(null);
- function prepareDot(proposal:ProjectDotProposal){
+ async function prepareDot(proposal:ProjectDotProposal){
+  if(busy)return;
+  setBusy(true);
   setDotChoice(null);setDotReview(null);setStatus("");
   try{
    if(proposal.authorization_to_execute!==false||proposal.project_ref.project_id!==selected?.id||proposal.project_ref.checkpoint!==selected?.coordination?.state_sha256)throw Error("Stale project");
    const dots=parseDots(JSON.parse(localStorage.getItem(DOT_KEY)??"[]")).filter(d=>d.agent===proposal.agent&&d.provider==="ollama"&&d.skill===null);
    if(!dots.length){setStatus("Nenhum Dot textual Ollama compatível. Configure uma referência na área de Dots.");return;}
-   setDotChoice({proposal,dots});
-  }catch{setStatus("Referências de Dots indisponíveis ou projeto alterado.");}
+   let budget:DotBudget|undefined;
+   if(selected.plan.dot_time_seconds!==undefined||selected.plan.dot_tokens!==undefined){
+    const report=readDelegations(await call("delegations",selected.id),{
+     kind:"project",project:selected.id,checkpoint:proposal.project_ref.checkpoint});
+    if(!report.dot_budget||!report.advisory_budget){setStatus("Saldo indisponível. Atualize a auditoria.");return;}
+    budget=report.dot_budget;
+    if(budget.tokens&&budget.required_tokens&&budget.required_tokens[proposal.agent]>budget.tokens.remaining){
+     setStatus("Saldo de "+budget.tokens.remaining+" tokens. Este perfil exige "+budget.required_tokens[proposal.agent]+".");return;
+    }
+    if(!report.advisory_budget.remaining||budget.tokens?.remaining===0||budget.wall_us?.remaining===0){
+     setStatus("Limite de consultas, tempo ou tokens esgotado. Confira a auditoria de delegações.");return;
+    }
+   }
+   setDotChoice({proposal,dots,budget});
+  }catch{setStatus("Referências de Dots indisponíveis ou projeto alterado.");}finally{setBusy(false);}
  }
  async function call<T>(action:string,project="",key="",payload:unknown={}){
   return invoke<T>("backend_projects",{action,project,key,payload});
@@ -73,7 +89,7 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
     await load(created.id);
    }else if(action==="preview"){
     const result=await call<{tasks:unknown;plan:Record<string,unknown>}>("preview","","",{objective,model:autoModel?null:model,provider:autoModel?autoProvider:"ollama",feedback_id:feedback||null,cognition_case_id:cognitionCase||null,confirmed:true});
-    const existing=JSON.parse(plan);setDefinition(JSON.stringify(result.tasks,null,2));setPlan(JSON.stringify({...result.plan,parent:existing.parent??null,reason:existing.reason??"",feedback_id:feedback||null},null,2));
+    const existing=JSON.parse(plan);setDefinition(JSON.stringify(result.tasks,null,2));setPlan(JSON.stringify({...result.plan,dot_time_seconds:existing.dot_time_seconds,dot_tokens:existing.dot_tokens,parent:existing.parent??null,reason:existing.reason??"",feedback_id:feedback||null},null,2));
    }else if(action==="get"){await load(id);}
    else if(action!=="list"){
     await call(action,id,key,action==="accept"?{confirmed:true,note}:action==="batch"?{confirmed:true,keys:batchKeys,expected_checkpoint:selected?.coordination?.state_sha256??selected?.recovery?.state_sha256}:action==="resume"?{confirmed:true,expected_checkpoint:selected?.recovery?.resume}:action==="retry"?{confirmed:true,expected_checkpoint:selected?.recovery?.retry[key]}:{confirmed:true});
@@ -93,13 +109,15 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  <label>UUID de aprendizado aprovado (opcional) <input disabled={busy} value={feedback} onChange={e=>setFeedback(e.target.value)}/></label>
  <label>UUID de caso cognitivo revisado (opcional) <input maxLength={36} disabled={busy} value={cognitionCase} onChange={e=>setCognitionCase(e.target.value)}/></label>
  <button disabled={busy||!objective.trim()||(!autoModel&&!model.trim())} onClick={()=>run("preview")}>Gerar proposta estratégica local</button>
- <label>Metadados do plano (JSON: alternatives, risks, assumptions, milestones, max_attempts, parent, reason, feedback_id) <textarea maxLength={16000} disabled={busy} value={plan} onChange={e=>setPlan(e.target.value)}/></label>
+ <p>Limites opcionais por projeto para consultas de Dots. Use números inteiros em dot_time_seconds (1 a 7.200 segundos) e dot_tokens (1 a 276.480 tokens). O perfil padrão reserva 4.608 tokens por consulta. Omita o campo para deixar essa dimensão sem limite acumulado.</p>
+ <label>Metadados do plano (JSON: alternatives, risks, assumptions, milestones, max_attempts, dot_time_seconds, dot_tokens, parent, reason, feedback_id) <textarea maxLength={16000} disabled={busy} value={plan} onChange={e=>setPlan(e.target.value)}/></label>
  <button disabled={busy||!objective.trim()} onClick={()=>run("create")}>Criar projeto em rascunho</button>
  <button disabled={busy} onClick={()=>run("list")}>Atualizar projetos</button>
  <p role="status">{status}</p>
  {projects.map(p=><p key={p.id}><button disabled={busy} onClick={()=>run("get",p.id)}>{p.objective} — {p.state}</button></p>)}
  {selected&&<article><h3>{selected.objective}</h3><p>{selected.state} · {selected.completed}/{selected.total} tarefas aceitas ({selected.progress_percent}%)</p><progress value={selected.completed} max={selected.total}/>
  <p>Tentativas utilizadas: {selected.attempts_used}/{selected.plan.max_attempts}</p>
+ {(selected.plan.dot_time_seconds!==undefined||selected.plan.dot_tokens!==undefined)&&<p>Limites de Dots · tempo {selected.plan.dot_time_seconds?selected.plan.dot_time_seconds+" s":"sem limite acumulado"} · tokens {selected.plan.dot_tokens??"sem limite acumulado"}</p>}
  {visible&&!busy&&!dotReview&&!dotChoice&&<RecoveryAdvicePanel project={selected} stale={adviceStale} refresh={()=>void run("get",selected.id)}/>}
  {selected.recovery && (selected.state==="paused" || Object.keys(selected.recovery.retry).length>0) && <details open>
  <summary>Estado para retomada</summary><p>Tentativas restantes · {selected.recovery.attempts_remaining}</p>
@@ -111,14 +129,14 @@ export function ProjectsPanel({projects,refreshProjects,visible=true}:{visible?:
  <p>Propostas locais. Permissões, disponibilidade dos especialistas e recursos são reavaliados antes de executar.</p>
  {selected.coordination.executor_busy&&<p>Há uma tarefa em execução registrada.</p>}
  <ul>{selected.coordination.tasks.map(t=><li key={t.key}>{t.key} · {decisions[t.decision]??"Indisponível"}{t.specialist&&" · "+t.specialist}{t.missing_dependencies.length>0&&" · Aguardando "+t.missing_dependencies.join(", ")}{t.handoff_integrity==="invalid"&&<p role="alert">Revisão bloqueada. O repasse diverge dos registros aceitos.</p>}{t.handoff_integrity==="digest_match"&&<p>Digest do repasse conferido com as fontes registradas.</p>}{t.handoff_integrity==="legacy_match"&&<p>Repasse anterior sem digest. Excerto conferido.</p>}{t.accepted_sources.length>0&&<p>Referências aceitas para repasse: {t.accepted_sources.map(s=>s.agent+" / "+s.task_key).join(", ")}</p>}{t.dot_handoff&&<button type="button" disabled={busy||!!dotReview} onClick={()=>prepareDot(t.dot_handoff!)}>Preparar encaminhamento Dot · {t.key}</button>}</li>)}</ul>
- {dotChoice&&<section aria-label="Selecionar Dot para tarefa"><p>Selecione explicitamente o Dot para {dotChoice.proposal.project_ref.task_key}.</p>{dotChoice.dots.map(dot=><button type="button" key={dot.id} disabled={busy} onClick={()=>{setDotReview({dot,proposal:dotChoice.proposal});setDotChoice(null);}}>{dot.label} · {dot.model}</button>)}<button type="button" onClick={()=>setDotChoice(null)}>Cancelar seleção</button></section>}
+ {dotChoice&&<section aria-label="Selecionar Dot para tarefa"><DotBalances budget={dotChoice.budget}/><p>Selecione explicitamente o Dot para {dotChoice.proposal.project_ref.task_key}.</p>{dotChoice.dots.map(dot=><button type="button" key={dot.id} disabled={busy} onClick={()=>{setDotReview({dot,proposal:dotChoice.proposal});setDotChoice(null);}}>{dot.label} · {dot.model}</button>)}<button type="button" onClick={()=>setDotChoice(null)}>Cancelar seleção</button></section>}
  {dotReview&&<DotHandoffReview key={dotReview.dot.id+dotReview.proposal.project_ref.checkpoint+dotReview.proposal.project_ref.task_key} dot={dotReview.dot} project={dotReview.proposal} onClose={()=>setDotReview(null)}/>}
  {selected.coordination.suggested_batch.length>0&&<p>Ordem sugerida · {selected.coordination.suggested_batch.join(" → ")}. Têm prioridade os marcos e seus pré-requisitos, seguidos pelas tarefas que liberam mais dependências após o aceite.</p>}
  <button disabled={busy||selected.coordination.suggested_batch.length===0} onClick={()=>setBatchKeys([...selected.coordination!.suggested_batch])}>Preparar lote sugerido ({selected.coordination.suggested_batch.length}/3)</button>
  </section>}
  <p>Plano anterior: {selected.plan.parent||"nenhum"}</p>
  {selected.plan.alternatives.map((x,i)=><p key={i}>Alternativa: {x}</p>)}{selected.plan.risks.map((x,i)=><p key={i}>Risco: {x}</p>)}{selected.plan.assumptions.map((x,i)=><p key={i}>Hipótese: {x}</p>)}{selected.milestones.map(m=><p key={m.key}>Marco: {m.key} — {m.completed?"concluído":"pendente"}</p>)}
- <button disabled={busy||selected.state!=="paused"} onClick={()=>{setObjective(selected.objective);setDefinition(JSON.stringify(selected.tasks.map(t=>t.definition),null,2));setPlan(JSON.stringify({alternatives:selected.plan.alternatives,risks:selected.plan.risks,assumptions:selected.plan.assumptions,milestones:selected.milestones.map(m=>m.key),max_attempts:selected.plan.max_attempts,parent:selected.id,reason:"",feedback_id:null},null,2));setStatus("Revise o grafo e preencha reason; os resultados antigos não serão aceitos automaticamente.");}}>Preparar revisão vinculada</button>
+ <button disabled={busy||selected.state!=="paused"} onClick={()=>{setObjective(selected.objective);setDefinition(JSON.stringify(selected.tasks.map(t=>t.definition),null,2));setPlan(JSON.stringify({alternatives:selected.plan.alternatives,risks:selected.plan.risks,assumptions:selected.plan.assumptions,milestones:selected.milestones.map(m=>m.key),max_attempts:selected.plan.max_attempts,dot_time_seconds:selected.plan.dot_time_seconds,dot_tokens:selected.plan.dot_tokens,parent:selected.id,reason:"",feedback_id:null},null,2));setStatus("Revise o grafo e preencha reason; os resultados antigos não serão aceitos automaticamente.");}}>Preparar revisão vinculada</button>
  <button disabled={busy||batchKeys.length===0||selected.state!=="active"} onClick={()=>run("batch",selected.id)}>Executar lote selecionado ({batchKeys.length}/3)</button>
  <button disabled={busy||selected.state!=="draft"} onClick={()=>run("approve",selected.id)}>Aprovar plano</button>
  <button disabled={busy||selected.state!=="active"} onClick={()=>run("pause",selected.id)}>Pausar</button>

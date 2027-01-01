@@ -31,9 +31,12 @@ def measure(store, task, output_limit):
         try:
             with closing(store.connect()) as db, db:
                 db.execute("PRAGMA busy_timeout=150")
+                from nexus.project_dot_budget import settle
+                wall_us = max(1, (elapsed + 999) // 1000)
                 db.execute("""INSERT INTO agent_inference_usage
                               (task_id,wall_us,input_tokens,output_tokens) VALUES (?,?,?,?)""",
-                           (task, (elapsed + 999) // 1000, input_tokens, output_tokens))
+                           (task, wall_us, input_tokens, output_tokens))
+                settle(db, task, wall_us, input_tokens, output_tokens)
                 db.execute("""DELETE FROM agent_inference_usage
                               WHERE id <= (SELECT max(id)-? FROM agent_inference_usage)""", (RETENTION,))
         except (sqlite3.Error, OSError, OverflowError):

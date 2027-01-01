@@ -358,6 +358,14 @@ class ProjectStore:
                 g.require(action)
             db.execute("BEGIN")
             report = evidence(db, self.detail(db, project))
+            budget = report.get("dot_budget")
+            if budget and "tokens" in budget:
+                from nexus.agent_controls import AgentControls
+                controls = AgentControls(self.path, initialize=False)
+                budget["required_tokens"] = {}
+                for role in sorted({row["agent"] for row in report["formal"]}):
+                    profile = controls.profile(role, db)["profile"]
+                    budget["required_tokens"][role] = profile["context_tokens"] + profile["output_tokens"]
             with g.authorized_publication(epoch, actions):
                 return report
 
@@ -818,8 +826,10 @@ def validate_plan(plan,tasks):
              "max_attempts":60,"parent":None,"feedback_id":None,"reason":""}
     if plan is None:
         return default
-    if not isinstance(plan,dict) or not set(plan)<=set(default):
+    from nexus.project_dot_budget import LIMITS, validate_limits
+    if not isinstance(plan,dict) or not set(plan) <= default.keys() | LIMITS.keys():
         raise ValueError("Invalid plan metadata")
+    validate_limits(plan)
     value=dict(default,**plan)
     for key in ("alternatives","risks","assumptions"):
         items=value[key]

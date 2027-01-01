@@ -20,6 +20,7 @@ class AgentTasks:
             initialize_domain(db, "agent_dot_bindings")
             initialize_domain(db, "agent_execution_audit")
             initialize_domain(db, "agent_inference_usage")
+            initialize_domain(db, "project_dot_reservations")
             initialize_domain(db, "specialist_evaluations")
         self.recover_abandoned()
 
@@ -61,17 +62,23 @@ class AgentTasks:
                 raise BudgetConflict("queue", "Queue full")
             if binding is not None and self.controls.ticket(agent, db) != binding["agent_revision"]:
                 raise PermissionError("Specialist changed")
+            reservation = None
             if binding is not None and "project_ref" in binding:
                 from nexus.project_dot import require_advisory_capacity, require_intent
                 require_intent(db, binding["project_ref"], agent, goal)
                 # Admission and the binding that spends it share the writer transaction.
-                require_advisory_capacity(db, binding["project_ref"])
+                reservation = require_advisory_capacity(
+                    db, binding["project_ref"], self.controls.profile(agent, db)["profile"])
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
             if binding is not None:
                 # Protect the interval between confirmed enqueue and inference.
                 pending.enter_context(self._owner.claim(task))
                 db.execute("INSERT INTO agent_dot_bindings VALUES (?,?,?)",
                            (task,binding["review_id"],json.dumps(binding,sort_keys=True,separators=(",",":"))))
+                if reservation:
+                    db.execute("""INSERT INTO project_dot_reservations
+                                  (task_id,project_id,wall_us,tokens,status) VALUES (?,?,?,?,'held')""",
+                               (task, binding["project_ref"]["project_id"], *reservation))
         return self.get(task)
 
     @staticmethod

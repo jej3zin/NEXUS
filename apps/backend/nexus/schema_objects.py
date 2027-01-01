@@ -109,6 +109,14 @@ SCHEMA_OBJECTS = {
             DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
         END""",
     ),
+    "project_dot_reservations": (
+        """CREATE TABLE IF NOT EXISTS project_dot_reservations (
+        task_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_dot_bindings(task_id),
+        project_id TEXT NOT NULL REFERENCES strategic_projects(id),
+        wall_us INTEGER NOT NULL CHECK(typeof(wall_us)='integer' AND wall_us BETWEEN 1 AND 86400000000),
+        tokens INTEGER NOT NULL CHECK(typeof(tokens)='integer' AND tokens BETWEEN 0 AND 1049088),
+        status TEXT NOT NULL CHECK(status IN ('held','partial','measured')))""",
+    ),
     "agent_inference_usage": (
         """CREATE TABLE IF NOT EXISTS agent_inference_usage (
         id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES agent_tasks(id),

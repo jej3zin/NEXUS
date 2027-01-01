@@ -113,8 +113,10 @@ def evidence(db, state):
             dots.append(advisory(db, binding, row, tasks, current, history))
         except (KeyError, TypeError, ValueError, AttributeError):
             invalid += 1
+    from nexus.project_dot_budget import balances
     attach_usage(db, dots)
+    admissions = advisory_budget(db, state["id"], state["plan"]["max_attempts"])
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
-            "advisory_budget": advisory_budget(db, state["id"], state["plan"]["max_attempts"]),
+            "advisory_budget": admissions, **balances(db, state["id"], state["plan"], admissions),
             "formal": list(formal_rows.values()), "advisory": dots,
             "invalid_bindings": invalid, "window_limited": truncated}

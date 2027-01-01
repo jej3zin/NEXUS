@@ -90,10 +90,13 @@ def advisory_budget(db, project, limit):
     return {"limit": limit, "used": used, "remaining": max(0, limit - used)}
 
 
-def require_advisory_capacity(db, reference):
+def require_advisory_capacity(db, reference, profile):
     from nexus.agent_budget import BudgetConflict
     from nexus.projects import ProjectStore
     project = reference["project_id"]
-    budget = advisory_budget(db, project, ProjectStore.metadata(db, project)["max_attempts"])
+    from nexus.project_dot_budget import reservation
+    plan = ProjectStore.metadata(db, project)
+    budget = advisory_budget(db, project, plan["max_attempts"])
     if budget is None or not budget["remaining"]:
         raise BudgetConflict("advisory", "Project advisory budget unavailable")
+    return reservation(db, project, plan, budget, profile)

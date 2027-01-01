@@ -129,7 +129,7 @@ def check_project_dot(body, request):
         epoch = state.core.guardian.epoch
         db.execute("BEGIN")
         require_intent(db, ref, body.agent, body.goal)
-        require_advisory_capacity(db, ref)
+        require_advisory_capacity(db, ref, state.agents.controls.profile(body.agent, db)["profile"])
         if state.core.guardian.status()["stopped"] or state.core.guardian.epoch != epoch:
             raise PermissionError("Project Dot review revoked")
     return ref

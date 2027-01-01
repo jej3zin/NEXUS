@@ -28,11 +28,14 @@ class ProjectDotTests(TestCase):
         self.g = RuntimeGuardian(path, Policy(allowed=ACTIONS))
         self.projects = ProjectStore(path)
         self.agents = AgentTasks(path)
+        self.start_project()
+
+    def start_project(self, **limits):
         tasks = [{"key":"prepare","title":"Prepare","acceptance":"Checked","depends_on":[],
                   "kind":"manual","arguments":{}},
                  {"key":"review","title":"Review","acceptance":"Checked","depends_on":["prepare"],
                   "kind":"agent","arguments":{"role":"reviewer","goal":"Review synthetic scope"}}]
-        self.project = self.projects.create(self.g, "Private project objective", tasks, {"max_attempts":2})["id"]
+        self.project = self.projects.create(self.g, "Private project objective", tasks, {"max_attempts":2, **limits})["id"]
         self.projects.transition(self.g, self.project, "approve", True)
         self.assertNotIn("dot_handoff", self.projects.get(self.g, self.project)["coordination"]["tasks"][1])
         self.projects.finish(self.g, self.project, "prepare", "Private acceptance note", True)
@@ -271,6 +274,133 @@ class ProjectDotTests(TestCase):
         with self.assertRaises(BudgetConflict):
             self.agents.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
 
+    def test_limits_are_opt_in_and_strict(self):
+        from nexus.projects import validate_plan
+        self.assertNotIn("dot_budget", self.report())
+        for field, maximum in (("dot_time_seconds",7200), ("dot_tokens",276480)):
+            self.assertNotIn(field, validate_plan(None, []))
+            self.assertEqual(validate_plan({field:maximum}, [])[field], maximum)
+            for bad in (True, False, None, 0, -1, 1.5, "10", maximum+1):
+                with self.assertRaises(ValueError):
+                    validate_plan({field:bad}, [])
+
+    def test_reservation_survives_concurrent_admission_cancel_and_restart(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(dot_tokens=4608)
+        peer = AgentTasks(self.agents.path)
+        barrier = Barrier(2)
+
+        def attempt(store, review):
+            binding = dict(self.binding(), review_id=review*32)
+            barrier.wait(5)
+            try:
+                return store.submit_dot("reviewer", self.goal, binding)["id"]
+            except BudgetConflict as error:
+                self.assertEqual(error.reason, "dot_tokens")
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(attempt, [self.agents, peer], ["d", "e"]))
+        self.assertEqual(results.count(None), 1)
+        self.assertTrue(self.agents.cancel(next(t for t in results if t)))
+        self.agents.close()
+        peer.close()
+        self.agents = AgentTasks(self.agents.path)
+        self.assertEqual(self.report()["advisory_budget"]["remaining"], 1)
+        budget = self.report()["dot_budget"]
+        self.assertEqual(budget["held"], 1)
+        self.assertEqual(budget["tokens"]["remaining"], 0)
+        with self.assertRaises(BudgetConflict):
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
+        self.assertEqual(len(self.agents.list()), 1)
+
+    def test_profile_changes_update_the_reservation_needed(self):
+        from nexus.agent_controls import DEFAULT_PROFILE
+        self.start_project(dot_tokens=544)
+        self.assertEqual(self.report()["dot_budget"]["required_tokens"]["reviewer"],4608)
+        self.agents.controls.configure("reviewer", dict(DEFAULT_PROFILE,context_tokens=512,output_tokens=32),0)
+        self.assertEqual(self.report()["dot_budget"]["required_tokens"]["reviewer"],544)
+        binding = dict(self.binding(),agent_revision=self.agents.controls.ticket("reviewer"))
+        self.agents.submit_dot("reviewer",self.goal,binding)
+        self.assertEqual(self.report()["dot_budget"]["tokens"]["remaining"],0)
+
+    def test_elapsed_threshold_retention_and_final_time_slice(self):
+        from nexus.agent_controls import DEFAULT_PROFILE
+        from nexus.agent_usage import measure
+        from nexus.project_dot_budget import runtime_profile, settle
+        self.start_project(dot_time_seconds=5, dot_tokens=10000)
+        ident = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
+        profile = runtime_profile(self.agents, ident, self.project, DEFAULT_PROFILE)
+        self.assertEqual(profile["timeout_seconds"], 5)
+        with patch("nexus.agent_usage.monotonic_ns",side_effect=[0,4000000000]):
+            with measure(self.agents,ident,512) as observe:
+                observe(11, 2)
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM agent_inference_usage")
+            settle(db,ident,1,0,0)  # A duplicate must not refund the first measurement.
+        budget = self.report()["dot_budget"]
+        self.assertEqual(budget["wall_us"],dict(limit=5000000, used=4000000, remaining=1000000, warning=True))
+        self.assertEqual(budget["tokens"],dict(limit=10000, used=13, remaining=9987, warning=False))
+        self.assertEqual(budget["held"], 0)
+        second = self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))["id"]
+        self.assertEqual(runtime_profile(self.agents,second,self.project,DEFAULT_PROFILE)["timeout_seconds"],1)
+        self.assertEqual(self.report()["dot_budget"]["wall_us"]["remaining"],0)
+
+    def test_partial_usage_debits_reservation_without_fabricating_tokens(self):
+        from nexus.agent_budget import BudgetConflict
+        from nexus.agent_usage import measure
+        self.start_project(dot_tokens=5760)
+        ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        with measure(self.agents,ident,512) as observe:
+            observe(True, 2)
+        report = self.report()
+        self.assertIsNone(report["advisory"][0]["usage"]["input_tokens"])
+        self.assertEqual(report["dot_budget"]["partial"],1)
+        self.assertEqual(report["dot_budget"]["tokens"],dict(limit=5760,used=4608,remaining=1152,warning=True))
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))
+        self.assertEqual(denied.exception.reason, "dot_tokens")
+
+    def test_write_failure_and_missing_reservation_fail_closed(self):
+        from nexus.agent_budget import BudgetConflict
+        from nexus.agent_usage import measure
+        from nexus.project_dot_budget import runtime_profile
+        from nexus.agent_controls import DEFAULT_PROFILE
+        self.start_project(dot_time_seconds=1)
+        ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        with patch.object(self.agents,"connect",side_effect=sqlite3.OperationalError), self.assertLogs("nexus.agent_usage"):
+            with measure(self.agents,ident,512) as observe:
+                observe(1,2)
+        self.assertEqual(self.report()["dot_budget"]["held"],1)
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))
+        self.assertEqual(denied.exception.reason, "dot_time")
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM project_dot_reservations")
+        self.assertIsNone(self.report()["dot_budget"])
+        with self.assertRaises(BudgetConflict):
+            runtime_profile(self.agents,ident,self.project,DEFAULT_PROFILE)
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))
+        self.assertEqual(denied.exception.reason,"dot_ledger")
+
+    def test_project_isolation_and_provider_overrun(self):
+        from nexus.agent_usage import measure
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(dot_tokens=4608)
+        ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        with measure(self.agents,ident,512) as observe:
+            observe(4608, 2)
+        self.assertEqual(self.report()["dot_budget"]["tokens"]["used"],4610)
+        with self.assertRaises(BudgetConflict):
+            self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))
+        self.start_project(dot_tokens=4608)
+        self.assertEqual(self.report()["dot_budget"]["tokens"]["remaining"],4608)
+        self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="f"*32))
+        self.assertEqual(self.report()["dot_budget"]["tokens"]["remaining"],0)
+
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
         task = self.agents.submit_dot("reviewer",self.goal,binding)
@@ -288,11 +418,19 @@ from types import SimpleNamespace
 
 class ProjectDotHttpTests(IsolatedAsyncioTestCase):
     async def test_consent_dispatch_and_drift_through_http(self):
+        await self.exercise_dispatch(timeout=False)
+
+    async def test_project_deadline_interrupts_provider_and_blocks_next_preview(self):
+        await self.exercise_dispatch(timeout=True)
+
+    async def exercise_dispatch(self, timeout):
+        import asyncio
         import httpx
         from fastapi import FastAPI
         from nexus.agents_api import router
         fixture = ProjectDotTests()
         fixture.setUp()
+        fixture.start_project(dot_time_seconds=1 if timeout else 30, dot_tokens=4661)
         self.addCleanup(fixture.doCleanups)
         g, agents, projects = fixture.g, fixture.agents, fixture.projects
         app = FastAPI()
@@ -313,11 +451,13 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
         calls = []
         drift = False
 
-        def handler(request):
+        async def handler(request):
             payload = json.loads(request.content)
             self.assertEqual(payload["model"], "local:test")
             self.assertEqual(payload["tools"], [])
             calls.append(payload)
+            if timeout:
+                await asyncio.sleep(3)
             if drift:
                 projects.transition(g,fixture.project,"pause",True)
             return httpx.Response(200,json={"model":"local:test","done":True,
@@ -340,6 +480,15 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 path = "/api/v1/agents/dots/"
                 body = {"agent":"reviewer","provider":"ollama","model":MODEL,"skill":None,
                         "goal":fixture.goal,"confirmed":True,"project_ref":fixture.ref}
+                blocked = ProjectDotTests()
+                blocked.agents, blocked.projects, blocked.g = agents, projects, g
+                blocked.start_project(dot_tokens=4607)
+                refused = await client.post(path+"preview",json={
+                    **body,"goal":blocked.goal,"project_ref":blocked.ref})
+                self.assertEqual(refused.status_code,409)
+                self.assertEqual(provider.installed.await_count,0)
+                self.assertEqual(len(g.audit(decision="deny",action="agents.budget.preview.dot_tokens")),1)
+                self.assertEqual(blocked.report()["dot_budget"]["held"],0)
                 reply = await client.post(path+"preview",json=body)
                 self.assertEqual(reply.status_code,200,reply.text)
                 self.assertEqual(calls,[])
@@ -354,6 +503,18 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(reply.status_code,200,reply.text)
                 dispatch["review_id"] = reply.json()["review_id"]
                 done = await client.post(path+"dispatch",json=dispatch)
+                if timeout:
+                    self.assertEqual(done.status_code,503,done.text)
+                    self.assertEqual(len(calls),1)
+                    self.assertEqual(agents.list()[0]["state"],"failed")
+                    self.assertEqual(len(g.audit(decision="deny",action="agents.budget.dot.timeout")),1)
+                    report = fixture.report()
+                    self.assertIsNone(report["advisory"][0]["receipt_sha256"])
+                    self.assertEqual(report["dot_budget"]["partial"],1)
+                    self.assertEqual(report["dot_budget"]["tokens"]["used"],4608)
+                    self.assertEqual((await client.post(path+"preview",json=body)).status_code,409)
+                    self.assertEqual(len(calls),1)
+                    return
                 self.assertEqual(done.status_code,200,done.text)
                 self.assertEqual(done.json()["dot"]["project_ref"],fixture.ref)
                 self.assertEqual(done.json()["result"],"Synthetic proposal")
@@ -371,6 +532,10 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
 
                 evidence = await client.get(f"/api/v1/projects/{fixture.project}/delegations")
                 self.assertEqual(evidence.status_code, 200, evidence.text)
+                ledger = evidence.json()["dot_budget"]
+                self.assertEqual(ledger["required_tokens"],{"reviewer":4608})
+                self.assertEqual(ledger["tokens"],dict(limit=4661,used=4661,remaining=0,warning=True))
+                self.assertEqual((ledger["held"],ledger["partial"]),(0,1))
                 failed, completed = evidence.json()["advisory"]
                 self.assertEqual(failed["state"], "failed")
                 self.assertIsNone(failed["receipt_sha256"])
@@ -384,6 +549,7 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 specialist = await client.get("/api/v1/agents/evidence/reviewer")
                 self.assertEqual(specialist.status_code, 200, specialist.text)
                 totals = specialist.json()["usage"]
+                self.assertEqual(ledger["wall_us"]["used"], totals["wall_us"])
                 self.assertEqual(totals["calls"], 2)
                 self.assertEqual(totals["output_samples"], 1)
                 self.assertEqual(totals["output_us"], completed["usage"]["wall_us"])
@@ -436,3 +602,28 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(len(calls), 2)
                 g.set_stopped(True)
                 self.assertEqual((await client.get(root+"/delegations")).status_code, 403)
+
+
+def test_schema_23_preserves_measurements_and_rolls_back_bad_ledger(tmp_path):
+    from nexus.schema import initialize_schema, check_schema, SCHEMA_VERSION
+    import pytest
+    for broken in (False, True):
+        path = tmp_path / f"upgrade-{broken}.db"
+        initialize_schema(path)
+        task = AgentTasks(path).submit("reviewer","Synthetic")["id"]
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("INSERT INTO agent_inference_usage VALUES(NULL,?,42,10,5)",(task,))
+            db.execute("DROP TABLE project_dot_reservations")
+            db.execute("UPDATE schema_version SET version=23")
+            if broken:
+                db.execute("CREATE TABLE project_dot_reservations (bad TEXT)")
+        if broken:
+            with pytest.raises(ValueError,match="project_dot_reservations"):
+                initialize_schema(path)
+        else:
+            initialize_schema(path)
+            check_schema(path)
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT version FROM schema_version").fetchone()[0] == (23 if broken else SCHEMA_VERSION)
+            assert db.execute("SELECT * FROM project_dot_reservations").fetchall() == []
+            assert db.execute("SELECT task_id,wall_us,input_tokens,output_tokens FROM agent_inference_usage").fetchall() == [(task,42,10,5)]

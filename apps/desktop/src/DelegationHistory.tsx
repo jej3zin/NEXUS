@@ -5,6 +5,33 @@ import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
 
+export function DotBalances({budget}:{budget:Report["dot_budget"]}) {
+  if (budget === undefined) return null;
+  if (!budget) return <p role="alert">Saldo indisponível. Novas consultas do projeto estão bloqueadas.</p>;
+  return <section aria-label="Saldo das consultas de Dots">
+    <strong>Consumo e reservas do projeto</strong>
+    {(["wall_us","tokens"] as const).map(key=>{
+      const b=budget[key];
+      if (!b) return null;
+      const format=(n:number)=>key==="tokens" ? n.toLocaleString("pt-BR") :
+        (n/1000000).toLocaleString("pt-BR",{maximumFractionDigits:6})+" s";
+      return <p key={key} role={b.warning?"alert":undefined}>
+        {key==="tokens"?"Tokens de entrada e saída":"Tempo"} · {format(b.used)} de {format(b.limit)}.
+        {" "}{!b.remaining ? "Limite esgotado." : (b.warning?"Atenção, uso de 80% ou mais. ":"")+"Saldo de "+format(b.remaining)+"."}
+      </p>;
+    })}
+    {budget.tokens && Object.entries(budget.required_tokens??{}).map(([role,need])=>{
+      const short=budget.tokens!.remaining<need;
+      return <p key={role} role={short?"alert":undefined}>
+        {labels[role]} · reserva de {need.toLocaleString("pt-BR")} tokens para contexto e saída.
+        {short && " Saldo insuficiente para este perfil."}
+      </p>;
+    })}
+    {budget.held>0 && <p>Reservas sem medição final · {budget.held}. O valor integral continua comprometido.</p>}
+    {budget.tokens && budget.partial>0 && <p>Consultas com contagem incompleta · {budget.partial}. A reserva de tokens foi mantida.</p>}
+  </section>;
+}
+
 const labels: Record<string,string> = {
   planner:"Planejador", reviewer:"Revisor", archivist:"Arquivista", pending:"Pendente",
   queued:"Na fila", running:"Em execução", stopping:"Interrupção solicitada", cancelled:"Cancelada",
@@ -97,6 +124,7 @@ function Lookup({scope,onUnavailable}: Props) {
       </p>}
       {scope.kind==="project" && report.advisory_budget===null &&
         <p role="alert">Contagem de consultas indisponível. Novos encaminhamentos do projeto estão bloqueados.</p>}
+      {scope.kind==="project" && <DotBalances budget={report.dot_budget}/>}
       <Entries report={report} observed={observed}/>
     </>}
   </section>;
