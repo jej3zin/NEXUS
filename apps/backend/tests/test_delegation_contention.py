@@ -68,8 +68,10 @@ def _recv(pipe):
 
 def _stream(store, reader, key, reference, pipe):
     read = store.delegation_evidence
+    assert _recv(pipe) == "warmup"
     assert read(reader, key) == reference
     pipe.send("ready")
+    assert _recv(pipe) == "start"
     samples = []
     deadline = monotonic_ns() + 45_000_000_000
     while not pipe.poll():
@@ -96,7 +98,6 @@ def _service(path, security, jobs):
     store = ProjectStore(path)
     reader = open_guardian(security, READ)
     jobs[0][2].send("initialized")
-    assert _recv(jobs[0][2]) == "go"
     with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
         futures = [pool.submit(_stream, store, reader, *job) for job in jobs]
         for future in futures:
@@ -155,19 +156,21 @@ def _exercise(path, security, reports, groups, seconds):
     with ExitStack() as stack:
         # ProjectStore startup may perform recovery writes. Finish it in each
         # service before holding a project read transaction open.
-        streams, leaders = [], []
+        streams = []
         for group in groups:
             pipes = stack.enter_context(_process(_service, path, security, group))
             assert _recv(pipes[0]) == "initialized"
-            leaders.append(pipes[0])
             streams.extend(pipes)
         held, = stack.enter_context(_process(_held, path, security, reports[:1]))
         assert _recv(held) == "ready"
-        for pipe in leaders:
-            pipe.send("go")
+        # Keep the first reader from saturating the audit store while a
+        # second process is still setting up. Only the timed load overlaps.
         for pipe in streams:
+            pipe.send("warmup")
             assert _recv(pipe) == "ready"
         start = monotonic_ns()
+        for pipe in streams:
+            pipe.send("start")
         sleep(seconds)
         requested = monotonic_ns()
         control.set_stopped(True)
@@ -237,6 +240,31 @@ def _snapshot(path):
         db.execute("BEGIN")
         return {table: db.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
                 for table in tables}
+
+
+def test_busy_guardian_blocks_publication_until_a_fresh_read(tmp_path):
+    path, security, reports = _fixture(tmp_path.resolve(), 0)
+    reader = open_guardian(security, READ)
+    store = ProjectStore(path)
+    key, reference = reports[0]
+    original = project_evidence.evidence
+    before = _snapshot(path)
+    epoch = reader.epoch
+    with closing(sqlite3.connect(reader.path)) as blocker:
+        def block_after_read(*args):
+            report = original(*args)
+            assert report == reference
+            blocker.execute("BEGIN EXCLUSIVE")
+            return report
+
+        with patch.object(project_evidence, "evidence", block_after_read):
+            with pytest.raises(PermissionError, match="Publication revoked"):
+                store.delegation_evidence(reader, key)
+        with pytest.raises(PermissionError, match="Shared Guardian state unavailable"):
+            reader.stop_generation()
+    assert reader.epoch > epoch
+    assert store.delegation_evidence(reader, key) == reference
+    assert _snapshot(path) == before
 
 
 @pytest.mark.parametrize("mode", ["delete", "wal"])

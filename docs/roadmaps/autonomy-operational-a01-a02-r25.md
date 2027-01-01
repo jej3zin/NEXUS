@@ -45,3 +45,13 @@ O diagnóstico /tmp/r25-isolate.py separou a abertura do componente das operaç�
 Esta revisão trata da inicialização de ProjectStore. A inicialização completa do backend inclui outras escritas, como manutenção de esquema e retenção. Falhas em outras etapas, resistência de longa duração e homologação física no equipamento de destino permanecem fora desta evidência. Próxima verificação sugerida em perfil descartável é medir a inicialização completa com auditoria concorrente, separando as escritas necessárias de confirmações vazias.
 
 Sem migração, alteração do Guardian, PQD-001, Launcher, instalação ativa ou ensaios externos. Sem merge ou deploy. Para retornar à R24, reverter o commit desta revisão na candidata. Isso reintroduz a disputa observada em DELETE.
+
+## Revalidação após o primeiro CI
+
+No commit f961a65dc906422ab0aedf2a8fc28d8c71031ea7, os cinco casos da R25 passaram. O [Foundation inicial](https://github.com/jej3zin/NEXUS/actions/runs/53160199527) falhou no aquecimento de um leitor independente da R24. O Guardian informou SQLite 5 (banco ocupado) e recusou a publicação. O processo encerrou antes de informar que estava pronto. Essa indisponibilidade do armazenamento de segurança é distinta da confirmação vazia de ProjectStore no banco de projetos.
+
+O ensaio agora aquece cada leitor separadamente e só inicia a carga concorrente após todos confirmarem a leitura inicial. A fase medida continua simultânea, sem tolerar erros anteriores à parada. Um sexto teste força o bloqueio exclusivo do banco de segurança descartável entre a montagem e a publicação do relatório. Confere recusa, indisponibilidade da geração durante o bloqueio, mudança de época e recuperação em uma consulta nova. A indisponibilidade temporária continua possível sob contenção. Nenhum erro de controle é ignorado ou repetido automaticamente.
+
+Em apps/backend, a repetição da compilação e da suíte acima retornou 0 com 335 aprovações e os mesmos dois avisos. O arquivo test_delegation_contention.py passou nos oito casos. Em verificação complementar com `PYTHONPATH=.:tests:/tmp/r25pytest python /tmp/r25-warmup.py`, saída 0, dez rodadas de 350 ms com dois processos independentes e 7.204 entradas iniciais completaram leituras em ambos os processos, duas recusas após parada e três recuperações por rodada. Em `PYTHONPATH=.:tests:/tmp/r25pytest python /tmp/r25-release.py`, saída 0, doze auditorias em DELETE liberaram a leitura durante a confirmação de uma recuperação necessária. Cada uma preservou o relatório e uma única interrupção. Os roteiros complementares são temporários.
+
+Para retornar à R24 após essa revisão de testes, reverter primeiro o ajuste do ensaio e depois a correção de ProjectStore. O SHA final e a revalidação do CI constam na PR.
