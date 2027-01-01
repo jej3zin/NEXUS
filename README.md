@@ -1,5 +1,7 @@
 # NEXUS
 
+**Idioma / Language:** Português (Brasil) · [English](docs/i18n/en/README.md) · [Español](docs/i18n/es/README.md) · [Français](docs/i18n/fr/README.md) · [Русский](docs/i18n/ru/README.md) · [日本語](docs/i18n/ja/README.md) · [简体中文](docs/i18n/zh-CN/README.md)
+
 **Inteligência pessoal local, evolutiva e sob controle humano.**
 
 NEXUS (Neural Engine for eXecution, Understanding and System) é um projeto de assistente de inteligência artificial para o computador pessoal. Seu objetivo é reunir diálogo, memória, conhecimento, planejamento, ferramentas e agentes em um ambiente que possa funcionar sem depender obrigatoriamente de serviços de IA na nuvem.
@@ -66,7 +68,7 @@ Na raiz, `bash scripts/validate-foundation.sh` executa testes do backend e front
 - [Wiki e guia de leitura](docs/wiki/README.md)
 - [Instalação, backup e recuperação](docs/guides/mvp-installation-recovery.md) · [Pré-requisitos da Beta](docs/architecture/beta-v0.9.md)
 - [Roadmaps e continuidade](docs/roadmaps/README.md)
-- [Constituição vigente](vault/04-Decisions/Constituicao-NEXUS.md) · [PQD-001](docs/governance/NEXUS-PQD-001.md)
+- [Constituição — referência fundamental](CONSTITUTION.md) · [PQD-001](docs/governance/NEXUS-PQD-001.md)
 - [Contribuição](CONTRIBUTING.md) · [Segurança](SECURITY.md) · [Licenciamento](LICENSING.md)
 - [Instruções para agentes](AGENTS.md)
 

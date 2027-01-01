@@ -1,0 +1,24 @@
+# Documentação internacional / International documentation
+
+Português brasileiro é a fonte canônica. Seis idiomas adicionais oferecem uma apresentação localizada com capacidades, requisitos, comandos de início e navegação, além de tradução informativa dos 12 artigos da proposta de Constituição R2. As traduções não substituem a Constituição vigente de 01/12/2026 nem alteram a política efetiva de segurança.
+
+| Idioma | Apresentação | Constituição R2 (minuta) |
+| --- | --- | --- |
+| Português (Brasil) | [README](../../README.md) | [Fonte](../governance/constitution-r2-draft.md) |
+| English (`en`) | [README](en/README.md) | [R2](en/constitution-r2.md) |
+| Español (`es`) | [README](es/README.md) | [R2](es/constitution-r2.md) |
+| Français (`fr`) | [README](fr/README.md) | [R2](fr/constitution-r2.md) |
+| Русский (`ru`) | [README](ru/README.md) | [R2](ru/constitution-r2.md) |
+| 日本語 (`ja`) | [README](ja/README.md) | [R2](ja/constitution-r2.md) |
+| 简体中文 (`zh-CN`) | [README](zh-CN/README.md) | [R2](zh-CN/constitution-r2.md) |
+
+## Fonte e manutenção
+
+As páginas partem dos documentos da revisão `1219935da1b118da9c91f9ebda500e0f46e7c946`, com adaptação de apresentação e navegação; não representam tradução integral de toda a Wiki, todos os arquivos .md nem do software. A R2 é tradução completa dos artigos e seções substantivas, não uma ratificação. Revisão linguística independente ainda pendente. Os demais documentos de governança, segurança, contribuição e licenciamento são acessíveis pelos links para as fontes existentes.
+
+- Preservar identificadores, nomes de APIs, comandos, caminhos, números de artigos, status e limites de autorização.
+- Manter português como fonte de verdade; em divergência, sinalizar a tradução desatualizada e consultar a fonte canônica.
+- Quando a fonte mudar, identificar as traduções afetadas, registrar a revisão de referência, revisar conteúdo e links e obter revisão linguística antes de declarar equivalência.
+- Nunca usar uma tradução para ampliar a autoridade de agentes, alterar políticas, licenciar componentes ou antecipar funcionalidades.
+
+A inclusão de idiomas é documentação, não alteração do idioma interno do NEXUS, configuração da interface ou garantia de competência multilíngue do modelo local.

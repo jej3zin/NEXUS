@@ -1,5 +1,7 @@
 # Wiki NEXUS
 
+[Apresentações internacionais e traduções constitucionais](../i18n/README.md)
+
 NEXUS é um projeto de IA pessoal local que busca unir conhecimento e ação sob controle humano. Sua arquitetura é orientada a independência tecnológica, privacidade, continuidade e evolução verificável.
 
 ## Navegação

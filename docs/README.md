@@ -4,7 +4,7 @@ A [Wiki](wiki/README.md) é o ponto inicial para usuários e novos colaboradores
 
 | Categoria | Referência |
 | --- | --- |
-| Introdução, capacidades e uso | [Wiki](wiki/README.md) |
+| Introdução, capacidades e uso | [Wiki](wiki/README.md), [documentação internacional](i18n/README.md) |
 | Arquitetura | [Ecossistema](ECOSYSTEM.md), [Mission](architecture/nexus-mission.md) |
 | Segurança e governança | [Constituição vigente](../vault/04-Decisions/Constituicao-NEXUS.md), [PQD-001](governance/NEXUS-PQD-001.md) |
 | Instalação e recuperação | [Guia](guides/mvp-installation-recovery.md) |

@@ -2,6 +2,8 @@
 
 Aplicação: agentes de desenvolvimento, auditoria e documentação neste repositório. Este arquivo não concede autoridade ou permissões e não substitui controles técnicos, políticas do ambiente ou instruções de maior autoridade.
 
+A [referência constitucional fundamental](CONSTITUTION.md) orienta a arquitetura, agentes e habilidades; verifique o texto vigente e não trate minutas ou traduções como autoridade.
+
 ## 1. Contexto obrigatório
 
 - Ler o [README](README.md), a [Constituição vigente](vault/04-Decisions/Constituicao-NEXUS.md), o [handoff](docs/roadmaps/AGENT-HANDOFF.md) e a documentação canônica necessária. Priorizar PQD-001 e Mission da revisão candidata, se presentes; snapshots em `docs/roadmaps/continuity-snapshots/v1` são referências históricas.
