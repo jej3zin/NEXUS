@@ -8,6 +8,8 @@ A Constituição é a referência fundamental de identidade, finalidade, autorid
 - **Proposta R2:** [preâmbulo e doze artigos](docs/governance/constitution-r2-draft.md), em deliberação. A orientação de consolidar a Constituição como fundamento foi acolhida; a minuta R2 permanece pendente de ratificação expressa de seu texto.
 - **Norma de desenvolvimento:** [PQD-001](docs/governance/NEXUS-PQD-001.md). Esta organização documental não altera suas regras nem o Guardian.
 
+A [matriz de continuidade e deliberação R8](docs/governance/ratification-r8.md) compara os artigos, fixa o texto candidato e lista as decisões pendentes, sem modificar sua vigência.
+
 ## Aplicação
 
 1. Na definição de um componente, agente ou habilidade, indicar o objetivo, autoridade, permissões, revogação, limites e evidências aplicáveis.

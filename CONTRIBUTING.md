@@ -9,7 +9,7 @@ Leia a [Constituição vigente](vault/04-Decisions/Constituicao-NEXUS.md), [PQD-
 ## Processo
 
 1. Identifique o problema, a revisão de referência, os requisitos e o impacto.
-2. Reconcile a solução com componentes existentes; obtenha autorização de escopo.
+2. Reconcilie a solução com componentes existentes; obtenha autorização de escopo.
 3. Trabalhe em branch própria baseada em SHA conhecido. Não interfira em branches de homologação, serviços ou instalação ativa.
 4. Acrescente documentação, testes positivos/negativos e regressões pertinentes.
 5. Abra PR em rascunho com objetivo, escopo, arquivos, SHA, evidências, limites e rollback aplicável.

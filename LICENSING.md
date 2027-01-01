@@ -18,3 +18,7 @@ A documentação de cada componente deve apontar aos termos realmente aplicávei
 Inventariar titularidade e dependências; escolher modelo de licenciamento, avaliar compatibilidade dos termos, registrar decisão do fundador e adicionar os textos integrais das licenças e avisos pertinentes após revisão. Não inserir uma licença padronizada antes dessa decisão.
 
 A [Constituição](vault/04-Decisions/Constituicao-NEXUS.md) define governança do projeto; não substitui uma licença de software. A [contribuição](CONTRIBUTING.md) não implica concessão de direitos.
+
+## Proposta para deliberação
+
+A [proposta R8](docs/governance/licensing-proposal-r8.md) recomenda uma opção por classe de material, compara alternativas e explicita verificações de titularidade e dependências. Ainda não estabelece licença. O [registro de deliberação](docs/governance/ratification-r8.md) mantém a decisão separada da ratificação constitucional.
