@@ -1,3 +1,4 @@
+import {createAuditSchedule} from "./auditSchedule";
 import {ProjectAudit} from "./SpecialistAudit";
 import {InferenceUsage} from "./InferenceUsage";
 import {dotAdvice} from "./recoveryAdvice";
@@ -6,6 +7,10 @@ import {useLayoutEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import type {Report, Scope} from "./delegations";
 import {auditMessage, watchAudit} from "./auditFreshness";
+
+const audits=createAuditSchedule(project=>invoke<unknown>("backend_projects", {
+  action:"delegations",project,key:"",payload:{}
+}));
 
 export function DotBalances({budget}:{budget:Report["dot_budget"]}) {
   if (budget === undefined) return null;
@@ -126,10 +131,7 @@ function Lookup({scope,onUnavailable}: Props) {
     if (busy || document.hidden) return;
     stop.current?.();
     setBusy(true); setSnapshot(null); setMessage("");
-    stop.current=watchAudit(scope,
-      ()=>invoke<unknown>("backend_projects", {
-        action:"delegations",project:scope.project,key:"",payload:{}
-      }),
+    stop.current=watchAudit(scope,audits,
       (next,observed)=>{
         setBusy(false);
         setSnapshot({report:next,observed});

@@ -135,6 +135,18 @@ def verify_retention(browser, wait, click, db, ids, request):
         return [request("/" + project + "/delegations") for project in ids]
 
     before, other = reports()
+    # Open the same project's formal handoff alongside its Dot. Evicting the
+    # first Dot event must not clear the unrelated valid receipt in Sinergia.
+    synergy = "//section[@class='agent-synergy']"
+    panel = synergy + "//section[@aria-label='Auditoria de delegações']"
+    transfer = next(t for t in before["formal"] if t["task_key"] == "review")
+    formal_code = (By.XPATH, panel + "//code[.='" + transfer["receipt_sha256"] + "']")
+    click((By.XPATH, synergy + "//button[.='Audit Alpha · review']"))
+    click((By.XPATH, panel + "//button[.='Consultar delegações']"))
+    wait.until(conditions.presence_of_element_located(formal_code))
+    label = (By.XPATH, panel + "//p[@aria-live='polite']")
+    observed = browser.find_element(*label).text
+    assert "Consulta local" in observed
     dot, = before["advisory"]
     root = "//section[h2='Tarefas do especialista']"
     audit = root + "//section[@aria-label='Auditoria de delegações']"
@@ -158,3 +170,8 @@ def verify_retention(browser, wait, click, db, ids, request):
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Histórico incompleto"))
     assert not browser.find_elements(*receipt)
     print("NATIVE OPEN DOT RECEIPT RETENTION: PASS", flush=True)
+    wait.until(lambda driver: driver.find_element(*label).text != observed)
+    assert "Consulta local" in browser.find_element(*label).text
+    assert browser.find_elements(*formal_code)
+    assert not browser.find_elements(By.XPATH, panel + "//code[.='" + dot["receipt_sha256"] + "']")
+    print("NATIVE CONCURRENT AUDIT ISOLATION: PASS", flush=True)

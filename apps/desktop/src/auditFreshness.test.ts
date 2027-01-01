@@ -1,3 +1,4 @@
+import {createAuditSchedule} from "./auditSchedule";
 import {afterEach,beforeEach,expect,test,vi} from "vitest";
 import {AuditExpired,EvidenceChanged,watchAudit} from "./auditFreshness";
 import {StaleSelection,type Report,type Scope} from "./delegations";
@@ -24,7 +25,7 @@ const advance=(ms:number)=>vi.advanceTimersByTimeAsync(ms);
 function open(scope:Scope=dot,initial=sample()) {
   const read=vi.fn<()=>Promise<unknown>>().mockResolvedValue(initial);
   const show=vi.fn(),hide=vi.fn();
-  const close=watchAudit(scope,read,show,hide);
+  const close=watchAudit(scope,createAuditSchedule(read),show,hide);
   return {read,show,hide,close};
 }
 
@@ -114,7 +115,7 @@ test("a slow initial read cannot publish after its own deadline",async()=>{
   let resolve!:(value:Report)=>void;
   const read=vi.fn(()=>new Promise<Report>(done=>{resolve=done;}));
   const show=vi.fn(),hide=vi.fn();
-  watchAudit(full,read,show,hide);
+  watchAudit(full,createAuditSchedule(read),show,hide);
   await advance(15000);
   resolve(sample());
   await advance(60000);

@@ -1,3 +1,4 @@
+import type {AuditSchedule} from "./auditSchedule";
 import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
 
 const RECHECK_MS = 8_000;
@@ -9,13 +10,13 @@ export class EvidenceChanged extends Error {}
 // authorized view can extend its lifetime. Never silently replace a receipt.
 export function watchAudit(
   scope: Scope,
-  read: () => Promise<unknown>,
+  source: AuditSchedule,
   confirmed: (report: Report, observed: number) => void,
   unavailable: (reason: unknown) => void,
 ) {
   let closed=false;
   let previous:string|undefined;
-  let next:ReturnType<typeof setTimeout>|undefined;
+  let cancelNext:(()=>void)|undefined;
   let deadline:ReturnType<typeof setTimeout>|undefined;
   let start=Date.now();
   let tick=performance.now();
@@ -23,7 +24,8 @@ export function watchAudit(
   function stop() {
     closed=true;
     previous=undefined;
-    clearTimeout(next);
+    cancelNext?.();
+    cancelNext=undefined;
     clearTimeout(deadline);
   }
 
@@ -38,7 +40,8 @@ export function watchAudit(
     return Math.max(Date.now()-start,performance.now()-tick);
   }
 
-  async function check() {
+  async function check(read:()=>Promise<unknown>) {
+    cancelNext=undefined;
     if (closed) return;
     if (age()>=MAX_AGE_MS) return fail(new AuditExpired());
     const sent=Date.now(), monotonic=performance.now();
@@ -56,7 +59,7 @@ export function watchAudit(
       tick=monotonic;
       clearTimeout(deadline);
       deadline=setTimeout(()=>fail(new AuditExpired()),MAX_AGE_MS-age());
-      next=setTimeout(check,Math.max(1000,RECHECK_MS-age()));
+      cancelNext=source.schedule(scope.project,Math.max(1000,RECHECK_MS-age()),check);
       confirmed(report,Date.now());
     } catch (error) {
       fail(error);
@@ -64,7 +67,7 @@ export function watchAudit(
   }
 
   deadline=setTimeout(()=>fail(new AuditExpired()),MAX_AGE_MS);
-  void check();
+  void check(()=>source.read(scope.project));
   return stop;
 }
 
