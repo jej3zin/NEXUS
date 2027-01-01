@@ -358,20 +358,23 @@ class ProjectStore:
     def delegation_evidence(self, g, project):
         from nexus.project_evidence import evidence
         actions = ("projects.read", "agents.read")
-        with g.lock, closing(self.connect()) as db:
+        with g.lock:
             epoch = g.epoch
             for action in actions:
                 g.require(action)
-            db.execute("BEGIN")
-            report = evidence(db, self.detail(db, project))
-            budget = report.get("dot_budget")
-            if budget and "tokens" in budget:
-                from nexus.agent_controls import AgentControls
-                controls = AgentControls(self.path, initialize=False)
-                budget["required_tokens"] = {}
-                for role in sorted({row["agent"] for row in report["formal"]}):
-                    profile = controls.profile(role, db)["profile"]
-                    budget["required_tokens"][role] = profile["context_tokens"] + profile["output_tokens"]
+            # Materialize a single project snapshot, including token profiles.
+            # Release its SQLite read lock before waiting for final authorization.
+            with closing(self.connect()) as db:
+                db.execute("BEGIN")
+                report = evidence(db, self.detail(db, project))
+                budget = report.get("dot_budget")
+                if budget and "tokens" in budget:
+                    from nexus.agent_controls import AgentControls
+                    controls = AgentControls(self.path, initialize=False)
+                    budget["required_tokens"] = {}
+                    for role in sorted({row["agent"] for row in report["formal"]}):
+                        profile = controls.profile(role, db)["profile"]
+                        budget["required_tokens"][role] = profile["context_tokens"] + profile["output_tokens"]
             with g.authorized_publication(epoch, actions):
                 return report
 

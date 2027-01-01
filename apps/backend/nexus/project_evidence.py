@@ -173,12 +173,14 @@ def evidence(db, state):
     current = checkpoint(state)
     tasks = {t["key"]: t for t in state["tasks"] if t["definition"]["kind"] == "agent"}
     formal_rows = {key: dict(formal(state, t), events=[]) for key, t in tasks.items()}
+    # Avoid materializing unrelated project activity in the read transaction.
     for event in db.execute("""SELECT id,task_key,action,timestamp FROM strategic_events
-                               WHERE project_id=? ORDER BY id""", (state["id"],)):
+                               WHERE project_id=? AND task_key IS NOT NULL
+                               AND action IN ('claimed','failed','retry_authorized','interrupted',
+                                              'agent_handoff','result_ready','accepted')
+                               ORDER BY id""", (state["id"],)):
         key = event["task_key"]
-        if key in formal_rows and event["action"] in {
-                "claimed", "failed", "retry_authorized", "interrupted",
-                "agent_handoff", "result_ready", "accepted"}:
+        if key in formal_rows:
             formal_rows[key]["events"].append({k: event[k] for k in ("id", "action", "timestamp")})
     for row in formal_rows.values():
         row["claims_match_attempts"] = sum(e["action"] == "claimed" for e in row["events"]) == row["attempts"]

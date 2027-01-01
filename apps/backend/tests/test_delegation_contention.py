@@ -1,4 +1,4 @@
-"""R24–R26. Exercise concurrent delegation reports and external stop on disposable stores.
+"""Exercise concurrent delegation reports and external stop on disposable stores.
 
 From apps/backend run PYTHONPATH=. python tests/test_delegation_contention.py
 Only synthetic projects are used. The command accepts no database paths.
@@ -476,6 +476,123 @@ def test_backend_startup_commits_required_work_once(tmp_path, monkeypatch):
             events = db.execute("SELECT state FROM agent_execution_events WHERE task_id=? ORDER BY id",
                                 (task,)).fetchall()
             assert events == [("queued",), ("running",), ("interrupted",)]
+
+
+def test_full_project_event_window_preserves_receipts_and_order(tmp_path):
+    path, security, reports = _fixture(tmp_path.resolve(), 0)
+    reader = open_guardian(security, READ)
+    store = ProjectStore(path)
+    (key, reference), (other, unchanged) = reports
+    with closing(store.connect()) as db, db:
+        count = db.execute("SELECT count(*) FROM strategic_events").fetchone()[0]
+        db.executemany("""INSERT INTO strategic_events(project_id,task_key,action,timestamp)
+                          VALUES(?,?,?,datetime('now'))""",
+                       ((key, None, "paused") if i % 2 else (key, "plan", "unrelated")
+                        for i in range(2000 - count)))
+    assert store.delegation_evidence(reader, key) == reference
+    actions = ["claimed", "failed", "retry_authorized", "interrupted",
+               "agent_handoff", "result_ready", "accepted"]
+    with closing(store.connect()) as db, db:
+        for action in actions:
+            store.event(db, key, "review", action)
+        assert db.execute("SELECT count(*) FROM strategic_events").fetchone()[0] == 2000
+    rows = store.delegation_evidence(reader, key)["formal"]
+    review = next(row for row in rows if row["task_key"] == "review")
+    prior = next(row for row in reference["formal"] if row["task_key"] == "review")
+    assert review["receipt_sha256"] == prior["receipt_sha256"]
+    assert [event["action"] for event in review["events"][-len(actions):]] == actions
+    assert store.delegation_evidence(reader, other) == unchanged
+
+
+def _publishing(path, security, jobs):
+    """Pause at the final authorization boundary, after reading the project."""
+    (key, reference, pipe), = jobs
+    reader = open_guardian(security, READ)
+    store = ProjectStore(path)
+    publish = reader.authorized_publication
+
+    @contextmanager
+    def wait_for_revocation(epoch, actions):
+        pipe.send("ready")
+        assert _recv(pipe) == "resumed"
+        with publish(epoch, actions):
+            yield
+
+    with patch.object(reader, "authorized_publication", wait_for_revocation):
+        with pytest.raises(PermissionError, match="Publication revoked"):
+            store.delegation_evidence(reader, key)
+    assert store.delegation_evidence(reader, key) == reference
+    pipe.send("recovered")
+
+
+def test_two_pending_publications_allow_embedded_access_logging(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+
+    path, security, reports = _backend_fixture(tmp_path, monkeypatch, False)
+    control = open_guardian(security, CONTROL)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+    with TestClient(app, base_url="http://127.0.0.1") as client, ExitStack() as stack:
+        assert app.state.db == path and not app.state.core.guardian.shared_control
+        before = _snapshot(path)
+        pipes = []
+        for report in reports:
+            pipe, = stack.enter_context(_process(_publishing, path, security, [report]))
+            assert _recv(pipe) == "ready"
+            pipes.append(pipe)
+        with closing(sqlite3.connect(path, timeout=0)) as db:
+            # A pending publication must not retain a project read lock.
+            db.execute("BEGIN EXCLUSIVE")
+            last = db.execute("SELECT max(id) FROM guardian_audit").fetchone()[0] or 0
+            db.rollback()
+        assert client.get("/health").status_code == 401
+        client.headers["Authorization"] = "Bearer " + app.state.token
+        assert client.get("/health").status_code == 200
+        for key, reference in reports:
+            response = client.get(f"/api/v1/projects/{key}/delegations")
+            assert response.status_code == 200 and response.json() == reference
+        with closing(sqlite3.connect(path)) as db:
+            allowed = db.execute("SELECT action FROM guardian_audit WHERE id>? "
+                                 "AND action IN ('projects.read','agents.read') "
+                                 "AND decision='allow' ORDER BY id", (last,)).fetchall()
+            assert allowed == [("projects.read",), ("agents.read",)] * 2
+        control.set_stopped(True)
+        control.set_stopped(False)
+        for pipe in pipes:
+            pipe.send("resumed")
+            assert _recv(pipe) == "recovered"
+        assert _snapshot(path) == before
+
+
+@pytest.mark.parametrize("mode", ["delete", "wal"])
+def test_pending_publication_never_mixes_project_revisions(tmp_path, mode):
+    path, security, reports = _fixture(tmp_path.resolve(), 0)
+    reader = open_guardian(security, READ)
+    store = ProjectStore(path)
+    key, reference = reports[0]
+    publish = reader.authorized_publication
+    task = reference["advisory"][0]["execution_id"]
+    with closing(sqlite3.connect(path, timeout=0)) as writer:
+        assert writer.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode,)
+
+        @contextmanager
+        def change_after_read(epoch, actions):
+            with writer:
+                writer.execute("UPDATE strategic_control SET revision=revision+1 WHERE project_id=?", (key,))
+                writer.execute("DELETE FROM agent_execution_events WHERE task_id=? AND state='queued'", (task,))
+            with publish(epoch, actions):
+                yield
+
+        with patch.object(reader, "authorized_publication", change_after_read):
+            assert store.delegation_evidence(reader, key) == reference
+        fresh = store.delegation_evidence(reader, key)
+        assert fresh["checkpoint"] != reference["checkpoint"]
+        assert fresh["formal"] == reference["formal"]
+        assert fresh["advisory"][0]["receipt_sha256"] is None
+        assert not fresh["advisory"][0]["trace_complete"]
+        assert writer.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not writer.execute("PRAGMA foreign_key_check").fetchall()
 
 
 if __name__ == "__main__":
