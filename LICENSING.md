@@ -30,3 +30,7 @@ O [levantamento R9](docs/governance/dependency-inventory-r9.md) e o [registro de
 ## Conferência externa de declarações
 
 A [evidência R10](docs/governance/license-evidence-r10.md) associa declarações de licença às versões pesquisadas, discrimina consultas não conclusivas e registra limites. Não certifica compatibilidade ou concede direitos; os resultados R9 continuam como inventário histórico.
+
+## Coleta por artefato
+
+A [conferência R11](docs/governance/license-evidence-r11.md) amplia o registro e lista todas as lacunas restantes. O [procedimento de SBOM R11](docs/governance/sbom-preparation-r11.md) é preparação para coleta futura isolada; não foi executado nem produz um SBOM de release validado.
