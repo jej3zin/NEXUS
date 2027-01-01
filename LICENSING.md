@@ -34,3 +34,7 @@ A [evidência R10](docs/governance/license-evidence-r10.md) associa declaraçõe
 ## Coleta por artefato
 
 A [conferência R11](docs/governance/license-evidence-r11.md) amplia o registro e lista todas as lacunas restantes. O [procedimento de SBOM R11](docs/governance/sbom-preparation-r11.md) é preparação para coleta futura isolada; não foi executado nem produz um SBOM de release validado.
+
+## Validação dos inventários de lock
+
+O [relatório R12](docs/governance/sbom-lock-validation-r12.md) registra a geração e validação estrutural dos três inventários CycloneDX, incluindo o grafo derivado de Cargo.lock e os hashes dos resultados. Nenhum deles representa SBOM de release ou conclusão de licenciamento.
