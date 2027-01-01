@@ -18,7 +18,7 @@ def _migrate_guardian_state(db: sqlite3.Connection) -> None:
 
 def _migrate_persistent_domains(db: sqlite3.Connection) -> None:
     for domain in SCHEMA_OBJECTS:
-        if domain not in {"developer", "developer_runs", "knowledge_chunks", "knowledge_embedding_settings", "knowledge_lineage", "knowledge_preference", "agent_dot_bindings", "agent_dot_permissions", "agent_inference_usage", "project_dot_reservations"}:
+        if domain not in {"developer", "developer_runs", "knowledge_chunks", "knowledge_embedding_settings", "knowledge_lineage", "knowledge_preference", "agent_dot_bindings", "agent_dot_permissions", "agent_inference_usage", "project_dot_reservations", "project_dot_dispatch"}:
             create_domain(db, domain)
 
 
@@ -117,8 +117,13 @@ def _migrate_project_dot_reservations(db):
     create_domain(db, "project_dot_reservations")
 
 
-MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews, 14: _migrate_strategic_reviews, 15: _migrate_daily_journals, 16: _migrate_knowledge_chunks, 17: _migrate_knowledge_embedding_settings, 18: _migrate_knowledge_lineage, 19: _migrate_knowledge_preference, 20: _migrate_agent_dot_bindings, 21: _migrate_agent_dot_permissions, 22: _migrate_agent_usage, 23: _migrate_project_dot_reservations}
-SCHEMA_VERSION = 24
+def _migrate_project_dot_dispatch(db):
+    # No backfill. A historical hold cannot prove that no request was sent.
+    create_domain(db, "project_dot_dispatch")
+
+
+MIGRATIONS = {1: _migrate_guardian_state, 2: _migrate_persistent_domains, 3: _migrate_agent_profiles, 4: _migrate_agent_audit, 5: _migrate_specialist_evaluations, 6: _migrate_workspace, 7: _migrate_workspace_vault, 8: _migrate_workspace_sync, 9: _migrate_agenda, 10: _migrate_model_router_alternates, 11: _migrate_routed_memory, 12: _migrate_developer_domains, 13: _migrate_technology_reviews, 14: _migrate_strategic_reviews, 15: _migrate_daily_journals, 16: _migrate_knowledge_chunks, 17: _migrate_knowledge_embedding_settings, 18: _migrate_knowledge_lineage, 19: _migrate_knowledge_preference, 20: _migrate_agent_dot_bindings, 21: _migrate_agent_dot_permissions, 22: _migrate_agent_usage, 23: _migrate_project_dot_reservations, 24: _migrate_project_dot_dispatch}
+SCHEMA_VERSION = 25
 SUPPORTED_SNAPSHOT_VERSIONS = frozenset(MIGRATIONS) | {SCHEMA_VERSION}
 
 

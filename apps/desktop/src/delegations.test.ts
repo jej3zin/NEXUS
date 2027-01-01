@@ -87,3 +87,32 @@ test("checks committed amounts, holds and the 80 percent threshold",()=>{
     expect(()=>readDelegations({...r,dot_budget:{...dot_budget,...bad}},scope)).toThrow();
   }
 });
+
+test("only unmeasured terminal Dots can carry a release",()=>{
+  const r=sample();
+  const release={reason:"interrupted",at:"2026-12-31T03:04:05.123+00:00",wall_us:1000000,tokens:4608} as const;
+  const dot=r.advisory[0];
+  Object.assign(dot,{state:"interrupted",receipt_sha256:null,reservation_release:release});
+  dot.events[2].state="interrupted";
+  r.advisory_budget={limit:2,used:1,remaining:1};
+  r.dot_budget={held:0,partial:0,released:1,wall_us:{limit:1000000,used:0,remaining:1000000,warning:false}};
+  expect(readDelegations(r,scope).advisory[0].reservation_release).toEqual(release);
+  for(const change of [{reason:"failed"},{at:"invalid"},{wall_us:0},{tokens:4609}]){
+    expect(()=>readDelegations({...r,advisory:[{...dot,reservation_release:{...release,...change}}]},scope)).toThrow();
+  }
+  for(const change of [{released:0},{released:2},{held:1},{released:null}]){
+    expect(()=>readDelegations({...r,dot_budget:{...r.dot_budget,...change}},scope)).toThrow();
+  }
+  dot.usage={calls:1};
+  expect(()=>readDelegations(r,scope)).toThrow();
+});
+
+test("preserves a hold with unknown outcome and rejects contradictory counts",()=>{
+  const r=sample();
+  r.advisory_budget={limit:2,used:1,remaining:1};
+  r.dot_budget={held:1,partial:0,released:0,wall_us:{limit:1000000,used:1000000,remaining:0,warning:true}};
+  r.advisory[0].reservation_retained="unknown";
+  expect(readDelegations(r,scope).advisory[0].reservation_retained).toBe("unknown");
+  r.dot_budget.held=0;
+  expect(()=>readDelegations(r,scope)).toThrow();
+});

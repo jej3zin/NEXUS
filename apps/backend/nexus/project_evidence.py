@@ -117,6 +117,6 @@ def evidence(db, state):
     attach_usage(db, dots)
     admissions = advisory_budget(db, state["id"], state["plan"]["max_attempts"])
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
-            "advisory_budget": admissions, **balances(db, state["id"], state["plan"], admissions),
+            "advisory_budget": admissions, **balances(db, state["id"], state["plan"], admissions, dots),
             "formal": list(formal_rows.values()), "advisory": dots,
             "invalid_bindings": invalid, "window_limited": truncated}

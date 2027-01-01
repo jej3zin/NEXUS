@@ -284,7 +284,13 @@ class ProjectDotTests(TestCase):
                 with self.assertRaises(ValueError):
                     validate_plan({field:bad}, [])
 
-    def test_reservation_survives_concurrent_admission_cancel_and_restart(self):
+    def begin_call(self, ident):
+        from nexus.project_dot_budget import begin_dispatch
+        binding = self.agents.dot_binding(ident)
+        self.assertTrue(self.agents.transition(ident, "queued", "running", dot_review=binding["review_id"]))
+        begin_dispatch(self.agents, ident, binding)
+
+    def test_only_resources_released_after_concurrent_admission_cancel_and_restart(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Barrier
         from nexus.agent_budget import BudgetConflict
@@ -310,11 +316,12 @@ class ProjectDotTests(TestCase):
         self.agents = AgentTasks(self.agents.path)
         self.assertEqual(self.report()["advisory_budget"]["remaining"], 1)
         budget = self.report()["dot_budget"]
-        self.assertEqual(budget["held"], 1)
-        self.assertEqual(budget["tokens"]["remaining"], 0)
-        with self.assertRaises(BudgetConflict):
-            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
-        self.assertEqual(len(self.agents.list()), 1)
+        self.assertEqual((budget["held"], budget["released"]), (0, 1))
+        self.assertEqual(budget["tokens"]["remaining"], 4608)
+        self.agents.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
+        self.assertEqual(len(self.agents.list()), 2)
+        self.assertEqual(self.report()["advisory_budget"]["remaining"],0)
+        self.assertEqual(self.report()["dot_budget"]["tokens"]["remaining"],0)
 
     def test_profile_changes_update_the_reservation_needed(self):
         from nexus.agent_controls import DEFAULT_PROFILE
@@ -334,6 +341,7 @@ class ProjectDotTests(TestCase):
         ident = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
         profile = runtime_profile(self.agents, ident, self.project, DEFAULT_PROFILE)
         self.assertEqual(profile["timeout_seconds"], 5)
+        self.begin_call(ident)
         with patch("nexus.agent_usage.monotonic_ns",side_effect=[0,4000000000]):
             with measure(self.agents,ident,512) as observe:
                 observe(11, 2)
@@ -353,6 +361,7 @@ class ProjectDotTests(TestCase):
         from nexus.agent_usage import measure
         self.start_project(dot_tokens=5760)
         ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
         with measure(self.agents,ident,512) as observe:
             observe(True, 2)
         report = self.report()
@@ -370,6 +379,7 @@ class ProjectDotTests(TestCase):
         from nexus.agent_controls import DEFAULT_PROFILE
         self.start_project(dot_time_seconds=1)
         ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
         with patch.object(self.agents,"connect",side_effect=sqlite3.OperationalError), self.assertLogs("nexus.agent_usage"):
             with measure(self.agents,ident,512) as observe:
                 observe(1,2)
@@ -391,6 +401,7 @@ class ProjectDotTests(TestCase):
         from nexus.agent_budget import BudgetConflict
         self.start_project(dot_tokens=4608)
         ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
         with measure(self.agents,ident,512) as observe:
             observe(4608, 2)
         self.assertEqual(self.report()["dot_budget"]["tokens"]["used"],4610)
@@ -400,6 +411,148 @@ class ProjectDotTests(TestCase):
         self.assertEqual(self.report()["dot_budget"]["tokens"]["remaining"],4608)
         self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="f"*32))
         self.assertEqual(self.report()["dot_budget"]["tokens"]["remaining"],0)
+
+    def test_orphan_before_send_releases_exactly_once_and_retains_evidence(self):
+        from nexus.project_dot_budget import settle
+        self.start_project(dot_tokens=4608,dot_time_seconds=12)
+        ident = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.agents.transition(ident,"queued","running",dot_review=self.binding()["review_id"])
+        peer = AgentTasks(self.agents.path)
+        self.addCleanup(peer.close)
+        self.assertEqual(peer.recover_abandoned(),0)
+        self.assertEqual(self.report()["dot_budget"]["released"],0)
+        self.agents.close()
+        self.assertEqual(peer.recover_abandoned(),1)
+        self.assertEqual(peer.recover_abandoned(),0)
+        evidence = self.report()
+        dot, = evidence["advisory"]
+        release = dot["reservation_release"]
+        self.assertEqual(release["reason"],"interrupted")
+        self.assertEqual((release["wall_us"],release["tokens"]),(12000000,4608))
+        self.assertIsNone(dot["receipt_sha256"])
+        self.assertNotIn("usage",dot)
+        self.assertEqual(evidence["dot_budget"]["wall_us"]["used"],0)
+        self.assertEqual(evidence["advisory_budget"]["used"],1)
+        with closing(peer.connect()) as db, db:
+            settle(db,ident,100,1,2)
+            db.execute("DELETE FROM agent_execution_events")
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE project_dot_dispatch SET phase='pending' WHERE task_id=?", (ident,))
+        self.assertEqual(self.report()["dot_budget"],evidence["dot_budget"])
+        self.assertEqual(self.report()["advisory"][0]["reservation_release"], release)
+        self.assertFalse(peer.resume(ident))
+
+    def test_started_or_legacy_holds_are_never_inferred_unused(self):
+        from nexus.project_dot_budget import begin_dispatch
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(dot_tokens=9216)
+        first = self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(first)
+        with self.assertRaises(BudgetConflict):
+            begin_dispatch(self.agents,first,self.binding())
+        second = self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="d"*32))["id"]
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM project_dot_dispatch WHERE task_id=?", (second,))
+            with self.assertRaises(sqlite3.IntegrityError):
+                db.execute("UPDATE project_dot_dispatch SET phase='interrupted' WHERE task_id=?", (first,))
+        self.agents.close()
+        self.agents=AgentTasks(self.agents.path)
+        report=self.report()
+        self.assertEqual(report["dot_budget"]["released"],0)
+        self.assertEqual(report["dot_budget"]["held"],2)
+        self.assertEqual(report["dot_budget"]["tokens"]["remaining"],0)
+        for dot in report["advisory"]:
+            self.assertEqual(dot["state"],"interrupted")
+            self.assertNotIn("reservation_release",dot)
+            self.assertEqual(dot["reservation_retained"],"started" if dot["execution_id"]==first else "unknown")
+
+    def test_cancel_and_send_are_mutually_exclusive(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from nexus.project_dot_budget import begin_dispatch
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(dot_tokens=4608)
+        binding=self.binding()
+        ident=self.agents.submit_dot("reviewer",self.goal,binding)["id"]
+        self.agents.transition(ident,"queued","running",dot_review=binding["review_id"])
+        peer=AgentTasks(self.agents.path)
+        self.addCleanup(peer.close)
+        barrier=Barrier(2)
+
+        def start():
+            barrier.wait(5)
+            try:
+                begin_dispatch(self.agents,ident,binding)
+                return True
+            except BudgetConflict:
+                return False
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            sent=pool.submit(start)
+            barrier.wait(5)
+            self.assertTrue(peer.cancel(ident))
+            started=sent.result()
+        ledger=self.report()["dot_budget"]
+        self.assertEqual(ledger["released"],int(not started))
+        self.assertEqual(ledger["tokens"]["used"],4608 if started else 0)
+        with self.assertRaises(BudgetConflict):
+            begin_dispatch(self.agents,ident,binding)
+
+    def test_mismatch_never_grants_credit(self):
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(dot_tokens=4608)
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.agents.cancel(ident)
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_tasks SET goal='different' WHERE id=?", (ident,))
+        self.assertIsNone(self.report()["dot_budget"])
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))
+        self.assertEqual(denied.exception.reason,"dot_ledger")
+
+    def test_controls_and_failure_release_only_before_send(self):
+        self.start_project(dot_tokens=9216)
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.agents.transition(ident,"queued","running",dot_review=self.binding()["review_id"])
+        self.assertTrue(self.agents.transition(ident,"running","failed"))
+        self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="d"*32))
+        with closing(self.agents.connect()) as db, db:
+            self.agents.controls._set(db,"agent","reviewer",False)
+        report=self.report()
+        self.assertEqual(report["dot_budget"]["released"],2)
+        self.assertEqual(report["dot_budget"]["tokens"]["used"],0)
+        self.assertEqual(report["advisory_budget"]["remaining"],0)
+        self.assertEqual({d["reservation_release"]["reason"] for d in report["advisory"]},
+                         {"failed","interrupted"})
+
+    def test_cancel_after_send_reconciles_measurement_without_release(self):
+        from nexus.agent_usage import measure
+        self.start_project(dot_tokens=4608)
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
+        with measure(self.agents,ident,512) as observe:
+            self.assertTrue(self.agents.cancel(ident))
+            self.assertEqual(self.report()["dot_budget"]["held"],1)
+            observe(120,30)
+        report=self.report()
+        self.assertEqual(report["dot_budget"]["tokens"]["used"],150)
+        self.assertEqual(report["dot_budget"]["released"],0)
+        self.assertEqual(report["advisory"][0]["state"],"cancelled")
+        self.assertIsNone(report["advisory"][0]["receipt_sha256"])
+
+    def test_failed_dispatch_write_denies_send(self):
+        from nexus.agent_budget import BudgetConflict
+        from nexus.project_dot_budget import begin_dispatch
+        self.start_project(dot_tokens=4608)
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.agents.transition(ident,"queued","running",dot_review=self.binding()["review_id"])
+        with closing(self.agents.connect()) as db:
+            db.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(BudgetConflict) as error:
+                begin_dispatch(self.agents,ident,self.binding())
+            self.assertEqual(error.exception.reason,"dot_ledger")
+        self.assertTrue(self.agents.transition(ident,"running","failed"))
+        self.assertEqual(self.report()["dot_budget"]["released"],1)
 
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
@@ -533,6 +686,7 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 evidence = await client.get(f"/api/v1/projects/{fixture.project}/delegations")
                 self.assertEqual(evidence.status_code, 200, evidence.text)
                 ledger = evidence.json()["dot_budget"]
+                self.assertEqual(ledger["released"],0)
                 self.assertEqual(ledger["required_tokens"],{"reviewer":4608})
                 self.assertEqual(ledger["tokens"],dict(limit=4661,used=4661,remaining=0,warning=True))
                 self.assertEqual((ledger["held"],ledger["partial"]),(0,1))
@@ -613,6 +767,8 @@ def test_schema_23_preserves_measurements_and_rolls_back_bad_ledger(tmp_path):
         task = AgentTasks(path).submit("reviewer","Synthetic")["id"]
         with closing(sqlite3.connect(path)) as db, db:
             db.execute("INSERT INTO agent_inference_usage VALUES(NULL,?,42,10,5)",(task,))
+            db.execute("DROP TRIGGER project_dot_release")
+            db.execute("DROP TABLE project_dot_dispatch")
             db.execute("DROP TABLE project_dot_reservations")
             db.execute("UPDATE schema_version SET version=23")
             if broken:
@@ -627,3 +783,28 @@ def test_schema_23_preserves_measurements_and_rolls_back_bad_ledger(tmp_path):
             assert db.execute("SELECT version FROM schema_version").fetchone()[0] == (23 if broken else SCHEMA_VERSION)
             assert db.execute("SELECT * FROM project_dot_reservations").fetchall() == []
             assert db.execute("SELECT task_id,wall_us,input_tokens,output_tokens FROM agent_inference_usage").fetchall() == [(task,42,10,5)]
+
+
+def test_schema_24_keeps_legacy_holds_without_no_send_proof(tmp_path):
+    import pytest
+    from nexus.schema import initialize_schema,check_schema,SCHEMA_VERSION
+    for broken in (True,False):
+        path=tmp_path/f"dispatch-{broken}.db"
+        initialize_schema(path)
+        with closing(sqlite3.connect(path)) as db, db:
+            db.execute("DROP TRIGGER project_dot_release")
+            db.execute("DROP TABLE project_dot_dispatch")
+            db.execute("UPDATE schema_version SET version=24")
+            db.execute("INSERT INTO project_dot_reservations VALUES('legacy','project',5000000,4608,'held')")
+            if broken:
+                db.execute("CREATE TABLE project_dot_dispatch(bad TEXT)")
+        if broken:
+            with pytest.raises(ValueError,match="project_dot_dispatch"):
+                initialize_schema(path)
+        else:
+            initialize_schema(path)
+            check_schema(path)
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT version FROM schema_version").fetchone()[0]==(24 if broken else SCHEMA_VERSION)
+            assert db.execute("SELECT * FROM project_dot_dispatch").fetchall()==[]
+            assert db.execute("SELECT * FROM project_dot_reservations").fetchall()==[("legacy","project",5000000,4608,"held")]

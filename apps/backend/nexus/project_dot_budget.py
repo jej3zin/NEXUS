@@ -1,5 +1,8 @@
 """Durable project Dot reservations, independent of measurement retention."""
 from contextlib import closing
+from hashlib import sha256
+import json
+import sqlite3
 
 from nexus.agent_budget import BudgetConflict
 
@@ -18,7 +21,7 @@ def _balance(limit, used):
             "warning": used * 5 >= limit * 4}
 
 
-def balances(db, project, plan, admissions):
+def balances(db, project, plan, admissions, dots=None):
     """Omit for older plans. Null means ownership or accounting cannot be verified."""
     if not LIMITS.keys() & plan.keys():
         return {}
@@ -38,7 +41,43 @@ def balances(db, project, plan, admissions):
         WHERE r.project_id=?""", (project,)).fetchone()
     if count != admissions["used"] or count != matched:
         return unavailable
-    result = {"held": open_count, "partial": partial}
+    # A release is a terminal decision, never a credit to add to the balance.
+    # Recompute from the original holds, including rows outside UI retention.
+    releases = {}
+    for row in db.execute("""
+            SELECT r.task_id,r.wall_us,r.tokens,r.status,d.phase,d.changed_at,d.binding_sha256,
+                   b.intent,b.review_id,t.state,t.result,t.agent,t.goal,
+                   EXISTS(SELECT 1 FROM agent_inference_usage u WHERE u.task_id=r.task_id) AS sampled
+            FROM project_dot_reservations r JOIN project_dot_dispatch d USING(task_id)
+            JOIN agent_dot_bindings b USING(task_id) LEFT JOIN agent_tasks t ON t.id=r.task_id
+            WHERE r.project_id=? AND d.phase IN ('cancelled','failed','interrupted')""", (project,)):
+        if (not 1 <= row["wall_us"] <= 120000000 or not 544 <= row["tokens"] <= 4608
+                or row["status"] != "held" or row["phase"] != row["state"] or row["result"] is not None
+                or row["sampled"] or not isinstance(row["intent"], str)
+                or sha256(row["intent"].encode()).hexdigest() != row["binding_sha256"]):
+            return unavailable
+        binding = json.loads(row["intent"])
+        if (binding["review_id"] != row["review_id"] or binding["agent"] != row["agent"]
+                or not isinstance(row["goal"], str)
+                or sha256(row["goal"].encode()).hexdigest() != binding["goal_sha256"]):
+            return unavailable
+        wall -= row["wall_us"]
+        tokens -= row["tokens"]
+        releases[row["task_id"]] = {"reason": row["phase"], "at": row["changed_at"],
+                                     "wall_us": row["wall_us"], "tokens": row["tokens"]}
+    held = {}
+    if dots and open_count > len(releases):
+        held = dict(db.execute("""
+            SELECT r.task_id, CASE WHEN d.phase='started' THEN 'started' ELSE 'unknown' END
+            FROM project_dot_reservations r LEFT JOIN project_dot_dispatch d USING(task_id)
+            WHERE r.project_id=? AND r.status='held'""", (project,)))
+    for dot in dots or ():
+        if dot["execution_id"] in releases:
+            dot["reservation_release"] = releases[dot["execution_id"]]
+        elif (dot["execution_id"] in held and dot["state"] in
+              {"failed", "interrupted", "cancelled", "completed"}):
+            dot["reservation_retained"] = held[dot["execution_id"]]
+    result = {"held": open_count - len(releases), "partial": partial, "released": len(releases)}
     if "dot_time_seconds" in plan:
         result["wall_us"] = _balance(plan["dot_time_seconds"] * 1000000, wall)
     if "dot_tokens" in plan:
@@ -80,6 +119,33 @@ def runtime_profile(store, task, project, profile):
         return dict(profile, timeout_seconds=min(profile["timeout_seconds"], row["wall_us"] / 1000000))
 
 
+def begin_dispatch(store, task, binding):
+    """Serialize the last no-send boundary with cancellation and recovery."""
+    from nexus.projects import ProjectStore
+    project = binding["project_ref"]["project_id"]
+    try:
+        with closing(store.connect()) as db, db:
+            db.execute("PRAGMA busy_timeout=150")
+            db.execute("BEGIN IMMEDIATE")
+            if not LIMITS.keys() & ProjectStore.metadata(db, project).keys():
+                return
+            intent = json.dumps(binding, sort_keys=True, separators=(",", ":"))
+            changed = db.execute("""
+                UPDATE project_dot_dispatch SET phase='started',
+                    changed_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+                WHERE task_id=? AND phase='pending' AND binding_sha256=?
+                  AND EXISTS (SELECT 1 FROM project_dot_reservations r
+                              JOIN agent_dot_bindings b USING(task_id)
+                              JOIN agent_tasks t ON t.id=r.task_id
+                              WHERE r.task_id=? AND r.project_id=? AND r.status='held'
+                                AND t.state='running' AND b.intent=? AND b.review_id=?)""",
+                (task, sha256(intent.encode()).hexdigest(), task, project, intent, binding["review_id"]))
+            if changed.rowcount != 1:
+                raise BudgetConflict("dot_ledger", "Project dispatch unavailable")
+    except sqlite3.Error as error:
+        raise BudgetConflict("dot_ledger", "Project dispatch unavailable") from error
+
+
 def settle(db, task, wall_us, prompt, output):
     # Only one call per project Dot. Missing counters keep at least the full
     # token reservation. An observed overrun must never create spare capacity.
@@ -87,5 +153,7 @@ def settle(db, task, wall_us, prompt, output):
     known = (prompt or 0) + (output or 0)
     db.execute("""UPDATE project_dot_reservations SET wall_us=?,
                   tokens=CASE WHEN ? THEN ? ELSE max(tokens,?) END, status=?
-                  WHERE task_id=? AND status='held'""",
+                  WHERE task_id=? AND status='held'
+                    AND EXISTS (SELECT 1 FROM project_dot_dispatch d
+                                WHERE d.task_id=project_dot_reservations.task_id AND d.phase='started')""",
                (wall_us, complete, known, known, "measured" if complete else "partial", task))

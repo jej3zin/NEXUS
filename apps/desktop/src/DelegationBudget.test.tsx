@@ -12,3 +12,11 @@ test("shows a low balance before exhaustion and distinguishes an insufficient pr
   expect(renderToStaticMarkup(<DotBalances budget={undefined}/>)).toBe("");
   expect(renderToStaticMarkup(<DotBalances budget={null}/>)).toContain("bloqueadas");
 });
+
+test("a released hold preserves the admission count",()=>{
+  const budget={held:0,partial:0,released:1,wall_us:{limit:1000000,used:0,remaining:1000000,warning:false}};
+  const html=renderToStaticMarkup(<DotBalances budget={budget}/>);
+  expect(html).toContain("liberadas antes do envio");
+  expect(html).toContain("continua contando");
+  expect(html).not.toContain("integral continua comprometido");
+});

@@ -117,6 +117,27 @@ SCHEMA_OBJECTS = {
         tokens INTEGER NOT NULL CHECK(typeof(tokens)='integer' AND tokens BETWEEN 0 AND 1049088),
         status TEXT NOT NULL CHECK(status IN ('held','partial','measured')))""",
     ),
+    "project_dot_dispatch": (
+        """CREATE TABLE IF NOT EXISTS project_dot_dispatch (
+        task_id TEXT PRIMARY KEY NOT NULL REFERENCES project_dot_reservations(task_id),
+        binding_sha256 TEXT NOT NULL CHECK(length(binding_sha256)=64),
+        phase TEXT NOT NULL CHECK(phase IN ('pending','started','cancelled','failed','interrupted')),
+        changed_at TEXT NOT NULL)""",
+        """CREATE TRIGGER IF NOT EXISTS project_dot_dispatch_once BEFORE UPDATE ON project_dot_dispatch
+        WHEN OLD.phase!='pending' OR NEW.phase='pending' OR NEW.task_id!=OLD.task_id
+             OR NEW.binding_sha256!=OLD.binding_sha256
+        BEGIN SELECT RAISE(ABORT,'invalid project dispatch transition'); END""",
+        """CREATE TRIGGER IF NOT EXISTS project_dot_release AFTER UPDATE OF state ON agent_tasks
+        WHEN OLD.state IN ('queued','running','stopping')
+             AND NEW.state IN ('cancelled','failed','interrupted') AND NEW.result IS NULL
+        BEGIN
+            UPDATE project_dot_dispatch
+            SET phase=NEW.state, changed_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+            WHERE task_id=NEW.id AND phase='pending'
+              AND EXISTS (SELECT 1 FROM project_dot_reservations WHERE task_id=NEW.id AND status='held')
+              AND NOT EXISTS (SELECT 1 FROM agent_inference_usage WHERE task_id=NEW.id);
+        END""",
+    ),
     "agent_inference_usage": (
         """CREATE TABLE IF NOT EXISTS agent_inference_usage (
         id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES agent_tasks(id),

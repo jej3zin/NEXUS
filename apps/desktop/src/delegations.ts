@@ -7,10 +7,11 @@ export type Scope = { project: string } & (
 type Event = {id: number; timestamp: string; action?: string; state?: string};
 type Entry = {task_key: string; agent: string; state: string; events: Event[]; receipt_sha256: string | null};
 type Formal = Entry & {attempts: number; claims_match_attempts: boolean; sources?: string[]; integrity?: string};
-type Advisory = Entry & {usage?: unknown; execution_id: string; checkpoint: string; checkpoint_matches: boolean;
+type Release = {reason:"cancelled"|"failed"|"interrupted"; at:string; wall_us:number; tokens:number};
+type Advisory = Entry & {reservation_retained?:"started"|"unknown"; reservation_release?:Release; usage?: unknown; execution_id: string; checkpoint: string; checkpoint_matches: boolean;
   trace_complete: boolean; agent_revision: number; model_revision: number};
 type Balance = {limit:number; used:number; remaining:number; warning:boolean};
-export type DotBudget = {required_tokens?:Record<string,number>; wall_us?:Balance; tokens?:Balance; held:number; partial:number};
+export type DotBudget = {released?:number; required_tokens?:Record<string,number>; wall_us?:Balance; tokens?:Balance; held:number; partial:number};
 export type Report = {project_id: string; checkpoint: string; authorization_to_execute: false;
   dot_budget?: DotBudget | null;
   advisory_budget?: {limit:number; used:number; remaining:number} | null;
@@ -46,7 +47,8 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
     throw Error("Invalid project consultation budget");
   const ledger = r.dot_budget;
   if (ledger != null) {
-    if (!budget || !count(ledger.held) || !count(ledger.partial) || ledger.held + ledger.partial > budget.used
+    if (!budget || !count(ledger.held) || !count(ledger.partial) || !count(ledger.released===undefined?0:ledger.released)
+        || ledger.held + ledger.partial + (ledger.released??0) > budget.used
         || (!ledger.wall_us && !ledger.tokens)) throw Error("Invalid reservation count");
     for (const key of ["wall_us","tokens"] as const) {
       if (!(key in ledger)) continue;
@@ -78,6 +80,7 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
         || [...roles].some(role=>!count(needs[role]) || needs[role]<544 || needs[role]>4608))
       throw Error("Invalid specialist token reservation");
   }
+  let released=0, retained=0;
   const seen = new Set<string>();
   for (const d of r.advisory) {
     if (!validEntry(d,true) || !uuid(d.execution_id) || seen.has(d.execution_id)
@@ -87,8 +90,26 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
         || (d.receipt_sha256 !== null) !== (d.state === "completed" && d.trace_complete)
         || (d.receipt_sha256 && d.events.map(e=>e.state).join() !== "queued,running,completed"))
       throw Error("Invalid Dot");
+    if (d.reservation_retained!==undefined) {
+      if (!["started","unknown"].includes(d.reservation_retained) || d.reservation_release!==undefined
+          || !["failed","interrupted","cancelled","completed"].includes(d.state)
+          || ++retained>(ledger?.held??0))
+        throw Error("Invalid retained reservation");
+    }
+    if (d.reservation_release!==undefined) {
+      const x=d.reservation_release;
+      if (!x || !["cancelled","failed","interrupted"].includes(x.reason) || x.reason!==d.state
+          || d.usage!==undefined || d.receipt_sha256!==null || typeof x.at!=="string"
+          || !Number.isFinite(Date.parse(x.at)) || !count(x.wall_us) || !x.wall_us || x.wall_us>120000000
+          || !count(x.tokens) || x.tokens<544 || x.tokens>4608)
+        throw Error("Invalid reservation release");
+      released++;
+    }
     seen.add(d.execution_id);
   }
+  const totalReleased=ledger?.released??0;
+  if (released>totalReleased || (!r.window_limited && totalReleased>released+r.invalid_bindings))
+    throw Error("Invalid release total");
   if (scope.kind === "project") return r;
   const matches = (t: Entry) => t.task_key === scope.task && t.agent === scope.agent && t.state === scope.state;
   const formal = scope.kind === "formal" ? r.formal.filter(matches) : [];

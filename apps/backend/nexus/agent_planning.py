@@ -223,6 +223,10 @@ async def _execute_reserved(check_slot, store, memory, guardian, task, model, sk
                         check_dot()
                     threads = specialist_threads(snapshot(store.path.parent), profile)
                     check()
+                    if binding is not None and "project_ref" in binding:
+                        from nexus.project_dot_budget import begin_dispatch
+                        begin_dispatch(store, task, binding)
+                        check()
                     with measure(store, task, profile["output_tokens"]) as observe:
                         if provider is None:
                             started_at=monotonic()

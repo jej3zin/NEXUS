@@ -21,6 +21,7 @@ class AgentTasks:
             initialize_domain(db, "agent_execution_audit")
             initialize_domain(db, "agent_inference_usage")
             initialize_domain(db, "project_dot_reservations")
+            initialize_domain(db, "project_dot_dispatch")
             initialize_domain(db, "specialist_evaluations")
         self.recover_abandoned()
 
@@ -73,12 +74,17 @@ class AgentTasks:
             if binding is not None:
                 # Protect the interval between confirmed enqueue and inference.
                 pending.enter_context(self._owner.claim(task))
+                intent = json.dumps(binding,sort_keys=True,separators=(",",":"))
                 db.execute("INSERT INTO agent_dot_bindings VALUES (?,?,?)",
-                           (task,binding["review_id"],json.dumps(binding,sort_keys=True,separators=(",",":"))))
+                           (task,binding["review_id"],intent))
                 if reservation:
                     db.execute("""INSERT INTO project_dot_reservations
                                   (task_id,project_id,wall_us,tokens,status) VALUES (?,?,?,?,'held')""",
                                (task, binding["project_ref"]["project_id"], *reservation))
+                    db.execute("""INSERT INTO project_dot_dispatch
+                                  (task_id,binding_sha256,phase,changed_at)
+                                  VALUES (?,?,'pending',strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))""",
+                               (task, sha256(intent.encode()).hexdigest()))
         return self.get(task)
 
     @staticmethod

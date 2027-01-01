@@ -27,6 +27,7 @@ export function DotBalances({budget}:{budget:Report["dot_budget"]}) {
         {short && " Saldo insuficiente para este perfil."}
       </p>;
     })}
+    {!!budget.released && <p>Reservas liberadas antes do envio · {budget.released}. Cada entrada na fila continua contando como consulta.</p>}
     {budget.held>0 && <p>Reservas sem medição final · {budget.held}. O valor integral continua comprometido.</p>}
     {budget.tokens && budget.partial>0 && <p>Consultas com contagem incompleta · {budget.partial}. A reserva de tokens foi mantida.</p>}
   </section>;
@@ -58,6 +59,14 @@ function Entries({report,observed}: {report: Report;observed: number}) {
         {dot ? <>
           {guidance && <p>{guidance}</p>}
           <p>Execução · <code>{row.execution_id}</code></p>
+          {row.reservation_retained && <p>Reserva integral mantida. {row.reservation_retained==="started"
+            ? "O início do envio foi registrado, mas falta a medição final."
+            : "Os registros disponíveis não comprovam que a consulta foi interrompida antes do envio."}</p>}
+          {row.reservation_release && <p>Reserva liberada antes do envio em{" "}
+            <time dateTime={row.reservation_release.at}>{new Date(row.reservation_release.at).toLocaleString("pt-BR")}</time>
+            {report.dot_budget?.wall_us && " · "+(row.reservation_release.wall_us/1000000).toLocaleString("pt-BR",{maximumFractionDigits:6})+" s"}
+            {report.dot_budget?.tokens && " · "+row.reservation_release.tokens.toLocaleString("pt-BR")+" tokens"}
+          </p>}
           <InferenceUsage values={[row.usage]}/>
           <p>Revisão do especialista {row.agent_revision} · revisão do modelo {row.model_revision}</p>
           {!row.checkpoint_matches && <p>O projeto mudou desde esta proposta.</p>}
