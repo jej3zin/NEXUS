@@ -2,7 +2,7 @@
 
 A arquitetura do NEXUS é documentada por revisões específicas. Este índice orienta a navegação, não substitui contratos nem declara a implementação ou homologação corrente de qualquer componente.
 
-**Base do inventário:** `2a2fa22c2211a190b50796f6d143097be53f4999`. 47 arquivos de arquitetura anteriores a este índice; todos classificados por assunto, 11 referências técnicas consultadas nesta rodada. As demais foram classificadas pelo caminho, sem revisão integral. Os registros de consolidação e auditoria são preservados.
+**Base do inventário:** `2a2fa22c2211a190b50796f6d143097be53f4999`. 47 arquivos de arquitetura anteriores a este índice; todos classificados por assunto, 11 referências técnicas consultadas na R4. As demais foram inicialmente classificadas pelo caminho, sem revisão integral. Os registros de consolidação e auditoria são preservados.
 
 ## Guias transversais — R5
 
@@ -22,6 +22,10 @@ A rodada R5 consulta 15 referências existentes, das quais 5 já foram consultad
 - [Navegação de roadmaps](../roadmaps/navigation.md)
 
 A R6 consultou as 18 referências originais de arquitetura ainda não consultadas fora do grupo de registros históricos. São 39 das 47 referências originais consultadas; 8 registros de consolidação/auditoria permanecem classificados para preservação, sem revisão integral. A consulta é documental, não auditoria de runtime. Também foram consultados o Master Spec da Biblioteca, 5 referências de catálogo/quarentena/Unarr, 6 roadmaps/checkpoints de biblioteca e o Ecossistema. Os guias não mudam normas ou prioridades.
+
+## Auditoria editorial — R7
+
+Os oito registros históricos abaixo foram consultados na R7, cinco em texto integral e três pelas primeiras 60 linhas. Todos permanecem intactos. Este levantamento completa a consulta documental inicial das 47 referências originais, mas não equivale à leitura integral dos três registros extensos nem à validação de seus resultados. Consulte o [relatório R7](../editorial/audit-r7.md).
 
 ## Princípios de leitura
 
@@ -93,14 +97,14 @@ A R6 consultou as 18 referências originais de arquitetura ainda não consultada
 
 | Documento | Encaminhamento |
 | --- | --- |
-| [developer-audit-v106.md](developer-audit-v106.md) | Registro de referência; preservar |
-| [developer-coverage-v87.md](developer-coverage-v87.md) | Registro de referência; preservar |
-| [foundation-v1-consolidation.md](foundation-v1-consolidation.md) | Registro de referência; preservar |
-| [foundation-v1-inventory.md](foundation-v1-inventory.md) | Registro de referência; preservar |
-| [local-ci-audit-v105.md](local-ci-audit-v105.md) | Registro de referência; preservar |
-| [operational-autonomy-audit-v108.md](operational-autonomy-audit-v108.md) | Registro de referência; preservar |
-| [self-development-audit-v107.md](self-development-audit-v107.md) | Registro de referência; preservar |
-| [v1-legacy-disposition.md](v1-legacy-disposition.md) | Registro de referência; preservar |
+| [developer-audit-v106.md](developer-audit-v106.md) | Consulta R7 integral; registro preservado |
+| [developer-coverage-v87.md](developer-coverage-v87.md) | Consulta R7 inicial (60 linhas); registro preservado |
+| [foundation-v1-consolidation.md](foundation-v1-consolidation.md) | Consulta R7 inicial (60 linhas); registro preservado |
+| [foundation-v1-inventory.md](foundation-v1-inventory.md) | Consulta R7 inicial (60 linhas); registro preservado |
+| [local-ci-audit-v105.md](local-ci-audit-v105.md) | Consulta R7 integral; registro preservado |
+| [operational-autonomy-audit-v108.md](operational-autonomy-audit-v108.md) | Consulta R7 integral; registro preservado |
+| [self-development-audit-v107.md](self-development-audit-v107.md) | Consulta R7 integral; registro preservado |
+| [v1-legacy-disposition.md](v1-legacy-disposition.md) | Consulta R7 integral; registro preservado |
 
 ## Referências transversais
 

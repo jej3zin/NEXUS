@@ -11,4 +11,4 @@ NEXUS é um projeto de IA pessoal local que busca unir conhecimento e ação sob
 - [Primeiros passos](getting-started.md): requisitos, operação local e recuperação.
 - [Governança](governance.md): o papel do proprietário, Guardian, qualidade e constituição.
 
-Esta Wiki é documentação versionada no repositório, não publicação no serviço GitHub Wiki. Consulte o [README](../../README.md) e [índice técnico](../README.md) para referências canônicas.
+Esta Wiki é documentação versionada no repositório, não publicação no serviço GitHub Wiki. Consulte o [README](../../README.md) e [índice técnico](../architecture/README.md) para referências canônicas.

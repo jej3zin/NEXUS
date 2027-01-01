@@ -7,22 +7,22 @@ A [referência constitucional fundamental](CONSTITUTION.md) orienta a arquitetur
 ## 1. Contexto obrigatório
 
 - Ler o [README](README.md), a [Constituição vigente](vault/04-Decisions/Constituicao-NEXUS.md), o [handoff](docs/roadmaps/AGENT-HANDOFF.md) e a documentação canônica necessária. Priorizar PQD-001 e Mission da revisão candidata, se presentes; snapshots em `docs/roadmaps/continuity-snapshots/v1` são referências históricas.
-- Confirmar projeto, objetivo autorizado, base, branch, SHA, estado do workspace, requisitos e evidências. Não carregar o Vault pessoal indiscriminadamente.
+- Confirmar projeto, objetivo autorizado, base, branch, SHA, estado do workspace, requisitos e evidências. Uma PR aberta, fechada ou integrada não prova implementação completa. Não carregar o Vault pessoal indiscriminadamente.
 - Comunicar em português brasileiro. O proprietário aprova direção, design, decisões e homologação. Executar comandos rotineiros autorizados sem interrupções desnecessárias; pedir autorização quando necessária.
 
 ## 2. Restrições permanentes
 
 - NEXUS offline por padrão. Rede, transferência de dados e serviços externos exigem autorização específica. Agentes em nuvem não recebem acesso automático a conteúdo privado. Não ler, registrar ou enviar credenciais, histórico privado, dados sensíveis ou arquivos fora do escopo.
-- Preservar Guardian independente, menor privilégio, sandbox, limites, cancelamento e falha segura. Não contornar controles, ampliar permissões, modificar políticas protegidas ou autoaprovar mudanças.
+- Preservar Guardian independente, menor privilégio, sandbox, limites, cancelamento e falha segura. Não contornar controles, ampliar permissões, modificar políticas protegidas ou autoaprovar mudanças. Respeitar revogação e parada.
 - Não alterar release ativa, banco de produção, configurações globais, serviços ou ensaios em andamento. Instalação de dependências, comandos privilegiados, publicação, merge/deploy e operações destrutivas exigem autorização aplicável.
-- Priorizar estabilização e independência da V1. Não abrir frentes conceituais, duplicar módulos, restaurar legado indiscriminadamente ou antecipar V2–V4 sem decisão. Reconciliar funcionalidades existentes antes de implementar.
-- Preferir mudanças pequenas, rastreáveis, reversíveis e adequadas ao hardware local; preservar identidade, segurança, privacidade e recuperação.
+- Priorizar estabilização e independência da V1. Não abrir frentes conceituais, duplicar módulos, restaurar legado indiscriminadamente ou antecipar V2–V4 sem decisão. Reconciliar funcionalidades e dependências existentes antes de implementar.
+- Preferir mudanças pequenas, rastreáveis, reversíveis e adequadas ao hardware local; preservar identidade e design oficial, segurança, privacidade e recuperação.
 
 ## 3. Execução e qualidade
 
 Seguir [PQD-001](docs/governance/NEXUS-PQD-001.md): planejar critérios → implementar em workspace/branch isolados → validar → auditar → corrigir e otimizar → revalidar → homologação independente → merge autorizado → validar pós-merge.
 
-Executar somente comandos permitidos; verificar código de saída, logs e artefatos. Vincular evidências ao SHA exato e distinguir teste real, simulação, estimativa e teste não executado. Não fabricar resultados ou apresentar porcentagens como prova.
+Executar somente comandos e testes permitidos no ambiente disponível; verificar código de saída, logs e artefatos. Vincular evidências ao SHA exato e distinguir teste real, simulação, estimativa e teste não executado. Não fabricar resultados ou apresentar porcentagens como prova.
 
 ## 4. Documentação
 
