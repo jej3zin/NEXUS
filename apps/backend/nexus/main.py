@@ -101,7 +101,13 @@ async def foundation_services(app, root, *, managed=None):
         # The embedded Guardian is retained for schema compatibility only.
         # A data-only copy must not implicitly revive an active legacy policy.
         with closing(sqlite3.connect(app.state.db.as_uri()+"?mode=rw", uri=True)) as db, db:
-            db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,):
+                db.rollback()
+            else:
+                db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+                if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() != (1,):
+                    raise PermissionError("Embedded Guardian stop was not persisted")
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)

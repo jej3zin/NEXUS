@@ -194,8 +194,13 @@ def initialize_schema(path: Path) -> None:
             db.execute("CREATE TABLE schema_version (version INTEGER PRIMARY KEY)")
             db.execute("INSERT INTO schema_version VALUES (1)")
         version = read_schema_version(db)
+        unchanged = not created and version == SCHEMA_VERSION
         while version < SCHEMA_VERSION:
             MIGRATIONS[version](db)
             version += 1
             db.execute("UPDATE schema_version SET version=?", (version,))
         check_current_objects(db)
+        if unchanged:
+            # An empty IMMEDIATE commit would still contend with audit readers
+            # in DELETE mode. Keep validation inside the writer reservation.
+            db.rollback()

@@ -32,7 +32,10 @@ class AgentTasks:
     def recover_abandoned(self):
         with self._owner.lock, closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            return self._owner.recover(db)
+            recovered = self._owner.recover(db)
+            if not recovered:
+                db.rollback()
+            return recovered
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)

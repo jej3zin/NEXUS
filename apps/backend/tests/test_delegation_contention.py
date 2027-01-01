@@ -1,4 +1,4 @@
-"""R24/R25. Exercise concurrent delegation reports and external stop on disposable stores.
+"""R24–R26. Exercise concurrent delegation reports and external stop on disposable stores.
 
 From apps/backend run PYTHONPATH=. python tests/test_delegation_contention.py
 Only synthetic projects are used. The command accepts no database paths.
@@ -347,6 +347,135 @@ def test_required_recovery_is_atomic_and_never_replays(tmp_path, scenario):
     with closing(sqlite3.connect(path)) as db:
         assert db.execute("SELECT claim FROM strategic_tasks WHERE project_id=?", (key,)).fetchone() == (None,)
         assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+
+
+def _backend_fixture(tmp_path, monkeypatch, managed):
+    """Synthetic layout for the real ASGI lifespan, without launching a release."""
+    root = tmp_path.resolve()
+    path, security, reports = _fixture(root, 0)
+    data = root / "local"
+    monkeypatch.setenv("NEXUS_SESSION_MODE", "offline")
+    monkeypatch.delenv("NEXUS_MANAGED_RELEASE", raising=False)
+    monkeypatch.delenv("NEXUS_GUARDIAN_ROOT", raising=False)
+    if managed:
+        sha = "b" * 40
+        layout = root / "managed"
+        data = layout / "state" / sha
+        release = layout / "releases" / sha
+        for folder in (layout, data.parent, data, release.parent, release):
+            folder.mkdir(mode=0o700)
+        (layout / "current").symlink_to("releases/" + sha)
+        marker = release / "approved-release"
+        marker.touch(mode=0o600)
+        marker.write_text(sha + "\n")
+        monkeypatch.setenv("NEXUS_MANAGED_RELEASE", sha)
+        monkeypatch.setenv("NEXUS_GUARDIAN_ROOT", str(security))
+    else:
+        data.mkdir(mode=0o700)
+    monkeypatch.setenv("XDG_DATA_HOME", str(data))
+    (data / "nexus").mkdir(mode=0o700)
+    directory = data / "nexus" / "foundation"
+    directory.mkdir(mode=0o700)
+    return path.rename(directory / "nexus.db"), security, reports
+
+
+@pytest.mark.parametrize("managed", [False, True])
+@pytest.mark.parametrize("mode", ["delete", "wal"])
+def test_backend_startup_during_delegation_audit(tmp_path, monkeypatch, managed, mode):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+
+    path, security, reports = _backend_fixture(tmp_path, monkeypatch, managed)
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute(f"PRAGMA journal_mode={mode}").fetchone() == (mode,)
+    control = open_guardian(security, CONTROL)
+    # First boot performs any required changes before testing an idle restart.
+    with TestClient(app, base_url="http://127.0.0.1"):
+        assert app.state.db == path
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (int(managed),)
+    before = _snapshot(path)
+    with ExitStack() as stack:
+        pipes = []
+        for report in reports:
+            pipe, = stack.enter_context(_process(_held, path, security, [report]))
+            assert _recv(pipe) == "ready"
+            pipes.append(pipe)
+        with TestClient(app, base_url="http://127.0.0.1") as client:
+            assert app.state.core.guardian.shared_control is managed
+            assert client.get("/health").status_code == 401
+            client.headers["Authorization"] = "Bearer " + app.state.token
+            if managed or mode == "wal":
+                assert client.get("/health").status_code == 200
+                for key, reference in reports:
+                    assert client.get(f"/api/v1/projects/{key}/delegations").json() == reference
+            control.set_stopped(True)
+            if managed:
+                # Managed access is audited in the separate security store.
+                assert client.get(f"/api/v1/projects/{reports[0][0]}/delegations").status_code == 403
+            control.set_stopped(False)
+            for pipe in pipes:
+                pipe.send("resumed")
+                assert _recv(pipe) == "recovered"
+            # In DELETE mode embedded access auditing must wait for release.
+            assert client.get("/health").json()["database"] == "ok"
+            for key, reference in reports:
+                response = client.get(f"/api/v1/projects/{key}/delegations")
+                assert response.status_code == 200 and response.json() == reference
+    assert _snapshot(path) == before
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("PRAGMA journal_mode").fetchone() == (mode,)
+        assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+    check_schema(path)
+
+
+def test_backend_cannot_skip_required_embedded_stop(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.main import app
+
+    path, security, _ = _backend_fixture(tmp_path, monkeypatch, True)
+    with closing(sqlite3.connect(path)) as reader:
+        assert reader.execute("PRAGMA journal_mode=DELETE").fetchone() == ("delete",)
+        reader.execute("BEGIN")
+        assert reader.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (0,)
+        with pytest.raises(sqlite3.OperationalError) as error:
+            with TestClient(app, base_url="http://127.0.0.1"):
+                pytest.fail("Backend ready without the required embedded stop")
+        assert error.value.sqlite_errorcode == sqlite3.SQLITE_BUSY
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (0,)
+    # The first attempt must release its backend lease for a clean restart.
+    with TestClient(app, base_url="http://127.0.0.1"):
+        assert app.state.core.guardian.shared_control
+        assert not open_guardian(security, CONTROL).status()["stopped"]
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,)
+
+
+def test_backend_startup_commits_required_work_once(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+    from nexus.agents import AgentTasks
+    from nexus.main import app
+
+    path, _, _ = _backend_fixture(tmp_path, monkeypatch, True)
+    with closing(AgentTasks(path)) as queue:
+        task = queue.submit("planner", "Synthetic")["id"]
+        assert queue.transition(task, "queued", "running")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executemany("INSERT INTO daily_journals VALUES (?,?,?,?,?,?)", [
+            ("2001-01-01", "UTC", "old", "{}", "2001-01-01", "2001-01-31"),
+            ("2099-01-01", "UTC", "new", "{}", "2099-01-01", "2099-01-31"),
+        ])
+    for _ in range(2):
+        with TestClient(app, base_url="http://127.0.0.1"):
+            assert app.state.agents.get(task)["state"] == "interrupted"
+        with closing(sqlite3.connect(path)) as db:
+            assert db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,)
+            assert db.execute("SELECT entry_id FROM daily_journals").fetchall() == [("new",)]
+            events = db.execute("SELECT state FROM agent_execution_events WHERE task_id=? ORDER BY id",
+                                (task,)).fetchall()
+            assert events == [("queued",), ("running",), ("interrupted",)]
 
 
 if __name__ == "__main__":
