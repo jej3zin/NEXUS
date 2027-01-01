@@ -2,19 +2,19 @@
 
 Português brasileiro é a fonte canônica. Seis idiomas adicionais oferecem uma apresentação localizada com capacidades, requisitos, comandos de início e navegação, além de tradução informativa dos 12 artigos da proposta de Constituição R2. As traduções não substituem a Constituição vigente de 01/12/2026 nem alteram a política efetiva de segurança.
 
-| Idioma | Apresentação | Constituição R2 (minuta) |
-| --- | --- | --- |
-| Português (Brasil) | [README](../../README.md) | [Fonte](../governance/constitution-r2-draft.md) |
-| English (`en`) | [README](en/README.md) | [R2](en/constitution-r2.md) |
-| Español (`es`) | [README](es/README.md) | [R2](es/constitution-r2.md) |
-| Français (`fr`) | [README](fr/README.md) | [R2](fr/constitution-r2.md) |
-| Русский (`ru`) | [README](ru/README.md) | [R2](ru/constitution-r2.md) |
-| 日本語 (`ja`) | [README](ja/README.md) | [R2](ja/constitution-r2.md) |
-| 简体中文 (`zh-CN`) | [README](zh-CN/README.md) | [R2](zh-CN/constitution-r2.md) |
+| Idioma | Apresentação | Wiki de entrada | Participação | Constituição R2 (minuta) |
+| --- | --- | --- | --- | --- |
+| Português (Brasil) | [README](../../README.md) | [Wiki](../wiki/README.md) | [Contribuição](../../CONTRIBUTING.md) · [Segurança](../../SECURITY.md) · [Licenciamento](../../LICENSING.md) | [Fonte](../governance/constitution-r2-draft.md) |
+| English (`en`) | [README](en/README.md) | [Wiki](en/wiki.md) | [Participação](en/participation.md) | [R2](en/constitution-r2.md) |
+| Español (`es`) | [README](es/README.md) | [Wiki](es/wiki.md) | [Participação](es/participation.md) | [R2](es/constitution-r2.md) |
+| Français (`fr`) | [README](fr/README.md) | [Wiki](fr/wiki.md) | [Participação](fr/participation.md) | [R2](fr/constitution-r2.md) |
+| Русский (`ru`) | [README](ru/README.md) | [Wiki](ru/wiki.md) | [Participação](ru/participation.md) | [R2](ru/constitution-r2.md) |
+| 日本語 (`ja`) | [README](ja/README.md) | [Wiki](ja/wiki.md) | [Participação](ja/participation.md) | [R2](ja/constitution-r2.md) |
+| 简体中文 (`zh-CN`) | [README](zh-CN/README.md) | [Wiki](zh-CN/wiki.md) | [Participação](zh-CN/participation.md) | [R2](zh-CN/constitution-r2.md) |
 
 ## Fonte e manutenção
 
-As páginas partem dos documentos da revisão `1219935da1b118da9c91f9ebda500e0f46e7c946`, com adaptação de apresentação e navegação; não representam tradução integral de toda a Wiki, todos os arquivos .md nem do software. A R2 é tradução completa dos artigos e seções substantivas, não uma ratificação. Revisão linguística independente ainda pendente. Os demais documentos de governança, segurança, contribuição e licenciamento são acessíveis pelos links para as fontes existentes.
+As páginas partem dos documentos da revisão `1219935da1b118da9c91f9ebda500e0f46e7c946`, com adaptação de apresentação e navegação; não representam tradução integral de todos os arquivos .md nem do software. A R2 é tradução completa dos artigos e seções substantivas, não uma ratificação. Revisão linguística independente ainda pendente. A rodada de expansão, baseada na revisão `b657fcd31fee2aa8f3aaa4e45d2d6d6abc7c68ff`, localiza o conteúdo substantivo da Wiki de entrada (capacidades, arquitetura, primeiros passos e governança) e das páginas de contribuição, segurança e estado do licenciamento em cada idioma. As referências técnicas completas, normas e guias de instalação e recuperação permanecem nas fontes originais. Essas traduções são informativas e aguardam revisão linguística independente.
 
 - Preservar identificadores, nomes de APIs, comandos, caminhos, números de artigos, status e limites de autorização.
 - Manter português como fonte de verdade; em divergência, sinalizar a tradução desatualizada e consultar a fonte canônica.

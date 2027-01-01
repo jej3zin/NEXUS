@@ -2,6 +2,8 @@
 
 [Português (Brasil)](../../../README.md) · [English](../en/README.md) · [Español](../es/README.md) · [Français](../fr/README.md) · [Русский](../ru/README.md) · [日本語](../ja/README.md) · [简体中文](../zh-CN/README.md)
 
+[NEXUS Wiki](wiki.md) · [贡献、安全与许可](participation.md)
+
 **由人类控制、持续演进的本地个人智能。**
 
 NEXUS（Neural Engine for eXecution, Understanding and System）是个人 AI 助手项目，在个人计算机上整合对话、记忆、知识、规划、工具和代理。它旨在无需强制依赖云端 AI 即可运行，以明确权限、记录和恢复能力将知识转化为可验证的行动，而非取代人类权威。

@@ -2,6 +2,8 @@
 
 [Português (Brasil)](../../../README.md) · [English](../en/README.md) · [Español](../es/README.md) · [Français](../fr/README.md) · [Русский](../ru/README.md) · [日本語](../ja/README.md) · [简体中文](../zh-CN/README.md)
 
+[Wiki NEXUS](wiki.md) · [Contribución, seguridad y licencias](participation.md)
+
 **Inteligencia personal local, evolutiva y bajo control humano.**
 
 NEXUS (Neural Engine for eXecution, Understanding and System) es un proyecto de asistente de IA personal que reúne conversación, memoria, conocimiento, planificación, herramientas y agentes en el ordenador. Busca funcionar sin depender obligatoriamente de IA en la nube y transformar conocimiento en acciones verificables, con permisos explícitos, registros y recuperación, sin sustituir la autoridad humana.
