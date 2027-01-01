@@ -379,6 +379,9 @@ class ProjectStore:
                         profile = controls.profile(role, db)["profile"]
                         budget["required_tokens"][role] = profile["context_tokens"] + profile["output_tokens"]
             report = evidence(snapshot)
+            # Waiting for the publication lease only needs the verified report.
+            # Drop the raw project, private results and unverified candidates now.
+            del snapshot, state
             with g.authorized_publication(epoch, actions):
                 return report
 

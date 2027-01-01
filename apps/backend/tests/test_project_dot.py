@@ -187,6 +187,79 @@ class ProjectDotTests(TestCase):
         self.assertNotIn("usage", fresh["advisory"][0])
         self.assertEqual(fresh["dot_budget"]["tokens"]["used"], 22)
 
+    def test_private_inputs_are_unreferenced_before_final_authorization(self):
+        import gc
+        from weakref import ref
+
+        class ObservedState(dict):
+            pass
+
+        self.delegated()
+        expected = self.report()
+        detail = self.projects.detail
+        authorize = self.g.authorized_publication
+        captured = []
+        checked = []
+
+        def record(db, key):
+            state = ObservedState(detail(db, key))
+            captured.append(ref(state))
+            return state
+
+        def check(epoch, actions):
+            self.assertEqual(len(captured), 1)
+            gc.collect()
+            # Both the local state and EvidenceSnapshot hold this object.
+            self.assertTrue(captured[0]() is None, "private project inputs retained during publication")
+            checked.append(True)
+            return authorize(epoch, actions)
+
+        with patch.object(self.projects, "detail", record), patch.object(
+                self.g, "authorized_publication", check):
+            self.assertEqual(self.report(), expected)
+        self.assertEqual(checked, [True])
+
+    def test_retention_keeps_releases_and_consumption_outside_detail_window(self):
+        from uuid import uuid4
+        from nexus.agent_usage import measure
+
+        self.start_project(max_attempts=60, dot_tokens=60*4608, dot_time_seconds=1200)
+        for index in range(60):
+            binding = dict(self.binding(), review_id=uuid4().hex)
+            task = self.agents.submit_dot("reviewer", self.goal, binding)["id"]
+            if index % 2:
+                self.assertTrue(self.agents.cancel(task))
+            else:
+                self.begin_call(task)
+                with patch("nexus.agent_usage.monotonic_ns", side_effect=[0, 2_000_000]):
+                    with measure(self.agents, task, 512) as observe:
+                        observe(20, 2)
+                self.assertTrue(self.agents.transition(task, "running", "completed", "Private"*500,
+                                                       dot_review=binding["review_id"]))
+        before = self.report()
+        self.assertEqual(sum(bool(row["receipt_sha256"]) for row in before["advisory"]), 25)
+        with closing(self.agents.connect()) as db, db:
+            db.executemany("""INSERT INTO agent_tasks VALUES
+                              (?,'planner','Synthetic','cancelled',NULL,datetime('now'))""",
+                           ((str(uuid4()),) for _ in range(2000)))
+            db.execute("DELETE FROM agent_inference_usage")
+        after = self.report()
+        self.assertEqual(after["checkpoint"], before["checkpoint"])
+        self.assertEqual(after["dot_budget"], before["dot_budget"])
+        self.assertEqual(after["advisory_budget"], {"used": 60, "limit": 60, "remaining": 0})
+        self.assertEqual(len(after["advisory"]), 50)
+        self.assertTrue(after["window_limited"])
+        self.assertIsNone(after["specialist_audit"]["issue"])
+        group, = after["specialist_audit"]["groups"]
+        self.assertEqual((group["released"], group["measured"], group["trace_gaps"]), (30, 30, 60))
+        self.assertEqual((group["tokens"], group["wall_us"], group["held"]), (660, 60000, 0))
+        for dot in after["advisory"]:
+            self.assertFalse(dot["trace_complete"])
+            self.assertIsNone(dot["receipt_sha256"])
+            self.assertNotIn("usage", dot)
+            self.assertEqual("reservation_release" in dot, dot["state"] == "cancelled")
+        self.assertEqual(self.report(), after)
+
     def test_invalid_binding_cannot_publish_captured_measurements(self):
         from nexus.agent_usage import measure
         ident = self.delegated()
