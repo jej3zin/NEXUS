@@ -1,5 +1,7 @@
 # Foundation transition
 
+**Nota de leitura R6 (PT-BR):** os parágrafos abaixo registram a transição histórica. A árvore consultada em `891c3ccb5ba87985ef3736e2f2b1f43e87ffbdc3` não contém caminhos sob `app/`; preserva `apps/backend` e `apps/desktop` e o [README atual](../../README.md) documenta a retirada do código legado da árvore oficial. Isso não verifica o disco, os serviços ou os backups do proprietário. Não interpretar “remains separate” como instrução para restaurar código legado ou migrar/excluir dados. Consulte as fontes de disposição do legado, o README e o guia de recuperação. O texto original permanece preservado.
+
 ## Historical baseline — Foundation v0.1.0 (PR #2)
 
 At the original integration, `app/backend` and `app/frontend` remained the production application; `apps/backend` and `apps/desktop` were an isolated experimental Foundation. This is a historical description, not the current operating policy.

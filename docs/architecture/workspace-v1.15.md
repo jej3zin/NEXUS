@@ -1,4 +1,4 @@
-# NEXUS NEXUS Workspace — proposta v1.15.0
+# NEXUS Workspace — proposta v1.15.0
 
 ## Objetivo
 Organizar documentos, notas, tabelas e conhecimento em um workspace local próprio, interoperável com Obsidian.

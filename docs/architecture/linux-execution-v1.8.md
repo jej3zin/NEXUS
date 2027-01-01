@@ -1,5 +1,7 @@
 # NEXUS Linux Execution Engine — proposta v1.8.0
 
+**Leitura por recorte:** o checklist inicial registra a proposta ampla e seus critérios ainda pendentes naquela etapa. O incremento posterior descrito em “Diagnóstico implementado” registra somente consulta autenticada de metadados Linux. Detecção de binário não prova execução isolada, sandbox genérico ou homologação do motor. O registro original abaixo é preservado.
+
 ## Objetivo
 Realizar operações Linux autorizadas por ferramentas estruturadas e isoladas.
 

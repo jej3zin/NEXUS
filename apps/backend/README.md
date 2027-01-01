@@ -1,7 +1,10 @@
-# Foundation backend
+# NEXUS Foundation — backend
 
-This is the backend for the official NEXUS Foundation desktop. From this
-directory, with Python 3.12 or newer and uv installed:
+Serviço local FastAPI responsável pela API autenticada utilizada pelo aplicativo desktop Foundation.
+
+## Executar e validar
+
+Neste diretório, com Python 3.12 ou superior e uv instalados:
 
 ```sh
 uv sync --locked
@@ -9,9 +12,6 @@ uv run --locked python -m pytest -q
 uv run --locked python -m uvicorn nexus.main:app --host 127.0.0.1 --port 8765
 ```
 
-The API is for authenticated local native clients. The database and API token
-live under `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation`. Chat uses the
-local Ollama service on `127.0.0.1:11434`.
+A API destina-se a clientes nativos locais autenticados. O banco e o token ficam em `${XDG_DATA_HOME:-$HOME/.local/share}/nexus/foundation`. O chat utiliza o Ollama local em `127.0.0.1:11434`. Proteja o token e mantenha os serviços em loopback.
 
-See the [repository README](../../README.md) for the desktop and legacy paths
-and the [recovery guide](../../docs/guides/mvp-installation-recovery.md) for backup.
+Consulte o [README principal](../../README.md) para desktop e legado e o [guia de recuperação](../../docs/guides/mvp-installation-recovery.md) para backup.

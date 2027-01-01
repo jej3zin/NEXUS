@@ -1,5 +1,7 @@
 # NEXUS Vision & Multimodal Engine — proposta v1.14.0
 
+**Leitura por recorte:** a expressão “documentos pendentes” no checklist amplo não elimina a extração de texto de TXT, Markdown e PDF textual descrita posteriormente. OCR, Office, vídeos e captura de tela permanecem fora do recorte; a validação nativa com modelo visual real continua pendente na fonte. Nenhum resultado de teste é acrescentado por esta nota.
+
 ## Objetivo
 Interpretar imagens, vídeos, documentos e telas por processamento multimodal local e autorizado.
 
