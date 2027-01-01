@@ -1,6 +1,6 @@
 # Deliberação institucional R8 — preparação de ratificação
 
-**Estado:** proposta de revisão documental; sem ratificação automática, alteração de runtime ou aprovação de merge. Data: 01/01/2027. Base: `c578a6ed066565fbf7ee00a5ea1a0c1f71a9fe89`.
+**Estado:** proposta de revisão documental; sem ratificação automática, alteração de runtime ou aprovação de merge. Data: 01/01/2027. Base: `c578a6ed066565fbf7ee00a5ea1a0c1f71a9fe89`. Registro histórico; a deliberação posterior está em [R13](ratification-r13.md).
 
 ## Referências fixadas
 

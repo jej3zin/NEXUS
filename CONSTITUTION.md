@@ -5,10 +5,10 @@ A Constituição é a referência fundamental de identidade, finalidade, autorid
 ## Texto e estado
 
 - **Vigente:** [Constituição aprovada em 01/12/2026](vault/04-Decisions/Constituicao-NEXUS.md).
-- **Proposta R2:** [preâmbulo e doze artigos](docs/governance/constitution-r2-draft.md), em deliberação. A orientação de consolidar a Constituição como fundamento foi acolhida; a minuta R2 permanece pendente de ratificação expressa de seu texto.
+- **Revisão R2:** [preâmbulo e doze artigos](docs/governance/constitution-r2-draft.md), com autorização do fundador para avançar com a ratificação e promoção documental [registrada em R13](docs/governance/ratification-r13.md). A promoção a texto vigente depende de revisão independente e integração autorizada.
 - **Norma de desenvolvimento:** [PQD-001](docs/governance/NEXUS-PQD-001.md). Esta organização documental não altera suas regras nem o Guardian.
 
-A [matriz de continuidade e deliberação R8](docs/governance/ratification-r8.md) compara os artigos, fixa o texto candidato e lista as decisões pendentes, sem modificar sua vigência.
+A [matriz de continuidade e deliberação R8](docs/governance/ratification-r8.md) compara os artigos e fixa o texto candidato. O [registro R13](docs/governance/ratification-r13.md) documenta a deliberação posterior, sem modificar a vigência.
 
 ## Aplicação
 
