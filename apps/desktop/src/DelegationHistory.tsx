@@ -4,7 +4,8 @@ import {dotAdvice} from "./recoveryAdvice";
 import {DelegationSummary} from "./DelegationSummary";
 import {useLayoutEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
-import {readDelegations, StaleSelection, type Report, type Scope} from "./delegations";
+import type {Report, Scope} from "./delegations";
+import {auditMessage, watchAudit} from "./auditFreshness";
 
 export function DotBalances({budget}:{budget:Report["dot_budget"]}) {
   if (budget === undefined) return null;
@@ -94,7 +95,7 @@ export function DelegationHistory({scope,onUnavailable}: Props) {
 }
 
 function Lookup({scope,onUnavailable}: Props) {
-  const active=useRef<symbol|null>(null);
+  const stop=useRef<(()=>void)|null>(null);
   const [snapshot,setSnapshot]=useState<{report:Report; observed:number}|null>(null);
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState("");
@@ -103,7 +104,8 @@ function Lookup({scope,onUnavailable}: Props) {
   // Discard the local view, not the backend operation. An old completion
   // must not replace a newer read or invalidate another selection's advice.
   function close() {
-    active.current=null;
+    stop.current?.();
+    stop.current=null;
     setSnapshot(null);
     setBusy(false);
     setMessage("");
@@ -113,51 +115,41 @@ function Lookup({scope,onUnavailable}: Props) {
     document.addEventListener("visibilitychange",visibility);
     window.addEventListener("pagehide",close);
     return ()=>{
-      active.current=null;
+      stop.current?.();
+      stop.current=null;
       document.removeEventListener("visibilitychange",visibility);
       window.removeEventListener("pagehide",close);
     };
   },[]);
 
-  async function load() {
-    if (active.current || document.hidden) return;
-    const request=Symbol();
-    active.current=request;
+  function load() {
+    if (busy || document.hidden) return;
+    stop.current?.();
     setBusy(true); setSnapshot(null); setMessage("");
-    try {
-      const raw = await invoke<unknown>("backend_projects", {
+    stop.current=watchAudit(scope,
+      ()=>invoke<unknown>("backend_projects", {
         action:"delegations",project:scope.project,key:"",payload:{}
-      });
-      if (active.current!==request) return;
-      const next=readDelegations(raw,scope);
-      const observed=Date.now();
-      setSnapshot({report:next,observed});
-      setMessage("Consulta local · " + new Date(observed).toLocaleString("pt-BR"));
-    } catch (error) {
-      if (active.current!==request) return;
-      onUnavailable?.();
-      if (error instanceof StaleSelection)
-        setMessage("Registro alterado ou fora do histórico disponível. Atualize a seleção.");
-      else if (error==="delegations_denied")
-        setMessage("Acesso à auditoria negado. Verifique as permissões de projetos e especialistas antes de consultar novamente.");
-      else if (error==="delegations_unavailable")
-        setMessage("Auditoria temporariamente indisponível. Tente consultar novamente em instantes.");
-      else
-        setMessage("Não foi possível validar a consulta. Verifique a conexão local e tente novamente.");
-    } finally {
-      if (active.current===request) {
-        active.current=null;
+      }),
+      (next,observed)=>{
         setBusy(false);
-      }
-    }
+        setSnapshot({report:next,observed});
+        setMessage("Consulta local · " + new Date(observed).toLocaleString("pt-BR"));
+      },
+      error=>{
+        setBusy(false);
+        setSnapshot(null);
+        setMessage(auditMessage(error));
+        onUnavailable?.();
+      });
   }
   return <section aria-label="Auditoria de delegações" style={{overflowWrap:"anywhere"}}>
-    <button type="button" disabled={busy} onClick={()=>void load()}>
+    <button type="button" disabled={busy} onClick={load}>
       {busy ? "Consultando…" : report ? "Atualizar auditoria" : "Consultar delegações"}
     </button>
     {(busy || report) && <button type="button" onClick={close}>Fechar auditoria</button>}
     <p aria-live="polite">{message}</p>
     {snapshot && report && <>
+      <p>A evidência é conferida periodicamente enquanto a auditoria está aberta.</p>
       <p>Projeto · <code>{report.project_id}</code></p>
       <p>O recibo permite comparar consultas. Uma proposta de Dot não conclui a tarefa formal.</p>
       {scope.kind==="project" && report.advisory_budget && <p>

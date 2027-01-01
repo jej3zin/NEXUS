@@ -421,13 +421,14 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization, db, se
     # specialist independently ready. Clicking the stale batch must fail
     # before resource admission, and the UI must reload the current snapshot.
     request(project + "/tasks/prepare/accept", {"confirmed":True,"note":"Verified"})
-    click((By.XPATH, audit + "//button[.='Atualizar auditoria']"))
+    # Keep the audit open. A new checkpoint must invalidate it without a click.
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Registro alterado"))
     assert not browser.find_elements(By.XPATH, audit + "//summary")
     assert not browser.find_elements(By.XPATH, metrics)
     wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Consulta desatualizada"))
     assert "Confira a entrega manual" not in browser.find_element(By.XPATH, advice).text
     print("NATIVE DELEGATION AUDIT AND STALE SNAPSHOT REMOVAL: PASS", flush=True)
+    print("NATIVE OPEN PROJECT CHECKPOINT CHANGE: PASS", flush=True)
     click(execute)
     wait.until(conditions.alert_is_present()).accept()
     wait.until(conditions.text_to_be_present_in_element(status, "Operação indisponível ou negada"))
@@ -527,7 +528,10 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization, db, se
     try:
         stopped = request("/stop", {}, endpoint=guardian)
         assert stopped == {"stopped": True}
-        click(refresh)
+        # An open receipt must also disappear when the next access is denied.
+        cleared("Acesso à auditoria negado")
+        print("NATIVE OPEN AUDIT ACCESS REVOCATION: PASS", flush=True)
+        click(consult)
         cleared("Acesso à auditoria negado")
     finally:
         resumed = request("/resume", {}, endpoint=guardian)
@@ -552,9 +556,10 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization, db, se
     cleared("Consultar delegações")
     print("NATIVE DELEGATION CLOSE DURING READ: PASS", flush=True)
 
-    from smoke_delegation_isolation import verify
+    from smoke_delegation_isolation import verify, verify_retention
     verify(browser, wait, click, navigate, select_by_keyboard, fixture_ids, request)
     assert agent_tasks() == initial
+    verify_retention(browser, wait, click, db, fixture_ids, request)
 
 
 def main():

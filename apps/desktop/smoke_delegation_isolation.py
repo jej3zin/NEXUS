@@ -102,3 +102,59 @@ def verify(browser, wait, click, navigate, select_by_keyboard, ids, request):
     assert not browser.find_elements(By.XPATH, tasks + audit)
     assert snapshots() == reports
     print("NATIVE INDIVIDUAL DOT ISOLATION: PASS", flush=True)
+
+
+def expire_first_event(db, dot):
+    """Advance the real 2,000-event trigger only in the disposable smoke profile."""
+    import sqlite3
+
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True)) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT result FROM agent_tasks WHERE id=?", (dot["execution_id"],)).fetchone()
+        if row != ("Synthetic review Alpha",):
+            raise ValueError("Expected the synthetic Alpha execution")
+        first = dot["events"][0]["id"]
+        latest = conn.execute("SELECT max(id) FROM agent_execution_events").fetchone()[0]
+        count = 2000 - (latest - first)
+        if not 1 <= count <= 2000:
+            raise ValueError("Unexpected retention boundary")
+        # Inert terminal tasks of a different specialist leave the reviewer's
+        # history and both project ledgers intact. No execution or provider.
+        conn.executemany("""INSERT INTO agent_tasks(id,agent,goal,state,result,created_at)
+                            VALUES (?,'archivist','Synthetic retention','cancelled',NULL,
+                                    strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))""",
+                         ((str(uuid4()),) for _ in range(count)))
+        assert conn.execute("SELECT min(id),count(*) FROM agent_execution_events").fetchone() == (first+1, 2000)
+
+
+def verify_retention(browser, wait, click, db, ids, request):
+    from selenium.webdriver.common.by import By
+    from selenium.webdriver.support import expected_conditions as conditions
+
+    def reports():
+        return [request("/" + project + "/delegations") for project in ids]
+
+    before, other = reports()
+    dot, = before["advisory"]
+    root = "//section[h2='Tarefas do especialista']"
+    audit = root + "//section[@aria-label='Auditoria de delegações']"
+    consult = (By.XPATH, audit + "//button[.='Consultar delegações']")
+    click((By.XPATH, root + "//ol[@class='task-list']//button[contains(.,'" + ids[0] + "')]"))
+    click(consult)
+    receipt = (By.XPATH, audit + "//code[.='" + dot["receipt_sha256"] + "']")
+    wait.until(conditions.presence_of_element_located(receipt))
+    expire_first_event(db, dot)
+    # No manual refresh. The previous digest must disappear even from closed details.
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "As evidências mudaram"))
+    assert not browser.find_elements(By.XPATH, audit + "//code")
+    after, still_valid = reports()
+    assert still_valid == other
+    assert after["checkpoint"] == before["checkpoint"]
+    assert after["advisory_budget"] == before["advisory_budget"]
+    assert after["formal"] == before["formal"]
+    remaining, = after["advisory"]
+    assert remaining == dict(dot, events=dot["events"][1:], trace_complete=False, receipt_sha256=None)
+    click(consult)
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Histórico incompleto"))
+    assert not browser.find_elements(*receipt)
+    print("NATIVE OPEN DOT RECEIPT RETENTION: PASS", flush=True)
