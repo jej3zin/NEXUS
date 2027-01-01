@@ -75,3 +75,31 @@ Manifiestos y definiciones de habilidades no autorizan código arbitrario, red o
 - [Wiki](wiki.md)
 
 [Português (Brasil)](../../architecture/README.md)
+
+## Experiencia, creatividad y operaciones
+
+### Identidad y multimedia
+
+El avatar espectral morado y la identidad protegida son distintos de la apariencia y voz opcionales Ana/Arthur. Arte aprobado no equivale a modelo 3D terminado. Voz local, anexos y cámara tienen alcance limitado; OCR de PDF, vídeo y soporte universal de dispositivos no están establecidos. El estado playing del piloto musical no prueba sonido audible.
+
+### Desarrollo y creatividad
+
+El incremento de ideación describe tres perspectivas fijas, no generación creativa general. Chat → Developer crea un borrador local revisado sin autoridad de ejecución; el desarrollo posterior sigue PQD-001.
+
+### Workspace y operaciones
+
+Notas, tablas, intercambio supervisado y agenda tienen alcance limitado. Vincular tarea no agenda ejecución. La reserva de recordatorio no prueba visualización. Backup SQLite no cubre necesariamente archivos externos, credenciales ni todo el estado. Cierre gestionado de ventana no equivale a terminación abrupta.
+
+### Biblioteca y preservación
+
+El Master Spec define LIB-01–25. Identidad, catálogo, cuarentena, adquisición, redistribución autorizada y traducciones derivadas son distintos. Hash no prueba seguridad ni derechos; disco desconectado no prueba ausencia. La discrepancia V1.2.8 preservación/búsqueda semántica espera conciliación. Registros experimentales no autorizan transporte en producción ni despliegue.
+
+### Navegación de roadmaps
+
+El índice organiza referencias sin cambiar prioridades o gates. Las nuevas fuentes están enlazadas en portugués; no es traducción integral ni verificación de runtime.
+
+- [Experiencia y multimedia](../../architecture/experience-identity-media.md)
+- [Desarrollo y creatividad](../../architecture/development-creativity.md)
+- [Workspace y operaciones](../../architecture/workspace-operations.md)
+- [Biblioteca](../../library/README.md)
+- [Roadmaps](../../roadmaps/navigation.md)

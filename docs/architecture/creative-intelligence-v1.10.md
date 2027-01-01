@@ -1,5 +1,7 @@
 # NEXUS Creative Intelligence — proposta v1.10.0
 
+**Leitura por recorte:** o checklist inicial descreve a proposta ampla. A seção posterior “Roteiro de ideias implementado” registra um incremento determinístico de três perspectivas, sem geração por modelo, consulta de fontes ou persistência. A implementação desse recorte não homologa a proposta integral. O texto histórico abaixo permanece preservado.
+
 ## Objetivo
 Produzir alternativas criativas e explorar hipóteses dentro de objetivos autorizados.
 

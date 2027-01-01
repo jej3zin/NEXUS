@@ -1,5 +1,7 @@
 # NEXUS Identity & Personality — proposta v1.11.0
 
+**Leitura por recorte:** estão registrados o checklist inicial, decisões de identidade visual e incrementos limitados de preferências de comunicação e avatar local. As decisões aprovadas não equivalem a implementação integral; para a evolução de perfis e Armário, consultar [v1.19](profiles-personalization-v1.19.md). Para ícones, a decisão vigente documentada encontra-se em [ícones oficiais](official-app-icons.md). Os registros originais abaixo permanecem preservados.
+
 ## Objetivo
 Estabelecer identidade estável e comunicação adaptável, incluindo empatia funcional.
 

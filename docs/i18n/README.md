@@ -25,6 +25,8 @@ Os guias localizados da R5 reúnem os papéis de agentes, as 36 categorias edito
 
 Fonte: revisão `f7f71bccb15803e35e3f47d225d95d433c246ff7` e guias transversais R5 no [índice técnico](../architecture/README.md). Revisão linguística independente pendente.
 
+A R6 acrescenta às mesmas páginas localizadas uma visão de identidade, multimídia, criatividade, operações e Biblioteca. As referências técnicas completas ficam nas fontes indicadas em português, sem alegação de tradução integral ou homologação.
+
 ## Fonte e manutenção
 
 As páginas partem dos documentos da revisão `1219935da1b118da9c91f9ebda500e0f46e7c946`, com adaptação de apresentação e navegação; não representam tradução integral de todos os arquivos .md nem do software. A R2 é tradução completa dos artigos e seções substantivas, não uma ratificação. Revisão linguística independente ainda pendente. A rodada de expansão, baseada na revisão `b657fcd31fee2aa8f3aaa4e45d2d6d6abc7c68ff`, localiza o conteúdo substantivo da Wiki de entrada (capacidades, arquitetura, primeiros passos e governança) e das páginas de contribuição, segurança e estado do licenciamento em cada idioma. As referências técnicas completas, normas e guias de instalação e recuperação permanecem nas fontes originais. Essas traduções são informativas e aguardam revisão linguística independente.

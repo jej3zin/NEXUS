@@ -2,6 +2,8 @@
 **Status:** arquitetura aprovada para planejamento  
 **Escopo:** definição funcional e técnica dos aplicativos próprios do NEXUS.
 
+**Guia de leitura:** o escopo abaixo é planejamento aprovado, não declaração de entrega completa. Consulte [Workspace e operações locais](architecture/workspace-operations.md), [Biblioteca](library/README.md) e [integração](architecture/integration-boundaries.md) para limites descritos em revisões específicas.
+
 ## 1. Visão geral
 
 O NEXUS será composto por aplicativos internos integrados, compartilhando identidade, memória, permissões, serviços e agentes. Os aplicativos não devem manter bases de conhecimento isoladas: cada módulo terá seus próprios dados operacionais, mas poderá consultar e relacionar informações na memória compartilhada conforme as permissões.

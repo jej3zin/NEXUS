@@ -4,6 +4,8 @@ Este índice organiza referências de planejamento, cópias preservadas e decis�
 
 O [mapa de conciliação documental R4](../editorial/reconciliation-r4.md) esclarece diferenças entre as referências, sem alterar o estado de snapshots, as prioridades ou gates.
 
+Para orientação por domínio e conciliação de numeração, consulte a [navegação de roadmaps](navigation.md) e a [Biblioteca](../library/README.md). As cópias abaixo são preservadas.
+
 **Registro autorizado pelo proprietário — 11/12/2026.** Preservação documental, local-first, sem antecipar merge ou implantação das PRs de origem.
 
 Começar por [NCP-001](NCP-001.md), que descreve o caminho V1 → V4, as 24 regras NC-R01–NC-R24 e as oito provas de independência. O princípio final de continuidade foi aprovado pelo proprietário: **NEXUS deve poder continuar sem ChatGPT; nunca deve continuar contra a vontade do proprietário.**

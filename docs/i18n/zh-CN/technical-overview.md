@@ -75,3 +75,31 @@ Guardian 控制授权、撤销和停止。本地认证、独立配置文件和�
 - [Wiki](wiki.md)
 
 [Português (Brasil)](../../architecture/README.md)
+
+## 体验、创造力与运行
+
+### 身份与媒体
+
+紫色光谱头像和受保护的身份区别于可选的 Ana/Arthur 外观及语音。获批美术设计不等于完成的 3D 模型。本地语音、附件和摄像头预览范围有限；PDF OCR、视频分析和通用设备支持尚未确立。音乐试点的 playing 状态不证明可听到声音。
+
+### 开发与创造力
+
+创意增量描述三种固定视角，并非一般创作生成。Chat → Developer 创建经审查且无执行权的本地草稿，后续开发遵守 PQD-001。
+
+### Workspace 与运行
+
+笔记、类型化表格、监督交换和日程均有范围限制。任务链接不安排执行；提醒预留不证明显示。SQLite 备份不覆盖全部外部文件、凭据或应用状态。受管理窗口正常关闭与异常终止不同。
+
+### 图书馆与保存
+
+Master Spec 定义 LIB-01–25。身份、目录、隔离、获取、授权再分发和翻译衍生物是不同环节。哈希不证明安全或权利；断开磁盘不证明文件缺失。V1.2.8 保存/语义检索的编号差异尚待协调。实验记录不授权生产传输或部署。
+
+### 路线图导航
+
+索引组织参考，不改变优先级或关卡。新来源链接为葡萄牙语；并非全文翻译或运行验证。
+
+- [体验与媒体](../../architecture/experience-identity-media.md)
+- [开发与创造力](../../architecture/development-creativity.md)
+- [Workspace 与运行](../../architecture/workspace-operations.md)
+- [图书馆](../../library/README.md)
+- [路线图](../../roadmaps/navigation.md)

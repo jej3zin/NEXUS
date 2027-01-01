@@ -75,3 +75,31 @@ Manifestes et définitions de compétences n’autorisent ni code arbitraire, ni
 - [Wiki](wiki.md)
 
 [Português (Brasil)](../../architecture/README.md)
+
+## Expérience, créativité et opérations
+
+### Identité et multimédia
+
+L’avatar spectral violet et l’identité protégée se distinguent de l’apparence et de la voix facultatives Ana/Arthur. L’art approuvé n’est pas un modèle 3D achevé. Voix locale, pièces jointes et aperçu caméra ont un périmètre limité ; OCR PDF, vidéo et compatibilité universelle ne sont pas établis. L’état playing du pilote musical ne prouve pas le son audible.
+
+### Développement et créativité
+
+L’incrément d’idéation décrit trois perspectives fixes, pas une génération créative générale. Chat → Developer crée un brouillon local examiné sans pouvoir d’exécution ; le développement suit PQD-001.
+
+### Workspace et opérations
+
+Notes, tableaux, échange supervisé et agenda sont limités. Un lien de tâche ne planifie pas son exécution ; la réservation d’un rappel ne prouve pas son affichage. Une sauvegarde SQLite ne couvre pas tous les fichiers externes, identifiants ou états applicatifs. Fermeture gérée et arrêt brutal sont distincts.
+
+### Bibliothèque et préservation
+
+Le Master Spec définit LIB-01–25. Identité, catalogue, quarantaine, acquisition, redistribution autorisée et traductions dérivées sont distinctes. Le hash ne prouve ni sûreté ni droits ; disque déconnecté ne signifie pas absence. La divergence V1.2.8 préservation/recherche sémantique doit être conciliée. Les registres expérimentaux n’autorisent ni transport en production ni déploiement.
+
+### Navigation des roadmaps
+
+L’index organise les références sans modifier priorités ou gates. Sources nouvelles liées en portugais ; ce n’est ni une traduction intégrale ni une vérification du runtime.
+
+- [Expérience et multimédia](../../architecture/experience-identity-media.md)
+- [Développement et créativité](../../architecture/development-creativity.md)
+- [Workspace et opérations](../../architecture/workspace-operations.md)
+- [Bibliothèque](../../library/README.md)
+- [Roadmaps](../../roadmaps/navigation.md)

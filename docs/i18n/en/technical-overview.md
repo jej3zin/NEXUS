@@ -75,3 +75,31 @@ Integration manifests and skill definitions do not authorize arbitrary code, net
 - [Wiki](wiki.md)
 
 [Português (Brasil)](../../architecture/README.md)
+
+## Experience, creativity and operations
+
+### Identity and media
+
+The spectral purple avatar and protected identity are distinct from optional Ana/Arthur appearance and voice. Approved art is not a finished 3D model. Documented local voice, image/text attachments and camera preview have limited scope; PDF OCR, video analysis and general device support are not established. The native music pilot's playing status is not proof of audible sound.
+
+### Development and creativity
+
+The ideation increment describes three fixed perspectives, not full creative generation. Chat → Developer creates a reviewed local draft with no execution authority; subsequent development remains subject to PQD-001.
+
+### Workspace and operations
+
+Notes, typed tables, supervised file exchange and agenda are bounded. A task link does not schedule execution. Reminder reservation does not prove display. SQLite backup is not a complete backup of external files, credentials or all application state. Managed window close is separate from abrupt termination.
+
+### Library and preservation
+
+The master specification defines LIB-01–25. Source identity, catalog, quarantine, acquisition, authorized redistribution, and derived translations are separate. Hashes are not proof of safety or rights; a disconnected drive is not proof of missing files. The V1.2.8 preservation/semantic-roadmap naming discrepancy awaits reconciliation. Experimental records do not authorize production transport or deployment.
+
+### Roadmap navigation
+
+The overview organizes references without changing priorities or gates. New sources are linked in Portuguese; the guide is not a full translation or verification of runtime.
+
+- [Experience and media](../../architecture/experience-identity-media.md)
+- [Development and creativity](../../architecture/development-creativity.md)
+- [Workspace and operations](../../architecture/workspace-operations.md)
+- [Library](../../library/README.md)
+- [Roadmaps](../../roadmaps/navigation.md)
