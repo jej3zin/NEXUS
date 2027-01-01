@@ -83,3 +83,11 @@ Foundation 面向本地 Linux。开发需要 Python 3.12+、uv、Node.js 22、np
 ## 葡萄牙语原文
 
 [Wiki](../../wiki/README.md) · [能力与技能](../../wiki/capabilities.md) · [架构](../../wiki/architecture.md) · [入门](../../wiki/getting-started.md) · [治理](../../wiki/governance.md)
+
+## 技术参考（葡萄牙语）
+
+- [代理角色](../../agents/README.md)
+- [36 类技能的编辑目录](../../skills/README.md)
+- [技术架构索引](../../architecture/README.md)
+
+这些类别不是可执行技能，文档不授予权限。

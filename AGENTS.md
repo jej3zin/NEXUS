@@ -26,6 +26,8 @@ Executar somente comandos permitidos; verificar código de saída, logs e artefa
 
 ## 4. Documentação
 
+Consulte o [guia de papéis de agentes](docs/agents/README.md), o [catálogo editorial de habilidades](docs/skills/README.md) e o [índice de arquitetura](docs/architecture/README.md). Papéis, categorias e modelos editoriais não concedem permissões e não substituem os contratos existentes.
+
 Aplicar o [padrão editorial proposto](docs/editorial/standard.md) aos documentos novos ou revisados. Escrever instruções normativas, não diálogos. Separar apresentação pública, especificações, propostas, decisões e evidências. Não reescrever registros históricos como fatos atuais. A revisão constitucional em proposta não altera a autoridade vigente.
 
 ## 5. Handoff e bloqueios

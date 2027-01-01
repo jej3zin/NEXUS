@@ -83,3 +83,11 @@ La autoridad del propietario, el control humano, la verdad verificable y la segu
 ## Fuente portuguesa
 
 [Wiki](../../wiki/README.md) · [Capacidades y habilidades](../../wiki/capabilities.md) · [Arquitectura](../../wiki/architecture.md) · [Primeros pasos](../../wiki/getting-started.md) · [Gobernanza](../../wiki/governance.md)
+
+## Referencias técnicas (portugués)
+
+- [Papeles de agentes](../../agents/README.md)
+- [Catálogo editorial de 36 categorías de habilidades](../../skills/README.md)
+- [Índice de arquitectura técnica](../../architecture/README.md)
+
+Estas categorías no son habilidades ejecutables y los documentos no conceden permisos.

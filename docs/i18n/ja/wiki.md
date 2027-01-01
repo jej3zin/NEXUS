@@ -83,3 +83,11 @@ Foundation はローカル Linux を対象とします。開発には Python 3.1
 ## ポルトガル語原文
 
 [Wiki](../../wiki/README.md) · [能力とスキル](../../wiki/capabilities.md) · [アーキテクチャ](../../wiki/architecture.md) · [初めての利用](../../wiki/getting-started.md) · [ガバナンス](../../wiki/governance.md)
+
+## 技術資料（ポルトガル語）
+
+- [エージェントの役割](../../agents/README.md)
+- [36のスキル分類（編集用カタログ）](../../skills/README.md)
+- [技術アーキテクチャ索引](../../architecture/README.md)
+
+これらの分類は実行可能なスキルではなく、文書は権限を付与しません。

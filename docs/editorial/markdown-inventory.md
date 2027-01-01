@@ -247,3 +247,7 @@ Novos arquivos desta rodada: 12 (incluindo este inventário).
 ## Continuidade
 
 Revisar especificações por domínio, conciliando contratos, status e referências com suas fontes e evidências. Manter registros de homologação, snapshots e normas intactos. Reconciliar outros branches documentais isolados antes de eventual integração. Nenhum texto desta proposta autoriza mudança de runtime ou merge.
+
+## Complemento R4 — revisão por domínio
+
+Base da rodada: `2a2fa22c2211a190b50796f6d143097be53f4999`, 264 arquivos Markdown na árvore antes das alterações R4. Este complemento não modifica a classificação histórica dos 226 arquivos da base original. A rodada classifica os 47 documentos existentes de arquitetura no [índice técnico](../architecture/README.md), consulta 11 fontes técnicas selecionadas e reorganiza apenas Agents v0.5 e Learning v0.6, preservando links fixados aos textos originais. Os demais documentos são referências preservadas ou aguardam revisão específica. A [conciliação R4](reconciliation-r4.md) documenta ambiguidades e próximos lotes; novos modelos e catálogos não são contratos de execução.

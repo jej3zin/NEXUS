@@ -83,3 +83,11 @@ Owner authority, human control, verifiable truth and security guide NEXUS evolut
 ## Portuguese source
 
 [Wiki](../../wiki/README.md) · [Capabilities and skills](../../wiki/capabilities.md) · [Architecture](../../wiki/architecture.md) · [Getting started](../../wiki/getting-started.md) · [Governance](../../wiki/governance.md)
+
+## Technical references (Portuguese)
+
+- [Agent roles](../../agents/README.md)
+- [Editorial catalog of 36 skill categories](../../skills/README.md)
+- [Technical architecture index](../../architecture/README.md)
+
+These categories are not executable skills and the documents do not confer permissions.

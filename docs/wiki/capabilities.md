@@ -2,6 +2,8 @@
 
 Uma habilidade é uma capacidade delimitada, com entradas, resultados esperados, escopo de autorização e verificação. No NEXUS, a possibilidade de propor uma habilidade não significa que ela possa ser ativada ou executada.
 
+Para desenvolvimento e avaliação, consulte o [catálogo editorial de 36 categorias](../skills/README.md) e o [guia de papéis de agentes](../agents/README.md). As categorias não são habilidades executáveis.
+
 ## Base documentada
 
 | Domínio | Referência |

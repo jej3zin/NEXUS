@@ -25,6 +25,14 @@ Objetivo: documentação institucional clara, autônoma e rastreável, adequada 
 7. Preservar snapshots e checkpoints. Quando uma especificação antiga precisar atualização, referenciar sua revisão e alterar somente após conferência técnica.
 8. Toda mudança deve ser pequena, revisável, testada no escopo aplicável e sem interferência na instalação ou homologação. Não alegar testes que não foram executados.
 
+## Modelos de escrita técnica
+
+- [Componente](templates/component.md)
+- [Agente](templates/agent.md)
+- [Habilidade](templates/skill.md)
+
+Os modelos são editoriais, não schemas executáveis. O [índice técnico](../architecture/README.md) organiza fontes versionadas. A [conciliação R4](reconciliation-r4.md) identifica ambiguidades sem alterar contratos.
+
 ## Traduções
 
 Usar português brasileiro como fonte canônica, preservar estados, comandos, identificadores e limites de autoridade, registrar a revisão da fonte e sinalizar traduções desatualizadas. Seguir a [política internacional](../i18n/README.md). Traduções são informativas e não mudam normas vigentes.

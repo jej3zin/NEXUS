@@ -83,3 +83,11 @@ L’autorité du propriétaire, le contrôle humain, la vérité vérifiable et 
 ## Source portugaise
 
 [Wiki](../../wiki/README.md) · [Capacités et compétences](../../wiki/capabilities.md) · [Architecture](../../wiki/architecture.md) · [Premiers pas](../../wiki/getting-started.md) · [Gouvernance](../../wiki/governance.md)
+
+## Références techniques (portugais)
+
+- [Rôles des agents](../../agents/README.md)
+- [Catalogue éditorial de 36 catégories de compétences](../../skills/README.md)
+- [Index de l’architecture technique](../../architecture/README.md)
+
+Ces catégories ne sont pas des compétences exécutables et ces documents ne confèrent aucune permission.
