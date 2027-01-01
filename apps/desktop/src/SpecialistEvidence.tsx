@@ -1,3 +1,4 @@
+import {SpecialistAdvice} from "./SpecialistAudit";
 import {InferenceUsage} from "./InferenceUsage";
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
@@ -50,6 +51,7 @@ export function SpecialistEvidence({agent,visible=true}:{agent:string;visible?:b
  <p>Contagens de tarefas e transições reais, não métricas de inteligência. Nenhuma promoção NX ou melhoria do modelo é inferida.</p>
  {error?<p role="status">Evidências indisponíveis.</p>:!evidence?<p role="status">Consultando registros locais…</p>:<>
  <dl>{Object.entries(evidence.states).map(([state,count])=><div key={state}><dt>{names[state]??state}</dt><dd>{count}</dd></div>)}</dl>
+ <SpecialistAdvice states={evidence.states} usage={evidence.usage}/>
  {evidence.usage_retention_limit===2000 && <>
  <h4>Consumo de inferência</h4>
  <InferenceUsage values={[evidence.usage]}/>

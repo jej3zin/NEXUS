@@ -271,6 +271,7 @@ class ProjectDotTests(TestCase):
         with closing(self.agents.connect()) as db, db:
             db.execute("UPDATE agent_dot_bindings SET intent='{' WHERE task_id=?", (ident,))
         self.assertIsNone(self.report()["advisory_budget"])
+        self.assertEqual(self.report()["specialist_audit"],dict(issue="admissions",groups=[]))
         with self.assertRaises(BudgetConflict):
             self.agents.submit_dot("reviewer", self.goal, dict(self.binding(),review_id="f"*32))
 
@@ -390,6 +391,7 @@ class ProjectDotTests(TestCase):
         with closing(self.agents.connect()) as db, db:
             db.execute("DELETE FROM project_dot_reservations")
         self.assertIsNone(self.report()["dot_budget"])
+        self.assertEqual(self.report()["specialist_audit"],dict(issue="ledger",groups=[]))
         with self.assertRaises(BudgetConflict):
             runtime_profile(self.agents,ident,self.project,DEFAULT_PROFILE)
         with self.assertRaises(BudgetConflict) as denied:
@@ -506,6 +508,7 @@ class ProjectDotTests(TestCase):
         with closing(self.agents.connect()) as db, db:
             db.execute("UPDATE agent_tasks SET goal='different' WHERE id=?", (ident,))
         self.assertIsNone(self.report()["dot_budget"])
+        self.assertEqual(self.report()["specialist_audit"],dict(issue="ledger",groups=[]))
         with self.assertRaises(BudgetConflict) as denied:
             self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id="e"*32))
         self.assertEqual(denied.exception.reason,"dot_ledger")
@@ -553,6 +556,119 @@ class ProjectDotTests(TestCase):
             self.assertEqual(error.exception.reason,"dot_ledger")
         self.assertTrue(self.agents.transition(ident,"running","failed"))
         self.assertEqual(self.report()["dot_budget"]["released"],1)
+
+    def test_audit_separates_specialists_and_retains_settled_consumption(self):
+        from nexus.agent_usage import measure
+        from nexus.project_dot_budget import begin_dispatch
+        roles=["planner","reviewer","archivist"]
+        tasks=[dict(key=role,title=role,acceptance="Checked",depends_on=[],kind="agent",
+                    arguments=dict(role=role,goal="Synthetic private scope")) for role in roles]
+        project=self.projects.create(self.g,"Synthetic",tasks,dict(dot_tokens=20000,dot_time_seconds=300))["id"]
+        self.projects.transition(self.g,project,"approve",True)
+        state=self.projects.get(self.g,project)
+        for i,task in enumerate(state["coordination"]["tasks"]):
+            proposal=task["dot_handoff"]
+            agent,goal=proposal["agent"],proposal["goal"]
+            receipt=dict(self.receipt(),agent=agent,goal_sha256=sha256(goal.encode()).hexdigest())
+            binding=binding_for(self.g,receipt,str(i)*32,project_ref=proposal["project_ref"])
+            ident=self.agents.submit_dot(agent,goal,binding)["id"]
+            if agent=="planner":
+                self.agents.cancel(ident)
+                continue
+            self.agents.transition(ident,"queued","running",dot_review=binding["review_id"])
+            begin_dispatch(self.agents,ident,binding)
+            if agent=="reviewer":
+                with patch("nexus.agent_usage.monotonic_ns",side_effect=[0,2000000]):
+                    with measure(self.agents,ident,512) as observe:
+                        observe(8,2)
+                self.agents.transition(ident,"running","completed","Private",dot_review=binding["review_id"])
+            else:
+                self.agents.transition(ident,"running","interrupted")
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM agent_inference_usage")
+            db.execute("DELETE FROM agent_execution_events")
+        report=self.projects.delegation_evidence(self.g,project)
+        audit=report["specialist_audit"]
+        self.assertIsNone(audit["issue"])
+        groups={r["agent"]:r for r in audit["groups"]}
+        self.assertEqual(set(groups),set(roles))
+        self.assertEqual(groups["planner"]["released"],1)
+        self.assertEqual(groups["planner"]["reserved_tokens"],0)
+        self.assertEqual(groups["reviewer"]["tokens"],10)
+        self.assertEqual(groups["reviewer"]["wall_us"],2000)
+        self.assertEqual(groups["archivist"]["interrupted"],1)
+        self.assertEqual(groups["archivist"]["retained"],1)
+        self.assertEqual(groups["archivist"]["reserved_tokens"],4608)
+        self.assertEqual(groups["archivist"]["reserved_us"],120000000)
+        self.assertTrue(all(row["trace_gaps"]==1 for row in groups.values()))
+        self.assertEqual(self.report()["specialist_audit"]["groups"],[])
+        self.assertNotIn("Private",json.dumps(audit))
+        self.assertNotIn(ident,json.dumps(audit))
+        self.assertFalse(report["authorization_to_execute"])
+
+    def test_audit_covers_more_than_display_window_and_is_read_only(self):
+        from uuid import uuid4
+        from nexus.project_evidence import evidence
+        self.start_project(dot_tokens=4608,max_attempts=60)
+        for _ in range(60):
+            ident=self.agents.submit_dot("reviewer",self.goal,dict(self.binding(),review_id=uuid4().hex))["id"]
+            self.assertTrue(self.agents.cancel(ident))
+        with closing(self.agents.connect()) as db:
+            db.execute("PRAGMA query_only=ON")
+            db.execute("BEGIN")
+            state=self.projects.detail(db,self.project)
+            before=tuple(db.iterdump())
+            result=evidence(db,state)
+            self.assertEqual(tuple(db.iterdump()),before)
+        self.assertEqual(len(result["advisory"]),50)
+        self.assertTrue(result["window_limited"])
+        group,=result["specialist_audit"]["groups"]
+        self.assertEqual((group["admitted"],group["released"],group["cancelled"]),(60,60,60))
+        self.assertEqual(group["reserved_tokens"],0)
+        self.assertEqual(self.report()["specialist_audit"],result["specialist_audit"])
+
+    def test_uncapped_audit_never_invents_missing_usage(self):
+        from nexus.agent_usage import measure
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
+        with measure(self.agents,ident,512) as observe:
+            observe(0,0)
+        self.agents.transition(ident,"running","failed")
+        group,=self.report()["specialist_audit"]["groups"]
+        self.assertEqual((group["failed"],group["measured"],group["tokens"]),(1,1,0))
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM agent_inference_usage")
+        group,=self.report()["specialist_audit"]["groups"]
+        self.assertEqual((group["measured"],group["unmeasured"],group["held"]),(0,1,0))
+
+    def test_audit_refuses_inconsistent_usage_without_changing_receipts(self):
+        from nexus.agent_usage import measure
+        self.start_project(dot_time_seconds=5,dot_tokens=4608)
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
+        with measure(self.agents,ident,512) as observe:
+            observe(18,2)
+        self.agents.transition(ident,"running","completed","Private",dot_review=self.binding()["review_id"])
+        before=self.report()
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_inference_usage SET output_tokens=3")
+        after=self.report()
+        self.assertEqual(after["specialist_audit"],dict(issue="usage",groups=[]))
+        self.assertEqual(after["dot_budget"],before["dot_budget"])
+        self.assertEqual(after["advisory"][0]["receipt_sha256"],before["advisory"][0]["receipt_sha256"])
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_inference_usage SET output_tokens=2")
+            db.execute("INSERT INTO agent_inference_usage VALUES(NULL,?,500,0,0)",(ident,))
+        self.assertEqual(self.report()["specialist_audit"]["issue"],"usage")
+
+    def test_audit_refuses_inconsistent_identity_even_outside_history(self):
+        self.start_project(dot_tokens=4608)
+        ident=self.agents.submit_dot("reviewer",self.goal,self.binding())["id"]
+        self.begin_call(ident)
+        with closing(self.agents.connect()) as db, db:
+            db.execute("DELETE FROM agent_execution_events")
+            db.execute("UPDATE agent_dot_bindings SET intent=json_set(intent,'$.model_revision',99)")
+        self.assertEqual(self.report()["specialist_audit"],dict(issue="binding",groups=[]))
 
     def test_guardian_stop_rejects_project_dot(self):
         binding = self.binding()
@@ -685,6 +801,11 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
 
                 evidence = await client.get(f"/api/v1/projects/{fixture.project}/delegations")
                 self.assertEqual(evidence.status_code, 200, evidence.text)
+                audit = evidence.json()["specialist_audit"]
+                self.assertIsNone(audit["issue"])
+                group, = audit["groups"]
+                self.assertEqual((group["measured"],group["partial"],group["failed"]),(1,1,1))
+                self.assertEqual((group["tokens"],group["reserved_tokens"]),(53,4608))
                 ledger = evidence.json()["dot_budget"]
                 self.assertEqual(ledger["released"],0)
                 self.assertEqual(ledger["required_tokens"],{"reviewer":4608})
@@ -704,6 +825,7 @@ class ProjectDotHttpTests(IsolatedAsyncioTestCase):
                 self.assertEqual(specialist.status_code, 200, specialist.text)
                 totals = specialist.json()["usage"]
                 self.assertEqual(ledger["wall_us"]["used"], totals["wall_us"])
+                self.assertEqual(group["wall_us"],totals["wall_us"])
                 self.assertEqual(totals["calls"], 2)
                 self.assertEqual(totals["output_samples"], 1)
                 self.assertEqual(totals["output_us"], completed["usage"]["wall_us"])

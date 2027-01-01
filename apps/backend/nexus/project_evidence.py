@@ -73,6 +73,115 @@ def advisory(db, binding, row, tasks, current, history):
             if status == "completed" and path in candidates else None}
 
 
+def _audit_group(agent):
+    return dict(agent=agent, admitted=0, active=0, completed=0, failed=0, interrupted=0,
+                cancelled=0, trace_gaps=0, measured=0, partial=0, unmeasured=0, held=0,
+                retained=0, released=0, wall_us=0, tokens=0, reserved_us=0, reserved_tokens=0)
+
+
+def _account(group, row, dot):
+    """Reconcile one single-call Dot. Absence after retention is not a measured zero."""
+    state = dot["state"]
+    active = state in {"queued", "running", "stopping"}
+    group["admitted"] += 1
+    group["active" if active else state] += 1
+    group["trace_gaps"] += int(not dot["trace_complete"])
+    status, phase = row["status"], row["phase"]
+    sample = dot.get("usage")
+    wall, tokens = row["wall_us"], row["tokens"]
+    if sample:
+        if sample["calls"] != 1 or state == "queued" or status == "held":
+            return "usage"
+        full = sample["input_samples"] == sample["output_samples"] == 1
+        known = (sample["input_tokens"] or 0) + (sample["output_tokens"] or 0)
+        if status is None:
+            wall, tokens = sample["wall_us"], known
+            status = "measured" if full else "partial"
+        elif (wall != sample["wall_us"] or (status == "measured") != full
+              or (tokens != known if full else tokens < known)):
+            return "usage"
+    if phase in {"interrupted", "failed", "cancelled"}:
+        # balances() already checked the release against the original hold.
+        if state != phase or status != "held":
+            return "dispatch"
+        group["released"] += 1
+    elif status is None:
+        group["unmeasured"] += 1
+    elif status == "held":
+        if ((phase == "pending" and not active) or (phase == "started" and state == "queued")
+                or not 1 <= wall <= 120000000 or not 544 <= tokens <= 4608):
+            return "dispatch"
+        group["held"] += 1
+        group["retained"] += int(not active)
+        group["reserved_us"] += wall
+        group["reserved_tokens"] += tokens
+    else:
+        if phase == "pending" or state == "queued":
+            return "dispatch"
+        group[status] += 1
+        group["wall_us"] += wall
+        if status == "measured":
+            group["tokens"] += tokens
+        elif row["status"] == "partial":
+            group["reserved_tokens"] += tokens
+    return None
+
+
+def specialist_audit(db, project, tasks, current, events, admissions, accounting):
+    """Bound the rollup by the admission cap, not by the 50 displayed executions."""
+    def unavailable(reason):
+        return {"issue": reason, "groups": []}
+
+    if admissions is None or admissions["used"] > admissions["limit"]:
+        return unavailable("admissions")
+    if accounting.get("dot_budget", {}) is None:
+        return unavailable("ledger")
+    budget = accounting.get("dot_budget")
+    rows = db.execute("""
+        SELECT b.task_id,b.review_id,b.intent,r.project_id,r.wall_us,r.tokens,r.status,
+               d.phase,d.binding_sha256
+        FROM agent_dot_bindings b
+        LEFT JOIN project_dot_reservations r USING(task_id)
+        LEFT JOIN project_dot_dispatch d USING(task_id)
+        WHERE CASE WHEN json_valid(b.intent)
+                   THEN json_extract(b.intent,'$.project_ref.project_id')=? END
+        ORDER BY b.rowid DESC LIMIT 61""", (project,)).fetchall()
+    if len(rows) != admissions["used"]:
+        return unavailable("admissions")
+    verified = []
+    for row in rows:
+        if ((budget is not None) != (row["status"] is not None)
+                or row["project_id"] not in (None, project)):
+            return unavailable("ledger")
+        try:
+            binding = json.loads(row["intent"])
+            if (binding["project_ref"]["project_id"] != project or
+                    (row["phase"] is not None and (budget is None or
+                     sha256(row["intent"].encode()).hexdigest() != row["binding_sha256"]))):
+                return unavailable("binding")
+            verified.append(advisory(db, binding, row, tasks, current, events[row["task_id"]][::-1]))
+        except (KeyError, TypeError, ValueError, AttributeError, RecursionError):
+            return unavailable("binding")
+    attach_usage(db, verified)
+    groups = {}
+    for row, dot in zip(rows, verified):
+        agent = dot["agent"]
+        if agent not in groups:
+            groups[agent] = _audit_group(agent)
+        issue = _account(groups[agent], row, dot)
+        if issue:
+            return unavailable(issue)
+    if budget is not None:
+        def total(key):
+            return sum(g[key] for g in groups.values())
+        if any(total(k) != budget[k] for k in ("held", "partial", "released")):
+            return unavailable("ledger")
+        for key, reserved in (("wall_us", "reserved_us"), ("tokens", "reserved_tokens")):
+            if key in budget and total(key) + total(reserved) != budget[key]["used"]:
+                return unavailable("ledger")
+    return {"issue": None, "groups": [groups[agent] for agent in sorted(groups)]}
+
+
 def evidence(db, state):
     current = checkpoint(state)
     tasks = {t["key"]: t for t in state["tasks"] if t["definition"]["kind"] == "agent"}
@@ -116,7 +225,9 @@ def evidence(db, state):
     from nexus.project_dot_budget import balances
     attach_usage(db, dots)
     admissions = advisory_budget(db, state["id"], state["plan"]["max_attempts"])
+    accounting = balances(db, state["id"], state["plan"], admissions, dots)
+    audit = specialist_audit(db, state["id"], tasks, current, events, admissions, accounting)
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
-            "advisory_budget": admissions, **balances(db, state["id"], state["plan"], admissions, dots),
+            "advisory_budget": admissions, "specialist_audit": audit, **accounting,
             "formal": list(formal_rows.values()), "advisory": dots,
             "invalid_bindings": invalid, "window_limited": truncated}

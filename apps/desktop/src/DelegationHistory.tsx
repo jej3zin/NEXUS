@@ -1,3 +1,4 @@
+import {ProjectAudit} from "./SpecialistAudit";
 import {InferenceUsage} from "./InferenceUsage";
 import {dotAdvice} from "./recoveryAdvice";
 import {DelegationSummary} from "./DelegationSummary";
@@ -67,7 +68,7 @@ function Entries({report,observed}: {report: Report;observed: number}) {
             {report.dot_budget?.wall_us && " · "+(row.reservation_release.wall_us/1000000).toLocaleString("pt-BR",{maximumFractionDigits:6})+" s"}
             {report.dot_budget?.tokens && " · "+row.reservation_release.tokens.toLocaleString("pt-BR")+" tokens"}
           </p>}
-          <InferenceUsage values={[row.usage]}/>
+          {!report.specialist_audit?.issue && <InferenceUsage values={[row.usage]}/>}
           <p>Revisão do especialista {row.agent_revision} · revisão do modelo {row.model_revision}</p>
           {!row.checkpoint_matches && <p>O projeto mudou desde esta proposta.</p>}
           <p>Checkpoint original · <code>{row.checkpoint}</code></p>
@@ -133,7 +134,9 @@ function Lookup({scope,onUnavailable}: Props) {
       </p>}
       {scope.kind==="project" && report.advisory_budget===null &&
         <p role="alert">Contagem de consultas indisponível. Novos encaminhamentos do projeto estão bloqueados.</p>}
-      {scope.kind==="project" && <DotBalances budget={report.dot_budget}/>}
+      {scope.kind==="project" && (!report.specialist_audit?.issue || report.dot_budget===null) &&
+        <DotBalances budget={report.dot_budget}/>}
+      {scope.kind==="project" && <ProjectAudit report={report}/>}
       <Entries report={report} observed={observed}/>
     </>}
   </section>;

@@ -1,3 +1,4 @@
+import {validateAudit,type SpecialistAudit} from "./auditChecks";
 export type Scope = { project: string } & (
   | { kind: "project"; checkpoint: string }
   | { kind: "formal"; task: string; agent: string; state: string }
@@ -13,6 +14,7 @@ type Advisory = Entry & {reservation_retained?:"started"|"unknown"; reservation_
 type Balance = {limit:number; used:number; remaining:number; warning:boolean};
 export type DotBudget = {released?:number; required_tokens?:Record<string,number>; wall_us?:Balance; tokens?:Balance; held:number; partial:number};
 export type Report = {project_id: string; checkpoint: string; authorization_to_execute: false;
+  specialist_audit?: SpecialistAudit;
   dot_budget?: DotBudget | null;
   advisory_budget?: {limit:number; used:number; remaining:number} | null;
   formal: Formal[]; advisory: Advisory[]; invalid_bindings: number; window_limited: boolean};
@@ -110,11 +112,13 @@ export function readDelegations(raw: unknown, scope: Scope): Report {
   const totalReleased=ledger?.released??0;
   if (released>totalReleased || (!r.window_limited && totalReleased>released+r.invalid_bindings))
     throw Error("Invalid release total");
+  validateAudit(r,new Set(tasks.values()));
   if (scope.kind === "project") return r;
   const matches = (t: Entry) => t.task_key === scope.task && t.agent === scope.agent && t.state === scope.state;
   const formal = scope.kind === "formal" ? r.formal.filter(matches) : [];
   const advisory = scope.kind === "dot" ? r.advisory.filter(d => matches(d)
     && d.execution_id === scope.execution && d.checkpoint === scope.checkpoint) : [];
   if (formal.length + advisory.length !== 1) throw new StaleSelection();
-  return {...r,formal,advisory};
+  const {specialist_audit: _audit,...selection}=r;
+  return {...selection,formal,advisory};
 }
