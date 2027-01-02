@@ -1,5 +1,6 @@
 """Durable project Dot reservations, independent of measurement retention."""
 from contextlib import closing
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import sqlite3
@@ -21,8 +22,19 @@ def _balance(limit, used):
             "warning": used * 5 >= limit * 4}
 
 
-def balances(db, project, plan, admissions, dots=None):
-    """Omit for older plans. Null means ownership or accounting cannot be verified."""
+@dataclass(frozen=True, slots=True)
+class LedgerTotals:
+    """Totals before releases. Never sufficient to authorize an admission."""
+    wall_us: int
+    tokens: int
+    held: int
+    partial: int
+
+
+def read_totals(db, project, plan, admissions) -> LedgerTotals | dict:
+    """Check every reservation, including orphans outside the binding query.
+    Older plans and invalid ledgers return their final empty or null projection.
+    """
     if not LIMITS.keys() & plan.keys():
         return {}
     unavailable = {"dot_budget": None}
@@ -41,19 +53,55 @@ def balances(db, project, plan, admissions, dots=None):
         WHERE r.project_id=?""", (project,)).fetchone()
     if count != admissions["used"] or count != matched:
         return unavailable
-    # A release is a terminal decision, never a credit to add to the balance.
-    # Recompute from the original holds, including rows outside UI retention.
-    releases = {}
-    for row in db.execute("""
+    return LedgerTotals(wall, tokens, open_count, partial)
+
+
+def balances(db, project, plan, admissions, dots=None):
+    """Admission always reads and reconciles the live ledger in the writer transaction.
+    Also retain this full query for diagnostic reads above the admission cap.
+    """
+    totals = read_totals(db, project, plan, admissions)
+    if not isinstance(totals, LedgerTotals):
+        return totals
+    rows = db.execute("""
             SELECT r.task_id,r.wall_us,r.tokens,r.status,d.phase,d.changed_at,d.binding_sha256,
                    b.intent,b.review_id,t.state,t.result,t.agent,t.goal,
                    EXISTS(SELECT 1 FROM agent_inference_usage u WHERE u.task_id=r.task_id) AS sampled
             FROM project_dot_reservations r JOIN project_dot_dispatch d USING(task_id)
             JOIN agent_dot_bindings b USING(task_id) LEFT JOIN agent_tasks t ON t.id=r.task_id
-            WHERE r.project_id=? AND d.phase IN ('cancelled','failed','interrupted')""", (project,)):
+            WHERE r.project_id=? AND d.phase IN ('cancelled','failed','interrupted')""", (project,))
+
+    def load_held():
+        return dict(db.execute("""
+            SELECT r.task_id, CASE WHEN d.phase='started' THEN 'started' ELSE 'unknown' END
+            FROM project_dot_reservations r LEFT JOIN project_dot_dispatch d USING(task_id)
+            WHERE r.project_id=? AND r.status='held'""", (project,)))
+
+    return _reconcile(plan, totals, ((row, row["sampled"]) for row in rows), load_held, dots)
+
+
+def audit_balances(plan, totals, rows, annotations, dots):
+    """Use the complete bounded snapshot, not just the displayed executions."""
+    releases = ((row, "usage" in annotations[row["task_id"]]) for row in rows
+                if row["phase"] in {"cancelled", "failed", "interrupted"})
+
+    def load_held():
+        return {row["task_id"]: "started" if row["phase"] == "started" else "unknown"
+                for row in rows if row["status"] == "held"}
+
+    return _reconcile(plan, totals, releases, load_held, dots)
+
+
+def _reconcile(plan, totals, candidates, load_held, dots):
+    # A release is a terminal decision, never a credit to add to the balance.
+    # Only annotate the visible details once every release has been verified.
+    wall, tokens = totals.wall_us, totals.tokens
+    releases = {}
+    unavailable = {"dot_budget": None}
+    for row, sampled in candidates:
         if (not 1 <= row["wall_us"] <= 120000000 or not 544 <= row["tokens"] <= 4608
                 or row["status"] != "held" or row["phase"] != row["state"] or row["result"] is not None
-                or row["sampled"] or not isinstance(row["intent"], str)
+                or sampled or not isinstance(row["intent"], str)
                 or sha256(row["intent"].encode()).hexdigest() != row["binding_sha256"]):
             return unavailable
         binding = json.loads(row["intent"])
@@ -65,19 +113,14 @@ def balances(db, project, plan, admissions, dots=None):
         tokens -= row["tokens"]
         releases[row["task_id"]] = {"reason": row["phase"], "at": row["changed_at"],
                                      "wall_us": row["wall_us"], "tokens": row["tokens"]}
-    held = {}
-    if dots and open_count > len(releases):
-        held = dict(db.execute("""
-            SELECT r.task_id, CASE WHEN d.phase='started' THEN 'started' ELSE 'unknown' END
-            FROM project_dot_reservations r LEFT JOIN project_dot_dispatch d USING(task_id)
-            WHERE r.project_id=? AND r.status='held'""", (project,)))
+    held = load_held() if dots and totals.held > len(releases) else {}
     for dot in dots or ():
         if dot["execution_id"] in releases:
             dot["reservation_release"] = releases[dot["execution_id"]]
         elif (dot["execution_id"] in held and dot["state"] in
               {"failed", "interrupted", "cancelled", "completed"}):
             dot["reservation_retained"] = held[dot["execution_id"]]
-    result = {"held": open_count - len(releases), "partial": partial, "released": len(releases)}
+    result = {"held": totals.held - len(releases), "partial": totals.partial, "released": len(releases)}
     if "dot_time_seconds" in plan:
         result["wall_us"] = _balance(plan["dot_time_seconds"] * 1000000, wall)
     if "dot_tokens" in plan:

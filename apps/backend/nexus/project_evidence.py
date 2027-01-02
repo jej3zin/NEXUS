@@ -8,6 +8,7 @@ from uuid import UUID
 
 from nexus.dot_dispatch import validate_binding
 from nexus.project_dot import advisory_budget
+from nexus.project_dot_budget import LedgerTotals, audit_balances, balances, read_totals
 from nexus.agent_usage import attach_usage
 from nexus.schema_objects import DOT_OWNER_SQL
 from nexus.projects import ProjectStore, checkpoint
@@ -103,7 +104,7 @@ def _account(group, row, dot):
               or (tokens != known if full else tokens < known)):
             return "usage"
     if phase in {"interrupted", "failed", "cancelled"}:
-        # balances() already checked the release against the original hold.
+        # The ledger already checked this release against the original hold.
         if state != phase or status != "held":
             return "dispatch"
         group["released"] += 1
@@ -182,13 +183,17 @@ class EvidenceSnapshot:
     truncated: bool
     events: dict[str, list[Row]]
     annotations: dict[str, dict]
-    accounting: dict
+    ledger: LedgerTotals | dict
+
+    @property
+    def needs_token_profiles(self):
+        if isinstance(self.ledger, LedgerTotals):
+            return "dot_tokens" in self.state["plan"]
+        return "tokens" in (self.ledger.get("dot_budget") or {})
 
 
 def capture(db, state):
     """Exhaust all project queries in the caller's single read transaction."""
-    from nexus.project_dot_budget import balances
-
     project = state["id"]
     formal_events = db.execute("""
         SELECT id,task_key,action,timestamp FROM strategic_events
@@ -204,10 +209,17 @@ def capture(db, state):
     annotations = {row["task_id"]: {"execution_id": row["task_id"], "state": row["state"]}
                    for row in rows}
     attach_usage(db, annotations.values())
-    details = [annotations[key] for key in visible if key in annotations]
-    accounting = balances(db, project, state["plan"], admissions, details)
+    if admissions and admissions["used"] > admissions["limit"]:
+        # The diagnostic detail window cannot represent the entire ledger.
+        details = [annotations[key] for key in visible if key in annotations]
+        ledger = balances(db, project, state["plan"], admissions, details)
+    else:
+        ledger = read_totals(db, project, state["plan"], admissions)
+        if isinstance(ledger, LedgerTotals) and (
+                len(rows) != admissions["used"] or any(row["project_id"] != project for row in rows)):
+            ledger = {"dot_budget": None}
     return EvidenceSnapshot(state, formal_events, admissions, rows, visible, truncated,
-                            events, annotations, accounting)
+                            events, annotations, ledger)
 
 
 def evidence(snapshot: EvidenceSnapshot):
@@ -224,7 +236,7 @@ def evidence(snapshot: EvidenceSnapshot):
     for row in formal_rows.values():
         row["claims_match_attempts"] = sum(e["action"] == "claimed" for e in row["events"]) == row["attempts"]
     rows, visible = snapshot.rows, snapshot.visible
-    admissions, accounting = snapshot.admissions, snapshot.accounting
+    admissions, accounting = snapshot.admissions, snapshot.ledger
     verified = {}
     for row in rows:
         try:
@@ -241,6 +253,8 @@ def evidence(snapshot: EvidenceSnapshot):
                 dot[field] = annotations[field]
         verified[task_id] = dot
     dots = [verified[key] for key in visible if key in verified]
+    if isinstance(accounting, LedgerTotals):
+        accounting = audit_balances(state["plan"], accounting, rows, snapshot.annotations, dots)
     invalid = len(visible) - len(dots)
     audit = specialist_audit(project, rows, verified, admissions, accounting)
     return {"project_id": state["id"], "checkpoint": current, "authorization_to_execute": False,
@@ -252,6 +266,7 @@ def evidence(snapshot: EvidenceSnapshot):
 _EXECUTIONS = """
     SELECT b.rowid AS position,b.task_id,b.review_id,b.intent,
            r.project_id,r.wall_us,r.tokens,r.status,d.phase,d.binding_sha256,
+           CASE WHEN d.phase IN ('cancelled','failed','interrupted') THEN d.changed_at END AS changed_at,
            t.agent,t.goal,t.state,t.result
     FROM agent_dot_bindings b
     LEFT JOIN project_dot_reservations r USING(task_id)

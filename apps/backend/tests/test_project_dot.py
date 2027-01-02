@@ -623,6 +623,127 @@ class ProjectDotTests(TestCase):
         with self.assertRaises(BudgetConflict):
             begin_dispatch(self.agents,ident,binding)
 
+    def test_release_validation_is_outside_read_lock_and_uses_captured_revision(self):
+        from nexus import project_dot_budget
+        from nexus.agent_budget import BudgetConflict
+
+        self.start_project(dot_tokens=4608)
+        task = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
+        self.assertTrue(self.agents.cancel(task))
+        before = self.report()
+        self.assertEqual(before["dot_budget"]["released"], 1)
+        original = project_dot_budget.sha256
+        writes = []
+
+        def change_before_hash(value):
+            if not writes:
+                with closing(sqlite3.connect(self.projects.path, timeout=0)) as db, db:
+                    db.execute("BEGIN EXCLUSIVE")
+                    db.execute("UPDATE agent_tasks SET goal='changed' WHERE id=?", (task,))
+                writes.append(task)
+            return original(value)
+
+        with patch.object(project_dot_budget, "sha256", change_before_hash):
+            self.assertEqual(self.report(), before)
+        self.assertEqual(writes, [task])
+        self.assertIsNone(self.report()["dot_budget"])
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id="c"*32))
+        self.assertEqual(denied.exception.reason, "dot_ledger")
+
+    def test_hidden_release_with_usage_invalidates_all_credits(self):
+        from uuid import uuid4
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(max_attempts=60, dot_tokens=4608)
+        tasks = []
+        for _ in range(51):
+            task = self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id=uuid4().hex))["id"]
+            self.assertTrue(self.agents.cancel(task))
+            tasks.append(task)
+        before = self.report()
+        self.assertEqual(before["dot_budget"]["released"], 51)
+        self.assertNotIn(tasks[0], [dot["execution_id"] for dot in before["advisory"]])
+        with closing(self.agents.connect()) as db, db:
+            db.execute("INSERT INTO agent_inference_usage VALUES(NULL,?,1,NULL,NULL)", (tasks[0],))
+        after = self.report()
+        self.assertIsNone(after["dot_budget"])
+        self.assertEqual(after["specialist_audit"], {"issue": "ledger", "groups": []})
+        self.assertFalse(any("reservation_release" in dot for dot in after["advisory"]))
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id="d"*32))
+        self.assertEqual(denied.exception.reason, "dot_ledger")
+
+    def test_release_ledger_checks_ownership_even_when_totals_match(self):
+        self.start_project(dot_tokens=4608)
+        first = self.project
+        a = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
+        self.assertTrue(self.agents.cancel(a))
+        self.start_project(dot_tokens=4608)
+        b = self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id="c"*32))["id"]
+        self.assertTrue(self.agents.cancel(b))
+        with closing(self.agents.connect()) as db, db:
+            db.executemany("UPDATE project_dot_reservations SET project_id=? WHERE task_id=?",
+                           [(first, b), (self.project, a)])
+        for project in (first, self.project):
+            report = self.projects.delegation_evidence(self.g, project)
+            self.assertIsNone(report["dot_budget"])
+            self.assertEqual(report["specialist_audit"]["issue"], "ledger")
+            self.assertNotIn("reservation_release", report["advisory"][0])
+
+    def test_admission_rechecks_release_under_writer_lock(self):
+        from nexus import project_dot_budget
+        self.start_project(dot_tokens=4608)
+        task = self.agents.submit_dot("reviewer", self.goal, self.binding())["id"]
+        self.assertTrue(self.agents.cancel(task))
+        self.assertEqual(self.report()["dot_budget"]["released"], 1)
+        original = project_dot_budget._reconcile
+        checked = []
+
+        def observe(*args):
+            with closing(sqlite3.connect(self.projects.path, timeout=0)) as peer:
+                with self.assertRaises(sqlite3.OperationalError) as error:
+                    peer.execute("BEGIN IMMEDIATE")
+                self.assertEqual(error.exception.sqlite_errorcode, sqlite3.SQLITE_BUSY)
+            checked.append(True)
+            return original(*args)
+
+        with patch.object(project_dot_budget, "_reconcile", observe):
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id="c"*32))
+        self.assertEqual(checked, [True])
+        budget = self.report()["dot_budget"]
+        self.assertEqual((budget["released"], budget["held"], budget["tokens"]["remaining"]), (1, 1, 0))
+
+    def test_over_cap_diagnostic_keeps_hidden_releases_and_rejects_drift(self):
+        from uuid import uuid4
+        from nexus.agent_budget import BudgetConflict
+        self.start_project(max_attempts=60, dot_tokens=4608)
+        tasks = []
+        for _ in range(51):
+            task = self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id=uuid4().hex))["id"]
+            self.assertTrue(self.agents.cancel(task))
+            tasks.append(task)
+        # Simulate a retained ledger exceeding the plan. The visible detail
+        # window cannot account for the oldest release.
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE strategic_metadata SET plan=json_set(plan,'$.max_attempts',50) WHERE project_id=?",
+                       (self.project,))
+        report = self.report()
+        self.assertEqual(report["specialist_audit"]["issue"], "admissions")
+        self.assertEqual(report["dot_budget"]["released"], 51)
+        self.assertEqual(report["dot_budget"]["required_tokens"], {"reviewer": 4608})
+        self.assertEqual(len(report["advisory"]), 50)
+        self.assertNotIn(tasks[0], [dot["execution_id"] for dot in report["advisory"]])
+        with closing(self.agents.connect()) as db, db:
+            db.execute("UPDATE agent_tasks SET goal='changed' WHERE id=?", (tasks[0],))
+        self.assertIsNone(self.report()["dot_budget"])
+        with self.assertRaisesRegex(PermissionError, "checkpoint changed"):
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id=uuid4().hex))
+        state = self.projects.get(self.g, self.project)
+        self.ref = state["coordination"]["tasks"][1]["dot_handoff"]["project_ref"]
+        with self.assertRaises(BudgetConflict) as denied:
+            self.agents.submit_dot("reviewer", self.goal, dict(self.binding(), review_id=uuid4().hex))
+        self.assertEqual(denied.exception.reason, "advisory")
+
     def test_mismatch_never_grants_credit(self):
         from nexus.agent_budget import BudgetConflict
         self.start_project(dot_tokens=4608)

@@ -368,17 +368,19 @@ class ProjectStore:
                 db.execute("BEGIN")
                 state = self.detail(db, project)
                 snapshot = capture(db, state)
-                budget = snapshot.accounting.get("dot_budget")
-                if budget and "tokens" in budget:
+                required_tokens = {}
+                if snapshot.needs_token_profiles:
                     from nexus.agent_controls import AgentControls
                     controls = AgentControls(self.path, initialize=False)
-                    budget["required_tokens"] = {}
                     roles = {t["definition"]["arguments"]["role"] for t in state["tasks"]
                              if t["definition"]["kind"] == "agent"}
                     for role in sorted(roles):
                         profile = controls.profile(role, db)["profile"]
-                        budget["required_tokens"][role] = profile["context_tokens"] + profile["output_tokens"]
+                        required_tokens[role] = profile["context_tokens"] + profile["output_tokens"]
             report = evidence(snapshot)
+            budget = report.get("dot_budget")
+            if budget and "tokens" in budget:
+                budget["required_tokens"] = required_tokens
             # Waiting for the publication lease only needs the verified report.
             # Drop the raw project, private results and unverified candidates now.
             del snapshot, state
