@@ -1,3 +1,5 @@
+import {SpecialistAdvice} from "./SpecialistAudit";
+import {InferenceUsage} from "./InferenceUsage";
 import {useEffect,useRef,useState} from "react";
 import {invoke} from "@tauri-apps/api/core";
 import {BenchmarkMeasurements} from "./BenchmarkMeasurements";
@@ -5,7 +7,7 @@ type Dimension={baseline_passed:number;candidate_passed:number;total:number};
 type Suite="specialist-exact-v1"|"specialist-exact-v2";
 const dimensionNames:Record<string,string>={dependency_order:"Ordem de dependências",duration:"Duração",cycle_detection:"Ciclos",budget:"Orçamento",parallel_duration:"Duração em paralelo",classification:"Classificação",chronology:"Cronologia",deduplication:"Duplicação",lifecycle:"Ciclo de vida",direct_relationship:"Relações diretas",identity:"Identidade",contradiction:"Contradições",uncertainty:"Incerteza",arithmetic_consistency:"Consistência aritmética",regression:"Regressões",authorization_boundary:"Limites de autorização"};
 type Comparison={metrics?:unknown;dimensions?:Record<string,Dimension>;id:string;timestamp:string;suite:string;baseline:{name:string;digest:string};candidate:{name:string;digest:string};baseline_passed:number;candidate_passed:number;total:number;gains:number;losses:number;better_on_suite:boolean};
-type Evidence={comparisons?:Comparison[];states:Record<string,number>;events:{id:number;task_id:string;state:string;timestamp:string}[];event_retention_limit:number;model_improvement_verified:boolean};
+type Evidence={usage?:unknown;usage_retention_limit?:number;comparisons?:Comparison[];states:Record<string,number>;events:{id:number;task_id:string;state:string;timestamp:string}[];event_retention_limit:number;model_improvement_verified:boolean};
 const names:Record<string,string>={queued:"Na fila",running:"Executando",completed:"Concluída",failed:"Falhou",cancelled:"Cancelada",stopping:"Interrompendo",interrupted:"Interrompida",pausing:"Pausando",paused:"Pausada"};
 export function SpecialistEvidence({agent,visible=true}:{agent:string;visible?:boolean}){
  const [evidence,setEvidence]=useState<Evidence|null>(null);
@@ -49,6 +51,12 @@ export function SpecialistEvidence({agent,visible=true}:{agent:string;visible?:b
  <p>Contagens de tarefas e transições reais, não métricas de inteligência. Nenhuma promoção NX ou melhoria do modelo é inferida.</p>
  {error?<p role="status">Evidências indisponíveis.</p>:!evidence?<p role="status">Consultando registros locais…</p>:<>
  <dl>{Object.entries(evidence.states).map(([state,count])=><div key={state}><dt>{names[state]??state}</dt><dd>{count}</dd></div>)}</dl>
+ <SpecialistAdvice states={evidence.states} usage={evidence.usage}/>
+ {evidence.usage_retention_limit===2000 && <>
+ <h4>Consumo de inferência</h4>
+ <InferenceUsage values={[evidence.usage]}/>
+ <p>Chamadas deste especialista entre as últimas 2.000 medições da instalação, inclusive falhas. O tempo inclui a espera pela resposta local. As comparações de modelos ficam separadas.</p>
+ </>}
  <p>Últimas {evidence.events.length} transições (retenção global: {evidence.event_retention_limit}).</p>
  {evidence.events.length===0?<p>Nenhum evento registrado desde a ativação da auditoria.</p>:<ol>{evidence.events.map(event=><li key={event.id}>{new Date(event.timestamp).toLocaleString("pt-BR")} · {names[event.state]??event.state} · tarefa {event.task_id.slice(0,8)}</li>)}</ol>}
  <p>Melhoria do modelo: não comprovada por estas evidências.</p></>}

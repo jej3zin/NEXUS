@@ -5,6 +5,25 @@ from nexus.knowledge_embedding_settings import DDL as KNOWLEDGE_EMBEDDING_DDL
 from nexus.knowledge_lineage import DDL as KNOWLEDGE_LINEAGE_DDL
 from nexus.knowledge_preference import DDL as KNOWLEDGE_PREFERENCE_DDL
 
+# The exact same expression is required for the SQLite index and both readers.
+# NULL is an ordinary Dot. Empty text denotes ambiguous ownership and blocks
+# admission, even when that row lies outside the visible history.
+DOT_OWNER_SQL = """CASE WHEN NOT json_valid(intent) THEN ''
+WHEN json_type(intent,'$.review_id') IS NOT 'text' THEN ''
+WHEN json_type(intent,'$.project_ref') IS NULL THEN NULL
+WHEN json_type(intent,'$.project_ref.project_id') IS NOT 'text' THEN ''
+WHEN length(json_extract(intent,'$.project_ref.project_id')) != 36 THEN ''
+ELSE json_extract(intent,'$.project_ref.project_id')
+END"""
+
+AUDIT_INDEXES = {
+    "agent_dot_bindings": f"CREATE INDEX IF NOT EXISTS dot_owner_idx ON agent_dot_bindings({DOT_OWNER_SQL})",
+    "agent_execution_audit": "CREATE INDEX IF NOT EXISTS agent_event_task_idx ON agent_execution_events(task_id)",
+    "agent_inference_usage": "CREATE INDEX IF NOT EXISTS agent_usage_task_idx ON agent_inference_usage(task_id)",
+    "project_dot_reservations": "CREATE INDEX IF NOT EXISTS dot_reservation_project_idx ON project_dot_reservations(project_id)",
+    "projects": "CREATE INDEX IF NOT EXISTS strategic_event_project_idx ON strategic_events(project_id)",
+}
+
 SCHEMA_OBJECTS = {
     "agenda": (
         """CREATE TABLE IF NOT EXISTS agenda_collection (
@@ -108,6 +127,44 @@ SCHEMA_OBJECTS = {
             VALUES(NEW.id,NEW.agent,NEW.state,strftime('%Y-%m-%dT%H:%M:%f+00:00','now'));
             DELETE FROM agent_execution_events WHERE id <= (SELECT max(id)-2000 FROM agent_execution_events);
         END""",
+    ),
+    "project_dot_reservations": (
+        """CREATE TABLE IF NOT EXISTS project_dot_reservations (
+        task_id TEXT PRIMARY KEY NOT NULL REFERENCES agent_dot_bindings(task_id),
+        project_id TEXT NOT NULL REFERENCES strategic_projects(id),
+        wall_us INTEGER NOT NULL CHECK(typeof(wall_us)='integer' AND wall_us BETWEEN 1 AND 86400000000),
+        tokens INTEGER NOT NULL CHECK(typeof(tokens)='integer' AND tokens BETWEEN 0 AND 1049088),
+        status TEXT NOT NULL CHECK(status IN ('held','partial','measured')))""",
+    ),
+    "project_dot_dispatch": (
+        """CREATE TABLE IF NOT EXISTS project_dot_dispatch (
+        task_id TEXT PRIMARY KEY NOT NULL REFERENCES project_dot_reservations(task_id),
+        binding_sha256 TEXT NOT NULL CHECK(length(binding_sha256)=64),
+        phase TEXT NOT NULL CHECK(phase IN ('pending','started','cancelled','failed','interrupted')),
+        changed_at TEXT NOT NULL)""",
+        """CREATE TRIGGER IF NOT EXISTS project_dot_dispatch_once BEFORE UPDATE ON project_dot_dispatch
+        WHEN OLD.phase!='pending' OR NEW.phase='pending' OR NEW.task_id!=OLD.task_id
+             OR NEW.binding_sha256!=OLD.binding_sha256
+        BEGIN SELECT RAISE(ABORT,'invalid project dispatch transition'); END""",
+        """CREATE TRIGGER IF NOT EXISTS project_dot_release AFTER UPDATE OF state ON agent_tasks
+        WHEN OLD.state IN ('queued','running','stopping')
+             AND NEW.state IN ('cancelled','failed','interrupted') AND NEW.result IS NULL
+        BEGIN
+            UPDATE project_dot_dispatch
+            SET phase=NEW.state, changed_at=strftime('%Y-%m-%dT%H:%M:%f+00:00','now')
+            WHERE task_id=NEW.id AND phase='pending'
+              AND EXISTS (SELECT 1 FROM project_dot_reservations WHERE task_id=NEW.id AND status='held')
+              AND NOT EXISTS (SELECT 1 FROM agent_inference_usage WHERE task_id=NEW.id);
+        END""",
+    ),
+    "agent_inference_usage": (
+        """CREATE TABLE IF NOT EXISTS agent_inference_usage (
+        id INTEGER PRIMARY KEY, task_id TEXT NOT NULL REFERENCES agent_tasks(id),
+        wall_us INTEGER NOT NULL CHECK(typeof(wall_us)='integer' AND wall_us BETWEEN 1 AND 86400000000),
+        input_tokens INTEGER CHECK(input_tokens IS NULL OR
+            (typeof(input_tokens)='integer' AND input_tokens BETWEEN 0 AND 1048576)),
+        output_tokens INTEGER CHECK(output_tokens IS NULL OR
+            (typeof(output_tokens)='integer' AND output_tokens BETWEEN 0 AND 512)))""",
     ),
     "specialist_evaluations": (
         """CREATE TABLE IF NOT EXISTS specialist_evaluations (id TEXT PRIMARY KEY, agent TEXT NOT NULL, timestamp TEXT NOT NULL, report TEXT NOT NULL)""",
@@ -276,3 +333,5 @@ def initialize_domain(db, domain):
     # Standalone stores remain usable with unversioned databases.
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='schema_version' AND type='table'").fetchone() is None:
         create_domain(db, domain)
+        if domain in AUDIT_INDEXES:
+            db.execute(AUDIT_INDEXES[domain])

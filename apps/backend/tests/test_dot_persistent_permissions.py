@@ -10,7 +10,7 @@ from unittest.mock import patch
 from nexus.agents import AgentTasks
 from nexus.guardian import RuntimeGuardian, Policy
 from nexus.guardian_storage import provision_guardian, open_guardian
-from nexus.schema import initialize_schema, check_schema
+from nexus.schema import SCHEMA_VERSION, initialize_schema, check_schema
 from nexus.dot_dispatch import (binding_for, require_permission, list_permissions,
                                 revoke_permission, check_binding)
 from nexus.dot_permissions_persistent import available, issue, CREATE, REVOKE
@@ -106,12 +106,31 @@ class PersistentPermissionTests(TestCase):
             issue(standalone,self.store,self.bound(standalone))
         with closing(self.store.connect()) as db, db:
             db.execute("DROP TABLE agent_dot_permissions")
+            db.execute("DROP TABLE agent_inference_usage")
             db.execute("UPDATE schema_version SET version=21")
         initialize_schema(self.path)
         check_schema(self.path)
         with closing(self.store.connect()) as db:
-            self.assertEqual(tuple(db.execute("SELECT version FROM schema_version").fetchone()),(22,))
+            self.assertEqual(tuple(db.execute("SELECT version FROM schema_version").fetchone()),(SCHEMA_VERSION,))
             self.assertEqual(tuple(db.execute("SELECT count(*) FROM agent_dot_permissions").fetchone()),(0,))
+            self.assertEqual(db.execute("SELECT count(*) FROM agent_inference_usage").fetchone()[0],0)
+
+    def test_usage_migration_preserves_permission_metadata_and_independent_revocation(self):
+        key = self.create()
+        with closing(self.store.connect()) as db, db:
+            before = tuple(db.execute("SELECT * FROM agent_dot_permissions WHERE id=?", (key,)).fetchone())
+            db.execute("DROP TABLE agent_inference_usage")
+            db.execute("UPDATE schema_version SET version=22")
+        initialize_schema(self.path)
+        check_schema(self.path)
+        with closing(self.store.connect()) as db:
+            after = tuple(db.execute("SELECT * FROM agent_dot_permissions WHERE id=?", (key,)).fetchone())
+            self.assertEqual(before, after)
+            self.assertEqual(db.execute("SELECT count(*) FROM agent_inference_usage").fetchone()[0], 0)
+        reopened = open_guardian(self.security, self.policy)
+        self.assertTrue(revoke_permission(reopened, key, store=self.store))
+        with self.assertRaises(PermissionError):
+            require_permission(self.g, key, self.bound(key=key), store=self.store)
 
     def test_missing_audit_tamper_and_failed_creation(self):
         key=self.create()

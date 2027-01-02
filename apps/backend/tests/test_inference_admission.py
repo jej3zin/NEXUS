@@ -19,6 +19,8 @@ SHA = "a"*40
     ("POST", "/api/v1/advanced-memory/index/rebuild"),
     ("POST", "/api/v1/advanced-memory/hybrid"),
     ("POST", "/api/v1/agents/tasks/fixture/plan"),
+    ("POST", "/api/v1/agents/dots/dispatch"),
+    ("POST", "/api/v1/agents/dots/dispatch/"),
     ("POST", "/api/v1/agents/evaluations/planner"),
     ("POST", "/api/v1/projects/preview"),
     ("POST", "/api/v1/cognition/propose"),
@@ -39,6 +41,8 @@ def test_model_workload_routes(method, path):
     ("POST", "/api/v1/chat/fixture/cancel"),
     ("POST", "/api/v1/compute/jobs/fixture/cancel"),
     ("POST", "/api/v1/agents/tasks/fixture/cancel"),
+    ("POST", "/api/v1/agents/dots/permissions/fixture/revoke"),
+    ("GET", "/api/v1/projects/fixture/delegations"),
     ("GET", "/api/v1/developer/startup"),
     ("GET", "/api/v1/model-router/catalog"),
     ("POST", "/api/v1/memories"), ("GET", "/api/v1/memories/search"),
@@ -121,3 +125,73 @@ def test_chunk_routes_require_managed_inference_lease():
     from nexus.inference_admission import requires_inference_lease
     for suffix in ("refresh", "search", "search-global"):
         assert requires_inference_lease("POST", "/api/v1/advanced-memory/index/chunks/" + suffix)
+
+
+def test_reservation_precedes_dot_consent_queue_and_inference(profile):
+    managed, scope = profile
+    dispatch = scope | {"path": "/api/v1/agents/dots/dispatch"}
+    calls = []
+
+    async def downstream(request, receive, send):
+        calls.append(request["path"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    revoke = "/api/v1/agents/dots/permissions/fixture/revoke"
+    with endurance_reservation(managed, RUN) as (_, finish):
+        assert call(downstream, dispatch)[0]["status"] == 409
+        assert calls == []
+        assert call(downstream, scope | {"path": revoke})[0]["status"] == 200
+        assert calls == [revoke]
+        finish(cleanup_verified=True)
+    assert call(downstream, dispatch)[0]["status"] == 200
+    assert calls == [revoke, dispatch["path"]]
+
+    # Loss of the owner releases its lock but leaves a recovery marker.
+    with endurance_reservation(managed, RUN):
+        pass
+    assert call(downstream, dispatch)[0]["status"] == 409
+    assert calls == [revoke, dispatch["path"]]
+
+
+def test_inflight_dot_excludes_endurance_until_response_finished(profile):
+    managed, scope = profile
+
+    async def dispatch(request, receive, send):
+        with pytest.raises(InferenceBusy):
+            with endurance_reservation(managed, RUN):
+                pytest.fail("Exclusive admission while a Dot was in progress")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    assert call(dispatch, scope | {"path": "/api/v1/agents/dots/dispatch"})[0]["status"] == 200
+    with endurance_reservation(managed, RUN) as (_, finish):
+        finish(cleanup_verified=True)
+
+
+@pytest.mark.parametrize("managed_profile", [True, False])
+def test_chat_stream_protects_preparation_and_body_from_specialists(profile, managed_profile):
+    from nexus.agent_budget import GenerationBusy, inference_slot
+    _, scope = profile
+    state = scope["app"].state
+    if not managed_profile:
+        state.release_sha = None
+
+    async def stream(scope, receive, send):
+        with pytest.raises(GenerationBusy), inference_slot(state.db):
+            pytest.fail("Specialist during preparation")
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await asyncio.sleep(0)
+        with pytest.raises(GenerationBusy), inference_slot(state.db):
+            pytest.fail("Specialist during streaming")
+        await send({"type": "http.response.body", "body": b""})
+
+    assert call(stream, scope)[0]["status"] == 200
+    with inference_slot(state.db):
+        assert call(stream, scope)[0]["status"] == 429
+
+        async def control(scope, receive, send):
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        assert call(control, scope | {"path":"/api/v1/chat/fixture/cancel"})[0]["status"] == 200
+        assert call(control, scope | {"path":"/api/v1/guardian/stop"})[0]["status"] == 200

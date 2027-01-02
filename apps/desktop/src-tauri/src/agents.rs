@@ -17,14 +17,24 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
   "dot-permissions" => client.get("http://127.0.0.1:8765/api/v1/agents/dots/permissions"),
   "dot-permission-revoke" if confirmed==Some(true) && task.len()==32 && task.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) =>
    client.post(format!("http://127.0.0.1:8765/api/v1/agents/dots/permissions/{task}/revoke")).json(&serde_json::json!({"confirmed":true})),
-  "dot-preview" | "dot-dispatch" if confirmed==Some(true) && matches!(agent.as_str(),"planner"|"archivist"|"reviewer") && !goal.trim().is_empty() && goal.chars().count()<=4000 && task.len()<=512 => {
+  "dot-preview" | "dot-dispatch" if confirmed==Some(true) && matches!(agent.as_str(),"planner"|"archivist"|"reviewer") && !goal.trim().is_empty() && goal.chars().count()<=4000 && task.len()<=768 => {
    let refs: serde_json::Value = serde_json::from_str(&task).map_err(|_| "Invalid Dot references")?;
    let dispatch = action=="dot-dispatch";
    if dispatch && provider!="ollama" { return Err("Dot runtime unavailable".into()); }
-   let object = refs.as_object().filter(|o| (if dispatch { (3..=5).contains(&o.len()) } else { o.len()==2 }) && o.contains_key("model") && o.contains_key("skill")).ok_or("Invalid Dot references")?;
+   let object = refs.as_object().filter(|o| (if dispatch { (3..=6).contains(&o.len()) } else { (2..=3).contains(&o.len()) }) && o.contains_key("model") && o.contains_key("skill")).ok_or("Invalid Dot references")?;
    let model = object.get("model").and_then(|v|v.as_str()).filter(|s|s.len()<=265).ok_or("Invalid model identity")?;
    let skill = object.get("skill").filter(|v|v.is_null()||v.as_str().is_some_and(|s|s.len()<=44)).ok_or("Invalid skill identity")?;
    let mut payload=serde_json::json!({"agent":agent,"provider":provider,"model":model,"skill":skill,"goal":goal,"confirmed":true});
+   let project_ref=object.get("project_ref");
+   if let Some(reference)=project_ref {
+    let r=reference.as_object().filter(|o|o.len()==3).ok_or("Invalid project reference")?;
+    let valid_hex=|s:&str|s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b));
+    let id=r.get("project_id").and_then(|v|v.as_str()).filter(|s|s.len()==36&&s.bytes().enumerate().all(|(i,b)|if matches!(i,8|13|18|23){b==b'-'}else{b.is_ascii_digit()||(b'a'..=b'f').contains(&b)})).ok_or("Invalid project identity")?;
+    let key=r.get("task_key").and_then(|v|v.as_str()).filter(|s|!s.is_empty()&&s.len()<=40&&s.as_bytes()[0].is_ascii_lowercase()&&s.bytes().all(|b|b.is_ascii_lowercase()||b.is_ascii_digit()||b==b'-')).ok_or("Invalid project task")?;
+    let checkpoint=r.get("checkpoint").and_then(|v|v.as_str()).filter(|s|s.len()==64&&valid_hex(s)).ok_or("Invalid project checkpoint")?;
+    if provider!="ollama" || !skill.is_null() {return Err("Project Dot requires text-only Ollama".into());}
+    payload["project_ref"]=serde_json::json!({"project_id":id,"task_key":key,"checkpoint":checkpoint});
+   }
    if dispatch {
     let review=object.get("review_id").and_then(|v|v.as_str()).filter(|s|s.len()==32 && s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))).ok_or("Invalid Dot review")?;
     payload["review_id"]=serde_json::json!(review);
@@ -32,8 +42,8 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
      None => "task",
      Some(v) => v.as_str().filter(|s|matches!(*s,"task"|"always"|"persistent"|"saved")).ok_or("Invalid permission mode")?,
     };
-    let expected=3+(if object.contains_key("permission_mode"){1}else{0})+(if mode=="saved"{1}else{0});
-    if object.len()!=expected || (mode!="saved" && object.contains_key("permission_id")) || (mode!="task" && !skill.is_null()) { return Err("Invalid permission scope".into()); }
+    let expected=3+(if object.contains_key("permission_mode"){1}else{0})+(if mode=="saved"{1}else{0})+(if project_ref.is_some(){1}else{0});
+    if (project_ref.is_some() && mode!="task") || object.len()!=expected || (mode!="saved" && object.contains_key("permission_id")) || (mode!="task" && !skill.is_null()) { return Err("Invalid permission scope".into()); }
     payload["permission_mode"]=serde_json::json!(mode);
     if mode=="saved" {
      let id=object.get("permission_id").and_then(|v|v.as_str()).filter(|s|s.len()==32 && s.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b))).ok_or("Invalid permission identity")?;
@@ -41,6 +51,7 @@ pub(crate) async fn backend_agents(action: String, agent: String, goal: String, 
     }
     client.post("http://127.0.0.1:8765/api/v1/agents/dots/dispatch").timeout(std::time::Duration::from_secs(150)).json(&payload)
    } else {
+    if object.len()!=2+(if project_ref.is_some(){1}else{0}) {return Err("Invalid Dot preview fields".into());}
     client.post("http://127.0.0.1:8765/api/v1/agents/dots/preview").timeout(std::time::Duration::from_secs(15)).json(&payload)
    }
   },
@@ -164,6 +175,7 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
    "autonomy-save" if confirmed => client.post(format!("{base}/autonomy-review")).json(&payload),
    "batch" if valid_project && confirmed => client.post(format!("{base}/{project}/batch")).json(&payload),
    "get" if valid_project => client.get(format!("{base}/{project}")),
+   "delegations" if valid_project && key.is_empty() && payload == serde_json::json!({}) => client.get(format!("{base}/{project}/delegations")),
    "audit" if valid_project => client.get(format!("{base}/{project}/audit")),
    "approve" | "pause" | "resume" | "cancel" if valid_project && confirmed => client.post(format!("{base}/{project}/control/{action}")).json(&payload),
    "run" | "accept" | "retry" if valid_project && valid_key && confirmed => client.post(format!("{base}/{project}/tasks/{key}/{action}")).json(&payload),
@@ -172,6 +184,14 @@ pub(crate) async fn backend_projects(action: String, project: String, key: Strin
  // Allow the bounded 300s backend preview to finish, without changing other actions.
  let timeout = if action == "preview" { 310 } else { 100 };
  let mut response = req.bearer_auth(local_token()?).timeout(std::time::Duration::from_secs(timeout)).send().await.map_err(|_| "Projects unavailable")?;
+ // Only disclose a bounded failure category to the read-only audit panel.
+ if action == "delegations" {
+  match response.status().as_u16() {
+   401 | 403 => return Err("delegations_denied".into()),
+   503 => return Err("delegations_unavailable".into()),
+   _ => {}
+  }
+ }
  if !response.status().is_success() { return Err("Project operation denied or unavailable".into()); }
  let mut bytes = Vec::new();
  while let Some(chunk) = response.chunk().await.map_err(|_| "Project response interrupted")? {

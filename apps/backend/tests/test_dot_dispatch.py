@@ -83,6 +83,7 @@ class DotQueueTests(TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.store.submit_dot("reviewer",GOAL,binding)
         self.assertEqual(len(self.store.list()),1)
+        self.store.close()
         reopened=AgentTasks(self.path)
         self.assertEqual(reopened.get(key)["state"],"interrupted")
         self.assertEqual(reopened.dot_binding(key),binding)
@@ -295,6 +296,14 @@ class DotRouteTests(IsolatedAsyncioTestCase):
                     self.assertEqual(len(called),1)
                     review=await client.post("/api/v1/agents/dots/preview",json=body)
                     always={**body,"review_id":review.json()["review_id"],"permission_mode":"always"}
+                    from nexus.agent_budget import inference_slot
+                    with inference_slot(path, chat=True):
+                        busy=await client.post("/api/v1/agents/dots/dispatch",json=always)
+                        self.assertEqual(busy.status_code,409)
+                        self.assertEqual(len(g.audit(decision="deny", action="agents.budget.dot.busy")),1)
+                        self.assertEqual((await client.get("/api/v1/agents/dots/permissions")).json(),[])
+                        self.assertEqual(len(store.list()),1)
+                        self.assertEqual(len(called),1)
                     done=await client.post("/api/v1/agents/dots/dispatch",json=always)
                     self.assertEqual(done.status_code,200,done.text)
                     permissions=await client.get("/api/v1/agents/dots/permissions")

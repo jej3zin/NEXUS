@@ -1,25 +1,41 @@
-from contextlib import closing
+from contextlib import closing, ExitStack
 from datetime import datetime, timezone
 import sqlite3
 import json
 from hashlib import sha256
 from uuid import uuid4
 from nexus.schema_objects import initialize_domain
+from nexus.agent_ownership import AgentOwnership
+from nexus.agent_usage import specialist_usage, RETENTION
+from nexus.agent_budget import BudgetConflict, audit_budget, require_ram
 
 class AgentTasks:
     def __init__(self, path):
         from nexus.agent_controls import AgentControls
         self.controls = AgentControls(path)
         self.path = path
+        self._owner = AgentOwnership(path)
         with closing(self.connect()) as db, db:
             initialize_domain(db, "agents")
             initialize_domain(db, "agent_dot_bindings")
             initialize_domain(db, "agent_execution_audit")
+            initialize_domain(db, "agent_inference_usage")
+            initialize_domain(db, "project_dot_reservations")
+            initialize_domain(db, "project_dot_dispatch")
             initialize_domain(db, "specialist_evaluations")
-            db.execute("UPDATE agent_tasks SET state='interrupted' WHERE state IN ('running','stopping','pausing')")
-            # A queued/paused Dot has no restart-portable confirmation.
-            db.execute("""UPDATE agent_tasks SET state='interrupted',result=NULL
-                WHERE state IN ('queued','paused') AND id IN (SELECT task_id FROM agent_dot_bindings)""")
+        self.recover_abandoned()
+
+    def close(self):
+        """Release outstanding claims only when this executor has shut down."""
+        self._owner.close()
+
+    def recover_abandoned(self):
+        with self._owner.lock, closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            recovered = self._owner.recover(db)
+            if not recovered:
+                db.rollback()
+            return recovered
 
     def connect(self):
         db = sqlite3.connect(self.path.resolve().as_uri()+"?mode=rw",uri=True)
@@ -41,18 +57,37 @@ class AgentTasks:
             raise ValueError("Invalid task")
         self.controls.require(agent)
         task = str(uuid4())
-        with closing(self.connect()) as db, db:
+        with self._owner.lock, ExitStack() as pending, closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
+            self._owner.recover(db)
             if not self.controls.enabled(agent, db):
                 raise PermissionError("Agent or area disabled")
             if db.execute("SELECT count(*) FROM agent_tasks WHERE state IN ('queued','running','stopping','pausing','paused')").fetchone()[0]>=100:
-                raise ValueError("Queue full")
+                raise BudgetConflict("queue", "Queue full")
             if binding is not None and self.controls.ticket(agent, db) != binding["agent_revision"]:
                 raise PermissionError("Specialist changed")
+            reservation = None
+            if binding is not None and "project_ref" in binding:
+                from nexus.project_dot import require_advisory_capacity, require_intent
+                require_intent(db, binding["project_ref"], agent, goal)
+                # Admission and the binding that spends it share the writer transaction.
+                reservation = require_advisory_capacity(
+                    db, binding["project_ref"], self.controls.profile(agent, db)["profile"])
             db.execute("INSERT INTO agent_tasks VALUES (?,?,?,'queued',NULL,?)",(task,agent,goal,datetime.now(timezone.utc).isoformat()))
             if binding is not None:
+                # Protect the interval between confirmed enqueue and inference.
+                pending.enter_context(self._owner.claim(task))
+                intent = json.dumps(binding,sort_keys=True,separators=(",",":"))
                 db.execute("INSERT INTO agent_dot_bindings VALUES (?,?,?)",
-                           (task,binding["review_id"],json.dumps(binding,sort_keys=True,separators=(",",":"))))
+                           (task,binding["review_id"],intent))
+                if reservation:
+                    db.execute("""INSERT INTO project_dot_reservations
+                                  (task_id,project_id,wall_us,tokens,status) VALUES (?,?,?,?,'held')""",
+                               (task, binding["project_ref"]["project_id"], *reservation))
+                    db.execute("""INSERT INTO project_dot_dispatch
+                                  (task_id,binding_sha256,phase,changed_at)
+                                  VALUES (?,?,'pending',strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))""",
+                               (task, sha256(intent.encode()).hexdigest()))
         return self.get(task)
 
     @staticmethod
@@ -62,6 +97,8 @@ class AgentTasks:
         if raw is not None:
             binding = json.loads(raw)
             item["dot"] = {key: binding[key] for key in ("provider","model","skill","goal_sha256")}
+            if "project_ref" in binding:
+                item["dot"]["project_ref"] = binding["project_ref"]
         return item
 
     @staticmethod
@@ -106,6 +143,7 @@ class AgentTasks:
             events=[dict(row) for row in db.execute(
                 "SELECT id,task_id,state,timestamp FROM agent_execution_events WHERE agent=? ORDER BY id DESC LIMIT 50",(agent,))]
             return {"states":counts,"events":events,"event_retention_limit":2000,
+                    "usage":specialist_usage(db, agent), "usage_retention_limit":RETENTION,
                     "model_improvement_verified":False}
 
     def pause(self, task):
@@ -128,22 +166,54 @@ class AgentTasks:
         self.controls.require(item["agent"])
 
     def transition(self, task, before, after, result=None, *, expected_ticket=None, dot_review=None):
-        with closing(self.connect()) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            if after in {"running", "completed"}:
-                bound = db.execute("SELECT review_id FROM agent_dot_bindings WHERE task_id=?", (task,)).fetchone()
-                if (bound is None and dot_review is not None) or (bound is not None and bound["review_id"] != dot_review):
-                    raise PermissionError("Exact Dot dispatch required")
-                row = db.execute("SELECT agent FROM agent_tasks WHERE id=?", (task,)).fetchone()
-                if row is None or not self.controls.enabled(row["agent"], db):
-                    raise PermissionError("Agent or area disabled")
-                if expected_ticket is not None and self.controls.ticket(row["agent"], db)!=expected_ticket:
-                    raise PermissionError("Specialist profile changed")
-            return db.execute("UPDATE agent_tasks SET state=?,result=? WHERE id=? AND state=?",(after,result,task,before)).rowcount==1
+        with self._owner.lock:
+            with ExitStack() as pending, closing(self.connect()) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                row = db.execute("SELECT agent,goal,state FROM agent_tasks WHERE id=?", (task,)).fetchone()
+                if row is None or row["state"] != before:
+                    if row is not None and row["state"] in {"cancelled", "interrupted"}:
+                        self._owner.release(task)
+                    return False
+                bound = db.execute("SELECT review_id,intent FROM agent_dot_bindings WHERE task_id=?", (task,)).fetchone()
+                if after in {"running", "completed"}:
+                    if (bound is None and dot_review is not None) or (bound is not None and bound["review_id"] != dot_review):
+                        raise PermissionError("Exact Dot dispatch required")
+                    if not self.controls.enabled(row["agent"], db):
+                        raise PermissionError("Agent or area disabled")
+                    if expected_ticket is not None and self.controls.ticket(row["agent"], db)!=expected_ticket:
+                        raise PermissionError("Specialist profile changed")
+                    if bound is not None:
+                        binding = json.loads(bound["intent"])
+                        if "project_ref" in binding:
+                            from nexus.project_dot import require_intent
+                            require_intent(db, binding["project_ref"], row["agent"], row["goal"])
+                if before == "queued" and after == "running" and bound is None:
+                    pending.enter_context(self._owner.claim(task))
+                elif not self._owner.owns(task):
+                    return False
+                if db.execute("UPDATE agent_tasks SET state=?,result=? WHERE id=? AND state=?",
+                              (after,result,task,before)).rowcount != 1:
+                    raise ValueError("Specialist task changed")
+            if after != "running":
+                self._owner.release(task)
+            return True
+
+    def finish_execution(self, task):
+        # Only called by the executor after its work has stopped. If SQLite
+        # rejected a final write, a peer must still be able to reconcile it.
+        with self._owner.lock:
+            try:
+                self.transition(task, "stopping", "interrupted")
+                self.transition(task, "pausing", "paused")
+            finally:
+                self._owner.release(task)
 
     def cancel(self, task):
-        with closing(self.connect()) as db, db:
-            return db.execute("UPDATE agent_tasks SET state='cancelled' WHERE id=? AND state IN ('queued','running','paused','pausing','stopping')",(task,)).rowcount==1
+        with self._owner.lock:
+            with closing(self.connect()) as db, db:
+                changed = db.execute("UPDATE agent_tasks SET state='cancelled' WHERE id=? AND state IN ('queued','running','paused','pausing','stopping')",(task,)).rowcount==1
+            self._owner.release(task)
+            return changed
 
     @staticmethod
     def advisory(agent, goal):
@@ -167,9 +237,8 @@ class AgentTasks:
         ticket=self.controls.ticket(item["agent"])
         if ticket!=observed["revision"]:
             raise PermissionError("Profile changed")
-        ram=snapshot(self.path.parent)["ram"]
-        if ram is None or ram["available"]<observed["profile"]["minimum_available_ram_mib"]*1024*1024:
-            raise PermissionError("Insufficient available RAM for specialist")
+        with audit_budget(guardian, "run"):
+            require_ram(snapshot(self.path.parent), observed["profile"]["minimum_available_ram_mib"])
         if not self.transition(task,"queued","running",expected_ticket=ticket):
             raise ValueError("Task not queued")
         try:
@@ -187,6 +256,5 @@ class AgentTasks:
             self.transition(task,"running","failed")
             raise
         finally:
-            self.transition(task,"stopping","interrupted")
-            self.transition(task,"pausing","paused")
+            self.finish_execution(task)
         return self.get(task)

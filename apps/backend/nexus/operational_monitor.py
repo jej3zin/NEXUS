@@ -150,12 +150,20 @@ class Trends:
                 self.active.discard(name)
         return sorted(self.active - before)
 
-    def report(self, now):
+    def freshness(self, now):
+        """Only the freshness category; never serialize telemetry values."""
         last = self.samples[-1] if self.samples else None
         if last is None:
+            return "warming_up"
+        return "fresh" if 0 <= now - last.at <= MAX_GAP else "stale"
+
+    def report(self, now):
+        freshness = self.freshness(now)
+        if freshness == "warming_up":
             return {"state": "warming_up", "samples": 0, "signals": [], "latest": None}
-        if not 0 <= now - last.at <= MAX_GAP:
+        if freshness == "stale":
             return {"state": "stale", "samples": len(self.samples), "signals": [], "latest": None}
+        last = self.samples[-1]
         latest = asdict(last)
         latest.pop("at")
         return {"state": "needs_review" if self.active else "observing",
@@ -333,6 +341,36 @@ class OperationalMonitor:
             if self.closed.is_set() or self.guardian.epoch != epoch or not self.permitted():
                 raise PermissionError("Operational history revoked")
             return result
+
+    def awareness_state(self):
+        """Coarse current state, for an already authorized local diagnostic.
+
+        No collection, detailed report, history, investigation or metric
+        serialization. The caller must hold its diagnostic publication lease.
+        """
+        with self.guardian.lock:
+            if not self.permitted():
+                raise PermissionError("Operational observation revoked")
+            if not self.lock.acquire(blocking=False):
+                return "unconfirmed"
+            try:
+                if not self.enabled:
+                    return "disabled"
+                if self.closed.is_set():
+                    return "closed"
+                if not self.thread.is_alive():
+                    return "worker_not_running"
+                if self.epoch != self.guardian.epoch:
+                    state = "warming_up"
+                elif self.unavailable:
+                    state = "unavailable"
+                else:
+                    state = self.trends.freshness(self.clock())
+                if self.closed.is_set():
+                    return "closed"
+                return state if self.thread.is_alive() else "worker_not_running"
+            finally:
+                self.lock.release()
 
     def report(self):
         with self.guardian.lock, self.lock:

@@ -244,3 +244,43 @@ def test_experimental_developer_records_do_not_inherit_authority(tmp_path):
         assert db.execute("SELECT base_sha,head_sha FROM developer_review_refs").fetchone() == ("a"*40, "b"*40)
         assert db.execute("SELECT event FROM developer_events").fetchone() == ("approved",)
         assert db.execute("SELECT state,exit_code,log FROM developer_runs").fetchone() == ("interrupted", None, None)
+
+
+@pytest.mark.parametrize("collision", [False, True])
+def test_v25_project_audit_indexes_preserve_records_and_rollback(tmp_path, collision):
+    from nexus.schema import SCHEMA_VERSION
+    from nexus.schema_objects import AUDIT_INDEXES
+    from nexus.project_dot import advisory_budget
+
+    path = tmp_path / "v25.db"
+    initialize_schema(path)
+    project = "a"*36
+    with closing(sqlite3.connect(path)) as db, db:
+        for statement in AUDIT_INDEXES.values():
+            db.execute("DROP INDEX " + statement.split()[5])
+        db.execute("UPDATE schema_version SET version=25")
+        db.execute("INSERT INTO agent_tasks VALUES('original','planner','goal','completed','result','time')")
+        db.execute("INSERT INTO agent_dot_bindings VALUES('original','review',json_object('review_id','review',"
+                   "'project_ref', json_object('project_id',?)))", (project,))
+        db.execute("INSERT INTO agent_dot_bindings VALUES('bad','other','{')")
+        original = db.execute("SELECT rowid,* FROM agent_dot_bindings ORDER BY rowid").fetchall()
+        if collision:
+            db.execute("CREATE INDEX strategic_event_project_idx ON strategic_events(action)")
+    if collision:
+        with pytest.raises(ValueError, match="strategic_event_project_idx"):
+            initialize_schema(path)
+    else:
+        initialize_schema(path)
+        check_schema(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        assert db.execute("SELECT version FROM schema_version").fetchone() == (25 if collision else SCHEMA_VERSION,)
+        assert db.execute("SELECT rowid,* FROM agent_dot_bindings ORDER BY rowid").fetchall() == original
+        assert bool(db.execute("SELECT 1 FROM sqlite_schema WHERE name='dot_owner_idx'").fetchone()) != collision
+        assert advisory_budget(db,project,3) is None
+        db.execute("DELETE FROM agent_dot_bindings WHERE task_id='bad'")
+        assert advisory_budget(db,project,3) == dict(limit=3,used=1,remaining=2)
+        if not collision:
+            db.execute("DROP INDEX dot_owner_idx")
+    if not collision:
+        with pytest.raises(ValueError, match="dot_owner_idx"):
+            check_schema(path)

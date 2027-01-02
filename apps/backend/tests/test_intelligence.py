@@ -66,7 +66,16 @@ def test_routed_chat_contract(tmp_path, monkeypatch):
         response = c.post("/api/v1/chat", json=body)
         assert response.status_code == 200
         assert calls[-1]["options"]["num_ctx"] == 4096
+        assert "Ollama catalog/metadata and reviewed route accepted" in calls[-1]["messages"][0]["content"]
+        assert digest not in calls[-1]["messages"][0]["content"]
         assert json.loads(response.text)["effective_context"] == 4096
+        status = c.post("/api/v1/chat", json=dict(body, message="Quais são suas capacidades?"))
+        assert status.status_code == 200
+        report = json.loads(status.text)["content"]
+        assert "Ollama; catálogo, metadados e rota revisada aceitos" in report
+        assert "não realizou inferência neural" in report
+        assert digest not in report
+        assert len(calls) == 1
         effective[0] = 2048
         response = c.post("/api/v1/chat", json=body)
         assert json.loads(response.text)["reason"] == "context_mismatch"
@@ -178,7 +187,7 @@ def test_chat_rejects_invalid_provider_stream(tmp_path,monkeypatch,mode):
 
 
 @pytest.mark.parametrize("provider", ["llamacpp","localai"])
-@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment","truncated","empty"])
+@pytest.mark.parametrize("mode", ["normal","revoked","changed","wrong_digest","attachment","truncated","empty","diagnostic"])
 def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,mode):
     from nexus import resources, model_router_runtime as runtime
     from nexus.model_compatible import CompatibleProvider
@@ -202,6 +211,9 @@ def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,m
         assert endpoint=="/v1/chat/completions"
         assert payload["model"]=="local" and payload["stream"] is False
         assert payload["messages"][-1]["content"]=="private question"
+        provider_name = "llama.cpp" if provider == "llamacpp" else "LocalAI"
+        assert ("Request preflight: " + provider_name + " reviewed route accepted") in payload["messages"][0]["content"]
+        assert digest not in payload["messages"][0]["content"]
         if mode=="revoked":
             app.state.core.guardian.set_stopped(True)
             app.state.core.guardian.set_stopped(False)
@@ -222,8 +234,19 @@ def test_alternate_chat_pinned_provider_contract(tmp_path,monkeypatch,provider,m
         body={"model":"local","message":"private question","routing":{"provider":provider,"digest":"b"*64 if mode=="wrong_digest" else digest,"context_tokens":2048,"task":"chat","preference":"balanced"}}
         if mode=="attachment":
             body["attachment"]={"kind":"txt","data":"aGVsbG8="}
+        if mode=="diagnostic":
+            body["message"]="Quais são suas capacidades?"
         response=c.post("/api/v1/chat",json=body)
-        if mode=="normal":
+        if mode=="diagnostic":
+            assert response.status_code==200,response.text
+            frame=json.loads(response.text)
+            assert frame["done"] is True
+            provider_name="llama.cpp" if provider=="llamacpp" else "LocalAI"
+            assert ("Provedor observado nesta requisição: "+provider_name) in frame["content"]
+            assert "não realizou inferência neural" in frame["content"]
+            assert digest not in frame["content"]
+            assert "/v1/chat/completions" not in calls
+        elif mode=="normal":
             assert response.status_code==200,response.text
             assert json.loads(response.text)=={"content":"private answer","done":True}
             assert calls.count("/v1/chat/completions")==1

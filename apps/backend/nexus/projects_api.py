@@ -110,6 +110,14 @@ def get(project: UUID,request: Request):
     return call(request,"get",str(project))
 
 
+@router.get("/{project}/delegations")
+def delegations(project: UUID, request: Request):
+    try:
+        return call(request, "delegation_evidence", str(project))
+    except sqlite3.Error:
+        raise HTTPException(503, "Delegation history unavailable")
+
+
 @router.get("/{project}/audit")
 def audit(project: UUID,request: Request):
     return call(request,"audit",str(project))
@@ -137,11 +145,12 @@ def retry(project: UUID,key: str,body: Retry,request: Request):
 
 class Batch(Confirm):
     keys: list[str]=Field(min_length=1,max_length=3)
+    expected_checkpoint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
 
 @router.post("/{project}/batch")
 def batch(project: UUID,body: Batch,request: Request):
-    return call(request,"batch",request.app.state.skills,request.app.state.agents,str(project),body.keys,body.confirmed,admit)
+    return call(request,"batch",request.app.state.skills,request.app.state.agents,str(project),body.keys,body.confirmed,admit,body.expected_checkpoint)
 
 
 class Preview(Confirm):

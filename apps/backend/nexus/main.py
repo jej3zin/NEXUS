@@ -101,7 +101,13 @@ async def foundation_services(app, root, *, managed=None):
         # The embedded Guardian is retained for schema compatibility only.
         # A data-only copy must not implicitly revive an active legacy policy.
         with closing(sqlite3.connect(app.state.db.as_uri()+"?mode=rw", uri=True)) as db, db:
-            db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (1,):
+                db.rollback()
+            else:
+                db.execute("UPDATE guardian_state SET stopped=1 WHERE id=1")
+                if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() != (1,):
+                    raise PermissionError("Embedded Guardian stop was not persisted")
     app.state.memory = MemoryStore(app.state.db)
     app.state.memory.initialize()
     app.state.advanced_memory = AdvancedMemory(app.state.db)
@@ -116,7 +122,8 @@ async def foundation_services(app, root, *, managed=None):
     app.state.metacognition = ReviewSessions()
     app.state.research = ResearchEngine(ResearchStore(app.state.db))
     app.state.integrations = Registry(app.state.db)
-    app.state.agents = AgentTasks(app.state.db)
+    agents = AgentTasks(app.state.db)
+    app.state.agents = agents
     app.state.core = Core(guardian=guardian or RuntimeGuardian(app.state.db, policy))
     if managed and managed_identity(root) != managed:
         raise PermissionError("Managed release changed during initialization")
@@ -158,6 +165,7 @@ async def foundation_services(app, root, *, managed=None):
         cleanup_task.cancel()
         knowledge_cleanup_task.cancel()
         await asyncio.gather(cleanup_task, knowledge_cleanup_task, return_exceptions=True)
+        agents.close()
         app.state.chat_uploads.close()
         app.state.knowledge_uploads.close()
         await app.state.knowledge_index_scheduler.close()

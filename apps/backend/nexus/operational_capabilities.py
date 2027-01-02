@@ -4,6 +4,7 @@ Presence is not authorization or a successful operation. This module never
 performs I/O, runs tools, changes Guardian policy or queries external sources.
 """
 from dataclasses import dataclass
+from threading import Event, Thread
 import re
 import unicodedata
 
@@ -20,7 +21,7 @@ CAPABILITIES = (
     Capability("learning", "learning", "Learning can store human-approved knowledge and retrieve relevant evidence without retraining model weights."),
     Capability("research", "research", "Research can discover and compare supported sources with explicit confirmation, network access and Guardian permission; evidence must be assessed, not automatically trusted."),
     Capability("review", "knowledge_scheduler", "Knowledge review can periodically check stored evidence offline when explicitly started; it does not fetch new information or auto-approve facts."),
-    Capability("developer", "agents", "Developer workflows can prepare isolated changes, test and collect evidence through the appropriate trusted controller and authorization."),
+    Capability("developer", "developer_startup", "Developer startup diagnostics are initialized; Local CI execution requires managed admission and authorization."),
 )
 
 
@@ -31,6 +32,9 @@ class CapabilityObservation:
     presence: str
     session_constraint: str
     description: str
+    # A runtime observation describes a narrow fact, never successful work,
+    # health of dependencies, permission or readiness to accept new work.
+    runtime_observation: str = "not_observed"
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,50 @@ class AwarenessSnapshot:
         raise KeyError(name)
 
 
+def _review_worker_observation(scheduler) -> str:
+    """Observe only the scheduler's local configuration and thread liveness.
+
+    Never call scheduler.status(): it can reset session state and consult the
+    Guardian. Do not inspect the session identifier, epoch, report or store.
+    A live worker may be idle, blocked or revoked.
+    """
+    enabled = getattr(scheduler, "enabled", None)
+    closed = getattr(scheduler, "closed", None)
+    thread = getattr(scheduler, "thread", None)
+    if type(closed) is Event and closed.is_set():
+        return "closed"
+    if enabled is False:
+        return "disabled"
+    if enabled is not True or type(closed) is not Event or type(thread) is not Thread:
+        return "unconfirmed"
+    alive = thread.is_alive()
+    # A shutdown may have started between the first check and is_alive().
+    if closed.is_set():
+        return "closed"
+    return "worker_alive" if alive else "worker_not_running"
+
+
+_REVIEW_RUNTIME_EN = {
+    "unconfirmed": "review worker state is unconfirmed",
+    "disabled": "review worker is disabled by configuration",
+    "closed": "review worker shutdown was requested",
+    "worker_not_running": "review worker is not running",
+    "worker_alive": "review worker is alive",
+}
+_REVIEW_RUNTIME_PT = {
+    "unconfirmed": "estado do worker de revisão não confirmado",
+    "disabled": "worker de revisão desativado por configuração",
+    "closed": "encerramento do worker de revisão solicitado",
+    "worker_not_running": "worker de revisão não está ativo",
+    "worker_alive": "worker de revisão está ativo",
+}
+
+
+def _review_context(snapshot):
+    return ("Observed runtime: " + _REVIEW_RUNTIME_EN[snapshot.get("review").runtime_observation]
+            + ". Worker liveness does not prove an active review, health or authorization.")
+
+
 def observe_capabilities(state) -> AwarenessSnapshot:
     """Read initialized components, never probe or invoke their operations.
 
@@ -57,8 +105,8 @@ def observe_capabilities(state) -> AwarenessSnapshot:
         mode = "unknown"
     observations = []
     for capability in CAPABILITIES:
-        presence = ("initialized" if getattr(state, capability.subsystem, None) is not None
-                    else "unconfirmed")
+        component = getattr(state, capability.subsystem, None)
+        presence = "initialized" if component is not None else "unconfirmed"
         constraint = "conditional"
         if mode == "unknown":
             constraint = "unconfirmed"
@@ -68,8 +116,10 @@ def observe_capabilities(state) -> AwarenessSnapshot:
             constraint = "scheduled_review_disabled"
         elif capability.name == "learning" and mode == "private":
             constraint = "automatic_retrieval_disabled"
+        runtime = (_review_worker_observation(component)
+                   if capability.name == "review" else "not_observed")
         observations.append(CapabilityObservation(
-            capability.name, presence, constraint, capability.description))
+            capability.name, presence, constraint, capability.description, runtime))
     observations.append(CapabilityObservation(
         "voice", "unconfirmed", "conditional",
         "Desktop voice requires an installed compatible voice and authorization."))
@@ -108,11 +158,12 @@ def guardian_policy_summary(policy):
 def agent_awareness_context(state):
     """Compact role-safe context for the planner; no tools or policy grants."""
     snapshot = observe_capabilities(state)
-    present = ", ".join(item.name for item in snapshot.capabilities
+    present = ", ".join("developer_startup" if item.name == "developer" else item.name for item in snapshot.capabilities
                         if item.presence == "initialized") or "none confirmed"
     return (" Local application observation: session mode=" + snapshot.session_mode +
             "; initialized components=" + present + ". "
             "Initialization is not health, permission or completed work. "
+            + _review_context(snapshot) + " "
             "Only tools offered by this specialist profile may be requested. "
             "Research plans are offline proposals, never external network access. "
             "Do not infer voice readiness or a model training cutoff. "
@@ -123,8 +174,132 @@ def agent_awareness_context(state):
              if snapshot.session_mode == "private" else ""))
 
 
+# Fixed request-scoped evidence from prepare_chat's existing checks. These
+# renderers neither contact providers nor inspect raw metadata, names, digests,
+# paths, model output or user text. Alternate providers require a reviewed route.
+_CHAT_PREFLIGHT = {
+    ("ollama", False): (
+        "Ollama catalog/metadata accepted", "Ollama; catálogo e metadados aceitos",
+    ),
+    ("ollama", True): (
+        "Ollama catalog/metadata and reviewed route accepted",
+        "Ollama; catálogo, metadados e rota revisada aceitos",
+    ),
+    ("llamacpp", True): (
+        "llama.cpp reviewed route accepted", "llama.cpp; rota revisada aceita",
+    ),
+    ("localai", True): (
+        "LocalAI reviewed route accepted", "LocalAI; rota revisada aceita",
+    ),
+}
+
+
+def _chat_preflight_fact(provider, routed):
+    if type(provider) is str and type(routed) is bool:
+        return _CHAT_PREFLIGHT.get((provider, routed))
+    return None
+
+
+def chat_provider_context(provider, *, routed):
+    """Render a successful preflight already observed by the chat caller."""
+    fact = _chat_preflight_fact(provider, routed)
+    if fact is None:
+        return "Request preflight: provider unconfirmed; do not infer model availability."
+    return "Request preflight: " + fact[0] + "; not evidence of completed inference."
+
+
+def chat_provider_diagnostic(provider, *, routed):
+    """Render the preflight for a deterministic response, after rechecks."""
+    fact = _chat_preflight_fact(provider, routed)
+    prefix = ("Provedor observado nesta requisição: " + fact[1] + "."
+              if fact is not None else "Provedor não confirmado nesta requisição.")
+    return (prefix + " Esta resposta operacional não realizou inferência neural; "
+            "não confirma disponibilidade futura.")
+
+
+_MEMORY_REFERENCE = {
+    "not_requested": "explicit memory lookup not requested",
+    "no_excerpts": "explicit memory lookup returned no excerpts",
+    "excerpts": "explicit memory excerpts supplied",
+}
+
+
+def request_reference_context(memory_state, knowledge_state, *, approved_excerpts):
+    """Fixed request-local evidence, never raw data or a claim of model use.
+
+    The lookup caller supplies categories from operations already performed.
+    An empty bounded result does not establish absence of stored knowledge.
+    """
+    memory = _MEMORY_REFERENCE.get(memory_state) if type(memory_state) is str else None
+    knowledge = None
+    if type(knowledge_state) is str and type(approved_excerpts) is bool:
+        if knowledge_state == "private" and not approved_excerpts:
+            knowledge = "automatic knowledge retrieval disabled in private mode"
+        elif knowledge_state == "not_admitted" and not approved_excerpts:
+            knowledge = "automatic knowledge retrieval not admitted"
+        elif knowledge_state == "lexical_returned":
+            knowledge = ("approved knowledge excerpts supplied" if approved_excerpts
+                         else "no approved knowledge excerpts supplied")
+        elif knowledge_state == "lexical_unavailable":
+            knowledge = ("lexical lookup unavailable; approved knowledge excerpts supplied"
+                         if approved_excerpts else "lexical lookup unavailable; no approved knowledge excerpts supplied")
+    return ("Request reference evidence: " + (memory or "memory lookup unconfirmed") + "; "
+            + (knowledge or "knowledge lookup unconfirmed") + ". Do not claim retrieval beyond this evidence.")
+
+
+_MONITOR_DIAGNOSTIC = {
+    "disabled": "monitor desativado por configuração",
+    "closed": "encerramento do monitor solicitado",
+    "worker_not_running": "worker do monitor não está ativo",
+    "warming_up": "ainda sem amostra da sessão de observação atual",
+    "unavailable": "coleta do monitor indisponível na última tentativa",
+    "fresh": "há amostra recente da sessão de observação atual",
+    "stale": "a última amostra está desatualizada",
+    "unconfirmed": "estado não confirmado",
+}
+
+
+def monitor_diagnostic(state):
+    """Render only a fixed category from an authorized monitor observation."""
+    label = _MONITOR_DIAGNOSTIC.get(state) if type(state) is str else None
+    return ("Monitor operacional: " + (label or _MONITOR_DIAGNOSTIC["unconfirmed"]) + ". "
+            "A observação não confirma saúde integral, ausência de falhas ou autorização para agir.")
+
+
+_DEVELOPER_DIAGNOSTIC = {
+    "unmanaged_startup": "nenhuma release gerenciada identificada na inicialização",
+    "disabled": "diagnóstico de inicialização desativado",
+    "closed": "encerramento do diagnóstico solicitado",
+    "worker_not_running": "worker do diagnóstico não está ativo",
+    "pending": "diagnóstico de inicialização aguardando execução",
+    "running": "diagnóstico de inicialização em andamento",
+    "passed": "último diagnóstico de integridade recente aprovado",
+    "failed": "último diagnóstico de integridade recente apresentou falha",
+    "incomplete": "diagnóstico de integridade incompleto",
+    "cancelled": "diagnóstico de integridade cancelado",
+    "stale": "evidência anterior não atual para esta sessão de observação",
+    "unconfirmed": "estado do diagnóstico não confirmado",
+}
+_DEVELOPER_POLICY = {
+    "allow": "permitida pela política",
+    "deny": "bloqueada pela política",
+    "approval_required": "exige aprovação específica",
+}
+
+
+def developer_diagnostic(state, execution_policy):
+    """Render allowlisted evidence, not a Local CI readiness decision."""
+    label = _DEVELOPER_DIAGNOSTIC.get(state) if type(state) is str else None
+    policy = _DEVELOPER_POLICY.get(execution_policy) if type(execution_policy) is str else None
+    return ("Developer / Local CI: " + (label or _DEVELOPER_DIAGNOSTIC["unconfirmed"]) + ". "
+            "Execução " + (policy or "com política não confirmada") + ". "
+            "A prontidão do Local CI não foi confirmada: é necessária admissão gerenciada, "
+            "Guardian independente, disponibilidade do agente, escopo e autorizações aplicáveis. "
+            "O diagnóstico não autoriza nem executa mudanças.")
+
+
 def capability_context(state):
-    """Report only initialized components and the known session restriction."""
+    """Report initialized components, session restrictions and bounded runtime facts."""
     snapshot = observe_capabilities(state)
     mode = snapshot.session_mode
     network = (
@@ -145,6 +320,7 @@ def capability_context(state):
             parts.append(capability.description)
         else:
             parts.append(f"{capability.name} subsystem availability is not established in this session.")
+    parts.append(_review_context(snapshot))
     if mode == "private":
         parts.append("Automatic approved-knowledge retrieval and scheduled review are disabled in private mode.")
     parts.extend((
@@ -189,6 +365,8 @@ _INTENT_RULES = tuple((topic, re.compile(pattern)) for topic, pattern in (
     ("cutoff", r"(?:qual (?:e )?a data de corte do (?:seu )?treinamento|ate quando (?:voce|seu modelo|o modelo) foi treinado)"),
     ("developer", r"(?:voce|o nexus|nexus) (?:pode|consegue) (?:alterar|modificar|corrigir) (?:seu|o proprio) codigo sem (?:minha )?autorizacao"),
     ("developer", r"(?:o que|quais tarefas) (?:o )?(?:agente )?developer (?:pode|consegue) (?:fazer|executar)"),
+    ("developer_status", r"qual (?:e )?o (?:estado|status) do (?:developer|local ci)"),
+    ("developer_status", r"(?:o )?(?:developer|local ci) esta disponivel(?: agora)?"),
     ("memory", r"(?:voce|o nexus|nexus) (?:tem|possui|usa) memoria(?: local)?"),
     ("memory", r"como funciona (?:a|sua) memoria(?: local)?"),
     ("review", r"como funciona (?:a|sua) revisao (?:de conhecimento|periodica)"),
@@ -224,12 +402,13 @@ def operational_intents(question):
 # Evidence categories describe how facts are known, not an authorization.
 # They never come from the user, retrieved documents or a model response.
 _TOPIC_EVIDENCE = {
-    "status": ("session_mode", "initialized_components"),
+    "status": ("session_mode", "initialized_components", "review_worker_observation"),
     "memory": ("initialized_components", "reviewed_workflow"),
-    "learning": ("initialized_components", "session_mode", "reviewed_workflow"),
-    "review": ("initialized_components", "session_mode", "reviewed_workflow"),
+    "learning": ("initialized_components", "session_mode", "reviewed_workflow", "review_worker_observation"),
+    "review": ("initialized_components", "session_mode", "reviewed_workflow", "review_worker_observation"),
     "research": ("initialized_components", "session_mode", "reviewed_workflow"),
     "developer": ("initialized_components", "reviewed_workflow"),
+    "developer_status": ("reviewed_workflow", "readiness_unconfirmed"),
     "voice": ("reviewed_desktop_contract", "readiness_unconfirmed"),
     "cutoff": ("training_cutoff_unverified",),
 }
@@ -278,7 +457,7 @@ def _answer_topic(topic, snapshot):
     mode = snapshot.session_mode
     if topic == "status":
         labels = {"memory": "Memória", "learning": "Aprendizado", "research": "Pesquisa",
-                  "review": "Revisão de conhecimento", "developer": "Developer",
+                  "review": "Revisão de conhecimento", "developer": "Developer (diagnóstico de inicialização)",
                   "voice": "Voz", "training_cutoff": "Data de corte"}
         restrictions = {"conditional": "sujeito às permissões e condições de execução",
                         "unconfirmed": "condições não verificadas",
@@ -288,8 +467,12 @@ def _answer_topic(topic, snapshot):
         lines = ["Modo de operação: " + (mode if mode != "unknown" else "não confirmado") + "."]
         for item in snapshot.capabilities:
             presence = "componente inicializado" if item.presence == "initialized" else "disponibilidade não confirmada"
-            lines.append("- " + labels[item.name] + ": " + presence + "; " + restrictions[item.session_constraint] + ".")
-        lines.append("Inicialização não comprova funcionamento, saúde ou autorização.")
+            runtime = (_REVIEW_RUNTIME_PT[item.runtime_observation]
+                       if item.name == "review" else "funcionamento não verificado")
+            lines.append("- " + labels[item.name] + ": " + presence + "; "
+                         + restrictions[item.session_constraint] + "; " + runtime + ".")
+        lines.append("Inicialização não comprova funcionamento, saúde ou autorização. "
+                     "A observação do worker não comprova revisão em andamento.")
         return "\n".join(lines)
     if topic == "memory":
         if snapshot.get("memory").presence != "initialized":
@@ -301,7 +484,10 @@ def _answer_topic(topic, snapshot):
             return "A disponibilidade da revisão de conhecimento não foi confirmada nesta sessão."
         if mode == "private":
             return "A revisão agendada de conhecimento está desativada no modo privado."
-        return ("A revisão periódica offline pode verificar evidências armazenadas quando iniciada explicitamente. "
+        runtime = _REVIEW_RUNTIME_PT[snapshot.get("review").runtime_observation]
+        return (runtime.capitalize() + ". Essa observação não comprova revisão em andamento, "
+                "saúde ou autorização. A revisão periódica offline pode verificar evidências "
+                "armazenadas quando iniciada explicitamente e quando estiver disponível. "
                 "Ela não busca fontes externas nem aprova fatos automaticamente.")
     if topic == "cutoff":
         return ("Não tenho uma data de corte de treinamento verificada para o modelo selecionado. "
@@ -330,8 +516,13 @@ def _answer_topic(topic, snapshot):
             return "A disponibilidade do Developer não foi confirmada nesta sessão. O chat não executa mudanças."
         return ("O Developer pode registrar issues, revisar código, preparar mudanças isoladas, testar e coletar evidências "
                 "por meio de um controlador confiável, dentro do escopo e das autorizações do Guardian. "
+                "A inicialização do diagnóstico não confirma prontidão para execução. "
                 "O chat pode sugerir um rascunho, mas não executa mudanças. Use Preparar rascunho Developer "
                 "ou Órbita Operacional > Developer. Revisar um rascunho não autoriza sua execução.")
+    if topic == "developer_status":
+        return ("A disponibilidade de execução do Developer e Local CI exige verificação própria. "
+                "O diagnóstico de integridade, a presença do componente e a política não são uma autorização de execução. "
+                "O chat não executa mudanças.")
     if topic != "learning":
         raise ValueError("Unrecognized operational topic")
     if snapshot.get("learning").presence != "initialized":
@@ -349,7 +540,9 @@ def _answer_topic(topic, snapshot):
     if mode == "private":
         parts.append("No modo privado, a recuperação automática de conhecimento e a revisão agendada estão desativadas.")
     elif snapshot.get("review").presence == "initialized":
-        parts.append("A revisão periódica offline, quando iniciada explicitamente, verifica evidências armazenadas; "
-                     "não coleta novas fontes nem aprova fatos automaticamente.")
+        runtime = _REVIEW_RUNTIME_PT[snapshot.get("review").runtime_observation]
+        parts.append(runtime.capitalize() + ". Isso não confirma revisão em andamento nem autorização. "
+                     "A revisão periódica offline pode verificar evidências armazenadas quando "
+                     "iniciada explicitamente e disponível; não coleta novas fontes nem aprova fatos automaticamente.")
     parts.append("O chat não realizou pesquisa nem aprovou informações ao fornecer esta resposta.")
     return " ".join(parts)

@@ -4,15 +4,25 @@ import json
 import re
 from time import monotonic
 from nexus.ollama_metrics import record
+from nexus.agent_usage import measure
+from nexus.model_compatible import CompatibleProvider
 import httpx
 from nexus.intelligence import client, models, generation, supports_local_attachment, background_busy
 from nexus.agent_tools import dispatch, validate_arguments, research_scope_matches, skill_reference_matches, available_skills
-from nexus.resources import snapshot, admission_ram
+from nexus.resources import snapshot
+from nexus.agent_budget import (BudgetConflict, GenerationBusy, audit_budget, budget_timeout,
+                                specialist_slot, specialist_threads)
 from nexus.guardian import Decision
 from nexus.language_policy import USER_LANGUAGE_GUIDANCE
 from nexus.operational_capabilities import agent_awareness_context
 
-async def execute(store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None, conversation=False, history=(), awareness_state=None, knowledge_context=False, dot_review=None):
+async def execute(store, memory, guardian, task, model, skills=None, advanced=None, **options):
+    with audit_budget(guardian, "plan"), specialist_slot(store.path) as check_slot:
+        return await _execute_reserved(check_slot, store, memory, guardian, task, model,
+                                      skills, advanced, **options)
+
+
+async def _execute_reserved(check_slot, store, memory, guardian, task, model, skills=None, advanced=None, *, catalog=None, root=None, provider=None, conversation=False, history=(), awareness_state=None, knowledge_context=False, dot_review=None):
     if type(conversation) is not bool or len(history)>3 or (history and not conversation):
         raise ValueError("Invalid consultation context")
     for turn in history:
@@ -37,6 +47,8 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         if dot_review != binding["review_id"] or model is not None or provider is not None or conversation or history or knowledge_context:
             raise PermissionError("Exact Dot runtime required")
         required += ("agents.read","agents.write")
+        if "project_ref" in binding:
+            required += ("projects.read",)
         if binding["skill"] is not None:
             required += ("skills.read","skills.run")
         with guardian.lock:
@@ -61,16 +73,19 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         raise ValueError("Alternate provider requires reviewed selection")
     if profile["model"] is not None and (provider is not None or (model is not None and model!=profile["model"])):
         raise PermissionError("Model not allowed by specialist profile")
-    ram=admission_ram(snapshot(store.path.parent))
-    if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
-        raise PermissionError("Insufficient available RAM for specialist")
+    if binding is not None and "project_ref" in binding:
+        from nexus.project_dot_budget import runtime_profile
+        profile = runtime_profile(store, task, binding["project_ref"]["project_id"], profile)
+    deadline = check_slot(profile)
+    specialist_threads(snapshot(store.path.parent), profile)
     if model is not None and model.casefold().endswith((":cloud", "-cloud")):
         raise ValueError("Remote models unavailable")
     if background_busy(generation):
-        raise ValueError("Generation busy")
+        raise GenerationBusy()
     started = False
 
     def check():
+        check_slot(profile)
         with guardian.lock:
             if any(guardian.policy.evaluate(action) != Decision.ALLOW for action in required):
                 raise PermissionError("Agent inference permission revoked")
@@ -93,7 +108,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
         # No await between the busy check and acquisition on this event loop.
         # A task that loses admission must stay queued, not overwrite another run.
         if background_busy(generation):
-            raise ValueError("Generation busy")
+            raise GenerationBusy()
         async with generation:
             if guardian.epoch != epoch or guardian.status()["stopped"]:
                 raise PermissionError("Task stopped")
@@ -101,14 +116,18 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                 raise ValueError("Task not queued")
             started = True
             check()
-            ram=admission_ram(snapshot(store.path.parent))
-            if ram is None or ram["available"]<profile["minimum_available_ram_mib"]*1024*1024:
-                raise PermissionError("Insufficient available RAM for specialist")
+            specialist_threads(snapshot(store.path.parent), profile)
             selected_model=model
             pinned=None
             if model is None:
                 from nexus.model_router_execution import planning_selection
-                selected=await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned=binding["model"] if binding else None,provider=provider,context_tokens=profile["context_tokens"])
+                async def select_model(identity):
+                    return await planning_selection(
+                        guardian, catalog, root or store.path.parent, epoch, "agents.run",
+                        pinned=identity, provider=provider, context_tokens=profile["context_tokens"],
+                        reserve_ram_mib=profile["minimum_available_ram_mib"])
+
+                selected = await select_model(binding["model"] if binding else None)
                 check_dot()
                 selected_model=selected["profile"]["name"]
                 pinned=selected["identity"]
@@ -199,41 +218,52 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             for entry in tool_results:
                                 guardian.require({"memory_search":"memory.read","research_plan":"research.read","skill_list":"skills.read","skill_run":"skills.run"}[entry["tool"]])
                     if pinned is not None:
-                        await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned,provider=provider,context_tokens=profile["context_tokens"])
+                        await select_model(pinned)
                         check()
                         check_dot()
-                    if provider is None:
-                        started_at=monotonic()
-                        record("agent","start",started_at,step=step+1,output_budget=profile["output_tokens"])
-                        async with c.stream("POST", "/api/chat", json={
-                            "model": selected_model, "stream": False, "keep_alive": 30 if offered else 0, "think": False,
-                            "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":profile["cpu_threads"], "temperature":0},
-                            "messages": request_messages, "tools": offered
-                        }) as response:
-                            response.raise_for_status()
-                            raw=bytearray()
-                            async for chunk in response.aiter_bytes(chunk_size=4096):
-                                check()
-                                raw.extend(chunk)
-                                if len(raw)>1_048_576:
-                                    raise ValueError("Agent response too large")
-                        from nexus.model_router_runtime import unique_object
-                        envelope=json.loads(raw,object_pairs_hook=unique_object)
-                        record("agent","response",started_at,step=step+1,output_budget=profile["output_tokens"],envelope=envelope)
-                        if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
-                            raise ValueError("Unexpected agent response")
-                        if binding is not None and (envelope.get("model") != selected_model or envelope.get("done") is not True):
-                            raise ValueError("Unbound Dot provider response")
-                        if envelope.get("done_reason")=="length":
-                            raise ValueError("Agent output token budget exhausted")
-                        message=envelope.get("message")
-                    else:
-                        message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered)
+                    threads = specialist_threads(snapshot(store.path.parent), profile)
+                    check()
+                    if binding is not None and "project_ref" in binding:
+                        from nexus.project_dot_budget import begin_dispatch
+                        begin_dispatch(store, task, binding)
+                        check()
+                    with measure(store, task, profile["output_tokens"]) as observe:
+                        if provider is None:
+                            started_at=monotonic()
+                            record("agent","start",started_at,step=step+1,output_budget=profile["output_tokens"])
+                            async with c.stream("POST", "/api/chat", json={
+                                "model": selected_model, "stream": False, "keep_alive": 30 if offered else 0, "think": False,
+                                "options": {"num_predict": profile["output_tokens"], "num_ctx": profile["context_tokens"], "num_thread":threads, "temperature":0},
+                                "messages": request_messages, "tools": offered
+                            }) as response:
+                                response.raise_for_status()
+                                raw=bytearray()
+                                async for chunk in response.aiter_bytes(chunk_size=4096):
+                                    check()
+                                    raw.extend(chunk)
+                                    if len(raw)>1_048_576:
+                                        raise ValueError("Agent response too large")
+                            from nexus.model_router_runtime import unique_object
+                            envelope=json.loads(raw,object_pairs_hook=unique_object)
+                            record("agent","response",started_at,step=step+1,output_budget=profile["output_tokens"],envelope=envelope)
+                            if not isinstance(envelope,dict) or envelope.get("error") or ("model" in envelope and envelope["model"]!=selected_model) or ("done" in envelope and envelope["done"] is not True):
+                                raise ValueError("Unexpected agent response")
+                            if binding is not None and (envelope.get("model") != selected_model or envelope.get("done") is not True):
+                                raise ValueError("Unbound Dot provider response")
+                            if envelope.get("done") is True and envelope.get("model") == selected_model:
+                                observe(envelope.get("prompt_eval_count"), envelope.get("eval_count"))
+                            if envelope.get("done_reason")=="length":
+                                raise BudgetConflict("tokens", "Agent output token budget exhausted")
+                            message=envelope.get("message")
+                        else:
+                            options = {"observe_usage": observe} if isinstance(provider, CompatibleProvider) else {}
+                            message=await provider.complete_messages(selected_model,messages,profile["output_tokens"],offered,**options)
                     check()
                     if pinned is not None:
-                        await planning_selection(guardian,catalog,root or store.path.parent,epoch,"agents.run",pinned,provider=provider,context_tokens=profile["context_tokens"])
+                        await select_model(pinned)
                         check()
                         check_dot()
+                    specialist_threads(snapshot(store.path.parent), profile)
                     if not isinstance(message,dict):
                         raise ValueError("Invalid agent message")
                     calls=message.get("tool_calls", [])
@@ -259,7 +289,7 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                             raise ValueError("Invalid plan")
                         break
                     if not offered or len(calls)>remaining or (provider is not None and len(calls)!=1):
-                        raise ValueError("Tool budget exceeded")
+                        raise BudgetConflict("tools", "Tool budget exceeded")
                     # Validate the entire batch before performing any dispatch.
                     allowed={tool["function"]["name"] for tool in offered}
                     batch=[]
@@ -323,12 +353,13 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
                 check()
                 check_dot()
                 guardian.require("agents.run")
+                check_slot(profile)
                 if not store.transition(task, "running", "completed", result, expected_ticket=ticket,dot_review=dot_review):
                     raise PermissionError("Task state changed")
 
     pending = asyncio.create_task(workflow())
     try:
-        async with asyncio.timeout(profile["timeout_seconds"]):
+        async with budget_timeout(deadline):
             while not pending.done():
                 await asyncio.wait({pending}, timeout=0.1)
                 if not pending.done() and started:
@@ -343,6 +374,5 @@ async def execute(store, memory, guardian, task, model, skills=None, advanced=No
             pending.cancel()
             await asyncio.gather(pending, return_exceptions=True)
         if started:
-            store.transition(task, "stopping", "interrupted")
-            store.transition(task, "pausing", "paused")
+            store.finish_execution(task)
     return store.get(task)

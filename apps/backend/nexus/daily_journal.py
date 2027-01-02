@@ -67,7 +67,12 @@ def retention(db, at):
 
 def startup_retention(path):
     with closing(sqlite3.connect(path.absolute().as_uri() + "?mode=rw", uri=True)) as db, db:
-        retention(db, clock())
+        db.execute("BEGIN IMMEDIATE")
+        at = clock()
+        if db.execute("SELECT 1 FROM daily_journals WHERE expires_at <= ? LIMIT 1", (at.isoformat(),)).fetchone():
+            retention(db, at)
+        else:
+            db.rollback()
 
 
 

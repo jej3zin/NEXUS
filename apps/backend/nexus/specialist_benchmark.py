@@ -6,7 +6,9 @@ from time import monotonic_ns
 from nexus.benchmark_metrics import sample, distribution
 from typing import Callable
 
-from nexus.resources import snapshot, admission_ram
+from nexus.resources import snapshot
+from nexus.agent_budget import (BudgetDenied, GenerationBusy, audit_budget, budget_timeout,
+                                specialist_slot, specialist_threads)
 from nexus.intelligence import background_busy
 from nexus.specialist_evaluation import SUITE, fixtures_for, score, record
 
@@ -26,6 +28,11 @@ def local_provider():
 
 
 async def compare(store, guardian, agent, baseline, candidate, *, provider=None, suite=SUITE):
+    with audit_budget(guardian, "comparison"):
+        return await _compare(store, guardian, agent, baseline, candidate, provider, suite)
+
+
+async def _compare(store, guardian, agent, baseline, candidate, provider, suite):
     fixtures = fixtures_for(agent, suite)
     if baseline == candidate:
         raise ValueError("Select two distinct local models and an implemented specialist")
@@ -38,16 +45,16 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         raise PermissionError("Fixed model profile does not allow comparison")
     provider = provider if provider is not None else local_provider()
     if background_busy(provider.generation):
-        raise ValueError("Generation busy")
+        raise GenerationBusy()
     if store.controls.ticket(agent) != ticket:
         raise PermissionError("Profile changed")
 
     def check():
+        check_slot(profile)
         if guardian.epoch != epoch or guardian.status()["stopped"] or store.controls.ticket(agent) != ticket:
             raise PermissionError("Benchmark revoked")
-        ram = admission_ram(snapshot(store.path.parent))
-        if ram is None or ram["available"] < profile["minimum_available_ram_mib"] * 1024**2:
-            raise PermissionError("Insufficient RAM")
+        if specialist_threads(snapshot(store.path.parent), profile) < options["num_thread"]:
+            raise BudgetDenied("cpu", "Specialist CPU budget changed")
 
     async def bounded(awaitable):
         pending = asyncio.ensure_future(awaitable)
@@ -79,7 +86,7 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
         return selected
 
     options = {"num_predict": min(64, profile["output_tokens"]),
-               "num_ctx": profile["context_tokens"], "num_thread": profile["cpu_threads"],
+               "num_ctx": profile["context_tokens"], "num_thread": specialist_threads(snapshot(store.path.parent), profile),
                "temperature": 0, "seed": 42}
 
     async def answer(c, model, question):
@@ -111,8 +118,8 @@ async def compare(store, guardian, agent, baseline, candidate, *, provider=None,
             measurement
         )
 
-    async with asyncio.timeout(profile["timeout_seconds"]):
-        async with provider.generation:
+    with specialist_slot(store.path) as check_slot:
+        async with budget_timeout(check_slot(profile)), provider.generation:
             check()
             initial = await bounded(identities())
             answers = {baseline: [], candidate: []}

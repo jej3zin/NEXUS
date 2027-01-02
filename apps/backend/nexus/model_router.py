@@ -48,12 +48,13 @@ def validate_profile(profile):
     return dict(profile,digest=profile["digest"].removeprefix("sha256:"))
 
 
-def hardware_budget(resources,gpus):
+def hardware_budget(resources,gpus, *, reserve_ram_mib=512):
+    reserve = max(512, integer(reserve_ram_mib, 0, 32768))
     ram=admission_ram(resources)
     available=ram.get("available") if isinstance(ram,dict) else None
     total=ram.get("total") if isinstance(ram,dict) else None
     valid=type(available) is int and available>=0 and (total is None or (type(total) is int and 0<=available<=total))
-    ram_mib=max(0,available//MIB-512) if valid else None
+    ram_mib=max(0,available//MIB-reserve) if valid else None
     free=[]
     for gpu in gpus:
         if not isinstance(gpu,dict):
@@ -62,6 +63,15 @@ def hardware_budget(resources,gpus):
         if type(total) is int and type(used) is int and total>0 and 0<=used<=total:
             free.append(max(0,total-used-256))
     return {"ram_mib":ram_mib,"vram_mib":max(free) if free else None}
+
+
+def resource_rejection(profile, budget):
+    """Use the same reviewed resource-fit contract for routing and launch."""
+    if budget["ram_mib"] is None or profile["ram_mib"] > budget["ram_mib"]:
+        return "ram"
+    if profile["device"] == "gpu" and (budget["vram_mib"] is None or profile["vram_mib"] > budget["vram_mib"]):
+        return "vram"
+    return None
 
 
 def route(profiles,installed,budget,task,context_tokens,preference):
@@ -84,10 +94,8 @@ def route(profiles,installed,budget,task,context_tokens,preference):
             reason="capability"
         elif context_tokens>profile["context_tokens"]:
             reason="context"
-        elif budget["ram_mib"] is None or profile["ram_mib"]>budget["ram_mib"]:
-            reason="ram"
-        elif profile["device"]=="gpu" and (budget["vram_mib"] is None or profile["vram_mib"]>budget["vram_mib"]):
-            reason="vram"
+        else:
+            reason=resource_rejection(profile,budget)
         if reason:
             rejected.append({"identity":ident,"reason":reason})
             continue

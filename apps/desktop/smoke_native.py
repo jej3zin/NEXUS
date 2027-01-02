@@ -71,7 +71,7 @@ def developer_profile(data, backend, sha, application):
     sys.path.insert(0, str(backend))
     from nexus.schema import initialize_schema
     from nexus.guardian import Policy
-    from nexus.guardian_storage import provision_guardian
+    from nexus.guardian_storage import enable_wal_quiesced, provision_guardian
     from nexus.developer import DeveloperStore
     from nexus.startup_integrity import tree_digest
     import shutil
@@ -111,6 +111,15 @@ def developer_profile(data, backend, sha, application):
     owner = provision_guardian(security, db, Policy(
         allowed=frozenset({"guardian.stop", "guardian.resume"})), confirmed_quiesced=True)
     owner.set_stopped(False)
+    # Only this fresh, disposable profile is quiescent. No backend or WebView
+    # has started. Use the existing durability and identity checks unchanged.
+    del owner
+    journal = enable_wal_quiesced(security, confirmed_quiesced=True)
+    assert journal["journal_mode"] == "wal" and journal["integration_allowed"] is False
+    # Missing evidence storage is an error. Provision an empty private ledger
+    # without manufacturing a pilot or claiming a successful endurance run.
+    (managed / "endurance").mkdir(mode=0o700)
+    (managed / "endurance" / "ledger").mkdir(mode=0o700)
     store = DeveloperStore(db)
     # This evidence is synthetic, not an actual successful test execution.
     run = store.begin_test_run("smoke-fixture", sha)
@@ -124,6 +133,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     """Real native clicks -> Tauri IPC -> HTTP -> independent Guardian/SQLite."""
     import sqlite3
     from contextlib import closing
+    from selenium.common.exceptions import TimeoutException
     from nexus.agent_controls import AgentControls
     local = build_opener(ProxyHandler({}))
 
@@ -135,7 +145,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
             return json.load(response)
 
     panel = "//section[@aria-label='Developer']"
-    records_article = "//article[not(@aria-label='Autovalidação na inicialização')]"
+    run_article = "/article[h3[normalize-space()='smoke-fixture']]"
     startup_article = "//article[@aria-label='Autovalidação na inicialização']"
     def button(label):
         return By.XPATH, panel + f"//button[normalize-space()='{label}']"
@@ -153,25 +163,50 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
             raise AssertionError("Expected Developer denial")
 
     navigate("Órbita Operacional")
-    visible("//form")
+    draft_form = "//form[h3[normalize-space()='Criar rascunho']]"
+    visible(draft_form)
     text_in(startup_article, "Integridade verificada")
     status=api("developer/startup")
     assert status["state"]=="passed" and status["authorization_to_execute"] is False
     assert all(value=="passed" for value in status["result"]["checks"].values())
     assert any(row["id"]=="developer-startup:"+status["session"] for row in api("home/timeline")["events"])
     print("NATIVE DEVELOPER STARTUP IPC AND TIMELINE: PASS (disposable digest fixture)",flush=True)
+    assert api("developer/endurance/runs") == {
+        "items": [], "has_more": False, "live_status_verified": False,
+        "authorization_to_execute": False, "integration_allowed": False,
+    }
+    visible("/article[@aria-label='Resistência G6']/p[.='Nenhum ensaio registrado.']")
+    print("NATIVE EMPTY G6 LEDGER AND DISPOSABLE GUARDIAN WAL: PASS", flush=True)
     text_in("", "Smoke pagination")
-    click(button("Próxima"))
-    text_in("", "Página 2")
-    click(button("Anterior"))
-    text_in("", "Página 1")
+    pager = "/div[@role='group' and @aria-label='Páginas de registros']"
+
+    def turn_page(source, target, label):
+        expected = api(f"developer/records?limit=20&offset={(target-1)*20}")["items"][0]["title"]
+        assert expected.startswith("Smoke pagination ")
+        origin = pager + f"[span[normalize-space()='Página {source}']]"
+        destination = pager + f"[span[normalize-space()='Página {target}']]"
+        control = (By.XPATH, panel + origin + f"/button[normalize-space()='{label}']")
+        click(control)
+        # WebKit can lose the first click during layout. Retry navigation once
+        # only while the original page is still rendered, never a write.
+        try:
+            WebDriverWait(browser, 3).until(conditions.invisibility_of_element_located(
+                (By.XPATH, panel + origin)))
+        except TimeoutException:
+            if browser.find_elements(By.XPATH, panel + origin):
+                click(control)
+        visible(destination)
+        text_in("/ul[@class='task-list']", expected)
+
+    turn_page(1, 2, "Próxima")
+    turn_page(2, 1, "Anterior")
     title = "Native Developer review " + uuid4().hex[:8]
-    kind = visible("//form//select")
+    kind = visible(draft_form + "//select")
     kind.send_keys(Keys.HOME, Keys.ARROW_DOWN)
-    wait.until(lambda _: visible("//form//select").get_attribute("value") == "review")
-    visible("//form//input").send_keys(title)
-    visible("//form//textarea").send_keys("Isolated native metadata")
-    click(button("Criar rascunho"))
+    wait.until(lambda _: visible(draft_form + "//select").get_attribute("value") == "review")
+    visible(draft_form + "//input").send_keys(title)
+    visible(draft_form + "//textarea").send_keys("Isolated native metadata")
+    click((By.XPATH, panel + draft_form + "//button[@type='submit' and normalize-space()='Criar rascunho']"))
 
     def record():
         return next((r for r in api("developer/records?limit=30")["items"] if r["title"] == title), None)
@@ -179,18 +214,25 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     key = record()["id"]
     assert record()["state"] == "draft"
     click((By.XPATH, panel + f"//button[contains(., '{title}')]"))
-    visible(records_article+"/h3")
+    # Endurance also renders an article before the selected record.
+    record_article = f"/article[h3[normalize-space()='{title}'] and p[.='ID: {key}']]"
+    visible(record_article)
     for action, state in (("Abrir registro", "open"),
                           ("Solicitar alterações", "changes_requested"),
                           ("Reabrir revisão", "open")):
         click(button(action))
         wait.until(lambda _: record()["state"] == state)
     note = "Native smoke comment"
-    visible(records_article+"//textarea").send_keys(note)
-    click(button("Comentar"))
-    wait.until(lambda _: any(note in row["event"] for row in api(f"developer/records/{key}/history")["items"]))
-    text_in(records_article, note)
-    assert len(api(f"developer/records/{key}/history")["items"]) == 5
+    field = record_article + "//textarea"
+    visible(field).send_keys(note)
+    wait.until(lambda driver: driver.find_element(By.XPATH, panel + field).get_property("value") == note)
+    click((By.XPATH, panel + record_article + "/button[normalize-space()='Comentar']"))
+    history = record_article + "/h4[.='Histórico']/following-sibling::*[1][self::ul]"
+    visible(history + f"/li/pre[contains(., '{note}')]")
+    # Read once after the UI has rendered the persisted event. A 403 is fatal.
+    events = api(f"developer/records/{key}/history")["items"]
+    assert len(events) == 5
+    assert sum(note in row["event"] for row in events) == 1
     print("NATIVE DEVELOPER RECORDS AND HISTORY: PASS", flush=True)
 
     navigate("Início")
@@ -223,8 +265,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     text_in("", title)
     click(button("Execuções registradas"))
     click((By.XPATH, panel + "//button[contains(., 'smoke-fixture')]"))
-    text_in(records_article, "synthetic Developer smoke evidence")
-    text_in(records_article, "Integridade do log verificada pelo backend")
+    text_in(run_article, "synthetic Developer smoke evidence")
+    text_in(run_article, "Integridade do log verificada pelo backend")
     detail = api("developer/runs")["items"][0]
     evidence = api("developer/runs/" + detail["id"])
     assert evidence["authorization_to_execute"] is False and evidence["log_integrity_verified"] is True
@@ -234,8 +276,8 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     assert api("guardian/stop", {}) == {"stopped": True}
     try:
         denied("developer/records", 403)
-        text_in("//*[@role='alert']", "acesso revogado")
-        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + records_article)))
+        text_in("/p[@role='alert']", "acesso revogado")
+        wait.until(conditions.invisibility_of_element_located((By.XPATH, panel + run_article)))
         assert not browser.find_elements(By.XPATH, panel + "//button[contains(., 'smoke-fixture')]")
     finally:
         assert api("guardian/resume", {}) == {"stopped": False}
@@ -245,7 +287,7 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
     controls.set("agent", "developer", False)
     try:
         denied("developer/records", 403)
-        text_in("//*[@role='alert']", "acesso revogado")
+        text_in("/p[@role='alert']", "acesso revogado")
         assert not browser.find_elements(By.XPATH, panel + "//form")
     finally:
         controls.set("agent", "developer", True)
@@ -257,20 +299,42 @@ def developer_smoke(browser, wait, click, navigate, authorization, db):
         assert conn.execute("SELECT stopped FROM guardian_state").fetchone() == (1,)
     print("NATIVE DEVELOPER GUARDIAN AND AGENT REVOCATION: PASS", flush=True)
     print("NATIVE DEVELOPER E2E: PASS (disposable managed profile; synthetic run evidence)", flush=True)
+    navigate("Início")
+    # Exercise the real Tauri bridge on the disposable Developer profile.
+    model_box = (By.CSS_SELECTOR, "select[aria-label='Modelo do chat']")
+    model = wait.until(conditions.element_to_be_clickable(model_box))
+    model.send_keys(Keys.HOME)
+    wait.until(lambda driver: driver.find_element(*model_box).get_attribute("value") == "")
+    # The previous /developer handoff intentionally preserves the synthetic draft.
+    click(composer)
+    browser.find_element(*composer).send_keys(Keys.CONTROL, "a", Keys.NULL, Keys.BACKSPACE)
+    wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+    browser.find_element(*composer).send_keys("Voce tem voz?")
+    wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "Voce tem voz?")
+    click((By.CSS_SELECTOR, "button[aria-label='Enviar mensagem']"))
+    wait.until(conditions.visibility_of_element_located((
+        By.XPATH, "//p[@role='status' and contains(.,'Consulta operacional local')]")))
+    wait.until(lambda driver: driver.find_element(*composer).get_attribute("value") == "")
+    wait.until(lambda driver: any("síntese de voz local" in el.get_attribute("textContent")
+                                  for el in driver.find_elements(By.CSS_SELECTOR, ".chat-message.assistant")))
+    print("NATIVE MODEL-FREE OPERATIONAL QUESTION: PASS", flush=True)
 
 
-def project_recovery_smoke(browser, wait, click, navigate, authorization):
+def project_recovery_smoke(browser, wait, click, navigate, authorization, db, select_by_keyboard, fixture_ids):
     """Exercise real UI/IPC resume, including stale receipt rejection."""
+    import sqlite3
+    from contextlib import closing
+
     opener = build_opener(ProxyHandler({}))
     base = "http://127.0.0.1:8765/api/v1/projects"
 
-    def request(path="", payload=None):
+    def request(path="", payload=None, *, endpoint=base):
         headers = dict(authorization)
         body = None
         if payload is not None:
             body = json.dumps(payload).encode()
             headers["Content-Type"] = "application/json"
-        with opener.open(Request(base + path, data=body, headers=headers), timeout=5) as response:
+        with opener.open(Request(endpoint + path, data=body, headers=headers), timeout=5) as response:
             return json.load(response)
 
     objective = "V101 Native Recovery " + uuid4().hex[:8]
@@ -292,6 +356,12 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     wait.until(conditions.text_to_be_present_in_element(checkpoint, paused["recovery"]["state_sha256"]))
     wait.until(conditions.visibility_of_element_located((
         By.XPATH, section + "//p[.='Tarefas já concluídas · prepare']")))
+    advice = section + "//section[@aria-label='Recuperação operacional']"
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Avaliar retomada"))
+    assert paused["recovery"]["resume"] not in browser.find_element(By.XPATH, advice).text
+    click((By.XPATH, advice + "//button[.='Atualizar recomendações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Avaliar retomada"))
+    assert request(ident)["recovery"] == paused["recovery"]
     resume = (By.XPATH, section + "//button[.='Retomar projeto']")
     status = (By.XPATH, section + "//*[@role='status']")
 
@@ -316,7 +386,180 @@ def project_recovery_smoke(browser, wait, click, navigate, authorization):
     assert {t["key"]:t["state"] for t in observed["tasks"]} == {"prepare":"completed","review":"pending"}
     wait.until(conditions.visibility_of_element_located((
         By.XPATH, section + "//p[contains(., 'active · 1/2 tarefas aceitas')]")))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Confira a entrega manual"))
+    assert "Avaliar retomada" not in browser.find_element(By.XPATH, advice).text
+    print("NATIVE RECOVERY ADVICE READ ONLY: PASS", flush=True)
     print("V101 NATIVE PROJECT RECOVERY PASS", flush=True)
+
+    # A01/A02: prepare a bounded batch via native UI without authorizing it.
+    title = "Native coordination " + uuid4().hex[:8]
+    candidate = [
+        {"key":"prepare","title":"Prepare","acceptance":"Reviewed","depends_on":[],
+         "kind":"manual","arguments":{}},
+        {"key":"review","title":"Review","acceptance":"Reviewed","depends_on":[],
+         "kind":"agent","arguments":{"role":"reviewer","goal":"Synthetic review"}},
+    ]
+    project = "/" + request(payload={"objective":title,"tasks":candidate})["id"]
+    request(project + "/control/approve", {"confirmed":True})
+    click((By.XPATH, section + "//button[.='Atualizar projetos']"))
+    click((By.XPATH, section + "//button[.='" + title + " — active']"))
+    coordination = section + "//section[@aria-label='Próximas decisões do projeto']"
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, coordination), "review · Candidata à revisão de execução"))
+    audit = section + "//section[@aria-label='Auditoria de delegações']"
+    click((By.XPATH, audit + "//button[.='Consultar delegações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Tarefa formal · review · Revisor · Pendente"))
+    assert request(project)["attempts_used"] == 0
+    metrics = audit + "//section[@aria-label='Desempenho por especialista']"
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Revisor · 0/1 tarefas aceitas"))
+    click((By.XPATH, metrics + "//summary[contains(.,'Tempos e diagnóstico')]"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Execução formal · sem amostras"))
+    click((By.XPATH, coordination + "//button[.='Preparar lote sugerido (1/3)']"))
+    execute = (By.XPATH, section + "//button[.='Executar lote selecionado (1/3)']")
+    wait.until(conditions.element_to_be_clickable(execute))
+    assert request(project)["attempts_used"] == 0
+    # The manual acceptance changes the checkpoint but leaves the suggested
+    # specialist independently ready. Clicking the stale batch must fail
+    # before resource admission, and the UI must reload the current snapshot.
+    request(project + "/tasks/prepare/accept", {"confirmed":True,"note":"Verified"})
+    # Keep the audit open. A new checkpoint must invalidate it without a click.
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), "Registro alterado"))
+    assert not browser.find_elements(By.XPATH, audit + "//summary")
+    assert not browser.find_elements(By.XPATH, metrics)
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Consulta desatualizada"))
+    assert "Confira a entrega manual" not in browser.find_element(By.XPATH, advice).text
+    print("NATIVE DELEGATION AUDIT AND STALE SNAPSHOT REMOVAL: PASS", flush=True)
+    print("NATIVE OPEN PROJECT CHECKPOINT CHANGE: PASS", flush=True)
+    click(execute)
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element(status, "Operação indisponível ou negada"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, coordination), "prepare · Aceita"))
+    observed = request(project)
+    assert observed["completed"] == 1 and observed["attempts_used"] == 0
+    assert observed["coordination"]["authorization_to_execute"] is False
+    print("NATIVE COORDINATION SUGGESTION AND STALE BATCH DENIAL: PASS", flush=True)
+
+    # Fixture only: a local reference, not an installed model or permission.
+    dot = {"id":str(uuid4()),"label":"Coordination smoke Dot","agent":"reviewer",
+           "provider":"ollama","model":"local:test@"+"a"*64,"skill":None}
+    browser.execute_script("localStorage.setItem('nexus.dots.references.v1', arguments[0])", json.dumps([dot]))
+    def agent_tasks():
+        with opener.open(Request("http://127.0.0.1:8765/api/v1/agents/tasks", headers=authorization), timeout=5) as reply:
+            return json.load(reply)
+    initial = agent_tasks()
+    click((By.XPATH, coordination + "//button[.='Preparar encaminhamento Dot · review']"))
+    picker = section + "//section[@aria-label='Selecionar Dot para tarefa']"
+    click((By.XPATH, picker + "//button[contains(., 'Coordination smoke Dot')]"))
+    review = section + "//section[@aria-label='Revisão de encaminhamento do Dot']"
+    goal_field = wait.until(conditions.visibility_of_element_located((By.XPATH, review+"//textarea")))
+    proposal = request(project)["coordination"]["tasks"][1]["dot_handoff"]
+    assert goal_field.get_property("readOnly")
+    assert goal_field.get_property("value") == proposal["goal"]
+    assert not browser.find_elements(By.XPATH, review+"//button[.='Permitir só nesta tarefa']")
+    assert agent_tasks() == initial
+    assert request(project)["attempts_used"] == 0
+    click((By.XPATH, review+"//button[.='Fechar revisão']"))
+    wait.until(conditions.invisibility_of_element_located((By.XPATH, review)))
+    print("NATIVE PROJECT DOT PROPOSAL WITHOUT IMPLICIT DISPATCH: PASS", flush=True)
+
+    # Disposable profile only. Run the fixed formal specialist after closing
+    # the consultative review. No model, no Dot dispatch, no implicit acceptance.
+    click((By.XPATH, coordination + "//button[.='Preparar lote sugerido (1/3)']"))
+    click(execute)
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, advice), "Compare o resultado"))
+    pending = request(project)
+    assert pending["attempts_used"] == 1 and pending["completed"] == 1
+    assert pending["tasks"][1]["state"] == "awaiting_review"
+    assert agent_tasks() == initial
+    click((By.XPATH, audit + "//button[.='Consultar delegações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Em revisão 1"))
+    summary = audit + "//summary[contains(.,'Tarefa formal · review')]"
+    click((By.XPATH, summary))
+    receipt = request(project + "/delegations")["formal"][0]["receipt_sha256"]
+    assert receipt and len(receipt) == 64
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), receipt))
+    note = wait.until(conditions.element_to_be_clickable((
+        By.XPATH, section + "//label[contains(.,'Nota de aceitação')]//textarea")))
+    note.send_keys("Synthetic acceptance")
+    click((By.XPATH, section + "//article[h4='Review']//button[.='Aceitar resultado']"))
+    wait.until(conditions.alert_is_present()).accept()
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, section), "completed · 2/2 tarefas aceitas"))
+    click((By.XPATH, audit + "//button[.='Consultar delegações']"))
+    wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Revisor · 1/1 tarefas aceitas"))
+    final = request(project + "/delegations")
+    assert final["formal"][0]["receipt_sha256"] == receipt
+    assert final["advisory"] == [] and agent_tasks() == initial
+    print("NATIVE FORMAL BATCH, REVIEW AND STABLE RECEIPT: PASS", flush=True)
+
+    # Only the isolated --project-recovery profile has this disposable database.
+    # Prove a completed receipt is visible before each failure and only returns
+    # through a new, explicitly requested read.
+    refresh = (By.XPATH, audit + "//button[.='Atualizar auditoria']")
+    consult = (By.XPATH, audit + "//button[.='Consultar delegações']")
+
+    def show_receipt():
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, metrics), "Revisor · 1/1 tarefas aceitas"))
+        click((By.XPATH, summary))
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), receipt))
+
+    def cleared(message):
+        wait.until(conditions.text_to_be_present_in_element((By.XPATH, audit), message))
+        assert not browser.find_elements(By.XPATH, audit + "//code | " + audit + "//summary | " + audit + "//section")
+        assert "Consulta local" not in browser.find_element(By.XPATH, audit).text
+
+    show_receipt()
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True)) as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone() == ("delete",)
+        assert conn.execute("SELECT 1 FROM strategic_projects WHERE id=?", (project[1:],)).fetchone()
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            click(refresh)
+            cleared("Consultando…")
+            cleared("Auditoria temporariamente indisponível")
+        finally:
+            conn.rollback()
+    click((By.XPATH, audit + "//button[.='Tentar novamente']"))
+    show_receipt()
+    print("NATIVE DELEGATION LOCK AND RECOVERY: PASS", flush=True)
+
+    guardian = "http://127.0.0.1:8765/api/v1/guardian"
+    if request("/status", endpoint=guardian)["stopped"] is not False:
+        raise RuntimeError("Unexpected initial state of the disposable Guardian")
+    try:
+        stopped = request("/stop", {}, endpoint=guardian)
+        assert stopped == {"stopped": True}
+        # An open receipt must also disappear when the next access is denied.
+        cleared("Acesso à auditoria negado")
+        print("NATIVE OPEN AUDIT ACCESS REVOCATION: PASS", flush=True)
+        click(consult)
+        cleared("Acesso à auditoria negado")
+    finally:
+        resumed = request("/resume", {}, endpoint=guardian)
+        assert resumed == {"stopped": False}
+    cleared("Acesso à auditoria negado")
+    click(consult)
+    show_receipt()
+    print("NATIVE DELEGATION ACCESS DENIAL AND RECOVERY: PASS", flush=True)
+
+    # Close while the reader is blocked, then let the pending read succeed.
+    with closing(sqlite3.connect(db.as_uri() + "?mode=rw", uri=True)) as conn:
+        conn.execute("BEGIN EXCLUSIVE")
+        try:
+            click(refresh)
+            cleared("Consultando…")
+            click((By.XPATH, audit + "//button[.='Fechar auditoria']"))
+            cleared("Consultar delegações")
+        finally:
+            conn.rollback()
+    assert request(project + "/delegations") == final
+    assert request(project)["attempts_used"] == 1 and agent_tasks() == initial
+    cleared("Consultar delegações")
+    print("NATIVE DELEGATION CLOSE DURING READ: PASS", flush=True)
+
+    from smoke_delegation_isolation import verify, verify_retention
+    verify(browser, wait, click, navigate, select_by_keyboard, fixture_ids, request)
+    assert agent_tasks() == initial
+    verify_retention(browser, wait, click, db, fixture_ids, request)
 
 
 def main():
@@ -348,6 +591,8 @@ def main():
             from datetime import datetime, timedelta, timezone
 
             with socket.socket() as probe:
+                # Match the backend socket reuse policy; an active listener still blocks bind.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(("127.0.0.1", 8765))
 
             state_home = Path(data) / "state"
@@ -385,6 +630,8 @@ def main():
         if args.developer_sha or args.dot_sha:
             # Fail rather than use an existing backend on the fixed IPC port.
             with socket.socket() as probe:
+                # Match the backend socket reuse policy; an active listener still blocks bind.
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 probe.bind(("127.0.0.1", 8765))
             release_sha = args.developer_sha or args.dot_sha
             state, security, db = developer_profile(data, backend, release_sha, application)
@@ -399,10 +646,17 @@ def main():
         else:
             if args.project_recovery:
                 with socket.socket() as probe:
+                    # Match the backend socket reuse policy; an active listener still blocks bind.
+                    probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                     probe.bind(("127.0.0.1", 8765))
                 environment.update(XDG_CONFIG_HOME=str(Path(data)/"config"),
                                    XDG_CACHE_HOME=str(Path(data)/"cache"), NEXUS_SESSION_MODE="offline")
             stack.enter_context(synthetic_catalog(data))
+            if args.project_recovery:
+                sys.path.insert(0, str(backend))
+                from smoke_delegation_isolation import seed
+                fixture_db = Path(data).resolve() / "nexus/foundation/nexus.db"
+                fixture_ids = seed(fixture_db)
         api = stack.enter_context(service(
             [sys.executable, "-m", "uvicorn", "nexus.main:app", "--host", "127.0.0.1", "--port", "8765"],
             backend,
@@ -482,7 +736,8 @@ def main():
             try:
                 wait.until(conditions.visibility_of_element_located((By.CSS_SELECTOR, ".spectral-orb")))
                 print("V101 NATIVE HOME READY", flush=True)
-                project_recovery_smoke(browser, wait, click, navigate, authorization)
+                project_recovery_smoke(browser, wait, click, navigate, authorization,
+                                       fixture_db, select_by_keyboard, fixture_ids)
             except Exception:
                 # Preserve the original failure; diagnostics are best effort
                 # and contain only the disposable smoke profile's UI.
