@@ -224,8 +224,8 @@ class RuntimeGuardian:
                 self._stopped.set()
                 with self._generation_lock:
                     self._epoch += 1
-                # A failed shared lease/persistence leaves the local latch set
-                # and propagates an error; never report global stop as confirmed.
+                # Keep the local latch if neither durable path succeeds or
+                # the shared lease or final state check fails.
                 with self._shared_control():
                     self._record_stop(action)
                     if self.shared_control:
@@ -260,12 +260,22 @@ class RuntimeGuardian:
                 self._sync_stop_directory()
             except OSError as error:
                 marker_error = error
-        try:
-            self._persist_state(action, True)
-        except sqlite3.Error:
-            if marker_error is not None:
-                raise marker_error
-            logger.warning("Guardian stopped; could not persist SQLite audit")
+        # Try the marker first. Retry only a rolled-back BUSY write,
+        # once, under the same control lease and with the same SQLite timeout.
+        for attempt in range(2):
+            try:
+                self._persist_state(action, True)
+                return
+            except sqlite3.Error as error:
+                code = getattr(error, "sqlite_errorcode", None)
+                if self.shared_control and attempt == 0 and code == sqlite3.SQLITE_BUSY:
+                    self._check_shared_identity()
+                    continue
+                if marker_error is not None:
+                    raise marker_error
+                logger.warning("Guardian stopped; could not persist SQLite audit: %s sqlite_code=%s",
+                               type(error).__name__, code)
+                return
 
     @contextmanager
     def authorized_publication(self, epoch, actions):
@@ -292,10 +302,35 @@ class RuntimeGuardian:
         finally:
             os.close(descriptor)
 
+    def _reconcile_stop_marker(self, db):
+        """Account for an effective marker-only stop before an authorized resume."""
+        try:
+            marker = self._stop_path.lstat()
+        except FileNotFoundError:
+            return False
+        if (not stat.S_ISREG(marker.st_mode) or marker.st_uid != os.getuid()
+                or marker.st_mode & 0o077 or marker.st_nlink != 1 or marker.st_size):
+            raise PermissionError("Unsafe shared Guardian stop marker")
+        # A persisted stop already has its audit entry. As in provisioning,
+        # timestamp recovery at observation, never invent an earlier request time.
+        if db.execute("SELECT stopped FROM guardian_state WHERE id=1").fetchone() == (0,):
+            self._audit(db, "guardian.stop", "allow")
+            return True
+        return False
+
     def _persist_state(self, action, stopped):
+        recovered = False
         with closing(sqlite3.connect(self.path.resolve().as_uri() + '?mode=rw', uri=True, timeout=0.15)) as db, db:
-            db.execute("UPDATE guardian_state SET stopped=? WHERE id=1", (int(stopped),))
+            if self.shared_control and not stopped:
+                db.execute("BEGIN IMMEDIATE")
+                self._check_shared_identity()
+                recovered = self._reconcile_stop_marker(db)
+            changed = db.execute("UPDATE guardian_state SET stopped=? WHERE id=1", (int(stopped),))
+            if self.shared_control and changed.rowcount != 1:
+                raise PermissionError("Guardian state unavailable")
             self._audit(db, action, "allow")
+        if recovered:
+            logger.warning("Shared Guardian marker-only stop recorded during explicit resume")
 
     def status(self):
         shared_stopped = self._refresh_shared() if self.shared_control else False
